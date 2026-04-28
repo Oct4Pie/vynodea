@@ -107,7 +107,15 @@ Then open:
 http://127.0.0.1:3941
 ```
 
-The dashboard is loopback-only in this MVP and shows workspaces, approvals, current diff, and recent audit entries.
+The dashboard is loopback-only by default and shows workspaces, approvals, current diff, and recent audit entries.
+
+Remote dashboard mode requires an access token:
+
+```bash
+node apps/cli/dist/index.js dashboard --host 0.0.0.0 --port 3941 --token change-me
+```
+
+Browser users sign in at `/login`. Scripts can send `Authorization: Bearer <token>` to `/admin/*`.
 
 For direct CLI usage:
 

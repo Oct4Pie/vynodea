@@ -10,6 +10,7 @@ This repo is at a reasonable local MVP boundary.
 - Per-tool OAuth scope filtering and enforcement for remote HTTP sessions.
 - Local sidecar proxy for no-auth localhost clients that need to reach a remote OAuth runtime.
 - Local dashboard for workspaces, approvals, audit log, and current diff.
+- Dashboard remote mode with access-token login and bearer auth for `/admin/*`.
 - Workspace network policy tools and enforcement for offline/deps/dev/open modes.
 - Docker-backed isolated workspaces.
 - SQLite runtime state.
@@ -101,7 +102,7 @@ node apps/cli/dist/index.js dashboard --port 3941
 
 ## Post-MVP
 
-- Remote-authenticated dashboard mode and richer connection profile management.
+- Richer dashboard session management and connection profile management.
 - Richer template catalog and service-specific setup flows.
 - Harder quota enforcement for arbitrary writes performed inside long-running commands.
 - Stronger network policy enforcement.

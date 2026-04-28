@@ -86,6 +86,67 @@ test("dashboard rejects non-loopback bind hosts", async () => {
   }
 });
 
+test("dashboard supports token-authenticated remote mode", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-dashboard-auth-test-"));
+  const port = await freePort();
+  const config = configFor(dataDir, port);
+  config.dashboardToken = "dashboard-secret";
+  const controller = new RuntimeController(config, new FakeProvider());
+  await controller.createWorkspace({ name: "dashboard-auth", template: "blank-node" });
+
+  const handle = await startDashboardServer(controller, config, { host: "127.0.0.1", port });
+  try {
+    const loginHtml = await fetch(`${handle.url}/`, { headers: { accept: "text/html" }, redirect: "manual" });
+    assert.equal(loginHtml.status, 303);
+    assert.equal(loginHtml.headers.get("location"), "/login");
+
+    const loginPage = await fetch(`${handle.url}/login`).then((response) => response.text());
+    assert.match(loginPage, /Dashboard access token required/);
+
+    const unauthorized = await fetch(`${handle.url}/admin/summary`);
+    assert.equal(unauthorized.status, 401);
+
+    const login = await fetch(`${handle.url}/login`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token: "dashboard-secret" }),
+      redirect: "manual"
+    });
+    assert.equal(login.status, 303);
+    const setCookie = login.headers.get("set-cookie");
+    assert.match(setCookie ?? "", /devruntime_dashboard_session=/);
+    const cookie = setCookie?.split(";")[0];
+
+    const summary = await fetch(`${handle.url}/admin/summary`, {
+      headers: { cookie }
+    }).then((response) => response.json());
+    assert.equal(summary.workspaces.length, 1);
+
+    const bearer = await fetch(`${handle.url}/admin/summary`, {
+      headers: { authorization: "Bearer dashboard-secret" }
+    }).then((response) => response.json());
+    assert.equal(bearer.workspaces.length, 1);
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("dashboard allows non-loopback bind when token is configured", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-dashboard-remote-host-test-"));
+  const port = await freePort();
+  const config = configFor(dataDir, port);
+  config.dashboardToken = "dashboard-secret";
+  const controller = new RuntimeController(config, new FakeProvider());
+  const handle = await startDashboardServer(controller, config, { host: "0.0.0.0", port });
+  try {
+    assert.match(handle.url, /0\.0\.0\.0/);
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 function configFor(dataDir, port) {
   return {
     dataDir,
@@ -99,6 +160,7 @@ function configFor(dataDir, port) {
     workspaceQuotaBytes: 2_147_483_648,
     snapshotRetentionCount: 5,
     approvalSecret: "approval-secret",
+    dashboardToken: undefined,
     httpHost: "127.0.0.1",
     httpPort: port,
     httpBearerToken: undefined,

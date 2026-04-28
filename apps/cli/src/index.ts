@@ -135,7 +135,9 @@ program
   .description("Start the local operator dashboard.")
   .option("--host <host>", "Loopback bind host", "127.0.0.1")
   .option("--port <port>", "Dashboard port", "3941")
-  .action(async (options: { host: string; port: string }) => {
+  .option("--token <token>", "Dashboard access token required for remote/non-loopback access")
+  .action(async (options: { host: string; port: string; token?: string }) => {
+    if (options.token) process.env.DEVRUNTIME_DASHBOARD_TOKEN = options.token;
     const handle = await runDashboardServer({ host: options.host, port: Number(options.port) });
     console.log(`Dashboard listening at ${handle.url}`);
     await new Promise<void>((resolve) => {

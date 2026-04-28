@@ -12,6 +12,7 @@ export interface RuntimeConfig {
   templatesDir: string;
   defaultImage: string;
   approvalSecret?: string;
+  dashboardToken?: string;
   httpHost: string;
   httpPort: number;
   httpBearerToken?: string;
@@ -41,6 +42,7 @@ export function loadConfig(): RuntimeConfig {
     templatesDir: process.env.DEVRUNTIME_TEMPLATES_DIR ?? path.join(repoRoot, "templates"),
     defaultImage: process.env.DEVRUNTIME_IMAGE ?? "node:22-bookworm",
     approvalSecret: process.env.DEVRUNTIME_APPROVAL_SECRET,
+    dashboardToken: process.env.DEVRUNTIME_DASHBOARD_TOKEN,
     httpHost,
     httpPort,
     httpBearerToken: process.env.DEVRUNTIME_HTTP_TOKEN,
