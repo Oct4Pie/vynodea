@@ -51,6 +51,7 @@ export interface ExecInput {
   maxOutputBytes?: number;
   service?: string;
   approvalId?: string;
+  env?: Record<string, string>;
 }
 
 export interface ExecResult {
@@ -117,6 +118,12 @@ export interface WorkspaceSnapshot {
   workspaceId: string;
   label?: string;
   createdAt: string;
+}
+
+export interface SecretMetadata {
+  workspaceId: string;
+  name: string;
+  updatedAt: string;
 }
 
 export interface AuditLogEntry {

@@ -10,6 +10,7 @@ class FakeProvider {
   previews = new Map();
   appliedPolicies = [];
   serviceStates = new Map();
+  execCalls = [];
 
   async createWorkspace(workspace) {
     this.serviceStates.set(workspace.id, new Map([["dev", "running"]]));
@@ -21,6 +22,16 @@ class FakeProvider {
     return "running";
   }
   async exec(input) {
+    this.execCalls.push(input);
+    if (input.cmd === "print-secret") {
+      return {
+        exitCode: 0,
+        stdout: input.env?.DATABASE_URL ?? "",
+        stderr: "",
+        timedOut: false,
+        risk: "safe"
+      };
+    }
     return {
       exitCode: 0,
       stdout: `ran:${input.cmd}`,
@@ -84,6 +95,7 @@ async function withController(fn, configOverrides = {}) {
     statePath: path.join(dataDir, "state.json"),
     dbPath: path.join(dataDir, "runtime.sqlite"),
     auditLogPath: path.join(dataDir, "audit.log"),
+    secretsPath: path.join(dataDir, "secrets.json"),
     workspaceRoot: path.join(dataDir, "workspaces"),
     templatesDir: path.resolve("templates"),
     defaultImage: "fake",
@@ -230,6 +242,29 @@ test("workspace snapshots capture and restore repo state", async () => {
       const restored = await controller.restoreSnapshot({ approvalId: approval.id });
       assert.equal(restored.snapshot.id, snapshot.id);
       assert.equal(await controller.readFile({ path: "notes.txt", maxBytes: 1000 }), "before\n");
+    },
+    { approvalSecret: "test-secret" }
+  );
+});
+
+test("workspace secrets can be listed, injected into commands, and never returned raw", async () => {
+  await withController(
+    async (controller, _config, provider) => {
+      await controller.createWorkspace({ name: "secrets" });
+      await assert.rejects(() => controller.setSecret({ name: "DATABASE_URL", value: "postgres://secret" }), /Approval required/);
+      const [approval] = await controller.listApprovals();
+      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+
+      const metadata = await controller.setSecret({ name: "DATABASE_URL", value: "postgres://secret", approvalId: approval.id });
+      assert.equal(metadata.name, "DATABASE_URL");
+      assert.deepEqual(await controller.listSecrets(), [{ workspaceId: metadata.workspaceId, name: "DATABASE_URL", updatedAt: metadata.updatedAt }]);
+
+      const result = await controller.useSecret({ name: "DATABASE_URL", cmd: "print-secret" });
+      assert.equal(result.exitCode, 0);
+      assert.deepEqual(result.usedSecrets, ["DATABASE_URL"]);
+      assert.equal(provider.execCalls.at(-1).env.DATABASE_URL, "postgres://secret");
+      assert.equal(result.stdout, "[REDACTED]");
+      assert.doesNotMatch(JSON.stringify(result), /postgres:\/\/secret/);
     },
     { approvalSecret: "test-secret" }
   );

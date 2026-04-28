@@ -92,6 +92,10 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "preview.open": "preview:open",
   "preview.close": "preview:open",
 
+  "secrets.list": "secrets:list",
+  "secrets.set": "secrets:use",
+  "secrets.use": "secrets:use",
+
   "git.status": "git:read",
   "git.diff": "git:read",
   "git.branch": "git:read",

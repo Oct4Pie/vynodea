@@ -23,6 +23,7 @@ This repo is at a reasonable local MVP boundary.
 - Git status/diff/branch/checkout/commit/restore.
 - Approval records for destructive or high-risk actions.
 - Service/log/preview tools for the dev container and template sidecars.
+- Workspace-scoped secret list/set/use with command injection but no raw secret reads.
 - CLI doctor, template listing, and workspace commands.
 
 ## Default Safety Rules
@@ -36,6 +37,7 @@ This repo is at a reasonable local MVP boundary.
 - Offline network policy blocks outbound network commands, package manager commands, dependency tools, and previews.
 - Deps network policy allows dependency tools but blocks direct network commands and previews.
 - Open network policy requires approval.
+- `secrets.set` requires approval, secret values are stored outside the workspace tree, and secret reads are not exposed as a tool.
 
 ## Quick Demo
 
@@ -97,4 +99,4 @@ node apps/cli/dist/index.js dashboard --port 3941
 - Remote-authenticated dashboard mode and richer connection profile management.
 - Redis sidecars and richer multi-service templates beyond Postgres.
 - Disk quotas.
-- Stronger network policy enforcement and secret injection.
+- Stronger network policy enforcement.

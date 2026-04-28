@@ -7,6 +7,7 @@ export interface RuntimeConfig {
   statePath: string;
   dbPath: string;
   auditLogPath: string;
+  secretsPath: string;
   workspaceRoot: string;
   templatesDir: string;
   defaultImage: string;
@@ -33,6 +34,7 @@ export function loadConfig(): RuntimeConfig {
     statePath: path.join(dataDir, "state.json"),
     dbPath: path.join(dataDir, "runtime.sqlite"),
     auditLogPath: path.join(dataDir, "audit.log"),
+    secretsPath: path.join(dataDir, "secrets.json"),
     workspaceRoot: path.join(dataDir, "workspaces"),
     templatesDir: process.env.DEVRUNTIME_TEMPLATES_DIR ?? path.join(repoRoot, "templates"),
     defaultImage: process.env.DEVRUNTIME_IMAGE ?? "node:22-bookworm",

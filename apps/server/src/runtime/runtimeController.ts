@@ -14,6 +14,7 @@ import {
   type ExecResult,
   type Project,
   type RuntimeState,
+  type SecretMetadata,
   type Service,
   type Workspace,
   type WorkspaceSnapshot
@@ -24,12 +25,14 @@ import { assertDependencyAllowedByNetworkPolicy, assertExecAllowedByNetworkPolic
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { resolveWorkspacePath } from "../policy/pathPolicy.js";
 import { StateStore } from "./stateStore.js";
+import { SecretsStore } from "./secretsStore.js";
 import { appendWorkspaceSnapshot, listWorkspaceSnapshots, snapshotDirectory, snapshotRepoPath, snapshotTemplateMetadataPath } from "./snapshots.js";
 import { writeWorkspaceTemplateMetadata, type TemplateMetadata } from "./templateMetadata.js";
 import type { RuntimeProvider } from "./types.js";
 
 export class RuntimeController {
   private readonly store: StateStore;
+  private readonly secrets: SecretsStore;
   private readonly runningProcesses = new Map<string, ChildProcess>();
 
   constructor(
@@ -37,6 +40,7 @@ export class RuntimeController {
     private readonly provider: RuntimeProvider
   ) {
     this.store = new StateStore(config.dbPath, config.statePath);
+    this.secrets = new SecretsStore(config.secretsPath);
   }
 
   async listWorkspaces(): Promise<Workspace[]> {
@@ -291,6 +295,7 @@ export class RuntimeController {
     });
     await this.provider.destroyWorkspace(workspace);
     await fs.rm(workspace.rootPath, { recursive: true, force: true });
+    await this.secrets.deleteWorkspace(workspace.id);
     state.workspaces = state.workspaces.filter((item) => item.id !== workspace.id);
     state.processes = state.processes.filter((item) => item.workspaceId !== workspace.id);
     state.previews = state.previews.filter((item) => item.workspaceId !== workspace.id);
@@ -633,6 +638,60 @@ export class RuntimeController {
     return this.exec({ cmd, timeoutMs: 300_000, maxOutputBytes: 1_000_000, approvalId: input.approvalId });
   }
 
+  async listSecrets(input: { workspaceId?: string } = {}): Promise<SecretMetadata[]> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    return this.secrets.list(workspace.id);
+  }
+
+  async setSecret(input: { workspaceId?: string; name: string; value: string; approvalId?: string }): Promise<SecretMetadata> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    assertSecretName(input.name);
+    await this.assertApproved({
+      approvalId: input.approvalId,
+      action: "secrets.set",
+      workspaceId: workspace.id,
+      request: { name: input.name }
+    });
+    return this.secrets.set(workspace.id, input.name, input.value);
+  }
+
+  async useSecret(input: {
+    workspaceId?: string;
+    name: string;
+    envName?: string;
+    cmd: string;
+    cwd?: string;
+    timeoutMs?: number;
+    maxOutputBytes?: number;
+    service?: string;
+    approvalId?: string;
+  }): Promise<ExecResult & { usedSecrets: string[] }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    assertSecretName(input.name);
+    const envName = input.envName ?? input.name;
+    assertEnvName(envName);
+    const secret = await this.secrets.get(workspace.id, input.name);
+    if (!secret) throw new NotFoundError(`Secret not found: ${input.name}`);
+    const result = await this.exec({
+      cmd: input.cmd,
+      cwd: input.cwd,
+      timeoutMs: input.timeoutMs,
+      maxOutputBytes: input.maxOutputBytes,
+      service: input.service,
+      approvalId: input.approvalId,
+      env: { [envName]: secret.value }
+    });
+    return {
+      ...result,
+      stdout: redactSecretValue(result.stdout, secret.value),
+      stderr: redactSecretValue(result.stderr, secret.value),
+      usedSecrets: [input.name]
+    };
+  }
+
   async requestApproval(input: { action: string; reason: string; risk: "medium" | "high"; request?: Record<string, unknown>; workspaceId?: string }): Promise<Approval> {
     const now = new Date();
     const approval: Approval = {
@@ -876,6 +935,23 @@ function markWorkspaceProcessesStopped(state: RuntimeState, workspaceId: string)
     processRecord.status = "stopped";
     processRecord.endedAt = now;
   }
+}
+
+function assertSecretName(name: string): void {
+  if (!/^[A-Z_][A-Z0-9_]{0,63}$/.test(name)) {
+    throw new PolicyDeniedError("Secret names must match /^[A-Z_][A-Z0-9_]{0,63}$/.");
+  }
+}
+
+function assertEnvName(name: string): void {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name)) {
+    throw new PolicyDeniedError("Environment variable names must match /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.");
+  }
+}
+
+function redactSecretValue(text: string, secretValue: string): string {
+  if (!secretValue) return text;
+  return text.split(secretValue).join("[REDACTED]");
 }
 
 function expireApprovalIfNeeded(approval: Approval): Approval {

@@ -86,11 +86,15 @@ export class DockerProvider implements RuntimeProvider {
     const timeoutMs = input.timeoutMs ?? 120_000;
     const maxOutputBytes = input.maxOutputBytes ?? 200_000;
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
-    const subprocess = execa("docker", ["exec", "-w", cwd, this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", input.cmd], {
+    const subprocess = execa(
+      "docker",
+      ["exec", "-w", cwd, ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", input.cmd],
+      {
       timeout: timeoutMs,
       maxBuffer: maxOutputBytes,
       reject: false
-    });
+      }
+    );
     const result = await subprocess;
     return {
       exitCode: result.exitCode ?? 1,
@@ -103,7 +107,7 @@ export class DockerProvider implements RuntimeProvider {
 
   async startProcess(input: ExecInput, workspace: Workspace): Promise<ChildProcess> {
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
-    return spawn("docker", ["exec", "-w", cwd, this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", input.cmd], {
+    return spawn("docker", ["exec", "-w", cwd, ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", input.cmd], {
       stdio: ["ignore", "pipe", "pipe"]
     });
   }
@@ -279,4 +283,9 @@ export class DockerProvider implements RuntimeProvider {
     if (!service.volumePath) return undefined;
     return service.volumeName ?? `devruntime_${workspace.id}_${service.name}_data`;
   }
+}
+
+function envArgs(env: Record<string, string> | undefined): string[] {
+  if (!env) return [];
+  return Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
 }

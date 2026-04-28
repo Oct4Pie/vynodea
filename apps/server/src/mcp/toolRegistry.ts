@@ -408,6 +408,52 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     () => "medium"
   );
 
+  registerTool(
+    server,
+    audit,
+    "secrets.list",
+    "List secret names available to the active or selected workspace. Secret values are never returned.",
+    {
+      workspaceId: z.string().optional()
+    },
+    async (args) => json(await controller.listSecrets(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "secrets.set",
+    "Create or update a workspace secret. Requires approval and never returns the raw value.",
+    {
+      workspaceId: z.string().optional(),
+      name: z.string().min(1).max(64),
+      value: z.string().max(100_000),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.setSecret(args)),
+    () => "high"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "secrets.use",
+    "Run a command with a named workspace secret injected as an environment variable. Secret values are never returned.",
+    {
+      workspaceId: z.string().optional(),
+      name: z.string().min(1).max(64),
+      envName: z.string().min(1).max(64).optional(),
+      cmd: z.string().min(1),
+      cwd: z.string().optional(),
+      timeoutMs: z.number().int().min(1).max(3_600_000).default(120_000),
+      maxOutputBytes: z.number().int().min(1).max(2_000_000).default(200_000),
+      service: z.string().optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.useSecret(args)),
+    () => "medium"
+  );
+
   registerTool(server, audit, "deps.detect", "Detect the active workspace dependency manager.", {}, async () => json(await controller.detectDependencies()));
 
   registerTool(
@@ -548,6 +594,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       longRunningProcesses: "enabled",
       services: "enabled",
       previews: "enabled",
+      secrets: "enabled",
       persistence: "sqlite"
     })
   );

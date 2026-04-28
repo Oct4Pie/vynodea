@@ -162,6 +162,10 @@ preview.list
 preview.open
 preview.close
 
+secrets.list
+secrets.set
+secrets.use
+
 template.list
 
 git.status
@@ -189,6 +193,8 @@ Set `DEVRUNTIME_APPROVAL_SECRET` to enable `approval.respond`. High-risk command
 OAuth signing keys are generated once and stored under `~/.devruntime/auth/oauth-jwks.json`. Set `DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET`, or pass `--bootstrap-secret`, before exposing OAuth mode so browser authorization requires the local setup secret.
 
 Remote proxy connection profiles are stored in `~/.devruntime/connections.json`. This file contains OAuth tokens and should be treated as sensitive local state.
+
+Workspace secrets are stored in `~/.devruntime/secrets.json` with local filesystem permissions tightened to owner-only where the host allows it. This is local sensitive state; `secrets.list` returns metadata only, `secrets.set` never returns raw values, and `secrets.use` injects a named secret into a single command invocation while redacting literal secret values from returned stdout/stderr.
 
 Docker workspaces publish common local preview ports when the dev container is first created: `3000`, `3001`, `4173`, `5173`, `8000`, and `8080`. `preview.open` returns the mapped localhost URL for one of those ports.
 
