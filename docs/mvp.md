@@ -40,6 +40,7 @@ This repo is at a reasonable local MVP boundary.
 - Blocked command patterns include Docker, Podman, mount, nsenter, sudo, and privileged container flags.
 - Offline network policy blocks outbound network commands, package manager commands, dependency tools, and previews.
 - Deps network policy allows dependency tools but blocks direct network commands and previews.
+- Deps network policy also moves the dev container onto a dedicated install bridge and stops non-dev sidecars until the workspace returns to dev/open mode.
 - Open network policy requires approval.
 - `secrets.set` requires approval, secret values are stored outside the workspace tree, and secret reads are not exposed as a tool.
 

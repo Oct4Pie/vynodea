@@ -31,6 +31,13 @@ export function assertPreviewAllowedByNetworkPolicy(policy: NetworkPolicy): void
   }
 }
 
+export function assertServiceAllowedByNetworkPolicy(policy: NetworkPolicy, service: string): void {
+  if (service === "dev") return;
+  if (policy === "offline" || policy === "deps") {
+    throw new PolicyDeniedError(`Network policy is ${policy}; sidecar services require dev or open policy.`);
+  }
+}
+
 export function isDependencyCommand(command: string): boolean {
   return packageManagerPattern.test(command);
 }

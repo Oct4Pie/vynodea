@@ -209,6 +209,8 @@ The dev container mounts shared package-manager cache volumes for npm, pnpm, yar
 
 Workspace repo storage is capped by `DEVRUNTIME_WORKSPACE_QUOTA_BYTES` and older snapshots are pruned after `DEVRUNTIME_SNAPSHOT_RETENTION` entries per workspace. `workspace.storage` reports repo bytes, snapshot bytes, snapshot count, quota bytes, and remaining repo headroom.
 
+`deps` network policy now moves the dev container onto a separate install bridge and stops non-dev sidecars, so dependency installs still work but workspace services and previews stay unavailable until the policy returns to `dev` or `open`.
+
 See [docs/mvp.md](docs/mvp.md) for the local MVP boundary and post-MVP work.
 
 Useful docs:

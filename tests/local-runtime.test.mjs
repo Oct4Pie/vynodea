@@ -150,11 +150,13 @@ test("network policy blocks offline network activity and dependency installation
 
 test("deps network policy allows dependency tools but blocks direct network commands", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "deps-policy", template: "blank-node" });
+    await controller.createWorkspace({ name: "deps-policy", template: "blank-fullstack" });
     await controller.setNetworkPolicy({ policy: "deps" });
 
     await assert.rejects(() => controller.exec({ cmd: "wget https://example.com/file" }), /deps/);
     await assert.rejects(() => controller.openPreview({ port: 3000 }), /deps/);
+    await assert.rejects(() => controller.startService({ service: "postgres" }), /sidecar services require dev or open policy/);
+    await assert.rejects(() => controller.restartService({ service: "redis" }), /sidecar services require dev or open policy/);
 
     const result = await controller.installDependencies({ packageManager: "npm" });
     assert.equal(result.exitCode, 0);

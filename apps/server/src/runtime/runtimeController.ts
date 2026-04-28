@@ -21,7 +21,7 @@ import {
 } from "@mcp-dev-runtime/shared";
 import type { RuntimeConfig } from "../config.js";
 import { assertCommandAllowed } from "../policy/commandPolicy.js";
-import { assertDependencyAllowedByNetworkPolicy, assertExecAllowedByNetworkPolicy, assertPreviewAllowedByNetworkPolicy } from "../policy/networkPolicy.js";
+import { assertDependencyAllowedByNetworkPolicy, assertExecAllowedByNetworkPolicy, assertPreviewAllowedByNetworkPolicy, assertServiceAllowedByNetworkPolicy } from "../policy/networkPolicy.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { resolveWorkspacePath } from "../policy/pathPolicy.js";
 import { StateStore } from "./stateStore.js";
@@ -555,6 +555,7 @@ export class RuntimeController {
 
   async startService(input: { service?: string }): Promise<Service[]> {
     const workspace = await this.currentWorkspace();
+    assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     await this.provider.startService({ workspace, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
   }
@@ -572,6 +573,7 @@ export class RuntimeController {
 
   async restartService(input: { service?: string }): Promise<Service[]> {
     const workspace = await this.currentWorkspace();
+    assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     await this.provider.restartService({ workspace, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
   }
