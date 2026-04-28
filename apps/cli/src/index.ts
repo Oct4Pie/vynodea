@@ -5,7 +5,7 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
-import { createRuntimeController, loadConfig, runHttpMcpServer, runStdioMcpServer } from "@mcp-dev-runtime/server";
+import { createRuntimeController, loadConfig, runDashboardServer, runHttpMcpServer, runStdioMcpServer } from "@mcp-dev-runtime/server";
 import { connectRemote, loadConnectionProfile, startProxy } from "./proxy.js";
 
 const program = new Command();
@@ -121,6 +121,23 @@ program
       localPort: Number(options.localPort)
     });
     console.log(`Local MCP proxy listening at ${handle.url}`);
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        void handle.close().finally(resolve);
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    });
+  });
+
+program
+  .command("dashboard")
+  .description("Start the local operator dashboard.")
+  .option("--host <host>", "Loopback bind host", "127.0.0.1")
+  .option("--port <port>", "Dashboard port", "3941")
+  .action(async (options: { host: string; port: string }) => {
+    const handle = await runDashboardServer({ host: options.host, port: Number(options.port) });
+    console.log(`Dashboard listening at ${handle.url}`);
     await new Promise<void>((resolve) => {
       const shutdown = () => {
         void handle.close().finally(resolve);

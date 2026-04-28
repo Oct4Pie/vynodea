@@ -83,6 +83,20 @@ http://127.0.0.1:3939/mcp
 
 The proxy stores the OAuth connection profile in `~/.devruntime/connections.json`, injects the remote bearer token, and refreshes it when possible.
 
+Local dashboard:
+
+```bash
+pnpm dashboard
+```
+
+Then open:
+
+```txt
+http://127.0.0.1:3941
+```
+
+The dashboard is loopback-only in this MVP and shows workspaces, approvals, current diff, and recent audit entries.
+
 For direct CLI usage:
 
 ```bash

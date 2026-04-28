@@ -13,6 +13,7 @@
     "smoke:oauth": "pnpm build && node --no-warnings scripts/smoke-oauth.mjs",
     "smoke:proxy": "pnpm build && node --no-warnings scripts/smoke-proxy.mjs",
     "dev:mcp": "node apps/cli/dist/index.js mcp --stdio",
+    "dashboard": "node apps/cli/dist/index.js dashboard",
     "doctor": "node apps/cli/dist/index.js doctor"
   },
   "devDependencies": {

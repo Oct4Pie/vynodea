@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MCP Dev Runtime</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>MCP Dev Runtime</h1>
+        <p id="status">Loading runtime state...</p>
+      </div>
+      <button id="refresh" type="button">Refresh</button>
+    </header>
+
+    <main class="layout">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Workspaces</h2>
+          <span id="workspace-count" class="badge">0</span>
+        </div>
+        <div id="workspaces" class="list"></div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Approvals</h2>
+          <span id="approval-count" class="badge">0</span>
+        </div>
+        <div id="approvals" class="list"></div>
+      </section>
+
+      <section class="panel wide">
+        <div class="panel-header">
+          <h2>Current Diff</h2>
+          <button id="load-diff" type="button">Load Diff</button>
+        </div>
+        <pre id="diff" class="code"></pre>
+      </section>
+
+      <section class="panel wide">
+        <div class="panel-header">
+          <h2>Audit Log</h2>
+          <span id="audit-count" class="badge">0</span>
+        </div>
+        <div id="audit" class="audit"></div>
+      </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

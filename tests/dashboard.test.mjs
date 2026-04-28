@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { AuditLogger } from "../apps/server/dist/audit/auditLogger.js";
+import { startDashboardServer } from "../apps/server/dist/admin/dashboardServer.js";
+import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
+
+class FakeProvider {
+  async createWorkspace() {}
+  async destroyWorkspace() {}
+  async startWorkspace() {}
+  async stopWorkspace() {}
+  async getWorkspaceStatus() {
+    return "running";
+  }
+  async exec() {
+    return { exitCode: 0, stdout: "", stderr: "", timedOut: false, risk: "safe" };
+  }
+  async startProcess() {
+    throw new Error("not used");
+  }
+  async listServices() {
+    return [{ name: "dev", image: "fake", role: "dev", status: "running", ports: [] }];
+  }
+  async getServiceLogs() {
+    return "";
+  }
+  async restartService() {}
+  async exposePort() {
+    return { host: "127.0.0.1", hostPort: 39000, url: "http://127.0.0.1:39000" };
+  }
+  async closePort() {}
+}
+
+test("dashboard serves static app and local admin endpoints", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-dashboard-test-"));
+  const port = await freePort();
+  const config = configFor(dataDir, port);
+  const controller = new RuntimeController(config, new FakeProvider());
+  const workspace = await controller.createWorkspace({ name: "dashboard-test", template: "blank-node" });
+  await controller.writeFile({ path: "DASHBOARD.md", content: "dashboard smoke\n" });
+  const approval = await controller.requestApproval({ action: "test.action", reason: "dashboard test", risk: "high", workspaceId: workspace.id });
+  await new AuditLogger(config.auditLogPath).record({ tool: "fs.write", args: { path: "DASHBOARD.md" }, risk: "medium", result: "success" });
+
+  const handle = await startDashboardServer(controller, config, { port });
+  try {
+    const html = await fetch(`${handle.url}/`).then((response) => response.text());
+    assert.match(html, /MCP Dev Runtime/);
+
+    const summary = await fetch(`${handle.url}/admin/summary`).then((response) => response.json());
+    assert.equal(summary.workspaces.length, 1);
+    assert.equal(summary.pendingApprovals, 1);
+    assert.equal(summary.audit.length, 1);
+
+    const diff = await fetch(`${handle.url}/admin/diff`).then((response) => response.text());
+    assert.match(diff, /DASHBOARD.md/);
+
+    const approved = await fetch(`${handle.url}/admin/approvals/${approval.id}/respond`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ decision: "approved", secret: "approval-secret" })
+    }).then((response) => response.json());
+    assert.equal(approved.status, "approved");
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("dashboard rejects non-loopback bind hosts", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-dashboard-host-test-"));
+  const port = await freePort();
+  const config = configFor(dataDir, port);
+  const controller = new RuntimeController(config, new FakeProvider());
+  try {
+    await assert.rejects(() => startDashboardServer(controller, config, { host: "0.0.0.0", port }), /loopback/);
+  } finally {
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+function configFor(dataDir, port) {
+  return {
+    dataDir,
+    statePath: path.join(dataDir, "state.json"),
+    dbPath: path.join(dataDir, "runtime.sqlite"),
+    auditLogPath: path.join(dataDir, "audit.log"),
+    workspaceRoot: path.join(dataDir, "workspaces"),
+    templatesDir: path.resolve("templates"),
+    defaultImage: "fake",
+    approvalSecret: "approval-secret",
+    httpHost: "127.0.0.1",
+    httpPort: port,
+    httpBearerToken: undefined,
+    allowedOrigins: [],
+    publicUrl: `http://127.0.0.1:${port}`,
+    oauthEnabled: false,
+    oauthIssuer: `http://127.0.0.1:${port}`,
+    mcpResource: `http://127.0.0.1:${port}/mcp`,
+    oauthBootstrapSecret: undefined
+  };
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => {
+        if (typeof address === "object" && address) resolve(address.port);
+        else reject(new Error("Could not allocate port."));
+      });
+    });
+  });
+}

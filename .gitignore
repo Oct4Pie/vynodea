@@ -9,6 +9,8 @@ dist/
 coverage/
 .turbo/
 .next/
+.playwright-mcp/
+dashboard-*.png
 *.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
