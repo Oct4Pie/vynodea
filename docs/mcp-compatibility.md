@@ -1,0 +1,78 @@
+# MCP Compatibility
+
+## Local stdio
+
+Use this mode for local MCP clients.
+
+```json
+{
+  "command": "node",
+  "args": ["apps/cli/dist/index.js", "mcp", "--stdio"]
+}
+```
+
+## Streamable HTTP
+
+Start a local HTTP endpoint:
+
+```bash
+node apps/cli/dist/index.js serve --http --port 3939
+```
+
+MCP endpoint:
+
+```txt
+http://127.0.0.1:3939/mcp
+```
+
+For token-protected local HTTP:
+
+```bash
+DEVRUNTIME_HTTP_TOKEN=change-me node apps/cli/dist/index.js serve --http --port 3939
+```
+
+Clients must send:
+
+```txt
+Authorization: Bearer change-me
+```
+
+## Current HTTP Security
+
+- Localhost binds may run without auth for local client compatibility.
+- Non-localhost binds require `DEVRUNTIME_HTTP_TOKEN`.
+- Browser `Origin` headers are rejected unless they are loopback origins or appear in `DEVRUNTIME_ALLOWED_ORIGINS`.
+- Supported endpoint methods are `GET`, `POST`, `DELETE`, and `OPTIONS` on `/mcp`.
+- `/health` returns a JSON health check.
+
+## OAuth Remote Mode
+
+OAuth mode uses `oidc-provider` for the authorization server and `jose` for JWT verification. It supports:
+
+- OAuth protected resource metadata.
+- Authorization server metadata.
+- Dynamic client registration.
+- Authorization-code flow with required PKCE S256.
+- Local bootstrap-secret interaction page.
+- Persisted JWKS signing keys.
+- Issuer, audience, expiration, and bearer-token validation on `/mcp`.
+
+Start it locally:
+
+```bash
+node apps/cli/dist/index.js serve --http --oauth --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
+```
+
+Endpoints:
+
+```txt
+http://127.0.0.1:3939/mcp
+http://127.0.0.1:3939/.well-known/oauth-protected-resource
+http://127.0.0.1:3939/.well-known/oauth-authorization-server
+http://127.0.0.1:3939/oauth/authorize
+http://127.0.0.1:3939/oauth/token
+http://127.0.0.1:3939/oauth/register
+http://127.0.0.1:3939/oauth/jwks
+```
+
+Current limitation: OAuth scopes are advertised and included in issued tokens, but per-tool scope enforcement is still a follow-up policy-layer task.

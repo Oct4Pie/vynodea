@@ -1,0 +1,124 @@
+export type RuntimeProviderName = "docker" | "podman" | "containerd";
+
+export type WorkspaceStatus = "created" | "running" | "stopped" | "error";
+
+export type RiskLevel = "safe" | "medium" | "high" | "blocked";
+
+export type ApprovalStatus = "pending" | "approved" | "denied" | "expired";
+
+export type ManagedProcessStatus = "running" | "exited" | "stopped" | "error" | "unknown";
+
+export interface Project {
+  id: string;
+  name: string;
+  slug: string;
+  createdAt: string;
+  archivedAt?: string;
+}
+
+export interface Workspace {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  runtimeProvider: RuntimeProviderName;
+  rootPath: string;
+  repoPath: string;
+  status: WorkspaceStatus;
+  createdAt: string;
+  lastUsedAt: string;
+  networkPolicy: "offline" | "deps" | "dev" | "open";
+  containerName?: string;
+  networkName?: string;
+}
+
+export interface RuntimeState {
+  projects: Project[];
+  workspaces: Workspace[];
+  approvals: Approval[];
+  processes: ManagedProcess[];
+  previews: Preview[];
+  currentWorkspaceId?: string;
+}
+
+export interface ExecInput {
+  workspaceId: string;
+  cmd: string;
+  cwd?: string;
+  timeoutMs?: number;
+  maxOutputBytes?: number;
+  service?: string;
+  approvalId?: string;
+}
+
+export interface ExecResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  risk: RiskLevel;
+}
+
+export interface Approval {
+  id: string;
+  clientId: string;
+  workspaceId?: string;
+  action: string;
+  risk: Exclude<RiskLevel, "safe" | "blocked">;
+  request: Record<string, unknown>;
+  status: ApprovalStatus;
+  reason: string;
+  createdAt: string;
+  expiresAt: string;
+  resolvedAt?: string;
+}
+
+export interface ManagedProcess {
+  id: string;
+  workspaceId: string;
+  cmd: string;
+  cwd: string;
+  status: ManagedProcessStatus;
+  risk: RiskLevel;
+  startedAt: string;
+  endedAt?: string;
+  exitCode?: number | null;
+  logPath: string;
+}
+
+export interface Service {
+  name: string;
+  image: string;
+  role: "dev" | "database" | "cache" | "worker" | "preview";
+  status: WorkspaceStatus;
+  ports: Array<{
+    containerPort: number;
+    host?: string;
+    hostPort?: number;
+  }>;
+}
+
+export interface Preview {
+  id: string;
+  workspaceId: string;
+  port: number;
+  host: string;
+  hostPort: number;
+  url: string;
+  status: "open" | "closed";
+  createdAt: string;
+  closedAt?: string;
+}
+
+export interface AuditLogEntry {
+  timestamp: string;
+  clientId: string;
+  projectId?: string;
+  workspaceId?: string;
+  tool: string;
+  argsHash: string;
+  risk: RiskLevel;
+  result: "success" | "error" | "denied";
+  error?: string;
+  approvalId?: string;
+}

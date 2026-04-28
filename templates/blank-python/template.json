@@ -1,0 +1,10 @@
+{
+  "name": "blank-python",
+  "title": "Blank Python",
+  "services": ["dev"],
+  "defaultPort": 8000,
+  "packageManager": "pip",
+  "postCreate": ["python -m pip install -r requirements.txt"],
+  "startCommand": "python app.py",
+  "testCommand": "python -m unittest"
+}

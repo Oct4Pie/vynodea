@@ -1,0 +1,256 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
+
+class FakeProvider {
+  previews = new Map();
+
+  async createWorkspace() {}
+  async destroyWorkspace() {}
+  async startWorkspace() {}
+  async stopWorkspace() {}
+  async getWorkspaceStatus() {
+    return "running";
+  }
+  async exec(input) {
+    return {
+      exitCode: 0,
+      stdout: `ran:${input.cmd}`,
+      stderr: "",
+      timedOut: false,
+      risk: "safe"
+    };
+  }
+  async startProcess(input) {
+    return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
+  }
+  async listServices(workspace) {
+    return [
+      {
+        name: "dev",
+        image: "fake",
+        role: "dev",
+        status: await this.getWorkspaceStatus(workspace),
+        ports: [{ containerPort: 3000, host: "127.0.0.1", hostPort: 39000 }]
+      }
+    ];
+  }
+  async getServiceLogs(input) {
+    return `logs:${input.service}`;
+  }
+  async restartService() {}
+  async exposePort(input) {
+    const preview = { host: "127.0.0.1", hostPort: 39000 + this.previews.size, url: `http://127.0.0.1:${39000 + this.previews.size}` };
+    this.previews.set(input.previewId, preview);
+    return preview;
+  }
+  async closePort(input) {
+    this.previews.delete(input.preview.id);
+  }
+}
+
+async function withController(fn, configOverrides = {}) {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-test-"));
+  const config = {
+    dataDir,
+    statePath: path.join(dataDir, "state.json"),
+    dbPath: path.join(dataDir, "runtime.sqlite"),
+    auditLogPath: path.join(dataDir, "audit.log"),
+    workspaceRoot: path.join(dataDir, "workspaces"),
+    templatesDir: path.resolve("templates"),
+    defaultImage: "fake",
+    ...configOverrides
+  };
+  try {
+    const controller = new RuntimeController(config, new FakeProvider());
+    await fn(controller, config);
+  } finally {
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+}
+
+test("filesystem policy blocks traversal, symlink escape, and binary reads", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "policy" });
+    await controller.writeFile({ path: "src/app.txt", content: "hello" });
+    assert.equal(await controller.readFile({ path: "src/app.txt", maxBytes: 1000 }), "hello");
+
+    await assert.rejects(() => controller.readFile({ path: "../state.json", maxBytes: 1000 }), /Path traversal/);
+
+    await fs.symlink("/etc/passwd", path.join(workspace.repoPath, "passwd-link"));
+    await assert.rejects(() => controller.readFile({ path: "passwd-link", maxBytes: 1000 }), /leaves the workspace/);
+
+    await fs.writeFile(path.join(workspace.repoPath, "binary.dat"), Buffer.from([0, 1, 2, 3]));
+    await assert.rejects(() => controller.readFile({ path: "binary.dat", maxBytes: 1000 }), /Binary files/);
+  });
+});
+
+test("dependency detection respects lockfiles", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "deps" });
+    await controller.writeFile({ path: "package.json", content: "{\"scripts\":{}}\n" });
+    await controller.writeFile({ path: "pnpm-lock.yaml", content: "lockfileVersion: '9.0'\n" });
+    assert.deepEqual(await controller.detectDependencies(), {
+      packageManager: "pnpm",
+      evidence: ["pnpm-lock.yaml", "package.json"]
+    });
+  });
+});
+
+test("templates can seed new workspaces", async () => {
+  await withController(async (controller) => {
+    const templates = await controller.listTemplates();
+    assert.ok(templates.some((template) => template.name === "blank-node"));
+    await controller.createWorkspace({ name: "templated", template: "blank-node" });
+    const packageJson = await controller.readFile({ path: "package.json", maxBytes: 10_000 });
+    assert.match(packageJson, /blank-node/);
+    assert.deepEqual(await controller.detectDependencies(), {
+      packageManager: "npm",
+      evidence: ["package.json"]
+    });
+  });
+});
+
+test("high-risk commands create approval requests and require approval secret", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "approval" });
+    await assert.rejects(() => controller.exec({ cmd: "rm -rf apps/web" }), /Approval required/);
+    const approvals = await controller.listApprovals();
+    assert.equal(approvals.length, 1);
+    assert.equal(approvals[0].status, "pending");
+    await assert.rejects(() => controller.respondApproval({ approvalId: approvals[0].id, decision: "approved" }), /DEVRUNTIME_APPROVAL_SECRET/);
+  });
+});
+
+test("approved high-risk command can be rerun with approval id", async () => {
+  await withController(
+    async (controller) => {
+      await controller.createWorkspace({ name: "approved" });
+      await assert.rejects(() => controller.exec({ cmd: "git reset --hard" }), /Approval required/);
+      const [approval] = await controller.listApprovals();
+      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      const result = await controller.exec({ cmd: "git reset --hard", approvalId: approval.id });
+      assert.equal(result.exitCode, 0);
+      assert.match(result.stdout, /git reset --hard/);
+    },
+    { approvalSecret: "test-secret" }
+  );
+});
+
+test("long-running process tracking writes logs", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "process" });
+    const processRecord = await controller.startProcess({ cmd: "printf process-log" });
+    assert.equal(processRecord.status, "running");
+    const logs = await waitForLogs(controller, processRecord.id, /process-log/);
+    assert.match(logs, /process-log/);
+  });
+});
+
+test("sqlite state persists across controller instances", async () => {
+  await withController(async (controller, config) => {
+    const workspace = await controller.createWorkspace({ name: "persisted" });
+    await controller.writeFile({ path: "package.json", content: "{}\n" });
+    await controller.requestApproval({ action: "exec.run", reason: "manual", risk: "high", workspaceId: workspace.id });
+
+    const restarted = new RuntimeController(config, new FakeProvider());
+    assert.equal((await restarted.currentWorkspace()).id, workspace.id);
+    assert.equal((await restarted.listWorkspaces()).length, 1);
+    assert.equal((await restarted.listApprovals()).length, 1);
+    assert.deepEqual(await restarted.detectDependencies(), {
+      packageManager: "npm",
+      evidence: ["package.json"]
+    });
+  });
+});
+
+test("service and preview tools use provider boundary and persist preview records", async () => {
+  await withController(async (controller, config) => {
+    await controller.createWorkspace({ name: "preview" });
+    const services = await controller.listServices();
+    assert.equal(services[0].name, "dev");
+    assert.match(await controller.serviceLogs({ service: "dev" }), /logs:dev/);
+
+    const preview = await controller.openPreview({ port: 3000 });
+    assert.equal(preview.status, "open");
+    assert.match(preview.url, /^http:\/\/127\.0\.0\.1:/);
+    assert.equal((await controller.listPreviews()).length, 1);
+
+    const restarted = new RuntimeController(config, new FakeProvider());
+    assert.equal((await restarted.listPreviews()).length, 1);
+
+    const closed = await restarted.closePreview({ port: 3000 });
+    assert.equal(closed.status, "closed");
+  });
+});
+
+test("file move stat and delete preserve path policy", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "files" });
+    await controller.writeFile({ path: "a.txt", content: "a" });
+    await controller.moveFile({ from: "a.txt", to: "nested/b.txt" });
+    const stat = await controller.statFile({ path: "nested/b.txt" });
+    assert.equal(stat.type, "file");
+    assert.equal(await controller.readFile({ path: "nested/b.txt", maxBytes: 100 }), "a");
+    await controller.deleteFile({ path: "nested/b.txt" });
+    await assert.rejects(() => controller.readFile({ path: "nested/b.txt", maxBytes: 100 }), /no such file/i);
+
+    await controller.writeFile({ path: "dir/c.txt", content: "c" });
+    await assert.rejects(() => controller.deleteFile({ path: "dir", recursive: true }), /Approval required/);
+  });
+});
+
+test("git branch checkout commit and restore approval flow", async () => {
+  await withController(
+    async (controller) => {
+      await controller.createWorkspace({ name: "git" });
+      await controller.writeFile({ path: "one.txt", content: "one\n" });
+      const commit = await controller.gitCommit({ message: "initial" });
+      assert.match(commit, /initial|root-commit|\[.+\]/);
+
+      await controller.gitCheckout({ branch: "feature/test", create: true });
+      assert.match(await controller.gitBranch(), /feature\/test/);
+
+      await controller.writeFile({ path: "one.txt", content: "changed\n" });
+      await assert.rejects(() => controller.gitRestore({ path: "one.txt" }), /Approval required/);
+      const [approval] = await controller.listApprovals();
+      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      await controller.gitRestore({ path: "one.txt", approvalId: approval.id });
+      assert.equal(await controller.readFile({ path: "one.txt", maxBytes: 100 }), "one\n");
+    },
+    { approvalSecret: "test-secret" }
+  );
+});
+
+test("workspace archive and delete require approval for deletion", async () => {
+  await withController(
+    async (controller) => {
+      const workspace = await controller.createWorkspace({ name: "delete-me" });
+      await controller.archiveWorkspace({ workspaceId: workspace.id });
+      assert.equal((await controller.listWorkspaces()).length, 1);
+
+      await assert.rejects(() => controller.deleteWorkspace({ workspaceId: workspace.id }), /Approval required/);
+      const [approval] = await controller.listApprovals();
+      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      const result = await controller.deleteWorkspace({ workspaceId: workspace.id, approvalId: approval.id });
+      assert.equal(result.deletedWorkspaceId, workspace.id);
+      assert.equal((await controller.listWorkspaces()).length, 0);
+    },
+    { approvalSecret: "test-secret" }
+  );
+});
+
+async function waitForLogs(controller, processId, pattern) {
+  const deadline = Date.now() + 2000;
+  let logs = "";
+  while (Date.now() < deadline) {
+    logs = await controller.processLogs({ processId, maxBytes: 1000 });
+    if (pattern.test(logs)) return logs;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return logs;
+}

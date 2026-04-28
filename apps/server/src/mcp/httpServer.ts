@@ -1,0 +1,261 @@
+import { randomUUID } from "node:crypto";
+import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
+import { createOAuthRuntime, type OAuthRuntime } from "../auth/oauthServer.js";
+import type { RuntimeConfig } from "../config.js";
+import type { RuntimeController } from "../runtime/runtimeController.js";
+import { createMcpServer } from "./toolRegistry.js";
+
+type TransportMap = Record<string, StreamableHTTPServerTransport>;
+
+export interface HttpServerHandle {
+  url: string;
+  close(): Promise<void>;
+}
+
+export async function startHttpServer(controller: RuntimeController, config: RuntimeConfig): Promise<HttpServerHandle> {
+  const transports: TransportMap = {};
+  const oauth = config.oauthEnabled ? await createOAuthRuntime(config) : undefined;
+  const requireBearer = config.oauthEnabled || !isLoopbackHost(config.httpHost) || Boolean(config.httpBearerToken);
+  if (requireBearer && !config.httpBearerToken) {
+    if (!config.oauthEnabled) throw new Error("DEVRUNTIME_HTTP_TOKEN is required when binding HTTP outside localhost.");
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      if (!req.url) {
+        sendText(res, 400, "Missing URL");
+        return;
+      }
+      const url = new URL(req.url, `http://${req.headers.host ?? `${config.httpHost}:${config.httpPort}`}`);
+      if (url.pathname === "/health") {
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (isProtectedResourceMetadataPath(url.pathname)) {
+        if (!oauth) {
+          sendJson(res, 404, { error: "oauth_not_enabled" });
+          return;
+        }
+        sendJson(res, 200, oauth.protectedResourceMetadata());
+        return;
+      }
+      if (oauth && isOAuthPath(url.pathname)) {
+        await oauth.handle(req, res);
+        return;
+      }
+      if (url.pathname !== "/mcp") {
+        sendText(res, 404, "Not found");
+        return;
+      }
+      if (!validateOrigin(req, config)) {
+        sendText(res, 403, "Forbidden origin");
+        return;
+      }
+      setCorsHeaders(req, res, config);
+      if (req.method === "OPTIONS") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (requireBearer) {
+        const token = bearerToken(req);
+        if (oauth) {
+          if (!token) {
+            sendUnauthorized(res, oauth, "Missing bearer token");
+            return;
+          }
+          try {
+            await oauth.verifyBearer(token);
+          } catch {
+            sendUnauthorized(res, oauth, "Invalid bearer token");
+            return;
+          }
+        } else if (!hasValidBearer(req, config.httpBearerToken)) {
+          res.setHeader("WWW-Authenticate", "Bearer");
+          sendText(res, 401, "Unauthorized");
+          return;
+        }
+      }
+
+      if (!config.oauthEnabled && !config.httpBearerToken && !isLoopbackHost(config.httpHost)) {
+        sendText(res, 401, "Unauthorized");
+        return;
+      }
+
+      if (req.method === "POST") {
+        await handlePost({ req, res, transports, controller });
+        return;
+      }
+      if (req.method === "GET" || req.method === "DELETE") {
+        await handleSessionRequest({ req, res, transports });
+        return;
+      }
+      sendText(res, 405, "Method not allowed");
+    } catch (error) {
+      if (!res.headersSent) {
+        sendJson(res, 500, {
+          jsonrpc: "2.0",
+          error: {
+            code: -32603,
+            message: error instanceof Error ? error.message : "Internal server error"
+          },
+          id: null
+        });
+      }
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(config.httpPort, config.httpHost, () => resolve());
+  });
+
+  const url = `http://${config.httpHost}:${config.httpPort}/mcp`;
+  return {
+    url,
+    async close() {
+      await Promise.all(Object.values(transports).map((transport) => transport.close().catch(() => undefined)));
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      });
+    }
+  };
+}
+
+async function handlePost(input: {
+  req: IncomingMessage;
+  res: ServerResponse;
+  transports: TransportMap;
+  controller: RuntimeController;
+}): Promise<void> {
+  const body = await readJsonBody(input.req);
+  const sessionId = header(input.req, "mcp-session-id");
+  let transport = sessionId ? input.transports[sessionId] : undefined;
+
+  if (!transport && !sessionId && isInitializeRequest(body)) {
+    transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      enableJsonResponse: true,
+      onsessioninitialized: (newSessionId) => {
+        input.transports[newSessionId] = transport!;
+      }
+    });
+    transport.onclose = () => {
+      const closedSessionId = transport?.sessionId;
+      if (closedSessionId) delete input.transports[closedSessionId];
+    };
+    await createMcpServer(input.controller).connect(transport);
+  }
+
+  if (!transport) {
+    sendJson(input.res, 400, {
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message: "Bad Request: No valid session ID provided"
+      },
+      id: null
+    });
+    return;
+  }
+
+  await transport.handleRequest(input.req, input.res, body);
+}
+
+async function handleSessionRequest(input: {
+  req: IncomingMessage;
+  res: ServerResponse;
+  transports: TransportMap;
+}): Promise<void> {
+  const sessionId = header(input.req, "mcp-session-id");
+  const transport = sessionId ? input.transports[sessionId] : undefined;
+  if (!transport) {
+    sendText(input.res, 400, "Invalid or missing session ID");
+    return;
+  }
+  await transport.handleRequest(input.req, input.res);
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > 2_000_000) throw new Error("Request body too large.");
+    chunks.push(buffer);
+  }
+  if (!chunks.length) return undefined;
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+function validateOrigin(req: IncomingMessage, config: RuntimeConfig): boolean {
+  const origin = header(req, "origin");
+  if (!origin) return true;
+  if (config.allowedOrigins.includes(origin)) return true;
+  if (isLoopbackHost(config.httpHost)) {
+    try {
+      const parsed = new URL(origin);
+      return isLoopbackHost(parsed.hostname);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function setCorsHeaders(req: IncomingMessage, res: ServerResponse, config: RuntimeConfig): void {
+  const origin = header(req, "origin");
+  if (origin && validateOrigin(req, config)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,Mcp-Session-Id,MCP-Protocol-Version,Last-Event-ID");
+  res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id,MCP-Protocol-Version");
+}
+
+function hasValidBearer(req: IncomingMessage, expectedToken?: string): boolean {
+  return Boolean(expectedToken && bearerToken(req) === expectedToken);
+}
+
+function bearerToken(req: IncomingMessage): string | undefined {
+  const auth = header(req, "authorization");
+  if (!auth?.startsWith("Bearer ")) return undefined;
+  return auth.slice("Bearer ".length);
+}
+
+function header(req: IncomingMessage, name: string): string | undefined {
+  const value = req.headers[name.toLowerCase()];
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+function sendText(res: ServerResponse, status: number, body: string): void {
+  res.writeHead(status, { "content-type": "text/plain" });
+  res.end(body);
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host === "127.0.0.1" || host === "::1" || host === "localhost";
+}
+
+function isProtectedResourceMetadataPath(pathname: string): boolean {
+  return pathname === "/.well-known/oauth-protected-resource" || pathname === "/.well-known/oauth-protected-resource/mcp";
+}
+
+function isOAuthPath(pathname: string): boolean {
+  return pathname.startsWith("/oauth/") || pathname.startsWith("/interaction/") || pathname === "/.well-known/oauth-authorization-server" || pathname === "/.well-known/openid-configuration";
+}
+
+function sendUnauthorized(res: ServerResponse, oauth: OAuthRuntime, message: string): void {
+  const metadata = oauth.protectedResourceMetadata();
+  res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${metadata.resource ? `${metadata.resource}`.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : ""}"`);
+  sendText(res, 401, message);
+}

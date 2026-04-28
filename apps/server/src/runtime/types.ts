@@ -1,0 +1,17 @@
+import type { ChildProcess } from "node:child_process";
+import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@mcp-dev-runtime/shared";
+
+export interface RuntimeProvider {
+  createWorkspace(workspace: Workspace): Promise<void>;
+  destroyWorkspace(workspace: Workspace): Promise<void>;
+  startWorkspace(workspace: Workspace): Promise<void>;
+  stopWorkspace(workspace: Workspace): Promise<void>;
+  getWorkspaceStatus(workspace: Workspace): Promise<WorkspaceStatus>;
+  exec(input: ExecInput, workspace: Workspace): Promise<ExecResult>;
+  startProcess(input: ExecInput, workspace: Workspace, logPath: string): Promise<ChildProcess>;
+  listServices(workspace: Workspace): Promise<Service[]>;
+  getServiceLogs(input: { workspace: Workspace; service: string; tail?: number }): Promise<string>;
+  restartService(input: { workspace: Workspace; service: string }): Promise<void>;
+  exposePort(input: { workspace: Workspace; previewId: string; port: number }): Promise<Omit<Preview, "id" | "workspaceId" | "port" | "status" | "createdAt" | "closedAt">>;
+  closePort(input: { preview: Preview }): Promise<void>;
+}

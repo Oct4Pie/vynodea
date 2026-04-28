@@ -1,0 +1,802 @@
+import fs from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
+import path from "node:path";
+import { execa } from "execa";
+import {
+  type Approval,
+  type ManagedProcess,
+  type Preview,
+  NotFoundError,
+  PolicyDeniedError,
+  type ExecInput,
+  type ExecResult,
+  type Project,
+  type RuntimeState,
+  type Service,
+  type Workspace
+} from "@mcp-dev-runtime/shared";
+import type { RuntimeConfig } from "../config.js";
+import { assertCommandAllowed } from "../policy/commandPolicy.js";
+import { classifyCommandRisk } from "../policy/riskClassifier.js";
+import { resolveWorkspacePath } from "../policy/pathPolicy.js";
+import { StateStore } from "./stateStore.js";
+import type { RuntimeProvider } from "./types.js";
+
+export class RuntimeController {
+  private readonly store: StateStore;
+  private readonly runningProcesses = new Map<string, ChildProcess>();
+
+  constructor(
+    private readonly config: RuntimeConfig,
+    private readonly provider: RuntimeProvider
+  ) {
+    this.store = new StateStore(config.dbPath, config.statePath);
+  }
+
+  async listWorkspaces(): Promise<Workspace[]> {
+    const state = await this.store.read();
+    return state.workspaces;
+  }
+
+  async currentWorkspace(): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = state.workspaces.find((item) => item.id === state.currentWorkspaceId);
+    if (!workspace) throw new NotFoundError("No active workspace. Create or switch to a workspace first.");
+    return workspace;
+  }
+
+  async createWorkspace(input: { name: string; projectName?: string; template?: string }): Promise<Workspace> {
+    const state = await this.store.read();
+    const now = new Date().toISOString();
+    const projectName = input.projectName ?? input.name;
+    const projectSlug = slugify(projectName);
+    let project = state.projects.find((item) => item.slug === projectSlug);
+    if (!project) {
+      project = {
+        id: id("proj"),
+        name: projectName,
+        slug: projectSlug,
+        createdAt: now
+      };
+      state.projects.push(project);
+    }
+
+    const workspaceId = id("ws");
+    const rootPath = path.join(this.config.workspaceRoot, workspaceId);
+    const repoPath = path.join(rootPath, "repo");
+    const workspace: Workspace = {
+      id: workspaceId,
+      projectId: project.id,
+      name: input.name,
+      slug: slugify(input.name),
+      runtimeProvider: "docker",
+      rootPath,
+      repoPath,
+      status: "created",
+      createdAt: now,
+      lastUsedAt: now,
+      networkPolicy: "dev",
+      containerName: `devruntime_${workspaceId}_dev`,
+      networkName: `devruntime_${workspaceId}`
+    };
+
+    await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });
+    await fs.mkdir(repoPath, { recursive: true });
+    if (input.template) {
+      await this.applyTemplate(input.template, repoPath);
+    }
+    await this.initGit(repoPath);
+    await this.provider.createWorkspace(workspace);
+
+    state.workspaces.push(workspace);
+    state.currentWorkspaceId = workspace.id;
+    await this.store.write(state);
+    return workspace;
+  }
+
+  async listTemplates(): Promise<Array<Record<string, unknown>>> {
+    const entries = await fs.readdir(this.config.templatesDir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    const templates: Array<Record<string, unknown>> = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const metadataPath = path.join(this.config.templatesDir, entry.name, "template.json");
+      try {
+        const raw = await fs.readFile(metadataPath, "utf8");
+        templates.push(JSON.parse(raw) as Record<string, unknown>);
+      } catch {
+        templates.push({ name: entry.name, title: entry.name });
+      }
+    }
+    return templates;
+  }
+
+  async switchWorkspace(workspaceIdOrName: string): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = state.workspaces.find((item) => item.id === workspaceIdOrName || item.name === workspaceIdOrName || item.slug === workspaceIdOrName);
+    if (!workspace) throw new NotFoundError(`Workspace not found: ${workspaceIdOrName}`);
+    workspace.lastUsedAt = new Date().toISOString();
+    state.currentWorkspaceId = workspace.id;
+    await this.store.write(state);
+    return workspace;
+  }
+
+  async startWorkspace(workspaceId?: string): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+    await this.provider.startWorkspace(workspace);
+    workspace.status = "running";
+    workspace.lastUsedAt = new Date().toISOString();
+    state.currentWorkspaceId = workspace.id;
+    await this.store.write(state);
+    return workspace;
+  }
+
+  async stopWorkspace(workspaceId?: string): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+    await this.provider.stopWorkspace(workspace);
+    workspace.status = "stopped";
+    await this.store.write(state);
+    return workspace;
+  }
+
+  async status(workspaceId?: string): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+    workspace.status = await this.provider.getWorkspaceStatus(workspace);
+    await this.store.write(state);
+    return workspace;
+  }
+
+  async archiveWorkspace(input: { workspaceId?: string }): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    workspace.status = "stopped";
+    workspace.lastUsedAt = new Date().toISOString();
+    const project = state.projects.find((item) => item.id === workspace.projectId);
+    if (project) {
+      project.archivedAt = new Date().toISOString();
+    }
+    if (state.currentWorkspaceId === workspace.id) {
+      state.currentWorkspaceId = state.workspaces.find((item) => item.id !== workspace.id)?.id;
+    }
+    await this.provider.stopWorkspace(workspace);
+    await this.store.write(state);
+    return workspace;
+  }
+
+  async deleteWorkspace(input: { workspaceId?: string; approvalId?: string }): Promise<{ deletedWorkspaceId: string }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    await this.assertApproved({
+      approvalId: input.approvalId,
+      action: "workspace.delete",
+      workspaceId: workspace.id,
+      request: { workspaceId: workspace.id, rootPath: workspace.rootPath }
+    });
+    await this.provider.destroyWorkspace(workspace);
+    await fs.rm(workspace.rootPath, { recursive: true, force: true });
+    state.workspaces = state.workspaces.filter((item) => item.id !== workspace.id);
+    state.processes = state.processes.filter((item) => item.workspaceId !== workspace.id);
+    state.previews = state.previews.filter((item) => item.workspaceId !== workspace.id);
+    if (state.currentWorkspaceId === workspace.id) {
+      state.currentWorkspaceId = state.workspaces[0]?.id;
+    }
+    await this.store.write(state);
+    return { deletedWorkspaceId: workspace.id };
+  }
+
+  async readFile(input: { path: string; maxBytes: number }): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile()) throw new PolicyDeniedError("Only regular files can be read.");
+    if (stat.size > input.maxBytes) throw new PolicyDeniedError(`File exceeds maxBytes (${input.maxBytes}).`);
+    const buffer = await fs.readFile(resolved);
+    if (buffer.includes(0)) throw new PolicyDeniedError("Binary files are not returned through fs.read.");
+    return buffer.toString("utf8");
+  }
+
+  async writeFile(input: { path: string; content: string }): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    const resolved = await resolveWorkspacePath(workspace.repoPath, input.path);
+    const before = await this.gitDiff(workspace);
+    const tmp = `${resolved}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, input.content, "utf8");
+    await fs.rename(tmp, resolved);
+    const after = await this.gitDiff(workspace);
+    return diffDelta(before, after);
+  }
+
+  async patchFile(input: { path: string; oldText: string; newText: string }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+    if (!current.includes(input.oldText)) {
+      throw new NotFoundError("oldText was not found in the target file.");
+    }
+    return this.writeFile({ path: input.path, content: current.replace(input.oldText, input.newText) });
+  }
+
+  async moveFile(input: { from: string; to: string }): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    const source = await resolveWorkspacePath(workspace.repoPath, input.from, { mustExist: true });
+    const target = await resolveWorkspacePath(workspace.repoPath, input.to);
+    const before = await this.gitDiff(workspace);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    await fs.rename(source, target);
+    const after = await this.gitDiff(workspace);
+    return diffDelta(before, after);
+  }
+
+  async deleteFile(input: { path: string; recursive?: boolean; approvalId?: string }): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
+    const stat = await fs.lstat(resolved);
+    if (stat.isDirectory() && !input.recursive) {
+      throw new PolicyDeniedError("Deleting a directory requires recursive=true.");
+    }
+    if (stat.isDirectory()) {
+      await this.assertApproved({
+        approvalId: input.approvalId,
+        action: "fs.delete",
+        workspaceId: workspace.id,
+        request: { path: input.path, recursive: true }
+      });
+    }
+    const before = await this.gitDiff(workspace);
+    await fs.rm(resolved, { recursive: input.recursive ?? false, force: false });
+    const after = await this.gitDiff(workspace);
+    return diffDelta(before, after);
+  }
+
+  async statFile(input: { path: string }): Promise<Record<string, unknown>> {
+    const workspace = await this.currentWorkspace();
+    const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
+    const stat = await fs.lstat(resolved);
+    return {
+      path: input.path,
+      type: stat.isDirectory() ? "directory" : stat.isFile() ? "file" : stat.isSymbolicLink() ? "symlink" : "other",
+      size: stat.size,
+      mode: stat.mode,
+      modifiedAt: stat.mtime.toISOString(),
+      createdAt: stat.birthtime.toISOString()
+    };
+  }
+
+  async tree(input: { path?: string; maxEntries?: number }): Promise<string[]> {
+    const workspace = await this.currentWorkspace();
+    const root = input.path ? await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true }) : workspace.repoPath;
+    const maxEntries = input.maxEntries ?? 200;
+    const entries: string[] = [];
+    await walk(root, workspace.repoPath, entries, maxEntries);
+    return entries;
+  }
+
+  async search(input: { query: string; path?: string; maxResults?: number }): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    const cwd = input.path ? await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true }) : workspace.repoPath;
+    const result = await execa("rg", ["--line-number", "--no-heading", "--color", "never", "--max-count", String(input.maxResults ?? 100), input.query], {
+      cwd,
+      reject: false
+    });
+    return result.stdout || result.stderr || "";
+  }
+
+  async exec(input: Omit<ExecInput, "workspaceId">): Promise<ExecResult> {
+    const workspace = await this.currentWorkspace();
+    const risk = classifyCommandRisk(input.cmd);
+    if (risk === "blocked") assertCommandAllowed(input.cmd, risk);
+    if (risk === "high") {
+      await this.assertApproved({ approvalId: input.approvalId, action: "exec.run", workspaceId: workspace.id, request: { cmd: input.cmd } });
+    }
+    if (input.cwd && input.cwd !== ".") {
+      await resolveWorkspacePath(workspace.repoPath, input.cwd, { mustExist: true });
+    }
+    const running = await this.provider.getWorkspaceStatus(workspace);
+    if (running !== "running") {
+      throw new PolicyDeniedError("Workspace container is not running. Call workspace.start first.");
+    }
+    return this.provider.exec({ workspaceId: workspace.id, ...input }, workspace);
+  }
+
+  async startProcess(input: Omit<ExecInput, "workspaceId">): Promise<ManagedProcess> {
+    const workspace = await this.currentWorkspace();
+    const risk = classifyCommandRisk(input.cmd);
+    if (risk === "blocked") assertCommandAllowed(input.cmd, risk);
+    if (risk === "high") {
+      await this.assertApproved({ approvalId: input.approvalId, action: "exec.start", workspaceId: workspace.id, request: { cmd: input.cmd } });
+    }
+    const cwd = input.cwd ?? ".";
+    if (cwd !== ".") {
+      await resolveWorkspacePath(workspace.repoPath, cwd, { mustExist: true });
+    }
+    const running = await this.provider.getWorkspaceStatus(workspace);
+    if (running !== "running") {
+      throw new PolicyDeniedError("Workspace container is not running. Call workspace.start first.");
+    }
+
+    const processId = id("proc");
+    const logPath = path.join(workspace.rootPath, ".runtime", "logs", `${processId}.log`);
+    await fs.mkdir(path.dirname(logPath), { recursive: true });
+    const logStream = createWriteStream(logPath, { flags: "a" });
+    const child = await this.provider.startProcess({ workspaceId: workspace.id, ...input }, workspace, logPath);
+    child.stdout?.pipe(logStream, { end: false });
+    child.stderr?.pipe(logStream, { end: false });
+    this.runningProcesses.set(processId, child);
+
+    const record: ManagedProcess = {
+      id: processId,
+      workspaceId: workspace.id,
+      cmd: input.cmd,
+      cwd,
+      status: "running",
+      risk,
+      startedAt: new Date().toISOString(),
+      logPath
+    };
+    await this.upsertProcess(record);
+
+    child.on("exit", (code) => {
+      void this.markProcessExited(processId, code).finally(() => {
+        this.runningProcesses.delete(processId);
+        logStream.end();
+      });
+    });
+
+    return record;
+  }
+
+  async listProcesses(): Promise<ManagedProcess[]> {
+    const state = await this.store.read();
+    return state.processes;
+  }
+
+  async processLogs(input: { processId: string; maxBytes?: number }): Promise<string> {
+    const state = await this.store.read();
+    const processRecord = state.processes.find((item) => item.id === input.processId);
+    if (!processRecord) throw new NotFoundError(`Process not found: ${input.processId}`);
+    const maxBytes = input.maxBytes ?? 100_000;
+    const stat = await fs.stat(processRecord.logPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!stat) return "";
+    const handle = await fs.open(processRecord.logPath, "r");
+    try {
+      const bytes = Math.min(stat.size, maxBytes);
+      const buffer = Buffer.alloc(bytes);
+      await handle.read(buffer, 0, bytes, Math.max(0, stat.size - bytes));
+      return buffer.toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async stopProcess(input: { processId: string }): Promise<ManagedProcess> {
+    const state = await this.store.read();
+    const processRecord = state.processes.find((item) => item.id === input.processId);
+    if (!processRecord) throw new NotFoundError(`Process not found: ${input.processId}`);
+    const child = this.runningProcesses.get(input.processId);
+    if (child && !child.killed) {
+      child.kill("SIGTERM");
+    }
+    processRecord.status = "stopped";
+    processRecord.endedAt = new Date().toISOString();
+    await this.store.write(state);
+    return processRecord;
+  }
+
+  async listServices(): Promise<Service[]> {
+    const workspace = await this.currentWorkspace();
+    return this.provider.listServices(workspace);
+  }
+
+  async serviceLogs(input: { service?: string; tail?: number }): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    return this.provider.getServiceLogs({ workspace, service: input.service ?? "dev", tail: input.tail });
+  }
+
+  async restartService(input: { service?: string }): Promise<Service[]> {
+    const workspace = await this.currentWorkspace();
+    await this.provider.restartService({ workspace, service: input.service ?? "dev" });
+    return this.provider.listServices(workspace);
+  }
+
+  async listPreviews(): Promise<Preview[]> {
+    const state = await this.store.read();
+    const workspace = await this.currentWorkspace();
+    return state.previews.filter((preview) => preview.workspaceId === workspace.id);
+  }
+
+  async openPreview(input: { port: number }): Promise<Preview> {
+    if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535) {
+      throw new PolicyDeniedError("Preview port must be between 1 and 65535.");
+    }
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    const running = await this.provider.getWorkspaceStatus(workspace);
+    if (running !== "running") {
+      throw new PolicyDeniedError("Workspace container is not running. Call workspace.start first.");
+    }
+
+    const existing = state.previews.find((preview) => preview.workspaceId === workspace.id && preview.port === input.port && preview.status === "open");
+    if (existing) return existing;
+
+    const previewId = id("prev");
+    const exposed = await this.provider.exposePort({ workspace, previewId, port: input.port });
+    const preview: Preview = {
+      id: previewId,
+      workspaceId: workspace.id,
+      port: input.port,
+      host: exposed.host,
+      hostPort: exposed.hostPort,
+      url: exposed.url,
+      status: "open",
+      createdAt: new Date().toISOString()
+    };
+    state.previews.push(preview);
+    await this.store.write(state);
+    return preview;
+  }
+
+  async closePreview(input: { previewId?: string; port?: number }): Promise<Preview> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    const preview = state.previews.find(
+      (item) =>
+        item.workspaceId === workspace.id &&
+        item.status === "open" &&
+        ((input.previewId && item.id === input.previewId) || (input.port && item.port === input.port))
+    );
+    if (!preview) throw new NotFoundError("Open preview not found.");
+    await this.provider.closePort({ preview });
+    preview.status = "closed";
+    preview.closedAt = new Date().toISOString();
+    await this.store.write(state);
+    return preview;
+  }
+
+  async detectDependencies(): Promise<{ packageManager: string; evidence: string[] }> {
+    const workspace = await this.currentWorkspace();
+    const checks: Array<[string, string[]]> = [
+      ["pnpm", ["pnpm-lock.yaml", "package.json"]],
+      ["npm", ["package-lock.json", "package.json"]],
+      ["yarn", ["yarn.lock", "package.json"]],
+      ["uv", ["uv.lock", "pyproject.toml"]],
+      ["poetry", ["poetry.lock", "pyproject.toml"]],
+      ["pip", ["requirements.txt"]],
+      ["cargo", ["Cargo.toml"]],
+      ["go", ["go.mod"]],
+      ["maven", ["pom.xml"]]
+    ];
+    for (const [packageManager, files] of checks) {
+      const evidence: string[] = [];
+      for (const file of files) {
+        try {
+          await fs.stat(path.join(workspace.repoPath, file));
+          evidence.push(file);
+        } catch {
+          // Keep scanning.
+        }
+      }
+      if (evidence.length === files.length || evidence.some((file) => file.endsWith("lock.yaml") || file.endsWith(".lock") || file.includes("lock")) || (packageManager === "npm" && evidence.includes("package.json"))) {
+        return { packageManager, evidence };
+      }
+    }
+    return { packageManager: "unknown", evidence: [] };
+  }
+
+  async installDependencies(input: { packageManager?: string; approvalId?: string } = {}): Promise<ExecResult> {
+    const detected = await this.detectDependencies();
+    const packageManager = input.packageManager ?? detected.packageManager;
+    const cmd = installCommand(packageManager);
+    return this.exec({ cmd, timeoutMs: 300_000, maxOutputBytes: 1_000_000, approvalId: input.approvalId });
+  }
+
+  async addDependency(input: { name: string; dev?: boolean; packageManager?: string; approvalId?: string }): Promise<ExecResult> {
+    const detected = await this.detectDependencies();
+    const packageManager = input.packageManager ?? detected.packageManager;
+    const cmd = addCommand(packageManager, input.name, input.dev ?? false);
+    return this.exec({ cmd, timeoutMs: 300_000, maxOutputBytes: 1_000_000, approvalId: input.approvalId });
+  }
+
+  async requestApproval(input: { action: string; reason: string; risk: "medium" | "high"; request?: Record<string, unknown>; workspaceId?: string }): Promise<Approval> {
+    const now = new Date();
+    const approval: Approval = {
+      id: id("appr"),
+      clientId: "local-stdio",
+      workspaceId: input.workspaceId,
+      action: input.action,
+      risk: input.risk,
+      request: input.request ?? {},
+      status: "pending",
+      reason: input.reason,
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + 5 * 60_000).toISOString()
+    };
+    const state = await this.store.read();
+    state.approvals.push(approval);
+    await this.store.write(state);
+    return approval;
+  }
+
+  async listApprovals(): Promise<Approval[]> {
+    const state = await this.store.read();
+    return state.approvals.map(expireApprovalIfNeeded);
+  }
+
+  async approvalStatus(approvalId: string): Promise<Approval> {
+    const state = await this.store.read();
+    const approval = state.approvals.find((item) => item.id === approvalId);
+    if (!approval) throw new NotFoundError(`Approval not found: ${approvalId}`);
+    return expireApprovalIfNeeded(approval);
+  }
+
+  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; secret?: string }): Promise<Approval> {
+    if (!this.config.approvalSecret || input.secret !== this.config.approvalSecret) {
+      throw new PolicyDeniedError("approval.respond requires DEVRUNTIME_APPROVAL_SECRET.");
+    }
+    const state = await this.store.read();
+    const approval = state.approvals.find((item) => item.id === input.approvalId);
+    if (!approval) throw new NotFoundError(`Approval not found: ${input.approvalId}`);
+    if (approval.status !== "pending") return approval;
+    approval.status = input.decision;
+    approval.resolvedAt = new Date().toISOString();
+    await this.store.write(state);
+    return approval;
+  }
+
+  async gitStatus(): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    const result = await execa("git", ["status", "--short"], { cwd: workspace.repoPath, reject: false });
+    return result.stdout;
+  }
+
+  async gitBranch(): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    const result = await execa("git", ["branch", "--show-current"], { cwd: workspace.repoPath, reject: false });
+    const branches = await execa("git", ["branch", "--list"], { cwd: workspace.repoPath, reject: false });
+    return [result.stdout ? `current: ${result.stdout}` : "current: detached", branches.stdout].filter(Boolean).join("\n");
+  }
+
+  async gitCheckout(input: { branch: string; create?: boolean }): Promise<string> {
+    assertSafeGitRef(input.branch);
+    const workspace = await this.currentWorkspace();
+    const args = input.create ? ["checkout", "-b", input.branch] : ["checkout", input.branch];
+    const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git checkout failed");
+    return result.stdout || result.stderr;
+  }
+
+  async gitCommit(input: { message: string; paths?: string[] }): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    if (!input.message.trim()) throw new PolicyDeniedError("Commit message cannot be empty.");
+    if (input.paths?.length) {
+      for (const filePath of input.paths) {
+        await resolveWorkspacePath(workspace.repoPath, filePath, { mustExist: true });
+      }
+      await execa("git", ["add", "--", ...input.paths], { cwd: workspace.repoPath });
+    } else {
+      await execa("git", ["add", "--", "."], { cwd: workspace.repoPath });
+    }
+    const result = await execa("git", ["commit", "-m", input.message], {
+      cwd: workspace.repoPath,
+      reject: false,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "MCP Dev Runtime",
+        GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "devruntime.local@example.invalid",
+        GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "MCP Dev Runtime",
+        GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "devruntime.local@example.invalid"
+      }
+    });
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git commit failed");
+    return result.stdout || result.stderr;
+  }
+
+  async gitRestore(input: { path: string; staged?: boolean; approvalId?: string }): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
+    await this.assertApproved({
+      approvalId: input.approvalId,
+      action: "git.restore",
+      workspaceId: workspace.id,
+      request: { path: input.path, staged: input.staged ?? false }
+    });
+    const before = await this.gitDiff(workspace);
+    const args = input.staged ? ["restore", "--staged", "--", input.path] : ["restore", "--", input.path];
+    const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git restore failed");
+    const after = await this.gitDiff(workspace);
+    return diffDelta(before, after);
+  }
+
+  async gitDiff(workspace = undefined as Workspace | undefined): Promise<string> {
+    const current = workspace ?? (await this.currentWorkspace());
+    const result = await execa("git", ["diff", "--", "."], { cwd: current.repoPath, reject: false });
+    const untracked = await execa("git", ["ls-files", "--others", "--exclude-standard"], { cwd: current.repoPath, reject: false });
+    if (!untracked.stdout.trim()) return result.stdout;
+    const fileDiffs: string[] = [result.stdout].filter(Boolean);
+    for (const file of untracked.stdout.split("\n").filter(Boolean).slice(0, 50)) {
+      const content = await fs.readFile(path.join(current.repoPath, file), "utf8").catch(() => "");
+      fileDiffs.push(`diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n${content
+        .split("\n")
+        .map((line) => `+${line}`)
+        .join("\n")}`);
+    }
+    return fileDiffs.join("\n");
+  }
+
+  private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    const workspace = state.workspaces.find((item) => item.id === workspaceId);
+    if (!workspace) throw new NotFoundError("Workspace not found.");
+    return workspace;
+  }
+
+  private async initGit(repoPath: string): Promise<void> {
+    const gitDir = path.join(repoPath, ".git");
+    try {
+      await fs.stat(gitDir);
+    } catch {
+      await execa("git", ["init"], { cwd: repoPath });
+    }
+  }
+
+  private async applyTemplate(templateName: string, repoPath: string): Promise<void> {
+    if (!/^[a-zA-Z0-9._-]+$/.test(templateName)) {
+      throw new PolicyDeniedError("Invalid template name.");
+    }
+    const templateRoot = path.join(this.config.templatesDir, templateName);
+    const starterPath = path.join(templateRoot, "starter");
+    const stat = await fs.stat(starterPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!stat?.isDirectory()) {
+      throw new NotFoundError(`Template not found: ${templateName}`);
+    }
+    await fs.cp(starterPath, repoPath, { recursive: true, errorOnExist: false });
+  }
+
+  private async assertApproved(input: { approvalId?: string; action: string; workspaceId: string; request: Record<string, unknown> }): Promise<void> {
+    if (!input.approvalId) {
+      const approval = await this.requestApproval({
+        action: input.action,
+        reason: "high-risk command",
+        risk: "high",
+        workspaceId: input.workspaceId,
+        request: input.request
+      });
+      throw new PolicyDeniedError(`Approval required for high-risk action. approvalId=${approval.id}`);
+    }
+    const approval = await this.approvalStatus(input.approvalId);
+    if (approval.status !== "approved") {
+      throw new PolicyDeniedError(`Approval ${input.approvalId} is ${approval.status}.`);
+    }
+    if (approval.action !== input.action || approval.workspaceId !== input.workspaceId) {
+      throw new PolicyDeniedError("Approval does not match this action or workspace.");
+    }
+  }
+
+  private async upsertProcess(processRecord: ManagedProcess): Promise<void> {
+    const state = await this.store.read();
+    const index = state.processes.findIndex((item) => item.id === processRecord.id);
+    if (index >= 0) state.processes[index] = processRecord;
+    else state.processes.push(processRecord);
+    await this.store.write(state);
+  }
+
+  private async markProcessExited(processId: string, exitCode: number | null): Promise<void> {
+    const state = await this.store.read();
+    const processRecord = state.processes.find((item) => item.id === processId);
+    if (!processRecord) return;
+    if (processRecord.status === "running") {
+      processRecord.status = exitCode === 0 ? "exited" : "error";
+    }
+    processRecord.exitCode = exitCode;
+    processRecord.endedAt = new Date().toISOString();
+    await this.store.write(state);
+  }
+}
+
+function id(prefix: string): string {
+  return `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+}
+
+function slugify(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+}
+
+async function walk(root: string, base: string, entries: string[], maxEntries: number): Promise<void> {
+  if (entries.length >= maxEntries) return;
+  const dirents = await fs.readdir(root, { withFileTypes: true });
+  for (const dirent of dirents) {
+    if (entries.length >= maxEntries) return;
+    if (dirent.name === ".git" || dirent.name === "node_modules") continue;
+    const fullPath = path.join(root, dirent.name);
+    const relative = path.relative(base, fullPath);
+    entries.push(dirent.isDirectory() ? `${relative}/` : relative);
+    if (dirent.isDirectory()) {
+      await walk(fullPath, base, entries, maxEntries);
+    }
+  }
+}
+
+function diffDelta(before: string, after: string): string {
+  if (!before) return after;
+  if (after.startsWith(before)) return after.slice(before.length).trimStart();
+  return after;
+}
+
+function expireApprovalIfNeeded(approval: Approval): Approval {
+  if (approval.status === "pending" && Date.parse(approval.expiresAt) < Date.now()) {
+    return { ...approval, status: "expired" };
+  }
+  return approval;
+}
+
+function installCommand(packageManager: string): string {
+  switch (packageManager) {
+    case "pnpm":
+      return "pnpm install";
+    case "npm":
+      return "npm install";
+    case "yarn":
+      return "yarn install";
+    case "uv":
+      return "uv sync";
+    case "poetry":
+      return "poetry install";
+    case "pip":
+      return "pip install -r requirements.txt";
+    case "cargo":
+      return "cargo fetch";
+    case "go":
+      return "go mod download";
+    case "maven":
+      return "mvn dependency:resolve";
+    default:
+      throw new NotFoundError("Could not detect dependency manager.");
+  }
+}
+
+function addCommand(packageManager: string, name: string, dev: boolean): string {
+  if (!/^[a-zA-Z0-9@._/:-]+$/.test(name)) {
+    throw new PolicyDeniedError("Dependency name contains unsupported characters.");
+  }
+  switch (packageManager) {
+    case "pnpm":
+      return dev ? `pnpm add -D ${name}` : `pnpm add ${name}`;
+    case "npm":
+      return dev ? `npm install --save-dev ${name}` : `npm install ${name}`;
+    case "yarn":
+      return dev ? `yarn add --dev ${name}` : `yarn add ${name}`;
+    case "uv":
+      return dev ? `uv add --dev ${name}` : `uv add ${name}`;
+    case "poetry":
+      return dev ? `poetry add --group dev ${name}` : `poetry add ${name}`;
+    case "pip":
+      return `pip install ${name}`;
+    case "cargo":
+      return dev ? `cargo add --dev ${name}` : `cargo add ${name}`;
+    case "go":
+      return `go get ${name}`;
+    default:
+      throw new NotFoundError("Could not detect dependency manager.");
+  }
+}
+
+function assertSafeGitRef(ref: string): void {
+  if (!/^[a-zA-Z0-9._/-]+$/.test(ref) || ref.includes("..") || ref.startsWith("-") || ref.endsWith(".lock")) {
+    throw new PolicyDeniedError("Unsafe git ref.");
+  }
+}

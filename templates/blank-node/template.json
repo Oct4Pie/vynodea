@@ -1,0 +1,10 @@
+{
+  "name": "blank-node",
+  "title": "Blank Node.js",
+  "services": ["dev"],
+  "defaultPort": 3000,
+  "packageManager": "pnpm",
+  "postCreate": ["pnpm install"],
+  "startCommand": "pnpm dev",
+  "testCommand": "pnpm test"
+}

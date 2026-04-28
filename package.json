@@ -1,0 +1,18 @@
+{
+  "name": "mcp-dev-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.4",
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm build && pnpm -r typecheck",
+    "test": "pnpm build && node --no-warnings --test tests/*.test.mjs",
+    "dev:mcp": "node apps/cli/dist/index.js mcp --stdio",
+    "doctor": "node apps/cli/dist/index.js doctor"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.3",
+    "typescript": "^5.8.3"
+  }
+}

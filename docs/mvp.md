@@ -1,0 +1,81 @@
+# Local MVP Status
+
+This repo is at a reasonable local MVP boundary.
+
+## Usable Now
+
+- Local stdio MCP server.
+- Local Streamable HTTP MCP server.
+- OAuth-compatible Streamable HTTP mode with DCR, PKCE, protected resource metadata, and JWT bearer validation.
+- Docker-backed isolated workspaces.
+- SQLite runtime state.
+- Audit JSONL logging.
+- Workspace create/list/switch/start/stop/archive/delete.
+- Template-seeded workspaces.
+- Guarded workspace-relative filesystem tools.
+- Short and long-running exec tools.
+- Dependency detection/install/add wrappers.
+- Git status/diff/branch/checkout/commit/restore.
+- Approval records for destructive or high-risk actions.
+- Service/log/preview tools for the dev container.
+- CLI doctor, template listing, and workspace commands.
+
+## Default Safety Rules
+
+- No host exec tool.
+- No Docker socket exposed to workspace containers.
+- Workspace containers run as non-root with dropped capabilities.
+- Paths are workspace-relative and symlink escapes are blocked.
+- Recursive deletes, workspace deletes, and git restore require approval.
+- Blocked command patterns include Docker, Podman, mount, nsenter, sudo, and privileged container flags.
+
+## Quick Demo
+
+```bash
+pnpm install
+pnpm build
+pnpm run doctor
+
+node apps/cli/dist/index.js template list
+node apps/cli/dist/index.js workspace create demo --template blank-node
+node apps/cli/dist/index.js workspace start
+node apps/cli/dist/index.js workspace shell
+```
+
+MCP stdio client config:
+
+```json
+{
+  "command": "node",
+  "args": ["apps/cli/dist/index.js", "mcp", "--stdio"]
+}
+```
+
+Streamable HTTP endpoint:
+
+```bash
+node apps/cli/dist/index.js serve --http --port 3939
+```
+
+The MCP endpoint is:
+
+```txt
+http://127.0.0.1:3939/mcp
+```
+
+Set `DEVRUNTIME_HTTP_TOKEN` to require `Authorization: Bearer <token>`. Non-localhost HTTP binds require a token.
+
+OAuth local/remote endpoint:
+
+```bash
+node apps/cli/dist/index.js serve --http --oauth --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
+```
+
+## Post-MVP
+
+- Per-tool OAuth scope enforcement.
+- Local OAuth sidecar proxy.
+- Web dashboard for approvals, diffs, previews, audit logs, and connection profiles.
+- Multi-service templates with Postgres/Redis.
+- Snapshot/restore and disk quotas.
+- Stronger network policy enforcement and secret injection.

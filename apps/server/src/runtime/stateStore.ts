@@ -1,0 +1,308 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import type {
+  Approval,
+  ManagedProcess,
+  Preview,
+  Project,
+  RuntimeProviderName,
+  RuntimeState,
+  Workspace,
+  WorkspaceStatus
+} from "@mcp-dev-runtime/shared";
+import { sqliteSchema } from "../db/schema.js";
+
+type Database = import("node:sqlite").DatabaseSync;
+
+const emptyState: RuntimeState = {
+  projects: [],
+  workspaces: [],
+  approvals: [],
+  processes: [],
+  previews: []
+};
+
+export class StateStore {
+  private db?: Database;
+
+  constructor(
+    private readonly dbPath: string,
+    private readonly legacyStatePath?: string
+  ) {}
+
+  async read(): Promise<RuntimeState> {
+    const db = await this.open();
+    const state: RuntimeState = {
+      projects: db.prepare("select * from projects order by created_at").all().map(projectFromRow),
+      workspaces: db.prepare("select * from workspaces order by created_at").all().map(workspaceFromRow),
+      approvals: db.prepare("select * from approvals order by created_at").all().map(approvalFromRow),
+      processes: db.prepare("select * from processes order by started_at").all().map(processFromRow),
+      previews: db.prepare("select * from previews order by created_at").all().map(previewFromRow),
+      currentWorkspaceId: getSetting(db, "current_workspace_id")
+    };
+    return state;
+  }
+
+  async write(state: RuntimeState): Promise<void> {
+    const db = await this.open();
+    db.exec("begin immediate");
+    try {
+      db.exec("delete from projects");
+      db.exec("delete from workspaces");
+      db.exec("delete from approvals");
+      db.exec("delete from processes");
+      db.exec("delete from previews");
+      db.exec("delete from runtime_settings where key = 'current_workspace_id'");
+
+      const insertProject = db.prepare(
+        "insert into projects (id, owner_id, name, slug, created_at, archived_at) values (?, null, ?, ?, ?, ?)"
+      );
+      for (const project of state.projects) {
+        insertProject.run(project.id, project.name, project.slug, project.createdAt, project.archivedAt ?? null);
+      }
+
+      const insertWorkspace = db.prepare(
+        `insert into workspaces (
+          id, project_id, name, slug, runtime_provider, root_path, repo_path, status,
+          network_policy, container_name, network_name, created_at, last_used_at
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const workspace of state.workspaces) {
+        insertWorkspace.run(
+          workspace.id,
+          workspace.projectId,
+          workspace.name,
+          workspace.slug,
+          workspace.runtimeProvider,
+          workspace.rootPath,
+          workspace.repoPath,
+          workspace.status,
+          workspace.networkPolicy,
+          workspace.containerName ?? null,
+          workspace.networkName ?? null,
+          workspace.createdAt,
+          workspace.lastUsedAt
+        );
+      }
+
+      const insertApproval = db.prepare(
+        `insert into approvals (
+          id, client_id, workspace_id, action, risk, request_json, status, reason,
+          expires_at, created_at, resolved_at
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const approval of state.approvals) {
+        insertApproval.run(
+          approval.id,
+          approval.clientId,
+          approval.workspaceId ?? null,
+          approval.action,
+          approval.risk,
+          JSON.stringify(approval.request),
+          approval.status,
+          approval.reason,
+          approval.expiresAt,
+          approval.createdAt,
+          approval.resolvedAt ?? null
+        );
+      }
+
+      const insertProcess = db.prepare(
+        `insert into processes (
+          id, workspace_id, cmd, cwd, status, risk, started_at, ended_at, exit_code, log_path
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const processRecord of state.processes) {
+        insertProcess.run(
+          processRecord.id,
+          processRecord.workspaceId,
+          processRecord.cmd,
+          processRecord.cwd,
+          processRecord.status,
+          processRecord.risk,
+          processRecord.startedAt,
+          processRecord.endedAt ?? null,
+          processRecord.exitCode ?? null,
+          processRecord.logPath
+        );
+      }
+
+      const insertPreview = db.prepare(
+        `insert into previews (
+          id, workspace_id, port, host, host_port, url, status, created_at, closed_at
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const preview of state.previews) {
+        insertPreview.run(
+          preview.id,
+          preview.workspaceId,
+          preview.port,
+          preview.host,
+          preview.hostPort,
+          preview.url,
+          preview.status,
+          preview.createdAt,
+          preview.closedAt ?? null
+        );
+      }
+
+      if (state.currentWorkspaceId) {
+        db.prepare("insert into runtime_settings (key, value) values ('current_workspace_id', ?)").run(state.currentWorkspaceId);
+      }
+      db.exec("commit");
+    } catch (error) {
+      db.exec("rollback");
+      throw error;
+    }
+  }
+
+  private async open(): Promise<Database> {
+    if (this.db) return this.db;
+    await fs.mkdir(path.dirname(this.dbPath), { recursive: true });
+    const { DatabaseSync } = await importSqlite();
+    this.db = new DatabaseSync(this.dbPath);
+    this.db.exec("pragma journal_mode = wal");
+    this.db.exec("pragma foreign_keys = on");
+    this.db.exec(sqliteSchema);
+    await this.migrateLegacyJsonIfNeeded();
+    return this.db;
+  }
+
+  private async migrateLegacyJsonIfNeeded(): Promise<void> {
+    if (!this.db || !this.legacyStatePath) return;
+    const existingProject = this.db.prepare("select id from projects limit 1").get();
+    if (existingProject) return;
+    try {
+      const raw = await fs.readFile(this.legacyStatePath, "utf8");
+      const legacy = normalizeState(JSON.parse(raw) as Partial<RuntimeState>);
+      await this.write(legacy);
+      await fs.rename(this.legacyStatePath, `${this.legacyStatePath}.migrated`);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+  }
+}
+
+async function importSqlite(): Promise<typeof import("node:sqlite")> {
+  const originalEmitWarning = process.emitWarning;
+  process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
+    const message = typeof warning === "string" ? warning : warning.message;
+    if (message.includes("SQLite is an experimental feature")) {
+      return;
+    }
+    return (originalEmitWarning as (...input: unknown[]) => void).call(process, warning, ...args);
+  }) as typeof process.emitWarning;
+  try {
+    return await import("node:sqlite");
+  } finally {
+    process.emitWarning = originalEmitWarning;
+  }
+}
+
+function normalizeState(state: Partial<RuntimeState>): RuntimeState {
+  return {
+    projects: state.projects ?? emptyState.projects,
+    workspaces: state.workspaces ?? emptyState.workspaces,
+    approvals: state.approvals ?? emptyState.approvals,
+    processes: state.processes ?? emptyState.processes,
+    previews: state.previews ?? emptyState.previews,
+    currentWorkspaceId: state.currentWorkspaceId
+  };
+}
+
+function getSetting(db: Database, key: string): string | undefined {
+  const row = db.prepare("select value from runtime_settings where key = ?").get(key) as { value?: string } | undefined;
+  return row?.value || undefined;
+}
+
+function projectFromRow(row: unknown): Project {
+  const record = row as Record<string, string | null>;
+  return {
+    id: stringValue(record.id),
+    name: stringValue(record.name),
+    slug: stringValue(record.slug),
+    createdAt: stringValue(record.created_at),
+    archivedAt: nullableString(record.archived_at)
+  };
+}
+
+function workspaceFromRow(row: unknown): Workspace {
+  const record = row as Record<string, string | null>;
+  return {
+    id: stringValue(record.id),
+    projectId: stringValue(record.project_id),
+    name: stringValue(record.name),
+    slug: stringValue(record.slug),
+    runtimeProvider: stringValue(record.runtime_provider) as RuntimeProviderName,
+    rootPath: stringValue(record.root_path),
+    repoPath: stringValue(record.repo_path),
+    status: stringValue(record.status) as WorkspaceStatus,
+    networkPolicy: stringValue(record.network_policy) as Workspace["networkPolicy"],
+    containerName: nullableString(record.container_name),
+    networkName: nullableString(record.network_name),
+    createdAt: stringValue(record.created_at),
+    lastUsedAt: stringValue(record.last_used_at)
+  };
+}
+
+function approvalFromRow(row: unknown): Approval {
+  const record = row as Record<string, string | null>;
+  return {
+    id: stringValue(record.id),
+    clientId: stringValue(record.client_id),
+    workspaceId: nullableString(record.workspace_id),
+    action: stringValue(record.action),
+    risk: stringValue(record.risk) as Approval["risk"],
+    request: JSON.parse(stringValue(record.request_json)) as Record<string, unknown>,
+    status: stringValue(record.status) as Approval["status"],
+    reason: stringValue(record.reason),
+    expiresAt: stringValue(record.expires_at),
+    createdAt: stringValue(record.created_at),
+    resolvedAt: nullableString(record.resolved_at)
+  };
+}
+
+function processFromRow(row: unknown): ManagedProcess {
+  const record = row as Record<string, string | number | null>;
+  return {
+    id: stringValue(record.id),
+    workspaceId: stringValue(record.workspace_id),
+    cmd: stringValue(record.cmd),
+    cwd: stringValue(record.cwd),
+    status: stringValue(record.status) as ManagedProcess["status"],
+    risk: stringValue(record.risk) as ManagedProcess["risk"],
+    startedAt: stringValue(record.started_at),
+    endedAt: nullableString(record.ended_at),
+    exitCode: typeof record.exit_code === "number" ? record.exit_code : null,
+    logPath: stringValue(record.log_path)
+  };
+}
+
+function previewFromRow(row: unknown): Preview {
+  const record = row as Record<string, string | number | null>;
+  return {
+    id: stringValue(record.id),
+    workspaceId: stringValue(record.workspace_id),
+    port: numberValue(record.port),
+    host: stringValue(record.host),
+    hostPort: numberValue(record.host_port),
+    url: stringValue(record.url),
+    status: stringValue(record.status) as Preview["status"],
+    createdAt: stringValue(record.created_at),
+    closedAt: nullableString(record.closed_at)
+  };
+}
+
+function stringValue(value: unknown): string {
+  if (typeof value !== "string") return "";
+  return value;
+}
+
+function nullableString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function numberValue(value: unknown): number {
+  return typeof value === "number" ? value : Number(value);
+}

@@ -1,0 +1,294 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { Client } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js";
+import { StreamableHTTPClientTransport } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/streamableHttp.js";
+import { startHttpServer } from "../apps/server/dist/mcp/httpServer.js";
+import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
+
+class FakeProvider {
+  async createWorkspace() {}
+  async destroyWorkspace() {}
+  async startWorkspace() {}
+  async stopWorkspace() {}
+  async getWorkspaceStatus() {
+    return "running";
+  }
+  async exec(input) {
+    return {
+      exitCode: 0,
+      stdout: `ran:${input.cmd}`,
+      stderr: "",
+      timedOut: false,
+      risk: "safe"
+    };
+  }
+  async startProcess(input) {
+    return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
+  }
+  async listServices() {
+    return [];
+  }
+  async getServiceLogs() {
+    return "";
+  }
+  async restartService() {}
+  async exposePort() {
+    return { host: "127.0.0.1", hostPort: 39000, url: "http://127.0.0.1:39000" };
+  }
+  async closePort() {}
+}
+
+test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
+  await withHttpServer(async ({ url }) => {
+    const client = new Client({ name: "http-test", version: "0.0.0" });
+    const transport = new StreamableHTTPClientTransport(new URL(url));
+    await client.connect(transport);
+    const tools = await client.listTools();
+    assert.ok(tools.tools.some((tool) => tool.name === "template.list"));
+    const templates = await client.callTool({ name: "template.list", arguments: {} });
+    assert.match(templates.content[0].text, /blank-node/);
+    await transport.close();
+  });
+});
+
+test("streamable HTTP rejects missing bearer token when configured", async () => {
+  await withHttpServer(
+    async ({ url }) => {
+      const unauthorizedClient = new Client({ name: "http-token-test", version: "0.0.0" });
+      const unauthorizedTransport = new StreamableHTTPClientTransport(new URL(url));
+      await assert.rejects(() => unauthorizedClient.connect(unauthorizedTransport), /Unauthorized|401/);
+
+      const authorizedClient = new Client({ name: "http-token-test", version: "0.0.0" });
+      const authorizedTransport = new StreamableHTTPClientTransport(new URL(url), {
+        requestInit: { headers: { Authorization: "Bearer test-token" } }
+      });
+      await authorizedClient.connect(authorizedTransport);
+      assert.ok((await authorizedClient.listTools()).tools.length > 0);
+      await authorizedTransport.close();
+    },
+    { httpBearerToken: "test-token" }
+  );
+});
+
+test("streamable HTTP rejects untrusted browser origins", async () => {
+  await withHttpServer(async ({ url }) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://evil.example"
+      },
+      body: "{}"
+    });
+    assert.equal(response.status, 403);
+  });
+});
+
+test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer tokens", async () => {
+  await withHttpServer(
+    async ({ url, config }) => {
+      const missingToken = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}"
+      });
+      assert.equal(missingToken.status, 401);
+      assert.match(missingToken.headers.get("www-authenticate") ?? "", /Bearer/);
+
+      const resourceMetadata = await fetch(`${config.publicUrl}/.well-known/oauth-protected-resource`).then((response) => response.json());
+      assert.equal(resourceMetadata.resource, config.mcpResource);
+      assert.deepEqual(resourceMetadata.authorization_servers, [config.oauthIssuer]);
+      assert.ok(resourceMetadata.scopes_supported.includes("workspace:read"));
+
+      const authMetadata = await fetch(`${config.publicUrl}/.well-known/oauth-authorization-server`).then((response) => response.json());
+      assert.equal(authMetadata.issuer, config.oauthIssuer);
+      assert.equal(authMetadata.registration_endpoint, `${config.publicUrl}/oauth/register`);
+      assert.equal(authMetadata.token_endpoint, `${config.publicUrl}/oauth/token`);
+      assert.ok(authMetadata.code_challenge_methods_supported.includes("S256"));
+
+      const registered = await fetch(`${config.publicUrl}/oauth/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "MCP OAuth test",
+          grant_types: ["authorization_code"],
+          response_types: ["code"],
+          redirect_uris: ["http://127.0.0.1/callback"],
+          token_endpoint_auth_method: "none"
+        })
+      }).then(async (response) => {
+        if (response.status !== 201) assert.fail(await response.text());
+        return response.json();
+      });
+      assert.ok(registered.client_id);
+
+      const verifier = base64Url(randomBytes(32));
+      const challenge = base64Url(createHash("sha256").update(verifier).digest());
+      const authorizationUrl = new URL(`${config.publicUrl}/oauth/authorize`);
+      authorizationUrl.searchParams.set("client_id", registered.client_id);
+      authorizationUrl.searchParams.set("redirect_uri", "http://127.0.0.1/callback");
+      authorizationUrl.searchParams.set("response_type", "code");
+      authorizationUrl.searchParams.set("scope", "openid workspace:read fs:read git:read");
+      authorizationUrl.searchParams.set("resource", config.mcpResource);
+      authorizationUrl.searchParams.set("state", "state-123");
+      authorizationUrl.searchParams.set("code_challenge", challenge);
+      authorizationUrl.searchParams.set("code_challenge_method", "S256");
+
+      const redirectLocation = await completeAuthorization(authorizationUrl, config.oauthBootstrapSecret);
+      const callbackUrl = new URL(redirectLocation);
+      assert.equal(callbackUrl.origin + callbackUrl.pathname, "http://127.0.0.1/callback");
+      assert.equal(callbackUrl.searchParams.get("state"), "state-123");
+      const code = callbackUrl.searchParams.get("code");
+      assert.ok(code);
+
+      const token = await fetch(`${config.publicUrl}/oauth/token`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: registered.client_id,
+          code,
+          code_verifier: verifier,
+          redirect_uri: "http://127.0.0.1/callback",
+          resource: config.mcpResource,
+        })
+      }).then(async (response) => {
+        if (response.status !== 200) assert.fail(await response.text());
+        return response.json();
+      });
+      assert.equal(token.token_type, "Bearer");
+      assert.ok(token.access_token);
+
+      const client = new Client({ name: "http-oauth-test", version: "0.0.0" });
+      const transport = new StreamableHTTPClientTransport(new URL(url), {
+        requestInit: { headers: { Authorization: `Bearer ${token.access_token}` } }
+      });
+      await client.connect(transport);
+      assert.ok((await client.listTools()).tools.some((tool) => tool.name === "workspace.list"));
+      await transport.close();
+    },
+    (port) => ({
+      oauthEnabled: true,
+      publicUrl: `http://127.0.0.1:${port}`,
+      oauthIssuer: `http://127.0.0.1:${port}`,
+      mcpResource: `http://127.0.0.1:${port}/mcp`,
+      oauthBootstrapSecret: "test-secret"
+    })
+  );
+});
+
+async function completeAuthorization(authorizationUrl, bootstrapSecret) {
+  const jar = [];
+  let response = await fetch(authorizationUrl, { redirect: "manual" });
+  collectCookies(response, jar);
+
+  for (let i = 0; i < 8; i += 1) {
+    const location = response.headers.get("location");
+    assert.ok(location, `OAuth response ${response.status} did not include Location`);
+    const nextUrl = new URL(location, authorizationUrl);
+    if (nextUrl.origin === "http://127.0.0.1" && nextUrl.pathname === "/callback") {
+      return nextUrl.href;
+    }
+
+    if (nextUrl.pathname.startsWith("/interaction/")) {
+      const body = new URLSearchParams();
+      if (bootstrapSecret) body.set("bootstrap_secret", bootstrapSecret);
+      response = await fetch(nextUrl, {
+        method: "POST",
+        redirect: "manual",
+        headers: {
+          cookie: cookieHeader(jar),
+          "content-type": "application/x-www-form-urlencoded"
+        },
+        body
+      });
+      collectCookies(response, jar);
+      continue;
+    }
+
+    response = await fetch(nextUrl, {
+      redirect: "manual",
+      headers: { cookie: cookieHeader(jar) }
+    });
+    collectCookies(response, jar);
+  }
+
+  assert.fail("OAuth authorization did not complete.");
+}
+
+function base64Url(buffer) {
+  return buffer.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function collectCookies(response, jar) {
+  const setCookies = typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : splitSetCookie(response.headers.get("set-cookie"));
+  for (const setCookie of setCookies) {
+    const cookie = setCookie.split(";")[0];
+    const name = cookie.split("=")[0];
+    const existingIndex = jar.findIndex((entry) => entry.startsWith(`${name}=`));
+    if (existingIndex >= 0) jar.splice(existingIndex, 1, cookie);
+    else jar.push(cookie);
+  }
+}
+
+function splitSetCookie(value) {
+  if (!value) return [];
+  return value.split(/,(?=[^;]+?=)/g);
+}
+
+function cookieHeader(jar) {
+  return jar.join("; ");
+}
+
+async function withHttpServer(fn, configOverrides = {}) {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-http-test-"));
+  const port = await freePort();
+  const resolvedOverrides = typeof configOverrides === "function" ? configOverrides(port) : configOverrides;
+  const config = {
+    dataDir,
+    statePath: path.join(dataDir, "state.json"),
+    dbPath: path.join(dataDir, "runtime.sqlite"),
+    auditLogPath: path.join(dataDir, "audit.log"),
+    workspaceRoot: path.join(dataDir, "workspaces"),
+    templatesDir: path.resolve("templates"),
+    defaultImage: "fake",
+    httpHost: "127.0.0.1",
+    httpPort: port,
+    allowedOrigins: [],
+    publicUrl: `http://127.0.0.1:${port}`,
+    oauthEnabled: false,
+    oauthIssuer: `http://127.0.0.1:${port}`,
+    mcpResource: `http://127.0.0.1:${port}/mcp`,
+    ...resolvedOverrides
+  };
+  const controller = new RuntimeController(config, new FakeProvider());
+  const handle = await startHttpServer(controller, config);
+  try {
+    await fn({ ...handle, config });
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => {
+        if (typeof address === "object" && address) resolve(address.port);
+        else reject(new Error("Could not allocate port."));
+      });
+    });
+  });
+}

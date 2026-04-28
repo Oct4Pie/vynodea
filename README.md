@@ -1,0 +1,138 @@
+# MCP Dev Runtime
+
+An MCP-native safe development runtime. MCP clients connect to this runtime, and the runtime mediates access to isolated project workspaces, files, commands, git, services, previews, policy, approvals, and audit logs.
+
+This first implementation slice ships a local stdio MCP server, Docker-backed workspace lifecycle hooks, guarded filesystem tools, guarded command execution, git diff/status tools, and a CLI doctor.
+
+## Quick start
+
+```bash
+pnpm install
+pnpm build
+pnpm run doctor
+pnpm run dev:mcp
+```
+
+Create a local workspace from a template:
+
+```bash
+node apps/cli/dist/index.js template list
+node apps/cli/dist/index.js workspace create demo --template blank-node
+node apps/cli/dist/index.js workspace start
+node apps/cli/dist/index.js workspace shell
+```
+
+MCP stdio clients can run:
+
+```txt
+command: node
+args: ["apps/cli/dist/index.js", "mcp", "--stdio"]
+```
+
+Streamable HTTP, local no-auth:
+
+```bash
+node apps/cli/dist/index.js serve --http --port 3939
+```
+
+Streamable HTTP with bearer token:
+
+```bash
+DEVRUNTIME_HTTP_TOKEN=change-me node apps/cli/dist/index.js serve --http --host 127.0.0.1 --port 3939
+```
+
+For non-localhost binds, `DEVRUNTIME_HTTP_TOKEN` is required.
+
+Streamable HTTP with OAuth metadata, DCR, authorization-code PKCE, and JWT bearer validation:
+
+```bash
+node apps/cli/dist/index.js serve --http --oauth --host 127.0.0.1 --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
+```
+
+OAuth mode exposes:
+
+```txt
+http://127.0.0.1:3939/mcp
+http://127.0.0.1:3939/.well-known/oauth-protected-resource
+http://127.0.0.1:3939/.well-known/oauth-authorization-server
+http://127.0.0.1:3939/oauth/authorize
+http://127.0.0.1:3939/oauth/token
+http://127.0.0.1:3939/oauth/register
+```
+
+For direct CLI usage:
+
+```bash
+pnpm --filter @mcp-dev-runtime/cli devruntime mcp --stdio
+pnpm --filter @mcp-dev-runtime/cli devruntime doctor
+```
+
+## Current tools
+
+```txt
+workspace.list
+workspace.create
+workspace.switch
+workspace.current
+workspace.status
+workspace.start
+workspace.stop
+workspace.archive
+workspace.delete
+
+fs.tree
+fs.read
+fs.write
+fs.patch
+fs.move
+fs.delete
+fs.stat
+fs.search
+
+exec.run
+exec.start
+exec.logs
+exec.stop
+exec.list
+
+deps.detect
+deps.install
+deps.add
+
+service.list
+service.logs
+service.restart
+
+preview.list
+preview.open
+preview.close
+
+template.list
+
+git.status
+git.diff
+git.branch
+git.checkout
+git.commit
+git.restore
+
+approval.request
+approval.status
+approval.list
+approval.respond
+
+audit.list
+runtime.status
+```
+
+## Runtime home
+
+By default, local state is stored in `~/.devruntime/runtime.sqlite`, with audit JSONL in `~/.devruntime/audit.log`. Set `DEVRUNTIME_HOME` to use another directory.
+
+Set `DEVRUNTIME_APPROVAL_SECRET` to enable `approval.respond`. High-risk commands create pending approval records and must be rerun with an approved `approvalId`.
+
+OAuth signing keys are generated once and stored under `~/.devruntime/auth/oauth-jwks.json`. Set `DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET`, or pass `--bootstrap-secret`, before exposing OAuth mode so browser authorization requires the local setup secret.
+
+Docker workspaces publish common local preview ports when the dev container is first created: `3000`, `3001`, `4173`, `5173`, `8000`, and `8080`. `preview.open` returns the mapped localhost URL for one of those ports.
+
+See [docs/mvp.md](docs/mvp.md) for the local MVP boundary and post-MVP work.

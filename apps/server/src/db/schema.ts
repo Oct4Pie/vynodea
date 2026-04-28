@@ -1,0 +1,120 @@
+export const sqliteSchema = `
+create table if not exists users (
+  id text primary key,
+  email text,
+  name text not null,
+  created_at text not null
+);
+
+create table if not exists clients (
+  id text primary key,
+  name text not null,
+  type text not null,
+  oauth_client_id text,
+  oauth_client_secret_hash text,
+  redirect_uris text not null default '[]',
+  created_at text not null,
+  revoked_at text
+);
+
+create table if not exists projects (
+  id text primary key,
+  owner_id text,
+  name text not null,
+  slug text not null unique,
+  created_at text not null,
+  archived_at text
+);
+
+create table if not exists workspaces (
+  id text primary key,
+  project_id text not null,
+  name text not null,
+  slug text not null,
+  runtime_provider text not null,
+  root_path text not null,
+  repo_path text not null,
+  status text not null,
+  network_policy text not null,
+  container_name text,
+  network_name text,
+  created_at text not null,
+  last_used_at text not null
+);
+
+create table if not exists approvals (
+  id text primary key,
+  client_id text,
+  workspace_id text,
+  action text not null,
+  risk text not null,
+  request_json text not null,
+  status text not null,
+  reason text not null,
+  expires_at text not null,
+  created_at text not null,
+  resolved_at text
+);
+
+create table if not exists processes (
+  id text primary key,
+  workspace_id text not null,
+  cmd text not null,
+  cwd text not null,
+  status text not null,
+  risk text not null,
+  started_at text not null,
+  ended_at text,
+  exit_code integer,
+  log_path text not null
+);
+
+create table if not exists previews (
+  id text primary key,
+  workspace_id text not null,
+  port integer not null,
+  host text not null,
+  host_port integer not null,
+  url text not null,
+  status text not null,
+  created_at text not null,
+  closed_at text
+);
+
+create table if not exists audit_logs (
+  id text primary key,
+  timestamp text not null,
+  user_id text,
+  client_id text,
+  project_id text,
+  workspace_id text,
+  tool text not null,
+  args_hash text not null,
+  risk text not null,
+  result text not null,
+  error text,
+  approval_id text
+);
+
+create table if not exists runtime_settings (
+  key text primary key,
+  value text
+);
+
+create table if not exists oauth_models (
+  model text not null,
+  id text not null,
+  payload_json text not null,
+  expires_at integer,
+  primary key (model, id)
+);
+
+create table if not exists oauth_model_indexes (
+  kind text not null,
+  value text not null,
+  model text not null,
+  id text not null,
+  expires_at integer,
+  primary key (kind, value, model, id)
+);
+`;

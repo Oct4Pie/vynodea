@@ -1,0 +1,227 @@
+#!/usr/bin/env node
+import { Command } from "commander";
+import { execa } from "execa";
+import { constants as fsConstants } from "node:fs";
+import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import net from "node:net";
+import { createRuntimeController, loadConfig, runHttpMcpServer, runStdioMcpServer } from "@mcp-dev-runtime/server";
+
+const program = new Command();
+
+program.name("devruntime").description("MCP-native safe development runtime").version("0.1.0");
+
+program
+  .command("mcp")
+  .description("Start an MCP server transport.")
+  .option("--stdio", "Start stdio transport")
+  .action(async (options: { stdio?: boolean }) => {
+    if (!options.stdio) {
+      throw new Error("Only --stdio is implemented in this MVP.");
+    }
+    await runStdioMcpServer();
+  });
+
+program
+  .command("doctor")
+  .description("Check local runtime prerequisites.")
+  .action(async () => {
+    const config = loadConfig();
+    const checks = [
+      await checkCommand("node", ["--version"], "Node.js"),
+      await checkCommand("pnpm", ["--version"], "pnpm"),
+      await checkCommand("docker", ["--version"], "Docker CLI"),
+      await checkCommand("docker", ["info", "--format", "{{.ServerVersion}}"], "Docker daemon"),
+      await checkWritable(config.dataDir, "Runtime data directory"),
+      await checkPort(3939, "Local proxy port 3939")
+    ];
+
+    for (const check of checks) {
+      const marker = check.ok ? "ok" : "fail";
+      const detail = check.detail ? ` - ${check.detail}` : "";
+      console.log(`${marker.padEnd(4)} ${check.label}${detail}`);
+    }
+
+    console.log("\nMCP stdio config:");
+    console.log(
+      JSON.stringify(
+        {
+          command: "node",
+          args: [fileURLToPath(import.meta.url), "mcp", "--stdio"]
+        },
+        null,
+        2
+      )
+    );
+
+    if (checks.some((check) => !check.ok)) {
+      process.exitCode = 1;
+    }
+  });
+
+program
+  .command("start")
+  .description("Print the local MVP start command.")
+  .action(() => {
+    console.log("Run `devruntime mcp --stdio` from an MCP client, or `pnpm dev:mcp` in this repo.");
+  });
+
+const template = program.command("template").description("Manage workspace templates.");
+
+template
+  .command("list")
+  .description("List available workspace templates.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.listTemplates(), null, 2));
+  });
+
+const workspace = program.command("workspace").description("Manage local workspaces.");
+
+workspace
+  .command("list")
+  .description("List workspaces.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.listWorkspaces(), null, 2));
+  });
+
+workspace
+  .command("create")
+  .argument("<name>", "Workspace name")
+  .option("--project <name>", "Project name")
+  .option("--template <name>", "Template name")
+  .description("Create a workspace.")
+  .action(async (name: string, options: { project?: string; template?: string }) => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.createWorkspace({ name, projectName: options.project, template: options.template }), null, 2));
+  });
+
+workspace
+  .command("switch")
+  .argument("<workspace>", "Workspace id, name, or slug")
+  .description("Switch the active workspace.")
+  .action(async (workspaceIdOrName: string) => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.switchWorkspace(workspaceIdOrName), null, 2));
+  });
+
+workspace
+  .command("current")
+  .description("Show the active workspace.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.currentWorkspace(), null, 2));
+  });
+
+workspace
+  .command("status")
+  .description("Show active workspace status.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.status(), null, 2));
+  });
+
+workspace
+  .command("start")
+  .description("Start the active workspace container.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.startWorkspace(), null, 2));
+  });
+
+workspace
+  .command("stop")
+  .description("Stop the active workspace container.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.stopWorkspace(), null, 2));
+  });
+
+workspace
+  .command("shell")
+  .description("Open a shell in the active workspace container.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    const current = await controller.status();
+    if (current.status !== "running") {
+      await controller.startWorkspace(current.id);
+    }
+    await execa("docker", ["exec", "-it", current.containerName ?? `devruntime_${current.id}_dev`, "bash"], { stdio: "inherit" });
+  });
+
+program
+  .command("serve")
+  .description("Start HTTP transport.")
+  .option("--http", "Start Streamable HTTP transport")
+  .option("--host <host>", "Bind host")
+  .option("--port <port>", "Bind port")
+  .option("--token <token>", "Bearer token for HTTP requests")
+  .option("--oauth", "Enable OAuth 2.1-compatible remote auth")
+  .option("--public-url <url>", "Public base URL used in OAuth metadata")
+  .option("--issuer <url>", "OAuth issuer URL. Defaults to --public-url")
+  .option("--resource <url>", "OAuth protected resource/audience. Defaults to <public-url>/mcp")
+  .option("--bootstrap-secret <secret>", "Setup secret required on the OAuth interaction page")
+  .action(async (options: { http?: boolean; host?: string; port?: string; token?: string; oauth?: boolean; publicUrl?: string; issuer?: string; resource?: string; bootstrapSecret?: string }) => {
+    if (!options.http) {
+      throw new Error("Use --http to start the Streamable HTTP transport.");
+    }
+    if (options.host) process.env.DEVRUNTIME_HTTP_HOST = options.host;
+    if (options.port) process.env.DEVRUNTIME_HTTP_PORT = options.port;
+    if (options.token) process.env.DEVRUNTIME_HTTP_TOKEN = options.token;
+    if (options.oauth) process.env.DEVRUNTIME_OAUTH_ENABLED = "true";
+    if (options.publicUrl) process.env.DEVRUNTIME_PUBLIC_URL = options.publicUrl;
+    if (options.issuer) process.env.DEVRUNTIME_OAUTH_ISSUER = options.issuer;
+    if (options.resource) process.env.DEVRUNTIME_MCP_RESOURCE = options.resource;
+    if (options.bootstrapSecret) process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET = options.bootstrapSecret;
+    const handle = await runHttpMcpServer();
+    console.log(`MCP Streamable HTTP listening at ${handle.url}`);
+    if (options.oauth) {
+      const publicUrl = (process.env.DEVRUNTIME_PUBLIC_URL ?? handle.url.replace(/\/mcp$/, "")).replace(/\/$/, "");
+      console.log(`OAuth metadata: ${publicUrl}/.well-known/oauth-protected-resource`);
+      console.log(`OAuth DCR endpoint: ${publicUrl}/oauth/register`);
+    }
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        void handle.close().finally(resolve);
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    });
+  });
+
+program.parseAsync().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(message);
+  process.exit(1);
+});
+
+async function checkCommand(command: string, args: string[], label: string): Promise<{ ok: boolean; label: string; detail?: string }> {
+  const result = await execa(command, args, { reject: false, timeout: 10_000 });
+  return {
+    ok: result.exitCode === 0,
+    label,
+    detail: result.exitCode === 0 ? (result.stdout || result.stderr).trim() : (result.stderr || result.shortMessage || "command failed").trim()
+  };
+}
+
+async function checkWritable(dir: string, label: string): Promise<{ ok: boolean; label: string; detail?: string }> {
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.access(dir, fsConstants.W_OK);
+    return { ok: true, label, detail: dir };
+  } catch (error) {
+    return { ok: false, label, detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function checkPort(port: number, label: string): Promise<{ ok: boolean; label: string; detail?: string }> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once("error", (error) => resolve({ ok: false, label, detail: error.message }));
+    server.once("listening", () => {
+      server.close(() => resolve({ ok: true, label, detail: "available" }));
+    });
+    server.listen(port, "127.0.0.1");
+  });
+}

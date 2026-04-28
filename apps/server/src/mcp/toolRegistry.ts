@@ -1,0 +1,516 @@
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { z } from "zod";
+import type { RiskLevel } from "@mcp-dev-runtime/shared";
+import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
+import { loadConfig } from "../config.js";
+import type { RuntimeController } from "../runtime/runtimeController.js";
+import { classifyCommandRisk } from "../policy/riskClassifier.js";
+
+type ToolResult = {
+  content: Array<{ type: "text"; text: string }>;
+  isError?: boolean;
+};
+
+export function createMcpServer(controller: RuntimeController): McpServer {
+  const server = new McpServer({
+    name: "mcp-dev-runtime",
+    version: "0.1.0"
+  });
+  const audit = new AuditLogger(loadConfig().auditLogPath);
+
+  registerTool(server, audit, "workspace.list", "List known workspaces.", {}, async () => {
+    const workspaces = await controller.listWorkspaces();
+    return json(workspaces);
+  });
+
+  registerTool(
+    server,
+    audit,
+    "workspace.create",
+    "Create a new Docker-backed workspace and make it active.",
+    {
+      name: z.string().min(1).max(80),
+      projectName: z.string().min(1).max(80).optional(),
+      template: z.string().min(1).max(80).optional()
+    },
+    async (args) => json(await controller.createWorkspace(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "workspace.switch",
+    "Switch the active workspace by id, name, or slug.",
+    {
+      workspace: z.string().min(1)
+    },
+    async (args) => json(await controller.switchWorkspace(args.workspace))
+  );
+
+  registerTool(server, audit, "workspace.current", "Return the active workspace.", {}, async () => json(await controller.currentWorkspace()));
+
+  registerTool(
+    server,
+    audit,
+    "workspace.status",
+    "Inspect the active or selected workspace runtime status.",
+    {
+      workspaceId: z.string().optional()
+    },
+    async (args) => json(await controller.status(args.workspaceId))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "workspace.start",
+    "Start the active or selected workspace container.",
+    {
+      workspaceId: z.string().optional()
+    },
+    async (args) => json(await controller.startWorkspace(args.workspaceId)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "workspace.stop",
+    "Stop the active or selected workspace container.",
+    {
+      workspaceId: z.string().optional()
+    },
+    async (args) => json(await controller.stopWorkspace(args.workspaceId)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "workspace.archive",
+    "Archive the active or selected workspace without deleting files.",
+    {
+      workspaceId: z.string().optional()
+    },
+    async (args) => json(await controller.archiveWorkspace(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "workspace.delete",
+    "Delete a workspace, including runtime files. Requires approval.",
+    {
+      workspaceId: z.string().optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.deleteWorkspace(args)),
+    () => "high"
+  );
+
+  registerTool(server, audit, "template.list", "List available workspace templates.", {}, async () => json(await controller.listTemplates()));
+
+  registerTool(
+    server,
+    audit,
+    "fs.tree",
+    "List files under the active workspace. Paths are workspace-relative.",
+    {
+      path: z.string().optional(),
+      maxEntries: z.number().int().min(1).max(1000).default(200)
+    },
+    async (args) => text((await controller.tree(args)).join("\n"))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "fs.read",
+    "Read a text file from the active workspace. Path must be workspace-relative.",
+    {
+      path: z.string().min(1),
+      maxBytes: z.number().int().min(1).max(200_000).default(50_000)
+    },
+    async (args) => text(await controller.readFile(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "fs.write",
+    "Atomically write a text file in the active workspace and return the resulting diff.",
+    {
+      path: z.string().min(1),
+      content: z.string().max(5_000_000)
+    },
+    async (args) => text(await controller.writeFile(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "fs.patch",
+    "Replace oldText with newText in a workspace file and return the resulting diff.",
+    {
+      path: z.string().min(1),
+      oldText: z.string().min(1),
+      newText: z.string()
+    },
+    async (args) => text(await controller.patchFile(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "fs.move",
+    "Move or rename a workspace file or directory and return the resulting diff.",
+    {
+      from: z.string().min(1),
+      to: z.string().min(1)
+    },
+    async (args) => text(await controller.moveFile(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "fs.delete",
+    "Delete a workspace file. Recursive directory delete requires approval.",
+    {
+      path: z.string().min(1),
+      recursive: z.boolean().default(false),
+      approvalId: z.string().optional()
+    },
+    async (args) => text(await controller.deleteFile(args)),
+    (args) => (args.recursive ? "high" : "medium")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "fs.stat",
+    "Return metadata for a workspace path.",
+    {
+      path: z.string().min(1)
+    },
+    async (args) => json(await controller.statFile(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "fs.search",
+    "Search text in the active workspace with ripgrep.",
+    {
+      query: z.string().min(1).max(500),
+      path: z.string().optional(),
+      maxResults: z.number().int().min(1).max(1000).default(100)
+    },
+    async (args) => text(await controller.search(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "exec.run",
+    "Run a bounded command in the active workspace container.",
+    {
+      cmd: z.string().min(1).max(4000),
+      cwd: z.string().default("."),
+      timeoutMs: z.number().int().min(1000).max(300_000).default(120_000),
+      maxOutputBytes: z.number().int().min(1024).max(2_000_000).default(200_000),
+      service: z.string().optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.exec(args)),
+    (args) => classifyCommandRisk(args.cmd)
+  );
+
+  registerTool(
+    server,
+    audit,
+    "exec.start",
+    "Start a long-running command in the active workspace container and write logs to the workspace runtime log directory.",
+    {
+      cmd: z.string().min(1).max(4000),
+      cwd: z.string().default("."),
+      maxOutputBytes: z.number().int().min(1024).max(2_000_000).default(200_000),
+      service: z.string().optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.startProcess(args)),
+    (args) => classifyCommandRisk(args.cmd)
+  );
+
+  registerTool(server, audit, "exec.list", "List tracked long-running processes.", {}, async () => json(await controller.listProcesses()));
+
+  registerTool(
+    server,
+    audit,
+    "exec.logs",
+    "Read logs for a tracked long-running process.",
+    {
+      processId: z.string().min(1),
+      maxBytes: z.number().int().min(1).max(1_000_000).default(100_000)
+    },
+    async (args) => text(await controller.processLogs(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "exec.stop",
+    "Stop a tracked long-running process.",
+    {
+      processId: z.string().min(1)
+    },
+    async (args) => json(await controller.stopProcess(args)),
+    () => "medium"
+  );
+
+  registerTool(server, audit, "service.list", "List services in the active workspace.", {}, async () => json(await controller.listServices()));
+
+  registerTool(
+    server,
+    audit,
+    "service.logs",
+    "Read logs for a workspace service.",
+    {
+      service: z.string().default("dev"),
+      tail: z.number().int().min(1).max(5000).default(200)
+    },
+    async (args) => text(await controller.serviceLogs(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "service.restart",
+    "Restart a workspace service.",
+    {
+      service: z.string().default("dev")
+    },
+    async (args) => json(await controller.restartService(args)),
+    () => "medium"
+  );
+
+  registerTool(server, audit, "preview.list", "List previews for the active workspace.", {}, async () => json(await controller.listPreviews()));
+
+  registerTool(
+    server,
+    audit,
+    "preview.open",
+    "Open a local preview URL for a published workspace port.",
+    {
+      port: z.number().int().min(1).max(65535)
+    },
+    async (args) => json(await controller.openPreview(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "preview.close",
+    "Close preview tracking for a preview id or workspace port.",
+    {
+      previewId: z.string().optional(),
+      port: z.number().int().min(1).max(65535).optional()
+    },
+    async (args) => json(await controller.closePreview(args)),
+    () => "medium"
+  );
+
+  registerTool(server, audit, "deps.detect", "Detect the active workspace dependency manager.", {}, async () => json(await controller.detectDependencies()));
+
+  registerTool(
+    server,
+    audit,
+    "deps.install",
+    "Install dependencies using the detected or specified package manager.",
+    {
+      packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.installDependencies(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "deps.add",
+    "Add a dependency using the detected or specified package manager.",
+    {
+      name: z.string().min(1).max(200),
+      dev: z.boolean().default(false),
+      packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go"]).optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.addDependency(args)),
+    () => "medium"
+  );
+
+  registerTool(server, audit, "git.status", "Return git status for the active workspace.", {}, async () => text(await controller.gitStatus()));
+  registerTool(server, audit, "git.diff", "Return git diff for the active workspace.", {}, async () => text(await controller.gitDiff()));
+  registerTool(server, audit, "git.branch", "Return the current branch and local branch list.", {}, async () => text(await controller.gitBranch()));
+
+  registerTool(
+    server,
+    audit,
+    "git.checkout",
+    "Checkout an existing branch, or create and checkout a new local branch.",
+    {
+      branch: z.string().min(1).max(200),
+      create: z.boolean().default(false)
+    },
+    async (args) => text(await controller.gitCheckout(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "git.commit",
+    "Create a local git commit for workspace changes.",
+    {
+      message: z.string().min(1).max(500),
+      paths: z.array(z.string().min(1)).max(100).optional()
+    },
+    async (args) => text(await controller.gitCommit(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "git.restore",
+    "Restore a workspace path from git. Requires approval because it discards changes.",
+    {
+      path: z.string().min(1),
+      staged: z.boolean().default(false),
+      approvalId: z.string().optional()
+    },
+    async (args) => text(await controller.gitRestore(args)),
+    () => "high"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "approval.request",
+    "Create an approval request for a high-risk action.",
+    {
+      action: z.string().min(1),
+      reason: z.string().min(1),
+      risk: z.enum(["medium", "high"]).default("high")
+    },
+    async (args) => json(await controller.requestApproval({ action: args.action, reason: args.reason, risk: args.risk })),
+    () => "medium"
+  );
+
+  registerTool(server, audit, "approval.list", "List approval requests.", {}, async () => json(await controller.listApprovals()));
+
+  registerTool(
+    server,
+    audit,
+    "approval.status",
+    "Return approval subsystem or approval request status.",
+    {
+      approvalId: z.string().optional()
+    },
+    async (args) => {
+      if (args.approvalId) return json(await controller.approvalStatus(args.approvalId));
+      return json({
+        enabled: true,
+        respondRequiresSecret: true,
+        message: "approval.respond requires DEVRUNTIME_APPROVAL_SECRET. High-risk actions must be rerun with an approved approvalId."
+      });
+    }
+  );
+
+  registerTool(
+    server,
+    audit,
+    "approval.respond",
+    "Approve or deny a pending approval request. Requires the local approval secret.",
+    {
+      approvalId: z.string().min(1),
+      decision: z.enum(["approved", "denied"]),
+      secret: z.string().optional()
+    },
+    async (args) => json(await controller.respondApproval(args)),
+    () => "high"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "audit.list",
+    "List recent audit log entries.",
+    {
+      limit: z.number().int().min(1).max(500).default(100)
+    },
+    async (args) => json(await audit.list(args))
+  );
+
+  registerTool(server, audit, "runtime.status", "Return local runtime subsystem status.", {}, async () =>
+    json({
+      approvals: "enabled",
+      audit: "enabled",
+      longRunningProcesses: "enabled",
+      services: "enabled",
+      previews: "enabled",
+      persistence: "sqlite"
+    })
+  );
+
+  return server;
+}
+
+function registerTool(
+  server: McpServer,
+  audit: AuditLogger,
+  name: string,
+  description: string,
+  inputSchema: Record<string, z.ZodTypeAny>,
+  handler: (args: any) => Promise<ToolResult>,
+  risk: (args: any) => RiskLevel = () => riskForTool(name)
+): void {
+  server.registerTool(
+    name,
+    {
+      description,
+      inputSchema
+    },
+    async (args) => {
+      const computedRisk = risk(args);
+      try {
+        const result = await handler(args);
+        await audit.record({ tool: name, args, risk: computedRisk, result: "success" });
+        return result;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await audit.record({ tool: name, args, risk: computedRisk, result: computedRisk === "blocked" ? "denied" : "error", error: message });
+        return {
+          isError: true,
+          content: [{ type: "text", text: message }]
+        };
+      }
+    }
+  );
+}
+
+function text(value: string): ToolResult {
+  return {
+    content: [{ type: "text", text: value || "" }]
+  };
+}
+
+function json(value: unknown): ToolResult {
+  return text(JSON.stringify(value, null, 2));
+}
