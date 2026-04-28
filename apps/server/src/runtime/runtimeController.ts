@@ -15,7 +15,8 @@ import {
   type Project,
   type RuntimeState,
   type Service,
-  type Workspace
+  type Workspace,
+  type WorkspaceSnapshot
 } from "@mcp-dev-runtime/shared";
 import type { RuntimeConfig } from "../config.js";
 import { assertCommandAllowed } from "../policy/commandPolicy.js";
@@ -23,6 +24,7 @@ import { assertDependencyAllowedByNetworkPolicy, assertExecAllowedByNetworkPolic
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { resolveWorkspacePath } from "../policy/pathPolicy.js";
 import { StateStore } from "./stateStore.js";
+import { appendWorkspaceSnapshot, listWorkspaceSnapshots, snapshotDirectory, snapshotRepoPath, snapshotTemplateMetadataPath } from "./snapshots.js";
 import { writeWorkspaceTemplateMetadata, type TemplateMetadata } from "./templateMetadata.js";
 import type { RuntimeProvider } from "./types.js";
 
@@ -201,6 +203,81 @@ export class RuntimeController {
     await this.provider.stopWorkspace(workspace);
     await this.store.write(state);
     return workspace;
+  }
+
+  async snapshots(input: { workspaceId?: string } = {}): Promise<WorkspaceSnapshot[]> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    return listWorkspaceSnapshots(workspace);
+  }
+
+  async createSnapshot(input: { workspaceId?: string; label?: string } = {}): Promise<WorkspaceSnapshot> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const snapshot: WorkspaceSnapshot = {
+      id: id("snap"),
+      workspaceId: workspace.id,
+      label: input.label?.trim() || undefined,
+      createdAt: new Date().toISOString()
+    };
+    const targetDir = snapshotDirectory(workspace, snapshot.id);
+    await fs.mkdir(targetDir, { recursive: true });
+    await fs.cp(workspace.repoPath, snapshotRepoPath(workspace, snapshot.id), { recursive: true });
+    const templateMetadataPath = path.join(workspace.rootPath, ".runtime", "template.json");
+    try {
+      await fs.copyFile(templateMetadataPath, snapshotTemplateMetadataPath(workspace, snapshot.id));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    await appendWorkspaceSnapshot(workspace, snapshot);
+    return snapshot;
+  }
+
+  async restoreSnapshot(input: { workspaceId?: string; snapshotId?: string; approvalId?: string }): Promise<{ workspace: Workspace; snapshot: WorkspaceSnapshot }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    await this.assertApproved({
+      approvalId: input.approvalId,
+      action: "workspace.restore",
+      workspaceId: workspace.id,
+      request: { snapshotId: input.snapshotId ?? "latest" }
+    });
+    const snapshots = await listWorkspaceSnapshots(workspace);
+    const snapshot = input.snapshotId ? snapshots.find((item) => item.id === input.snapshotId) : snapshots[0];
+    if (!snapshot) throw new NotFoundError(input.snapshotId ? `Snapshot not found: ${input.snapshotId}` : "No snapshots found for this workspace.");
+
+    const wasRunning = (await this.provider.getWorkspaceStatus(workspace)) === "running";
+    if (wasRunning) {
+      await this.provider.stopWorkspace(workspace);
+    }
+
+    await fs.rm(workspace.repoPath, { recursive: true, force: true });
+    await fs.mkdir(workspace.repoPath, { recursive: true });
+    await fs.cp(snapshotRepoPath(workspace, snapshot.id), workspace.repoPath, { recursive: true });
+
+    const templateMetadataTarget = path.join(workspace.rootPath, ".runtime", "template.json");
+    try {
+      await fs.copyFile(snapshotTemplateMetadataPath(workspace, snapshot.id), templateMetadataTarget);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        await fs.rm(templateMetadataTarget, { force: true });
+      } else {
+        throw error;
+      }
+    }
+
+    markWorkspaceProcessesStopped(state, workspace.id);
+    workspace.lastUsedAt = new Date().toISOString();
+
+    if (wasRunning) {
+      await this.provider.startWorkspace(workspace);
+      workspace.status = "running";
+    } else {
+      workspace.status = "stopped";
+    }
+    await this.store.write(state);
+
+    return { workspace, snapshot };
   }
 
   async deleteWorkspace(input: { workspaceId?: string; approvalId?: string }): Promise<{ deletedWorkspaceId: string }> {
@@ -790,6 +867,15 @@ function diffDelta(before: string, after: string): string {
   if (!before) return after;
   if (after.startsWith(before)) return after.slice(before.length).trimStart();
   return after;
+}
+
+function markWorkspaceProcessesStopped(state: RuntimeState, workspaceId: string): void {
+  const now = new Date().toISOString();
+  for (const processRecord of state.processes) {
+    if (processRecord.workspaceId !== workspaceId || processRecord.status !== "running") continue;
+    processRecord.status = "stopped";
+    processRecord.endedAt = now;
+  }
 }
 
 function expireApprovalIfNeeded(approval: Approval): Approval {

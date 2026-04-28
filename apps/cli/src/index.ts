@@ -220,6 +220,33 @@ workspace
   });
 
 workspace
+  .command("snapshots")
+  .description("List snapshots for the active workspace.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.snapshots(), null, 2));
+  });
+
+workspace
+  .command("snapshot")
+  .description("Create a snapshot for the active workspace.")
+  .option("--label <label>", "Optional snapshot label")
+  .action(async (options: { label?: string }) => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.createSnapshot({ label: options.label }), null, 2));
+  });
+
+workspace
+  .command("restore")
+  .description("Restore the active workspace from a snapshot. Defaults to the latest snapshot.")
+  .argument("[snapshotId]", "Snapshot id to restore")
+  .requiredOption("--approval-id <approvalId>", "Approved workspace.restore approval id")
+  .action(async (snapshotId: string | undefined, options: { approvalId: string }) => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.restoreSnapshot({ snapshotId, approvalId: options.approvalId }), null, 2));
+  });
+
+workspace
   .command("shell")
   .description("Open a shell in the active workspace container.")
   .action(async () => {

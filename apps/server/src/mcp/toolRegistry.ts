@@ -115,6 +115,44 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     () => "high"
   );
 
+  registerTool(
+    server,
+    audit,
+    "workspace.snapshots",
+    "List snapshots for the active or selected workspace.",
+    {
+      workspaceId: z.string().optional()
+    },
+    async (args) => json(await controller.snapshots(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "workspace.snapshot",
+    "Create a filesystem snapshot for the active or selected workspace.",
+    {
+      workspaceId: z.string().optional(),
+      label: z.string().min(1).max(120).optional()
+    },
+    async (args) => json(await controller.createSnapshot(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "workspace.restore",
+    "Restore a workspace from a snapshot. Defaults to the latest snapshot and requires approval.",
+    {
+      workspaceId: z.string().optional(),
+      snapshotId: z.string().optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.restoreSnapshot(args)),
+    () => "high"
+  );
+
   registerTool(server, audit, "template.list", "List available workspace templates.", {}, async () => json(await controller.listTemplates()));
 
   registerTool(

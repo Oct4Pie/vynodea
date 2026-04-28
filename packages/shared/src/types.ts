@@ -112,6 +112,13 @@ export interface Preview {
   closedAt?: string;
 }
 
+export interface WorkspaceSnapshot {
+  id: string;
+  workspaceId: string;
+  label?: string;
+  createdAt: string;
+}
+
 export interface AuditLogEntry {
   timestamp: string;
   clientId: string;

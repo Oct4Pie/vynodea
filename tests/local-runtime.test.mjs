@@ -213,6 +213,28 @@ test("multi-service templates persist service metadata and support sidecar lifec
   });
 });
 
+test("workspace snapshots capture and restore repo state", async () => {
+  await withController(
+    async (controller) => {
+      await controller.createWorkspace({ name: "snapshot", template: "blank-node" });
+      await controller.writeFile({ path: "notes.txt", content: "before\n" });
+      const snapshot = await controller.createSnapshot({ label: "before-change" });
+      assert.equal(snapshot.label, "before-change");
+      assert.equal((await controller.snapshots()).length, 1);
+
+      await controller.writeFile({ path: "notes.txt", content: "after\n" });
+      await assert.rejects(() => controller.restoreSnapshot({}), /Approval required/);
+
+      const [approval] = await controller.listApprovals();
+      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      const restored = await controller.restoreSnapshot({ approvalId: approval.id });
+      assert.equal(restored.snapshot.id, snapshot.id);
+      assert.equal(await controller.readFile({ path: "notes.txt", maxBytes: 1000 }), "before\n");
+    },
+    { approvalSecret: "test-secret" }
+  );
+});
+
 test("high-risk commands create approval requests and require approval secret", async () => {
   await withController(async (controller) => {
     await controller.createWorkspace({ name: "approval" });

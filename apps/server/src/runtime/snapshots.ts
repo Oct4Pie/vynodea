@@ -1,0 +1,48 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import type { Workspace, WorkspaceSnapshot } from "@mcp-dev-runtime/shared";
+
+export async function listWorkspaceSnapshots(workspace: Workspace): Promise<WorkspaceSnapshot[]> {
+  try {
+    const raw = await fs.readFile(snapshotIndexPath(workspace), "utf8");
+    const snapshots = JSON.parse(raw) as WorkspaceSnapshot[];
+    return snapshots.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+export async function appendWorkspaceSnapshot(workspace: Workspace, snapshot: WorkspaceSnapshot): Promise<void> {
+  const snapshots = await listWorkspaceSnapshots(workspace);
+  snapshots.unshift(snapshot);
+  await writeSnapshotIndex(workspace, snapshots);
+}
+
+export function snapshotDirectory(workspace: Workspace, snapshotId: string): string {
+  return path.join(workspace.rootPath, ".runtime", "snapshots", snapshotId);
+}
+
+export function snapshotRepoPath(workspace: Workspace, snapshotId: string): string {
+  return path.join(snapshotDirectory(workspace, snapshotId), "repo");
+}
+
+export function snapshotTemplateMetadataPath(workspace: Workspace, snapshotId: string): string {
+  return path.join(snapshotDirectory(workspace, snapshotId), "template.json");
+}
+
+export async function removeWorkspaceSnapshot(workspace: Workspace, snapshotId: string): Promise<void> {
+  const snapshots = (await listWorkspaceSnapshots(workspace)).filter((snapshot) => snapshot.id !== snapshotId);
+  await writeSnapshotIndex(workspace, snapshots);
+  await fs.rm(snapshotDirectory(workspace, snapshotId), { recursive: true, force: true });
+}
+
+function snapshotIndexPath(workspace: Workspace): string {
+  return path.join(workspace.rootPath, ".runtime", "snapshots", "index.json");
+}
+
+async function writeSnapshotIndex(workspace: Workspace, snapshots: WorkspaceSnapshot[]): Promise<void> {
+  const target = snapshotIndexPath(workspace);
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, `${JSON.stringify(snapshots, null, 2)}\n`, "utf8");
+}

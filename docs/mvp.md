@@ -15,6 +15,7 @@ This repo is at a reasonable local MVP boundary.
 - SQLite runtime state.
 - Audit JSONL logging.
 - Workspace create/list/switch/start/stop/archive/delete.
+- Workspace snapshot/list/restore with approval-gated rollback.
 - Template-seeded workspaces.
 - Guarded workspace-relative filesystem tools.
 - Short and long-running exec tools.
@@ -95,5 +96,5 @@ node apps/cli/dist/index.js dashboard --port 3941
 
 - Remote-authenticated dashboard mode and richer connection profile management.
 - Redis sidecars and richer multi-service templates beyond Postgres.
-- Snapshot/restore and disk quotas.
+- Disk quotas.
 - Stronger network policy enforcement and secret injection.

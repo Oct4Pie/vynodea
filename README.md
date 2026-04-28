@@ -27,6 +27,7 @@ Create a local workspace from a template:
 node apps/cli/dist/index.js template list
 node apps/cli/dist/index.js workspace create demo --template blank-node
 node apps/cli/dist/index.js workspace start
+node apps/cli/dist/index.js workspace snapshot --label baseline
 node apps/cli/dist/index.js workspace shell
 ```
 
@@ -125,6 +126,9 @@ workspace.start
 workspace.stop
 workspace.archive
 workspace.delete
+workspace.snapshots
+workspace.snapshot
+workspace.restore
 
 fs.tree
 fs.read
@@ -189,6 +193,8 @@ Remote proxy connection profiles are stored in `~/.devruntime/connections.json`.
 Docker workspaces publish common local preview ports when the dev container is first created: `3000`, `3001`, `4173`, `5173`, `8000`, and `8080`. `preview.open` returns the mapped localhost URL for one of those ports.
 
 Multi-service templates persist workspace service metadata in `.runtime/template.json`. Sidecars such as Postgres are managed through `service.list`, `service.start`, `service.stop`, `service.restart`, and the shared workspace network policy.
+
+Workspace snapshots are stored under `.runtime/snapshots`. `workspace.snapshot` captures the repo filesystem and template metadata, and `workspace.restore` rolls the workspace back to the latest or selected snapshot after approval.
 
 See [docs/mvp.md](docs/mvp.md) for the local MVP boundary and post-MVP work.
 

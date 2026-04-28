@@ -53,6 +53,9 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "workspace.stop": "workspace:stop",
   "workspace.archive": "workspace:delete",
   "workspace.delete": "workspace:delete",
+  "workspace.snapshots": "workspace:read",
+  "workspace.snapshot": "workspace:read",
+  "workspace.restore": "workspace:delete",
 
   "template.list": "workspace:read",
   "runtime.status": "workspace:read",
