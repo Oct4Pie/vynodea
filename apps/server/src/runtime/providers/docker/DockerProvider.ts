@@ -2,13 +2,17 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { execa } from "execa";
 import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@mcp-dev-runtime/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
+import { buildDevContainerHardeningArgs } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
 import type { RuntimeProvider } from "../../types.js";
 
 const previewPorts = [3000, 3001, 4173, 5173, 8000, 8080];
 
 export class DockerProvider implements RuntimeProvider {
-  constructor(private readonly image: string) {}
+  constructor(
+    private readonly image: string,
+    private readonly options: { strictContainers: boolean } = { strictContainers: true }
+  ) {}
 
   async createWorkspace(workspace: Workspace): Promise<void> {
     if (workspace.networkPolicy === "deps") await this.ensureNetwork(this.depsNetworkName(workspace));
@@ -48,18 +52,7 @@ export class DockerProvider implements RuntimeProvider {
       targetNetwork,
       "--workdir",
       "/workspace/repo",
-      "--user",
-      "1000:1000",
-      "--security-opt",
-      "no-new-privileges:true",
-      "--cap-drop",
-      "ALL",
-      "--pids-limit",
-      "512",
-      "--memory",
-      "2g",
-      "--cpus",
-      "2.0",
+      ...buildDevContainerHardeningArgs(this.options),
       ...cacheArgs(),
       "-v",
       `${workspace.repoPath}:/workspace/repo`,

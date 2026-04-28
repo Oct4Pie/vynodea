@@ -30,6 +30,7 @@ This repo is at a reasonable local MVP boundary.
 - CLI doctor, template listing, and workspace commands.
 - Shared cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go inside the dev container.
 - Snapshot retention pruning with configurable per-workspace limits.
+- Strict dev-container profile with read-only rootfs, tmpfs runtime paths, non-root user, dropped capabilities, and no-new-privileges by default.
 
 ## Default Safety Rules
 
@@ -105,4 +106,5 @@ node apps/cli/dist/index.js dashboard --port 3941
 - Richer dashboard session management and connection profile management.
 - Richer template catalog and service-specific setup flows.
 - Harder quota enforcement for arbitrary writes performed inside long-running commands.
+- Full daemon-level rootless enforcement beyond host capability detection and diagnostics.
 - Stronger network policy enforcement.

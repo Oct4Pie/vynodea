@@ -219,6 +219,8 @@ Workspace repo storage is capped by `DEVRUNTIME_WORKSPACE_QUOTA_BYTES` and older
 
 `deps` network policy now moves the dev container onto a separate install bridge and stops non-dev sidecars, so dependency installs still work but workspace services and previews stay unavailable until the policy returns to `dev` or `open`.
 
+Dev containers run in strict mode by default: non-root user, dropped capabilities, `no-new-privileges`, read-only root filesystem, and tmpfs mounts for writable runtime paths. Set `DEVRUNTIME_STRICT_CONTAINERS=false` to relax that profile. `DEVRUNTIME_REQUIRE_ROOTLESS_DOCKER=true` makes `doctor` fail unless the Docker daemon reports rootless mode.
+
 See [docs/mvp.md](docs/mvp.md) for the local MVP boundary and post-MVP work.
 
 Useful docs:

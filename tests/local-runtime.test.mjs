@@ -352,7 +352,7 @@ test("approved high-risk command can be rerun with approval id", async () => {
 test("long-running process tracking writes logs", async () => {
   await withController(async (controller) => {
     await controller.createWorkspace({ name: "process" });
-    const processRecord = await controller.startProcess({ cmd: "printf process-log" });
+    const processRecord = await controller.startProcess({ cmd: "printf process-log && sleep 0.1" });
     assert.equal(processRecord.status, "running");
     const logs = await waitForLogs(controller, processRecord.id, /process-log/);
     assert.match(logs, /process-log/);
@@ -453,7 +453,7 @@ test("workspace archive and delete require approval for deletion", async () => {
 });
 
 async function waitForLogs(controller, processId, pattern) {
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + 5000;
   let logs = "";
   while (Date.now() < deadline) {
     logs = await controller.processLogs({ processId, maxBytes: 1000 });

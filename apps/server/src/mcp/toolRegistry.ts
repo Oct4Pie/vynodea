@@ -6,6 +6,7 @@ import { loadConfig } from "../config.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { ALL_SCOPES, TOOL_SCOPES, hasScope } from "../policy/scopes.js";
+import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
 
 type ToolResult = {
   content: Array<{ type: "text"; text: string }>;
@@ -17,12 +18,13 @@ export interface McpAuthContext {
 }
 
 export function createMcpServer(controller: RuntimeController, auth: McpAuthContext = { scopes: [...ALL_SCOPES] }): McpServer {
+  const config = loadConfig();
   const server = new McpServer({
     name: "mcp-dev-runtime",
     version: "0.1.0"
   });
   (server as unknown as { authContext: McpAuthContext }).authContext = auth;
-  const audit = new AuditLogger(loadConfig().auditLogPath);
+  const audit = new AuditLogger(config.auditLogPath);
 
   registerTool(server, audit, "workspace.list", "List known workspaces.", {}, async () => {
     const workspaces = await controller.listWorkspaces();
@@ -607,7 +609,9 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       previews: "enabled",
       secrets: "enabled",
       storage: "enabled",
-      persistence: "sqlite"
+      persistence: "sqlite",
+      containerHardening: describeContainerHardening({ strictContainers: config.strictContainers }),
+      rootlessDockerRequired: config.requireRootlessDocker
     })
   );
 

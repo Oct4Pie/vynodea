@@ -10,7 +10,7 @@ export { startDashboardServer };
 
 export function createRuntimeController(): RuntimeController {
   const config = loadConfig();
-  return new RuntimeController(config, new DockerProvider(config.defaultImage));
+  return new RuntimeController(config, new DockerProvider(config.defaultImage, { strictContainers: config.strictContainers }));
 }
 
 export async function runStdioMcpServer(): Promise<void> {
@@ -20,12 +20,12 @@ export async function runStdioMcpServer(): Promise<void> {
 
 export async function runHttpMcpServer(): Promise<HttpServerHandle> {
   const config = loadConfig();
-  const controller = new RuntimeController(config, new DockerProvider(config.defaultImage));
+  const controller = new RuntimeController(config, new DockerProvider(config.defaultImage, { strictContainers: config.strictContainers }));
   return startHttpServer(controller, config);
 }
 
 export async function runDashboardServer(input: { host?: string; port?: number } = {}): Promise<DashboardServerHandle> {
   const config = loadConfig();
-  const controller = new RuntimeController(config, new DockerProvider(config.defaultImage));
+  const controller = new RuntimeController(config, new DockerProvider(config.defaultImage, { strictContainers: config.strictContainers }));
   return startDashboardServer(controller, config, input);
 }

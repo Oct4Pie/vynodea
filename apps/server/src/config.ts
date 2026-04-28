@@ -24,6 +24,8 @@ export interface RuntimeConfig {
   oauthBootstrapSecret?: string;
   workspaceQuotaBytes: number;
   snapshotRetentionCount: number;
+  strictContainers: boolean;
+  requireRootlessDocker: boolean;
 }
 
 export function loadConfig(): RuntimeConfig {
@@ -56,6 +58,8 @@ export function loadConfig(): RuntimeConfig {
     mcpResource: process.env.DEVRUNTIME_MCP_RESOURCE ?? `${publicUrl}/mcp`,
     oauthBootstrapSecret: process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET,
     workspaceQuotaBytes: Number(process.env.DEVRUNTIME_WORKSPACE_QUOTA_BYTES ?? "2147483648"),
-    snapshotRetentionCount: Number(process.env.DEVRUNTIME_SNAPSHOT_RETENTION ?? "5")
+    snapshotRetentionCount: Number(process.env.DEVRUNTIME_SNAPSHOT_RETENTION ?? "5"),
+    strictContainers: process.env.DEVRUNTIME_STRICT_CONTAINERS !== "false",
+    requireRootlessDocker: process.env.DEVRUNTIME_REQUIRE_ROOTLESS_DOCKER === "true"
   };
 }

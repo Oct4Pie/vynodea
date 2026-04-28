@@ -31,11 +31,11 @@ program
     if (options.remote) {
       const checks = await checkRemote(options.remote);
       for (const check of checks) {
-        const marker = check.ok ? "ok" : "fail";
+        const marker = check.level;
         const detail = check.detail ? ` - ${check.detail}` : "";
         console.log(`${marker.padEnd(4)} ${check.label}${detail}`);
       }
-      if (checks.some((check) => !check.ok)) process.exitCode = 1;
+      if (checks.some((check) => check.level === "fail")) process.exitCode = 1;
       return;
     }
 
@@ -45,12 +45,13 @@ program
       await checkCommand("pnpm", ["--version"], "pnpm"),
       await checkCommand("docker", ["--version"], "Docker CLI"),
       await checkCommand("docker", ["info", "--format", "{{.ServerVersion}}"], "Docker daemon"),
+      await checkDockerSecurity(config.requireRootlessDocker),
       await checkWritable(config.dataDir, "Runtime data directory"),
       await checkPort(3939, "Local proxy port 3939")
     ];
 
     for (const check of checks) {
-      const marker = check.ok ? "ok" : "fail";
+      const marker = check.level;
       const detail = check.detail ? ` - ${check.detail}` : "";
       console.log(`${marker.padEnd(4)} ${check.label}${detail}`);
     }
@@ -67,7 +68,7 @@ program
       )
     );
 
-    if (checks.some((check) => !check.ok)) {
+    if (checks.some((check) => check.level === "fail")) {
       process.exitCode = 1;
     }
   });
@@ -370,19 +371,19 @@ program.parseAsync().catch((error: unknown) => {
   process.exit(1);
 });
 
-async function checkCommand(command: string, args: string[], label: string): Promise<{ ok: boolean; label: string; detail?: string }> {
+async function checkCommand(command: string, args: string[], label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
   const result = await execa(command, args, { reject: false, timeout: 10_000 });
   return {
-    ok: result.exitCode === 0,
+    level: result.exitCode === 0 ? "ok" : "fail",
     label,
     detail: result.exitCode === 0 ? (result.stdout || result.stderr).trim() : (result.stderr || result.shortMessage || "command failed").trim()
   };
 }
 
-async function checkRemote(remote: string): Promise<Array<{ ok: boolean; label: string; detail?: string }>> {
+async function checkRemote(remote: string): Promise<Array<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }>> {
   const mcpUrl = normalizeMcpUrl(remote);
   const origin = new URL(mcpUrl);
-  const checks: Array<{ ok: boolean; label: string; detail?: string }> = [];
+  const checks: Array<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> = [];
 
   const health = await fetchCheck(new URL("/health", origin), "Remote health endpoint");
   checks.push(health);
@@ -396,17 +397,17 @@ async function checkRemote(remote: string): Promise<Array<{ ok: boolean; label: 
     const metadata = await fetchJsonCheck(new URL("/.well-known/oauth-authorization-server", issuer), "Authorization server metadata");
     checks.push(metadata.check);
     checks.push({
-      ok: Boolean(metadata.body?.authorization_endpoint && metadata.body?.token_endpoint),
+      level: metadata.body?.authorization_endpoint && metadata.body?.token_endpoint ? "ok" : "fail",
       label: "OAuth endpoints",
       detail: metadata.body?.token_endpoint ? "authorization and token endpoints advertised" : "missing authorization or token endpoint"
     });
     checks.push({
-      ok: Boolean(metadata.body?.registration_endpoint),
+      level: metadata.body?.registration_endpoint ? "ok" : "fail",
       label: "Dynamic client registration",
       detail: metadata.body?.registration_endpoint ?? "registration endpoint not advertised"
     });
   } else {
-    checks.push({ ok: false, label: "Authorization server metadata", detail: "protected resource metadata has no authorization_servers entry" });
+    checks.push({ level: "fail", label: "Authorization server metadata", detail: "protected resource metadata has no authorization_servers entry" });
   }
 
   const unauthorized = await fetch(mcpUrl, {
@@ -416,12 +417,12 @@ async function checkRemote(remote: string): Promise<Array<{ ok: boolean; label: 
   }).catch((error: unknown) => error);
   if (unauthorized instanceof Response) {
     checks.push({
-      ok: unauthorized.status === 401 && /Bearer/i.test(unauthorized.headers.get("www-authenticate") ?? ""),
+      level: unauthorized.status === 401 && /Bearer/i.test(unauthorized.headers.get("www-authenticate") ?? "") ? "ok" : "fail",
       label: "MCP auth challenge",
       detail: `HTTP ${unauthorized.status}${unauthorized.headers.get("www-authenticate") ? ` ${unauthorized.headers.get("www-authenticate")}` : ""}`
     });
   } else {
-    checks.push({ ok: false, label: "MCP auth challenge", detail: unauthorized instanceof Error ? unauthorized.message : String(unauthorized) });
+    checks.push({ level: "fail", label: "MCP auth challenge", detail: unauthorized instanceof Error ? unauthorized.message : String(unauthorized) });
   }
 
   return checks;
@@ -433,45 +434,69 @@ function normalizeMcpUrl(value: string): string {
   return url.href;
 }
 
-async function fetchCheck(url: URL, label: string): Promise<{ ok: boolean; label: string; detail?: string }> {
+async function fetchCheck(url: URL, label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
   try {
     const response = await fetch(url);
-    return { ok: response.ok, label, detail: `HTTP ${response.status}` };
+    return { level: response.ok ? "ok" : "fail", label, detail: `HTTP ${response.status}` };
   } catch (error) {
-    return { ok: false, label, detail: error instanceof Error ? error.message : String(error) };
+    return { level: "fail", label, detail: error instanceof Error ? error.message : String(error) };
   }
 }
 
-async function fetchJsonCheck(url: URL, label: string): Promise<{ check: { ok: boolean; label: string; detail?: string }; body?: any }> {
+async function fetchJsonCheck(url: URL, label: string): Promise<{ check: { level: "ok" | "warn" | "fail"; label: string; detail?: string }; body?: any }> {
   try {
     const response = await fetch(url);
-    if (!response.ok) return { check: { ok: false, label, detail: `HTTP ${response.status}` } };
+    if (!response.ok) return { check: { level: "fail", label, detail: `HTTP ${response.status}` } };
     const body = await response.json();
-    return { check: { ok: true, label, detail: url.href }, body };
+    return { check: { level: "ok", label, detail: url.href }, body };
   } catch (error) {
-    return { check: { ok: false, label, detail: error instanceof Error ? error.message : String(error) } };
+    return { check: { level: "fail", label, detail: error instanceof Error ? error.message : String(error) } };
   }
 }
 
-async function checkWritable(dir: string, label: string): Promise<{ ok: boolean; label: string; detail?: string }> {
+async function checkWritable(dir: string, label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
   try {
     await fs.mkdir(dir, { recursive: true });
     await fs.access(dir, fsConstants.W_OK);
-    return { ok: true, label, detail: dir };
+    return { level: "ok", label, detail: dir };
   } catch (error) {
-    return { ok: false, label, detail: error instanceof Error ? error.message : String(error) };
+    return { level: "fail", label, detail: error instanceof Error ? error.message : String(error) };
   }
 }
 
-async function checkPort(port: number, label: string): Promise<{ ok: boolean; label: string; detail?: string }> {
+async function checkPort(port: number, label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
   return new Promise((resolve) => {
     const server = net.createServer();
-    server.once("error", (error) => resolve({ ok: false, label, detail: error.message }));
+    server.once("error", (error) => resolve({ level: "fail", label, detail: error.message }));
     server.once("listening", () => {
-      server.close(() => resolve({ ok: true, label, detail: "available" }));
+      server.close(() => resolve({ level: "ok", label, detail: "available" }));
     });
     server.listen(port, "127.0.0.1");
   });
+}
+
+async function checkDockerSecurity(requireRootlessDocker: boolean): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
+  const result = await execa("docker", ["info", "--format", "{{json .}}"], { reject: false, timeout: 10_000 });
+  if (result.exitCode !== 0) {
+    return { level: "fail", label: "Docker security profile", detail: (result.stderr || result.shortMessage || "docker info failed").trim() };
+  }
+  try {
+    const info = JSON.parse(result.stdout) as { SecurityOptions?: string[]; Rootless?: boolean };
+    const rootless = Boolean(info.Rootless);
+    const security = info.SecurityOptions ?? [];
+    const seccomp = security.some((item) => item.includes("seccomp"));
+    const apparmor = security.some((item) => item.includes("apparmor"));
+    const detail = `rootless=${rootless ? "yes" : "no"}, seccomp=${seccomp ? "yes" : "no"}, apparmor=${apparmor ? "yes" : "no"}`;
+    if (requireRootlessDocker && !rootless) {
+      return { level: "fail", label: "Docker security profile", detail };
+    }
+    if (!rootless) {
+      return { level: "warn", label: "Docker security profile", detail };
+    }
+    return { level: "ok", label: "Docker security profile", detail };
+  } catch (error) {
+    return { level: "fail", label: "Docker security profile", detail: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function redactProfile(profile: Awaited<ReturnType<typeof loadConnectionProfile>>): Record<string, unknown> {
