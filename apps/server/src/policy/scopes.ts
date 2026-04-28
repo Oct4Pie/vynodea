@@ -1,0 +1,103 @@
+export const DEFAULT_AI_SCOPES = [
+  "workspace:read",
+  "workspace:create",
+  "workspace:switch",
+  "workspace:start",
+  "workspace:stop",
+  "fs:read",
+  "fs:write",
+  "fs:patch",
+  "fs:search",
+  "exec:run",
+  "exec:long_running",
+  "deps:read",
+  "deps:install",
+  "deps:add",
+  "git:read",
+  "git:commit",
+  "service:read",
+  "service:lifecycle",
+  "preview:read",
+  "preview:open",
+  "approval:request",
+  "audit:read"
+] as const;
+
+export const ALL_SCOPES = [
+  ...DEFAULT_AI_SCOPES,
+  "workspace:delete",
+  "fs:delete",
+  "exec:network",
+  "exec:dangerous",
+  "deps:remove",
+  "git:write",
+  "git:push",
+  "preview:public",
+  "secrets:list",
+  "secrets:use",
+  "secrets:read",
+  "approval:respond"
+] as const;
+
+export type RuntimeScope = (typeof ALL_SCOPES)[number];
+
+export const TOOL_SCOPES: Record<string, RuntimeScope> = {
+  "workspace.list": "workspace:read",
+  "workspace.current": "workspace:read",
+  "workspace.status": "workspace:read",
+  "workspace.create": "workspace:create",
+  "workspace.switch": "workspace:switch",
+  "workspace.start": "workspace:start",
+  "workspace.stop": "workspace:stop",
+  "workspace.archive": "workspace:delete",
+  "workspace.delete": "workspace:delete",
+
+  "template.list": "workspace:read",
+  "runtime.status": "workspace:read",
+
+  "fs.tree": "fs:read",
+  "fs.read": "fs:read",
+  "fs.stat": "fs:read",
+  "fs.search": "fs:search",
+  "fs.write": "fs:write",
+  "fs.move": "fs:write",
+  "fs.patch": "fs:patch",
+  "fs.delete": "fs:delete",
+
+  "exec.run": "exec:run",
+  "exec.start": "exec:long_running",
+  "exec.list": "exec:long_running",
+  "exec.logs": "exec:long_running",
+  "exec.stop": "exec:long_running",
+
+  "deps.detect": "deps:read",
+  "deps.install": "deps:install",
+  "deps.add": "deps:add",
+
+  "service.list": "service:read",
+  "service.logs": "service:read",
+  "service.restart": "service:lifecycle",
+
+  "preview.list": "preview:read",
+  "preview.open": "preview:open",
+  "preview.close": "preview:open",
+
+  "git.status": "git:read",
+  "git.diff": "git:read",
+  "git.branch": "git:read",
+  "git.checkout": "git:write",
+  "git.restore": "git:write",
+  "git.commit": "git:commit",
+
+  "approval.request": "approval:request",
+  "approval.status": "approval:request",
+  "approval.list": "approval:request",
+  "approval.respond": "approval:respond",
+
+  "audit.list": "audit:read"
+};
+
+export function hasScope(grantedScopes: Iterable<string>, requiredScope: RuntimeScope): boolean {
+  const granted = new Set(grantedScopes);
+  return granted.has(requiredScope);
+}

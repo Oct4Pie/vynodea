@@ -4,33 +4,9 @@ import path from "node:path";
 import { createRemoteJWKSet, exportJWK, generateKeyPair, jwtVerify } from "jose";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RuntimeConfig } from "../config.js";
+import { DEFAULT_AI_SCOPES } from "../policy/scopes.js";
 
 type DatabaseSyncConstructor = typeof import("node:sqlite").DatabaseSync;
-
-const defaultScopes = [
-  "workspace:read",
-  "workspace:create",
-  "workspace:switch",
-  "workspace:start",
-  "workspace:stop",
-  "fs:read",
-  "fs:write",
-  "fs:patch",
-  "fs:search",
-  "exec:run",
-  "exec:long_running",
-  "deps:read",
-  "deps:install",
-  "deps:add",
-  "git:read",
-  "git:commit",
-  "service:read",
-  "service:lifecycle",
-  "preview:read",
-  "preview:open",
-  "approval:request",
-  "audit:read"
-];
 
 export interface OAuthRuntime {
   handle(req: IncomingMessage, res: ServerResponse): Promise<void>;
@@ -75,7 +51,7 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
         getResourceServerInfo: async (_ctx: unknown, resource: string) => {
           if (resource !== config.mcpResource) return undefined;
           return {
-            scope: defaultScopes.join(" "),
+            scope: DEFAULT_AI_SCOPES.join(" "),
             audience: config.mcpResource,
             accessTokenTTL: 60 * 60,
             accessTokenFormat: "jwt",
@@ -90,7 +66,7 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
       methods: ["S256"],
       required: () => true
     },
-    scopes: ["openid", "offline_access", ...defaultScopes],
+    scopes: ["openid", "offline_access", ...DEFAULT_AI_SCOPES],
     ttl: {
       AccessToken: 60 * 60,
       AuthorizationCode: 10 * 60,
@@ -133,7 +109,7 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
       return {
         resource: config.mcpResource,
         authorization_servers: [config.oauthIssuer],
-        scopes_supported: defaultScopes,
+        scopes_supported: DEFAULT_AI_SCOPES,
         bearer_methods_supported: ["header"],
         resource_name: "MCP Dev Runtime"
       };

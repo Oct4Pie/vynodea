@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createOAuthRuntime, type OAuthRuntime } from "../auth/oauthServer.js";
 import type { RuntimeConfig } from "../config.js";
+import { ALL_SCOPES } from "../policy/scopes.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 import { createMcpServer } from "./toolRegistry.js";
 
@@ -59,36 +60,20 @@ export async function startHttpServer(controller: RuntimeController, config: Run
         res.end();
         return;
       }
-      if (requireBearer) {
-        const token = bearerToken(req);
-        if (oauth) {
-          if (!token) {
-            sendUnauthorized(res, oauth, "Missing bearer token");
-            return;
-          }
-          try {
-            await oauth.verifyBearer(token);
-          } catch {
-            sendUnauthorized(res, oauth, "Invalid bearer token");
-            return;
-          }
-        } else if (!hasValidBearer(req, config.httpBearerToken)) {
-          res.setHeader("WWW-Authenticate", "Bearer");
-          sendText(res, 401, "Unauthorized");
-          return;
-        }
-      }
-
       if (!config.oauthEnabled && !config.httpBearerToken && !isLoopbackHost(config.httpHost)) {
         sendText(res, 401, "Unauthorized");
         return;
       }
 
       if (req.method === "POST") {
-        await handlePost({ req, res, transports, controller });
+        const scopes = await authenticateRequest({ req, res, config, oauth, requireBearer });
+        if (!scopes) return;
+        await handlePost({ req, res, transports, controller, scopes });
         return;
       }
       if (req.method === "GET" || req.method === "DELETE") {
+        const scopes = await authenticateRequest({ req, res, config, oauth, requireBearer });
+        if (!scopes) return;
         await handleSessionRequest({ req, res, transports });
         return;
       }
@@ -129,6 +114,7 @@ async function handlePost(input: {
   res: ServerResponse;
   transports: TransportMap;
   controller: RuntimeController;
+  scopes: string[];
 }): Promise<void> {
   const body = await readJsonBody(input.req);
   const sessionId = header(input.req, "mcp-session-id");
@@ -146,7 +132,7 @@ async function handlePost(input: {
       const closedSessionId = transport?.sessionId;
       if (closedSessionId) delete input.transports[closedSessionId];
     };
-    await createMcpServer(input.controller).connect(transport);
+    await createMcpServer(input.controller, { scopes: input.scopes }).connect(transport);
   }
 
   if (!transport) {
@@ -219,6 +205,37 @@ function setCorsHeaders(req: IncomingMessage, res: ServerResponse, config: Runti
 
 function hasValidBearer(req: IncomingMessage, expectedToken?: string): boolean {
   return Boolean(expectedToken && bearerToken(req) === expectedToken);
+}
+
+async function authenticateRequest(input: {
+  req: IncomingMessage;
+  res: ServerResponse;
+  config: RuntimeConfig;
+  oauth?: OAuthRuntime;
+  requireBearer: boolean;
+}): Promise<string[] | undefined> {
+  if (!input.requireBearer) return [...ALL_SCOPES];
+
+  const token = bearerToken(input.req);
+  if (input.oauth) {
+    if (!token) {
+      sendUnauthorized(input.res, input.oauth, "Missing bearer token");
+      return undefined;
+    }
+    try {
+      return (await input.oauth.verifyBearer(token)).scopes;
+    } catch {
+      sendUnauthorized(input.res, input.oauth, "Invalid bearer token");
+      return undefined;
+    }
+  }
+
+  if (!hasValidBearer(input.req, input.config.httpBearerToken)) {
+    input.res.setHeader("WWW-Authenticate", "Bearer");
+    sendText(input.res, 401, "Unauthorized");
+    return undefined;
+  }
+  return [...ALL_SCOPES];
 }
 
 function bearerToken(req: IncomingMessage): string | undefined {

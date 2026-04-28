@@ -172,7 +172,13 @@ test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer 
         requestInit: { headers: { Authorization: `Bearer ${token.access_token}` } }
       });
       await client.connect(transport);
-      assert.ok((await client.listTools()).tools.some((tool) => tool.name === "workspace.list"));
+      const tools = await client.listTools();
+      assert.ok(tools.tools.some((tool) => tool.name === "workspace.list"));
+      assert.ok(tools.tools.some((tool) => tool.name === "fs.read"));
+      assert.ok(!tools.tools.some((tool) => tool.name === "fs.write"));
+      const writeResult = await client.callTool({ name: "fs.write", arguments: { path: "blocked.txt", content: "nope" } });
+      assert.equal(writeResult.isError, true);
+      assert.match(writeResult.content[0].text, /not found|disabled/i);
       await transport.close();
     },
     (port) => ({

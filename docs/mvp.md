@@ -7,6 +7,7 @@ This repo is at a reasonable local MVP boundary.
 - Local stdio MCP server.
 - Local Streamable HTTP MCP server.
 - OAuth-compatible Streamable HTTP mode with DCR, PKCE, protected resource metadata, and JWT bearer validation.
+- Per-tool OAuth scope filtering and enforcement for remote HTTP sessions.
 - Docker-backed isolated workspaces.
 - SQLite runtime state.
 - Audit JSONL logging.
@@ -73,7 +74,6 @@ node apps/cli/dist/index.js serve --http --oauth --port 3939 --public-url http:/
 
 ## Post-MVP
 
-- Per-tool OAuth scope enforcement.
 - Local OAuth sidecar proxy.
 - Web dashboard for approvals, diffs, previews, audit logs, and connection profiles.
 - Multi-service templates with Postgres/Redis.

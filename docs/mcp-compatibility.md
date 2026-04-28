@@ -56,6 +56,7 @@ OAuth mode uses `oidc-provider` for the authorization server and `jose` for JWT 
 - Local bootstrap-secret interaction page.
 - Persisted JWKS signing keys.
 - Issuer, audience, expiration, and bearer-token validation on `/mcp`.
+- Per-tool scope filtering and enforcement. `tools/list` only shows tools allowed by the token, and direct calls to disabled tools return MCP tool errors.
 
 Start it locally:
 
@@ -75,4 +76,4 @@ http://127.0.0.1:3939/oauth/register
 http://127.0.0.1:3939/oauth/jwks
 ```
 
-Current limitation: OAuth scopes are advertised and included in issued tokens, but per-tool scope enforcement is still a follow-up policy-layer task.
+Local stdio does not use OAuth. It runs with the local all-scopes context because the user already controls the local process.
