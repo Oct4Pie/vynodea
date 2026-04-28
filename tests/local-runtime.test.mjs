@@ -193,6 +193,7 @@ test("templates can seed new workspaces", async () => {
   await withController(async (controller) => {
     const templates = await controller.listTemplates();
     assert.ok(templates.some((template) => template.name === "blank-node"));
+    assert.ok(templates.some((template) => template.name === "blank-fullstack"));
     assert.ok(templates.some((template) => template.name === "next-express-postgres"));
     assert.ok(templates.some((template) => template.name === "vite-fastapi-postgres"));
     await controller.createWorkspace({ name: "templated", template: "blank-node" });
@@ -207,18 +208,22 @@ test("templates can seed new workspaces", async () => {
 
 test("multi-service templates persist service metadata and support sidecar lifecycle", async () => {
   await withController(async (controller) => {
-    const workspace = await controller.createWorkspace({ name: "fullstack", template: "next-express-postgres" });
+    const workspace = await controller.createWorkspace({ name: "fullstack", template: "blank-fullstack" });
     const metadata = JSON.parse(await fs.readFile(path.join(workspace.rootPath, ".runtime", "template.json"), "utf8"));
-    assert.equal(metadata.name, "next-express-postgres");
+    assert.equal(metadata.name, "blank-fullstack");
     assert.equal(metadata.services[1].name, "postgres");
+    assert.equal(metadata.services[2].name, "redis");
 
     const initialServices = await controller.listServices();
-    assert.equal(initialServices.length, 2);
+    assert.equal(initialServices.length, 3);
     assert.equal(initialServices[1].name, "postgres");
     assert.equal(initialServices[1].status, "created");
+    assert.equal(initialServices[2].name, "redis");
+    assert.equal(initialServices[2].status, "created");
 
     const started = await controller.startService({ service: "postgres" });
     assert.equal(started.find((service) => service.name === "postgres")?.status, "running");
+    assert.equal(started.find((service) => service.name === "redis")?.status, "created");
 
     const stopped = await controller.stopService({ service: "postgres" });
     assert.equal(stopped.find((service) => service.name === "postgres")?.status, "stopped");

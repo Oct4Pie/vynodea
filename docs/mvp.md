@@ -17,6 +17,7 @@ This repo is at a reasonable local MVP boundary.
 - Workspace create/list/switch/start/stop/archive/delete.
 - Workspace snapshot/list/restore with approval-gated rollback.
 - Template-seeded workspaces.
+- Multi-service templates including a blank full-stack starter with Postgres and Redis sidecars.
 - Guarded workspace-relative filesystem tools.
 - Short and long-running exec tools.
 - Dependency detection/install/add wrappers.
@@ -25,6 +26,7 @@ This repo is at a reasonable local MVP boundary.
 - Service/log/preview tools for the dev container and template sidecars.
 - Workspace-scoped secret list/set/use with command injection but no raw secret reads.
 - CLI doctor, template listing, and workspace commands.
+- Shared cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go inside the dev container.
 
 ## Default Safety Rules
 
@@ -97,6 +99,6 @@ node apps/cli/dist/index.js dashboard --port 3941
 ## Post-MVP
 
 - Remote-authenticated dashboard mode and richer connection profile management.
-- Redis sidecars and richer multi-service templates beyond Postgres.
+- Richer template catalog and service-specific setup flows.
 - Disk quotas.
 - Stronger network policy enforcement.

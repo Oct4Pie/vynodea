@@ -35,6 +35,7 @@ Templates currently include:
 
 ```txt
 blank-node
+blank-fullstack
 blank-python
 next-express-postgres
 vite-fastapi-postgres
@@ -201,6 +202,8 @@ Docker workspaces publish common local preview ports when the dev container is f
 Multi-service templates persist workspace service metadata in `.runtime/template.json`. Sidecars such as Postgres are managed through `service.list`, `service.start`, `service.stop`, `service.restart`, and the shared workspace network policy.
 
 Workspace snapshots are stored under `.runtime/snapshots`. `workspace.snapshot` captures the repo filesystem and template metadata, and `workspace.restore` rolls the workspace back to the latest or selected snapshot after approval.
+
+The dev container mounts shared package-manager cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go module/build caches so repeated installs do not start from zero.
 
 See [docs/mvp.md](docs/mvp.md) for the local MVP boundary and post-MVP work.
 

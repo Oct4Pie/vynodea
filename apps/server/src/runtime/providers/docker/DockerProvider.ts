@@ -58,6 +58,7 @@ export class DockerProvider implements RuntimeProvider {
       "2g",
       "--cpus",
       "2.0",
+      ...cacheArgs(),
       "-v",
       `${workspace.repoPath}:/workspace/repo`,
       ...previewPorts.flatMap((port) => ["-p", `127.0.0.1::${port}`]),
@@ -288,4 +289,39 @@ export class DockerProvider implements RuntimeProvider {
 function envArgs(env: Record<string, string> | undefined): string[] {
   if (!env) return [];
   return Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
+}
+
+function cacheArgs(): string[] {
+  return [
+    "-e",
+    "NPM_CONFIG_CACHE=/cache/npm",
+    "-e",
+    "PNPM_HOME=/cache/pnpm",
+    "-e",
+    "YARN_CACHE_FOLDER=/cache/yarn",
+    "-e",
+    "PIP_CACHE_DIR=/cache/pip",
+    "-e",
+    "UV_CACHE_DIR=/cache/uv",
+    "-e",
+    "CARGO_HOME=/cache/cargo",
+    "-e",
+    "GOMODCACHE=/cache/go/pkg/mod",
+    "-e",
+    "GOCACHE=/cache/go/build",
+    "-v",
+    "runtime-cache-npm:/cache/npm",
+    "-v",
+    "runtime-cache-pnpm:/cache/pnpm",
+    "-v",
+    "runtime-cache-yarn:/cache/yarn",
+    "-v",
+    "runtime-cache-pip:/cache/pip",
+    "-v",
+    "runtime-cache-uv:/cache/uv",
+    "-v",
+    "runtime-cache-cargo:/cache/cargo",
+    "-v",
+    "runtime-cache-go:/cache/go"
+  ];
 }
