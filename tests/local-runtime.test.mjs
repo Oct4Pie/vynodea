@@ -9,8 +9,11 @@ import { RuntimeController } from "../apps/server/dist/runtime/runtimeController
 class FakeProvider {
   previews = new Map();
   appliedPolicies = [];
+  serviceStates = new Map();
 
-  async createWorkspace() {}
+  async createWorkspace(workspace) {
+    this.serviceStates.set(workspace.id, new Map([["dev", "running"]]));
+  }
   async destroyWorkspace() {}
   async startWorkspace() {}
   async stopWorkspace() {}
@@ -30,15 +33,32 @@ class FakeProvider {
     return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
   }
   async listServices(workspace) {
-    return [
-      {
-        name: "dev",
-        image: "fake",
-        role: "dev",
-        status: await this.getWorkspaceStatus(workspace),
-        ports: [{ containerPort: 3000, host: "127.0.0.1", hostPort: 39000 }]
-      }
-    ];
+    const metadataPath = path.join(workspace.rootPath, ".runtime", "template.json");
+    const metadata = await fs
+      .readFile(metadataPath, "utf8")
+      .then((raw) => JSON.parse(raw))
+      .catch(() => ({ services: ["dev"] }));
+    const services = (metadata.services ?? ["dev"]).map((service) =>
+      typeof service === "string" ? { name: service, role: service === "dev" ? "dev" : "worker" } : service
+    );
+    const state = this.serviceStates.get(workspace.id) ?? new Map([["dev", "running"]]);
+    return services.map((service) => ({
+      name: service.name,
+      image: service.image ?? "fake",
+      role: service.role,
+      status: service.name === "dev" ? "running" : state.get(service.name) ?? "created",
+      ports: service.name === "dev" ? [{ containerPort: 3000, host: "127.0.0.1", hostPort: 39000 }] : service.containerPort ? [{ containerPort: service.containerPort }] : []
+    }));
+  }
+  async startService({ workspace, service }) {
+    const state = this.serviceStates.get(workspace.id) ?? new Map();
+    state.set(service, "running");
+    this.serviceStates.set(workspace.id, state);
+  }
+  async stopService({ workspace, service }) {
+    const state = this.serviceStates.get(workspace.id) ?? new Map();
+    state.set(service, "stopped");
+    this.serviceStates.set(workspace.id, state);
   }
   async applyNetworkPolicy(workspace) {
     this.appliedPolicies.push({ workspaceId: workspace.id, policy: workspace.networkPolicy });
@@ -161,6 +181,8 @@ test("templates can seed new workspaces", async () => {
   await withController(async (controller) => {
     const templates = await controller.listTemplates();
     assert.ok(templates.some((template) => template.name === "blank-node"));
+    assert.ok(templates.some((template) => template.name === "next-express-postgres"));
+    assert.ok(templates.some((template) => template.name === "vite-fastapi-postgres"));
     await controller.createWorkspace({ name: "templated", template: "blank-node" });
     const packageJson = await controller.readFile({ path: "package.json", maxBytes: 10_000 });
     assert.match(packageJson, /blank-node/);
@@ -168,6 +190,26 @@ test("templates can seed new workspaces", async () => {
       packageManager: "npm",
       evidence: ["package.json"]
     });
+  });
+});
+
+test("multi-service templates persist service metadata and support sidecar lifecycle", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "fullstack", template: "next-express-postgres" });
+    const metadata = JSON.parse(await fs.readFile(path.join(workspace.rootPath, ".runtime", "template.json"), "utf8"));
+    assert.equal(metadata.name, "next-express-postgres");
+    assert.equal(metadata.services[1].name, "postgres");
+
+    const initialServices = await controller.listServices();
+    assert.equal(initialServices.length, 2);
+    assert.equal(initialServices[1].name, "postgres");
+    assert.equal(initialServices[1].status, "created");
+
+    const started = await controller.startService({ service: "postgres" });
+    assert.equal(started.find((service) => service.name === "postgres")?.status, "running");
+
+    const stopped = await controller.stopService({ service: "postgres" });
+    assert.equal(stopped.find((service) => service.name === "postgres")?.status, "stopped");
   });
 });
 

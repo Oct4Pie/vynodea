@@ -21,7 +21,7 @@ This repo is at a reasonable local MVP boundary.
 - Dependency detection/install/add wrappers.
 - Git status/diff/branch/checkout/commit/restore.
 - Approval records for destructive or high-risk actions.
-- Service/log/preview tools for the dev container.
+- Service/log/preview tools for the dev container and template sidecars.
 - CLI doctor, template listing, and workspace commands.
 
 ## Default Safety Rules
@@ -94,6 +94,6 @@ node apps/cli/dist/index.js dashboard --port 3941
 ## Post-MVP
 
 - Remote-authenticated dashboard mode and richer connection profile management.
-- Multi-service templates with Postgres/Redis.
+- Redis sidecars and richer multi-service templates beyond Postgres.
 - Snapshot/restore and disk quotas.
 - Stronger network policy enforcement and secret injection.

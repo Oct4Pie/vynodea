@@ -1,0 +1,27 @@
+{
+  "name": "next-express-postgres",
+  "title": "Next.js + Express + Postgres",
+  "services": [
+    "dev",
+    {
+      "name": "postgres",
+      "role": "database",
+      "image": "postgres:16-alpine",
+      "containerPort": 5432,
+      "env": {
+        "POSTGRES_DB": "app",
+        "POSTGRES_USER": "app",
+        "POSTGRES_PASSWORD": "app"
+      },
+      "volumePath": "/var/lib/postgresql/data",
+      "autoStart": true
+    }
+  ],
+  "defaultPort": 3000,
+  "packageManager": "pnpm",
+  "postCreate": [
+    "pnpm install"
+  ],
+  "startCommand": "pnpm dev",
+  "testCommand": "pnpm test"
+}

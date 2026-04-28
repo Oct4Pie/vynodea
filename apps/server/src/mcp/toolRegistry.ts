@@ -295,6 +295,30 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   registerTool(
     server,
     audit,
+    "service.start",
+    "Start a workspace service.",
+    {
+      service: z.string().default("dev")
+    },
+    async (args) => json(await controller.startService(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "service.stop",
+    "Stop a workspace service.",
+    {
+      service: z.string().default("dev")
+    },
+    async (args) => json(await controller.stopService(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
     "service.restart",
     "Restart a workspace service.",
     {

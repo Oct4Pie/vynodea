@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { execa } from "execa";
 import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@mcp-dev-runtime/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
+import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
 import type { RuntimeProvider } from "../../types.js";
 
 const previewPorts = [3000, 3001, 4173, 5173, 8000, 8080];
@@ -15,16 +16,24 @@ export class DockerProvider implements RuntimeProvider {
 
   async destroyWorkspace(workspace: Workspace): Promise<void> {
     await this.stopWorkspace(workspace);
+    for (const service of await this.workspaceServices(workspace)) {
+      if (service.name === "dev") continue;
+      await execa("docker", ["rm", "-f", this.containerName(workspace, service.name)], { reject: false });
+      const volumeName = this.volumeName(workspace, service);
+      if (volumeName) await execa("docker", ["volume", "rm", volumeName], { reject: false });
+    }
+    await execa("docker", ["rm", "-f", this.containerName(workspace)], { reject: false });
     await execa("docker", ["network", "rm", this.networkName(workspace)], { reject: false });
   }
 
   async startWorkspace(workspace: Workspace): Promise<void> {
     if (workspace.networkPolicy !== "offline") await this.ensureNetwork(workspace);
-    const containerName = this.containerName(workspace);
+    const containerName = this.containerName(workspace, "dev");
     const existing = await execa("docker", ["ps", "-a", "--filter", `name=^/${containerName}$`, "--format", "{{.Names}}"], { reject: false });
     if (existing.stdout.trim() === containerName) {
       await execa("docker", ["start", containerName]);
       await this.applyNetworkPolicy(workspace);
+      await this.startDependentServices(workspace);
       return;
     }
 
@@ -57,14 +66,17 @@ export class DockerProvider implements RuntimeProvider {
       "infinity"
     ]);
     await this.applyNetworkPolicy(workspace);
+    await this.startDependentServices(workspace);
   }
 
   async stopWorkspace(workspace: Workspace): Promise<void> {
-    await execa("docker", ["stop", this.containerName(workspace)], { reject: false });
+    for (const service of await this.workspaceServices(workspace)) {
+      await execa("docker", ["stop", this.containerName(workspace, service.name)], { reject: false });
+    }
   }
 
   async getWorkspaceStatus(workspace: Workspace): Promise<WorkspaceStatus> {
-    const result = await execa("docker", ["inspect", "-f", "{{.State.Running}}", this.containerName(workspace)], { reject: false });
+    const result = await execa("docker", ["inspect", "-f", "{{.State.Running}}", this.containerName(workspace, "dev")], { reject: false });
     if (result.exitCode !== 0) return "created";
     return result.stdout.trim() === "true" ? "running" : "stopped";
   }
@@ -74,7 +86,7 @@ export class DockerProvider implements RuntimeProvider {
     const timeoutMs = input.timeoutMs ?? 120_000;
     const maxOutputBytes = input.maxOutputBytes ?? 200_000;
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
-    const subprocess = execa("docker", ["exec", "-w", cwd, this.containerName(workspace), "bash", "-lc", input.cmd], {
+    const subprocess = execa("docker", ["exec", "-w", cwd, this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", input.cmd], {
       timeout: timeoutMs,
       maxBuffer: maxOutputBytes,
       reject: false
@@ -91,55 +103,76 @@ export class DockerProvider implements RuntimeProvider {
 
   async startProcess(input: ExecInput, workspace: Workspace): Promise<ChildProcess> {
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
-    return spawn("docker", ["exec", "-w", cwd, this.containerName(workspace), "bash", "-lc", input.cmd], {
+    return spawn("docker", ["exec", "-w", cwd, this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", input.cmd], {
       stdio: ["ignore", "pipe", "pipe"]
     });
   }
 
   async listServices(workspace: Workspace): Promise<Service[]> {
-    const status = await this.getWorkspaceStatus(workspace);
-    return [
-      {
-        name: "dev",
-        image: this.image,
-        role: "dev",
-        status,
-        ports: await this.portMappings(workspace)
-      }
-    ];
+    const services = await this.workspaceServices(workspace);
+    return Promise.all(
+      services.map(async (service) => ({
+        name: service.name,
+        image: service.name === "dev" ? this.image : service.image ?? "unknown",
+        role: service.role,
+        status: await this.serviceStatus(workspace, service.name),
+        ports: service.name === "dev" ? await this.portMappings(workspace, "dev") : service.containerPort ? [{ containerPort: service.containerPort }] : []
+      }))
+    );
+  }
+
+  async startService(input: { workspace: Workspace; service: string }): Promise<void> {
+    const service = await this.resolveService(input.workspace, input.service);
+    if (service.name === "dev") {
+      await this.startWorkspace(input.workspace);
+      return;
+    }
+    await this.ensureNetwork(input.workspace);
+    const containerName = this.containerName(input.workspace, service.name);
+    const existing = await execa("docker", ["ps", "-a", "--filter", `name=^/${containerName}$`, "--format", "{{.Names}}"], { reject: false });
+    if (existing.stdout.trim() === containerName) {
+      await execa("docker", ["start", containerName], { reject: false });
+      return;
+    }
+    await this.runAuxService(input.workspace, service);
+  }
+
+  async stopService(input: { workspace: Workspace; service: string }): Promise<void> {
+    const service = await this.resolveService(input.workspace, input.service);
+    await execa("docker", ["stop", this.containerName(input.workspace, service.name)], { reject: false });
   }
 
   async applyNetworkPolicy(workspace: Workspace): Promise<void> {
-    const containerName = this.containerName(workspace);
-    const exists = await execa("docker", ["inspect", containerName], { reject: false });
-    if (exists.exitCode !== 0) return;
     const networkName = this.networkName(workspace);
-    const connected = await this.isConnected(containerName, networkName);
-    if (workspace.networkPolicy === "offline") {
-      if (connected) {
-        await execa("docker", ["network", "disconnect", networkName, containerName], { reject: false });
+    for (const service of await this.workspaceServices(workspace)) {
+      const containerName = this.containerName(workspace, service.name);
+      const exists = await execa("docker", ["inspect", containerName], { reject: false });
+      if (exists.exitCode !== 0) continue;
+      const connected = await this.isConnected(containerName, networkName);
+      if (workspace.networkPolicy === "offline") {
+        if (connected) {
+          await execa("docker", ["network", "disconnect", networkName, containerName], { reject: false });
+        }
+        continue;
       }
-      return;
-    }
-    await this.ensureNetwork(workspace);
-    if (!connected) {
-      await execa("docker", ["network", "connect", networkName, containerName], { reject: false });
+      await this.ensureNetwork(workspace);
+      if (!connected) {
+        await execa("docker", ["network", "connect", networkName, containerName], { reject: false });
+      }
     }
   }
 
   async getServiceLogs(input: { workspace: Workspace; service: string; tail?: number }): Promise<string> {
-    this.assertDevService(input.service);
-    const result = await execa("docker", ["logs", "--tail", String(input.tail ?? 200), this.containerName(input.workspace)], { reject: false });
+    const result = await execa("docker", ["logs", "--tail", String(input.tail ?? 200), this.containerName(input.workspace, input.service)], { reject: false });
     return [result.stdout, result.stderr].filter(Boolean).join("\n");
   }
 
   async restartService(input: { workspace: Workspace; service: string }): Promise<void> {
-    this.assertDevService(input.service);
-    await execa("docker", ["restart", this.containerName(input.workspace)]);
+    await execa("docker", ["restart", this.containerName(input.workspace, input.service)], { reject: false });
   }
 
   async exposePort(input: { workspace: Workspace; previewId: string; port: number }): Promise<Omit<Preview, "id" | "workspaceId" | "port" | "status" | "createdAt" | "closedAt">> {
-    const mapping = (await this.portMappings(input.workspace)).find((item) => item.containerPort === input.port);
+    const mapping = (await this.portMappings(input.workspace, "dev")).find((item) => item.containerPort === input.port);
     if (!mapping?.host || !mapping.hostPort) {
       throw new Error(`Port ${input.port} is not published for this workspace. Supported preview ports: ${previewPorts.join(", ")}.`);
     }
@@ -169,22 +202,16 @@ export class DockerProvider implements RuntimeProvider {
     return result.exitCode === 0 && result.stdout.trim() === "true";
   }
 
-  private containerName(workspace: Workspace): string {
-    return workspace.containerName ?? `devruntime_${workspace.id}_dev`;
+  private containerName(workspace: Workspace, service = "dev"): string {
+    return serviceContainerName(workspace, service);
   }
 
   private networkName(workspace: Workspace): string {
     return workspace.networkName ?? `devruntime_${workspace.id}`;
   }
 
-  private assertDevService(service: string): void {
-    if (service !== "dev") {
-      throw new Error(`Unknown service: ${service}`);
-    }
-  }
-
-  private async portMappings(workspace: Workspace): Promise<Service["ports"]> {
-    const result = await execa("docker", ["inspect", "-f", "{{json .NetworkSettings.Ports}}", this.containerName(workspace)], { reject: false });
+  private async portMappings(workspace: Workspace, service = "dev"): Promise<Service["ports"]> {
+    const result = await execa("docker", ["inspect", "-f", "{{json .NetworkSettings.Ports}}", this.containerName(workspace, service)], { reject: false });
     if (result.exitCode !== 0 || !result.stdout.trim()) return [];
     const ports = JSON.parse(result.stdout) as Record<string, Array<{ HostIp: string; HostPort: string }> | null>;
     return Object.entries(ports).map(([key, bindings]) => {
@@ -196,5 +223,60 @@ export class DockerProvider implements RuntimeProvider {
         hostPort: binding?.HostPort ? Number(binding.HostPort) : undefined
       };
     });
+  }
+
+  private async workspaceServices(workspace: Workspace): Promise<TemplateServiceMetadata[]> {
+    const metadata = await readWorkspaceTemplateMetadata(workspace);
+    const services = normalizeTemplateServices(metadata);
+    if (!services.some((service) => service.name === "dev")) {
+      services.unshift({ name: "dev", role: "dev", autoStart: true });
+    }
+    return services;
+  }
+
+  private async resolveService(workspace: Workspace, serviceName: string): Promise<TemplateServiceMetadata> {
+    const service = (await this.workspaceServices(workspace)).find((item) => item.name === serviceName);
+    if (!service) throw new Error(`Unknown service: ${serviceName}`);
+    return service;
+  }
+
+  private async serviceStatus(workspace: Workspace, service: string): Promise<WorkspaceStatus> {
+    const result = await execa("docker", ["inspect", "-f", "{{.State.Running}}", this.containerName(workspace, service)], { reject: false });
+    if (result.exitCode !== 0) return "created";
+    return result.stdout.trim() === "true" ? "running" : "stopped";
+  }
+
+  private async startDependentServices(workspace: Workspace): Promise<void> {
+    for (const service of await this.workspaceServices(workspace)) {
+      if (service.name === "dev" || service.autoStart === false) continue;
+      await this.startService({ workspace, service: service.name });
+    }
+  }
+
+  private async runAuxService(workspace: Workspace, service: TemplateServiceMetadata): Promise<void> {
+    if (!service.image) throw new Error(`Service ${service.name} is missing an image.`);
+    const args = [
+      "run",
+      "-d",
+      "--name",
+      this.containerName(workspace, service.name),
+      "--network",
+      workspace.networkPolicy === "offline" ? "none" : this.networkName(workspace)
+    ];
+    for (const [key, value] of Object.entries(service.env ?? {})) {
+      args.push("-e", `${key}=${value}`);
+    }
+    const volumeName = this.volumeName(workspace, service);
+    if (volumeName && service.volumePath) {
+      args.push("-v", `${volumeName}:${service.volumePath}`);
+    }
+    args.push(service.image);
+    if (service.command?.length) args.push(...service.command);
+    await execa("docker", args);
+  }
+
+  private volumeName(workspace: Workspace, service: TemplateServiceMetadata): string | undefined {
+    if (!service.volumePath) return undefined;
+    return service.volumeName ?? `devruntime_${workspace.id}_${service.name}_data`;
   }
 }

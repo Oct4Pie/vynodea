@@ -23,6 +23,7 @@ import { assertDependencyAllowedByNetworkPolicy, assertExecAllowedByNetworkPolic
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { resolveWorkspacePath } from "../policy/pathPolicy.js";
 import { StateStore } from "./stateStore.js";
+import { writeWorkspaceTemplateMetadata, type TemplateMetadata } from "./templateMetadata.js";
 import type { RuntimeProvider } from "./types.js";
 
 export class RuntimeController {
@@ -86,7 +87,8 @@ export class RuntimeController {
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });
     await fs.mkdir(repoPath, { recursive: true });
     if (input.template) {
-      await this.applyTemplate(input.template, repoPath);
+      const metadata = await this.applyTemplate(input.template, repoPath);
+      await writeWorkspaceTemplateMetadata(workspace, metadata);
     }
     await this.initGit(repoPath);
     await this.provider.createWorkspace(workspace);
@@ -428,6 +430,18 @@ export class RuntimeController {
     return this.provider.listServices(workspace);
   }
 
+  async startService(input: { service?: string }): Promise<Service[]> {
+    const workspace = await this.currentWorkspace();
+    await this.provider.startService({ workspace, service: input.service ?? "dev" });
+    return this.provider.listServices(workspace);
+  }
+
+  async stopService(input: { service?: string }): Promise<Service[]> {
+    const workspace = await this.currentWorkspace();
+    await this.provider.stopService({ workspace, service: input.service ?? "dev" });
+    return this.provider.listServices(workspace);
+  }
+
   async serviceLogs(input: { service?: string; tail?: number }): Promise<string> {
     const workspace = await this.currentWorkspace();
     return this.provider.getServiceLogs({ workspace, service: input.service ?? "dev", tail: input.tail });
@@ -684,12 +698,13 @@ export class RuntimeController {
     }
   }
 
-  private async applyTemplate(templateName: string, repoPath: string): Promise<void> {
+  private async applyTemplate(templateName: string, repoPath: string): Promise<TemplateMetadata> {
     if (!/^[a-zA-Z0-9._-]+$/.test(templateName)) {
       throw new PolicyDeniedError("Invalid template name.");
     }
     const templateRoot = path.join(this.config.templatesDir, templateName);
     const starterPath = path.join(templateRoot, "starter");
+    const metadataPath = path.join(templateRoot, "template.json");
     const stat = await fs.stat(starterPath).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined;
       throw error;
@@ -697,7 +712,9 @@ export class RuntimeController {
     if (!stat?.isDirectory()) {
       throw new NotFoundError(`Template not found: ${templateName}`);
     }
+    const metadata = JSON.parse(await fs.readFile(metadataPath, "utf8")) as TemplateMetadata;
     await fs.cp(starterPath, repoPath, { recursive: true, errorOnExist: false });
+    return metadata;
   }
 
   private async assertApproved(input: { approvalId?: string; action: string; workspaceId: string; request: Record<string, unknown> }): Promise<void> {

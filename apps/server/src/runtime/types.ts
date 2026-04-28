@@ -10,6 +10,8 @@ export interface RuntimeProvider {
   exec(input: ExecInput, workspace: Workspace): Promise<ExecResult>;
   startProcess(input: ExecInput, workspace: Workspace, logPath: string): Promise<ChildProcess>;
   listServices(workspace: Workspace): Promise<Service[]>;
+  startService(input: { workspace: Workspace; service: string }): Promise<void>;
+  stopService(input: { workspace: Workspace; service: string }): Promise<void>;
   applyNetworkPolicy(workspace: Workspace): Promise<void>;
   getServiceLogs(input: { workspace: Workspace; service: string; tail?: number }): Promise<string>;
   restartService(input: { workspace: Workspace; service: string }): Promise<void>;

@@ -1,0 +1,16 @@
+{
+  "name": "vite-fastapi-postgres",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.4",
+  "workspaces": [
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "concurrently -k \"pnpm --dir frontend dev --host 0.0.0.0 --port 5173\" \"uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload\"",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

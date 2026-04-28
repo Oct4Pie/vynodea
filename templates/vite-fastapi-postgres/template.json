@@ -1,0 +1,28 @@
+{
+  "name": "vite-fastapi-postgres",
+  "title": "Vite + FastAPI + Postgres",
+  "services": [
+    "dev",
+    {
+      "name": "postgres",
+      "role": "database",
+      "image": "postgres:16-alpine",
+      "containerPort": 5432,
+      "env": {
+        "POSTGRES_DB": "app",
+        "POSTGRES_USER": "app",
+        "POSTGRES_PASSWORD": "app"
+      },
+      "volumePath": "/var/lib/postgresql/data",
+      "autoStart": true
+    }
+  ],
+  "defaultPort": 5173,
+  "packageManager": "pnpm",
+  "postCreate": [
+    "pnpm install",
+    "python -m pip install -r backend/requirements.txt"
+  ],
+  "startCommand": "pnpm dev",
+  "testCommand": "pnpm test"
+}

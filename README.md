@@ -30,6 +30,15 @@ node apps/cli/dist/index.js workspace start
 node apps/cli/dist/index.js workspace shell
 ```
 
+Templates currently include:
+
+```txt
+blank-node
+blank-python
+next-express-postgres
+vite-fastapi-postgres
+```
+
 MCP stdio clients can run:
 
 ```txt
@@ -137,6 +146,8 @@ deps.install
 deps.add
 
 service.list
+service.start
+service.stop
 service.logs
 service.restart
 
@@ -176,6 +187,8 @@ OAuth signing keys are generated once and stored under `~/.devruntime/auth/oauth
 Remote proxy connection profiles are stored in `~/.devruntime/connections.json`. This file contains OAuth tokens and should be treated as sensitive local state.
 
 Docker workspaces publish common local preview ports when the dev container is first created: `3000`, `3001`, `4173`, `5173`, `8000`, and `8080`. `preview.open` returns the mapped localhost URL for one of those ports.
+
+Multi-service templates persist workspace service metadata in `.runtime/template.json`. Sidecars such as Postgres are managed through `service.list`, `service.start`, `service.stop`, `service.restart`, and the shared workspace network policy.
 
 See [docs/mvp.md](docs/mvp.md) for the local MVP boundary and post-MVP work.
 

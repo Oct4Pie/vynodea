@@ -78,6 +78,8 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
 
   "service.list": "service:read",
   "service.logs": "service:read",
+  "service.start": "service:lifecycle",
+  "service.stop": "service:lifecycle",
   "service.restart": "service:lifecycle",
 
   "network.status": "network:read",
