@@ -26,7 +26,8 @@ import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { resolveWorkspacePath } from "../policy/pathPolicy.js";
 import { StateStore } from "./stateStore.js";
 import { SecretsStore } from "./secretsStore.js";
-import { appendWorkspaceSnapshot, listWorkspaceSnapshots, snapshotDirectory, snapshotRepoPath, snapshotTemplateMetadataPath } from "./snapshots.js";
+import { appendWorkspaceSnapshot, listWorkspaceSnapshots, pruneWorkspaceSnapshots, snapshotDirectory, snapshotRepoPath, snapshotTemplateMetadataPath } from "./snapshots.js";
+import { measureWorkspaceStorage, type WorkspaceStorageStatus } from "./storage.js";
 import { writeWorkspaceTemplateMetadata, type TemplateMetadata } from "./templateMetadata.js";
 import type { RuntimeProvider } from "./types.js";
 
@@ -215,6 +216,12 @@ export class RuntimeController {
     return listWorkspaceSnapshots(workspace);
   }
 
+  async storageStatus(input: { workspaceId?: string } = {}): Promise<WorkspaceStorageStatus> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    return measureWorkspaceStorage(workspace, this.config.workspaceQuotaBytes);
+  }
+
   async createSnapshot(input: { workspaceId?: string; label?: string } = {}): Promise<WorkspaceSnapshot> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
@@ -234,6 +241,7 @@ export class RuntimeController {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
     await appendWorkspaceSnapshot(workspace, snapshot);
+    await pruneWorkspaceSnapshots(workspace, this.config.snapshotRetentionCount);
     return snapshot;
   }
 
@@ -249,6 +257,13 @@ export class RuntimeController {
     const snapshots = await listWorkspaceSnapshots(workspace);
     const snapshot = input.snapshotId ? snapshots.find((item) => item.id === input.snapshotId) : snapshots[0];
     if (!snapshot) throw new NotFoundError(input.snapshotId ? `Snapshot not found: ${input.snapshotId}` : "No snapshots found for this workspace.");
+    const snapshotStorage = await measureWorkspaceStorage(
+      { ...workspace, repoPath: snapshotRepoPath(workspace, snapshot.id) },
+      this.config.workspaceQuotaBytes
+    );
+    if (snapshotStorage.repoBytes > this.config.workspaceQuotaBytes) {
+      throw new PolicyDeniedError(`Snapshot ${snapshot.id} exceeds the workspace quota (${snapshotStorage.repoBytes} > ${this.config.workspaceQuotaBytes}).`);
+    }
 
     const wasRunning = (await this.provider.getWorkspaceStatus(workspace)) === "running";
     if (wasRunning) {
@@ -258,6 +273,7 @@ export class RuntimeController {
     await fs.rm(workspace.repoPath, { recursive: true, force: true });
     await fs.mkdir(workspace.repoPath, { recursive: true });
     await fs.cp(snapshotRepoPath(workspace, snapshot.id), workspace.repoPath, { recursive: true });
+    await this.assertWorkspaceQuota(workspace);
 
     const templateMetadataTarget = path.join(workspace.rootPath, ".runtime", "template.json");
     try {
@@ -320,10 +336,25 @@ export class RuntimeController {
   async writeFile(input: { path: string; content: string }): Promise<string> {
     const workspace = await this.currentWorkspace();
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path);
+    const backup = await fs.readFile(resolved).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
     const before = await this.gitDiff(workspace);
     const tmp = `${resolved}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, input.content, "utf8");
-    await fs.rename(tmp, resolved);
+    try {
+      await fs.writeFile(tmp, input.content, "utf8");
+      await fs.rename(tmp, resolved);
+      await this.assertWorkspaceQuota(workspace);
+    } catch (error) {
+      await fs.rm(tmp, { force: true }).catch(() => undefined);
+      if (backup === undefined) {
+        await fs.rm(resolved, { force: true }).catch(() => undefined);
+      } else {
+        await fs.writeFile(resolved, backup);
+      }
+      throw error;
+    }
     const after = await this.gitDiff(workspace);
     return diffDelta(before, after);
   }
@@ -342,7 +373,17 @@ export class RuntimeController {
     const target = await resolveWorkspacePath(workspace.repoPath, input.to);
     const before = await this.gitDiff(workspace);
     await fs.mkdir(path.dirname(target), { recursive: true });
-    await fs.rename(source, target);
+    try {
+      await fs.rename(source, target);
+      await this.assertWorkspaceQuota(workspace);
+    } catch (error) {
+      const targetExists = await fs.stat(target).then(() => true).catch(() => false);
+      if (targetExists) {
+        await fs.mkdir(path.dirname(source), { recursive: true }).catch(() => undefined);
+        await fs.rename(target, source).catch(() => undefined);
+      }
+      throw error;
+    }
     const after = await this.gitDiff(workspace);
     return diffDelta(before, after);
   }
@@ -891,6 +932,13 @@ export class RuntimeController {
     processRecord.exitCode = exitCode;
     processRecord.endedAt = new Date().toISOString();
     await this.store.write(state);
+  }
+
+  private async assertWorkspaceQuota(workspace: Workspace): Promise<void> {
+    const storage = await measureWorkspaceStorage(workspace, this.config.workspaceQuotaBytes);
+    if (storage.repoBytes > storage.quotaBytes) {
+      throw new PolicyDeniedError(`Workspace quota exceeded (${storage.repoBytes} > ${storage.quotaBytes}).`);
+    }
   }
 }
 

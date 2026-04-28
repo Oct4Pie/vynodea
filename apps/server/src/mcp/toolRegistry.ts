@@ -69,6 +69,17 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   registerTool(
     server,
     audit,
+    "workspace.storage",
+    "Return workspace repo storage usage, snapshot usage, and quota status.",
+    {
+      workspaceId: z.string().optional()
+    },
+    async (args) => json(await controller.storageStatus(args))
+  );
+
+  registerTool(
+    server,
+    audit,
     "workspace.start",
     "Start the active or selected workspace container.",
     {
@@ -595,6 +606,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       services: "enabled",
       previews: "enabled",
       secrets: "enabled",
+      storage: "enabled",
       persistence: "sqlite"
     })
   );

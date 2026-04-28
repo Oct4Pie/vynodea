@@ -89,6 +89,11 @@ async function handleAdminRequest(input: {
     return;
   }
 
+  if (input.req.method === "GET" && input.url.pathname === "/admin/storage") {
+    sendJson(input.res, 200, await input.controller.storageStatus());
+    return;
+  }
+
   if (input.req.method === "GET" && input.url.pathname === "/admin/audit") {
     const limit = Number(input.url.searchParams.get("limit") ?? "100");
     sendJson(input.res, 200, await input.audit.list({ limit: Number.isFinite(limit) ? limit : 100 }));

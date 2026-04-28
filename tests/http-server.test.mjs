@@ -267,6 +267,8 @@ async function withHttpServer(fn, configOverrides = {}) {
     workspaceRoot: path.join(dataDir, "workspaces"),
     templatesDir: path.resolve("templates"),
     defaultImage: "fake",
+    workspaceQuotaBytes: 2_147_483_648,
+    snapshotRetentionCount: 5,
     httpHost: "127.0.0.1",
     httpPort: port,
     allowedOrigins: [],

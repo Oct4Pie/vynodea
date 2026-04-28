@@ -99,6 +99,8 @@ async function withController(fn, configOverrides = {}) {
     workspaceRoot: path.join(dataDir, "workspaces"),
     templatesDir: path.resolve("templates"),
     defaultImage: "fake",
+    workspaceQuotaBytes: 2_147_483_648,
+    snapshotRetentionCount: 5,
     ...configOverrides
   };
   try {
@@ -249,6 +251,50 @@ test("workspace snapshots capture and restore repo state", async () => {
       assert.equal(await controller.readFile({ path: "notes.txt", maxBytes: 1000 }), "before\n");
     },
     { approvalSecret: "test-secret" }
+  );
+});
+
+test("workspace storage reports quota usage and prunes older snapshots", async () => {
+  await withController(
+    async (controller) => {
+      await controller.createWorkspace({ name: "storage" });
+      await controller.writeFile({ path: "a.txt", content: "one" });
+      const first = await controller.createSnapshot({ label: "one" });
+      await controller.writeFile({ path: "a.txt", content: "two" });
+      const second = await controller.createSnapshot({ label: "two" });
+      await controller.writeFile({ path: "a.txt", content: "three" });
+      const third = await controller.createSnapshot({ label: "three" });
+
+      const snapshots = await controller.snapshots();
+      assert.deepEqual(
+        snapshots.map((snapshot) => snapshot.id),
+        [third.id, second.id]
+      );
+
+      const storage = await controller.storageStatus();
+      assert.equal(storage.snapshotCount, 2);
+      assert.equal(storage.quotaBytes, 100_000);
+      assert.match(JSON.stringify(storage), /repoBytes/);
+      assert.match(JSON.stringify(storage), /snapshotBytes/);
+      assert.ok(storage.remainingBytes < storage.quotaBytes);
+      assert.ok(!snapshots.some((snapshot) => snapshot.id === first.id));
+    },
+    { workspaceQuotaBytes: 100_000, snapshotRetentionCount: 2 }
+  );
+});
+
+test("workspace quota rejects oversized controller-managed writes and restores previous content", async () => {
+  await withController(
+    async (controller) => {
+      await controller.createWorkspace({ name: "quota" });
+      await controller.writeFile({ path: "small.txt", content: "ok" });
+      await assert.rejects(() => controller.writeFile({ path: "small.txt", content: "x".repeat(200_000) }), /quota exceeded/i);
+      assert.equal(await controller.readFile({ path: "small.txt", maxBytes: 100 }), "ok");
+
+      await assert.rejects(() => controller.writeFile({ path: "too-big.txt", content: "y".repeat(200_000) }), /quota exceeded/i);
+      await assert.rejects(() => controller.readFile({ path: "too-big.txt", maxBytes: 100 }), /no such file/i);
+    },
+    { workspaceQuotaBytes: 100_000 }
   );
 });
 

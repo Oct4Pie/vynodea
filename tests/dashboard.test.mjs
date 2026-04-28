@@ -58,6 +58,10 @@ test("dashboard serves static app and local admin endpoints", async () => {
     const diff = await fetch(`${handle.url}/admin/diff`).then((response) => response.text());
     assert.match(diff, /DASHBOARD.md/);
 
+    const storage = await fetch(`${handle.url}/admin/storage`).then((response) => response.json());
+    assert.equal(storage.workspaceId, workspace.id);
+    assert.match(JSON.stringify(storage), /quotaBytes/);
+
     const approved = await fetch(`${handle.url}/admin/approvals/${approval.id}/respond`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -92,6 +96,8 @@ function configFor(dataDir, port) {
     workspaceRoot: path.join(dataDir, "workspaces"),
     templatesDir: path.resolve("templates"),
     defaultImage: "fake",
+    workspaceQuotaBytes: 2_147_483_648,
+    snapshotRetentionCount: 5,
     approvalSecret: "approval-secret",
     httpHost: "127.0.0.1",
     httpPort: port,

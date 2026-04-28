@@ -37,6 +37,16 @@ export async function removeWorkspaceSnapshot(workspace: Workspace, snapshotId: 
   await fs.rm(snapshotDirectory(workspace, snapshotId), { recursive: true, force: true });
 }
 
+export async function pruneWorkspaceSnapshots(workspace: Workspace, retentionCount: number): Promise<void> {
+  if (retentionCount < 1) return;
+  const snapshots = await listWorkspaceSnapshots(workspace);
+  const keep = snapshots.slice(0, retentionCount);
+  const remove = snapshots.slice(retentionCount);
+  if (!remove.length) return;
+  await writeSnapshotIndex(workspace, keep);
+  await Promise.all(remove.map((snapshot) => fs.rm(snapshotDirectory(workspace, snapshot.id), { recursive: true, force: true })));
+}
+
 function snapshotIndexPath(workspace: Workspace): string {
   return path.join(workspace.rootPath, ".runtime", "snapshots", "index.json");
 }

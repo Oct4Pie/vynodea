@@ -21,6 +21,8 @@ export interface RuntimeConfig {
   oauthIssuer: string;
   mcpResource: string;
   oauthBootstrapSecret?: string;
+  workspaceQuotaBytes: number;
+  snapshotRetentionCount: number;
 }
 
 export function loadConfig(): RuntimeConfig {
@@ -50,6 +52,8 @@ export function loadConfig(): RuntimeConfig {
     oauthEnabled: process.env.DEVRUNTIME_OAUTH_ENABLED === "true",
     oauthIssuer: process.env.DEVRUNTIME_OAUTH_ISSUER ?? publicUrl,
     mcpResource: process.env.DEVRUNTIME_MCP_RESOURCE ?? `${publicUrl}/mcp`,
-    oauthBootstrapSecret: process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET
+    oauthBootstrapSecret: process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET,
+    workspaceQuotaBytes: Number(process.env.DEVRUNTIME_WORKSPACE_QUOTA_BYTES ?? "2147483648"),
+    snapshotRetentionCount: Number(process.env.DEVRUNTIME_SNAPSHOT_RETENTION ?? "5")
   };
 }

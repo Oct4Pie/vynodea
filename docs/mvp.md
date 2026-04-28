@@ -16,6 +16,7 @@ This repo is at a reasonable local MVP boundary.
 - Audit JSONL logging.
 - Workspace create/list/switch/start/stop/archive/delete.
 - Workspace snapshot/list/restore with approval-gated rollback.
+- Workspace storage accounting and configurable repo quota enforcement for controller-managed file writes.
 - Template-seeded workspaces.
 - Multi-service templates including a blank full-stack starter with Postgres and Redis sidecars.
 - Guarded workspace-relative filesystem tools.
@@ -27,6 +28,7 @@ This repo is at a reasonable local MVP boundary.
 - Workspace-scoped secret list/set/use with command injection but no raw secret reads.
 - CLI doctor, template listing, and workspace commands.
 - Shared cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go inside the dev container.
+- Snapshot retention pruning with configurable per-workspace limits.
 
 ## Default Safety Rules
 
@@ -100,5 +102,5 @@ node apps/cli/dist/index.js dashboard --port 3941
 
 - Remote-authenticated dashboard mode and richer connection profile management.
 - Richer template catalog and service-specific setup flows.
-- Disk quotas.
+- Harder quota enforcement for arbitrary writes performed inside long-running commands.
 - Stronger network policy enforcement.

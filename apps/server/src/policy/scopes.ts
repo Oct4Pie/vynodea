@@ -47,6 +47,7 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "workspace.list": "workspace:read",
   "workspace.current": "workspace:read",
   "workspace.status": "workspace:read",
+  "workspace.storage": "workspace:read",
   "workspace.create": "workspace:create",
   "workspace.switch": "workspace:switch",
   "workspace.start": "workspace:start",

@@ -27,6 +27,7 @@ Create a local workspace from a template:
 node apps/cli/dist/index.js template list
 node apps/cli/dist/index.js workspace create demo --template blank-node
 node apps/cli/dist/index.js workspace start
+node apps/cli/dist/index.js workspace storage
 node apps/cli/dist/index.js workspace snapshot --label baseline
 node apps/cli/dist/index.js workspace shell
 ```
@@ -123,6 +124,7 @@ workspace.create
 workspace.switch
 workspace.current
 workspace.status
+workspace.storage
 workspace.start
 workspace.stop
 workspace.archive
@@ -204,6 +206,8 @@ Multi-service templates persist workspace service metadata in `.runtime/template
 Workspace snapshots are stored under `.runtime/snapshots`. `workspace.snapshot` captures the repo filesystem and template metadata, and `workspace.restore` rolls the workspace back to the latest or selected snapshot after approval.
 
 The dev container mounts shared package-manager cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go module/build caches so repeated installs do not start from zero.
+
+Workspace repo storage is capped by `DEVRUNTIME_WORKSPACE_QUOTA_BYTES` and older snapshots are pruned after `DEVRUNTIME_SNAPSHOT_RETENTION` entries per workspace. `workspace.storage` reports repo bytes, snapshot bytes, snapshot count, quota bytes, and remaining repo headroom.
 
 See [docs/mvp.md](docs/mvp.md) for the local MVP boundary and post-MVP work.
 

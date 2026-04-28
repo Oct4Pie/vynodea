@@ -204,6 +204,14 @@ workspace
   });
 
 workspace
+  .command("storage")
+  .description("Show active workspace repo usage, snapshot usage, and quota status.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.storageStatus(), null, 2));
+  });
+
+workspace
   .command("start")
   .description("Start the active workspace container.")
   .action(async () => {
