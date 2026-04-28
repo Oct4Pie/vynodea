@@ -97,3 +97,17 @@ The proxy:
 - Refreshes expired access tokens when a refresh token is available.
 
 Connection profiles are stored in `~/.devruntime/connections.json`.
+
+## Checks
+
+Before configuring a remote client, run:
+
+```bash
+node apps/cli/dist/index.js doctor --remote https://runtime.example.com/mcp
+```
+
+For local regression checks, run:
+
+```bash
+pnpm smoke
+```

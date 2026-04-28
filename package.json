@@ -8,6 +8,10 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm build && pnpm -r typecheck",
     "test": "pnpm build && node --no-warnings --test tests/*.test.mjs",
+    "smoke": "pnpm smoke:local && pnpm smoke:oauth && pnpm smoke:proxy",
+    "smoke:local": "pnpm build && node --no-warnings scripts/smoke-local.mjs",
+    "smoke:oauth": "pnpm build && node --no-warnings scripts/smoke-oauth.mjs",
+    "smoke:proxy": "pnpm build && node --no-warnings scripts/smoke-proxy.mjs",
     "dev:mcp": "node apps/cli/dist/index.js mcp --stdio",
     "doctor": "node apps/cli/dist/index.js doctor"
   },

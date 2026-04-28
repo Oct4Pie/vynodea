@@ -13,6 +13,14 @@ pnpm run doctor
 pnpm run dev:mcp
 ```
 
+Smoke checks:
+
+```bash
+pnpm smoke
+```
+
+This runs local stdio, OAuth HTTP, and sidecar proxy smoke tests.
+
 Create a local workspace from a template:
 
 ```bash
@@ -153,3 +161,13 @@ Remote proxy connection profiles are stored in `~/.devruntime/connections.json`.
 Docker workspaces publish common local preview ports when the dev container is first created: `3000`, `3001`, `4173`, `5173`, `8000`, and `8080`. `preview.open` returns the mapped localhost URL for one of those ports.
 
 See [docs/mvp.md](docs/mvp.md) for the local MVP boundary and post-MVP work.
+
+Useful docs:
+
+- [MCP compatibility](docs/mcp-compatibility.md)
+- [VPS deployment](docs/deployment-vps.md)
+- [ChatGPT setup](docs/client-setup/chatgpt.md)
+- [Claude Desktop / Claude Code setup](docs/client-setup/claude-desktop.md)
+- [Claude API setup](docs/client-setup/claude-api.md)
+- [Gemini setup](docs/client-setup/gemini.md)
+- [Cursor setup](docs/client-setup/cursor.md)

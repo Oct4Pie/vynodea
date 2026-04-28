@@ -26,7 +26,19 @@ program
 program
   .command("doctor")
   .description("Check local runtime prerequisites.")
-  .action(async () => {
+  .option("--remote <url>", "Check a remote MCP HTTP endpoint instead of local prerequisites")
+  .action(async (options: { remote?: string }) => {
+    if (options.remote) {
+      const checks = await checkRemote(options.remote);
+      for (const check of checks) {
+        const marker = check.ok ? "ok" : "fail";
+        const detail = check.detail ? ` - ${check.detail}` : "";
+        console.log(`${marker.padEnd(4)} ${check.label}${detail}`);
+      }
+      if (checks.some((check) => !check.ok)) process.exitCode = 1;
+      return;
+    }
+
     const config = loadConfig();
     const checks = [
       await checkCommand("node", ["--version"], "Node.js"),
@@ -255,6 +267,80 @@ async function checkCommand(command: string, args: string[], label: string): Pro
     label,
     detail: result.exitCode === 0 ? (result.stdout || result.stderr).trim() : (result.stderr || result.shortMessage || "command failed").trim()
   };
+}
+
+async function checkRemote(remote: string): Promise<Array<{ ok: boolean; label: string; detail?: string }>> {
+  const mcpUrl = normalizeMcpUrl(remote);
+  const origin = new URL(mcpUrl);
+  const checks: Array<{ ok: boolean; label: string; detail?: string }> = [];
+
+  const health = await fetchCheck(new URL("/health", origin), "Remote health endpoint");
+  checks.push(health);
+
+  const protectedResourceUrl = new URL("/.well-known/oauth-protected-resource", origin);
+  const protectedResource = await fetchJsonCheck(protectedResourceUrl, "Protected resource metadata");
+  checks.push(protectedResource.check);
+
+  const issuer = protectedResource.body?.authorization_servers?.[0];
+  if (typeof issuer === "string") {
+    const metadata = await fetchJsonCheck(new URL("/.well-known/oauth-authorization-server", issuer), "Authorization server metadata");
+    checks.push(metadata.check);
+    checks.push({
+      ok: Boolean(metadata.body?.authorization_endpoint && metadata.body?.token_endpoint),
+      label: "OAuth endpoints",
+      detail: metadata.body?.token_endpoint ? "authorization and token endpoints advertised" : "missing authorization or token endpoint"
+    });
+    checks.push({
+      ok: Boolean(metadata.body?.registration_endpoint),
+      label: "Dynamic client registration",
+      detail: metadata.body?.registration_endpoint ?? "registration endpoint not advertised"
+    });
+  } else {
+    checks.push({ ok: false, label: "Authorization server metadata", detail: "protected resource metadata has no authorization_servers entry" });
+  }
+
+  const unauthorized = await fetch(mcpUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}"
+  }).catch((error: unknown) => error);
+  if (unauthorized instanceof Response) {
+    checks.push({
+      ok: unauthorized.status === 401 && /Bearer/i.test(unauthorized.headers.get("www-authenticate") ?? ""),
+      label: "MCP auth challenge",
+      detail: `HTTP ${unauthorized.status}${unauthorized.headers.get("www-authenticate") ? ` ${unauthorized.headers.get("www-authenticate")}` : ""}`
+    });
+  } else {
+    checks.push({ ok: false, label: "MCP auth challenge", detail: unauthorized instanceof Error ? unauthorized.message : String(unauthorized) });
+  }
+
+  return checks;
+}
+
+function normalizeMcpUrl(value: string): string {
+  const url = new URL(value);
+  if (url.pathname === "/" || url.pathname === "") url.pathname = "/mcp";
+  return url.href;
+}
+
+async function fetchCheck(url: URL, label: string): Promise<{ ok: boolean; label: string; detail?: string }> {
+  try {
+    const response = await fetch(url);
+    return { ok: response.ok, label, detail: `HTTP ${response.status}` };
+  } catch (error) {
+    return { ok: false, label, detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function fetchJsonCheck(url: URL, label: string): Promise<{ check: { ok: boolean; label: string; detail?: string }; body?: any }> {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return { check: { ok: false, label, detail: `HTTP ${response.status}` } };
+    const body = await response.json();
+    return { check: { ok: true, label, detail: url.href }, body };
+  } catch (error) {
+    return { check: { ok: false, label, detail: error instanceof Error ? error.message : String(error) } };
+  }
 }
 
 async function checkWritable(dir: string, label: string): Promise<{ ok: boolean; label: string; detail?: string }> {
