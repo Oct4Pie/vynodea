@@ -17,6 +17,7 @@ export const DEFAULT_AI_SCOPES = [
   "git:commit",
   "service:read",
   "service:lifecycle",
+  "network:read",
   "preview:read",
   "preview:open",
   "approval:request",
@@ -33,6 +34,7 @@ export const ALL_SCOPES = [
   "git:write",
   "git:push",
   "preview:public",
+  "network:write",
   "secrets:list",
   "secrets:use",
   "secrets:read",
@@ -77,6 +79,9 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "service.list": "service:read",
   "service.logs": "service:read",
   "service.restart": "service:lifecycle",
+
+  "network.status": "network:read",
+  "network.set_policy": "network:write",
 
   "preview.list": "preview:read",
   "preview.open": "preview:open",

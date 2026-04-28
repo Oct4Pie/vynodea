@@ -57,6 +57,7 @@ OAuth mode uses `oidc-provider` for the authorization server and `jose` for JWT 
 - Persisted JWKS signing keys.
 - Issuer, audience, expiration, and bearer-token validation on `/mcp`.
 - Per-tool scope filtering and enforcement. `tools/list` only shows tools allowed by the token, and direct calls to disabled tools return MCP tool errors.
+- `network.status` is available to default OAuth clients. `network.set_policy` requires the elevated `network:write` scope.
 
 Start it locally:
 

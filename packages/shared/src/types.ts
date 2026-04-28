@@ -8,6 +8,8 @@ export type ApprovalStatus = "pending" | "approved" | "denied" | "expired";
 
 export type ManagedProcessStatus = "running" | "exited" | "stopped" | "error" | "unknown";
 
+export type NetworkPolicy = "offline" | "deps" | "dev" | "open";
+
 export interface Project {
   id: string;
   name: string;
@@ -27,7 +29,7 @@ export interface Workspace {
   status: WorkspaceStatus;
   createdAt: string;
   lastUsedAt: string;
-  networkPolicy: "offline" | "deps" | "dev" | "open";
+  networkPolicy: NetworkPolicy;
   containerName?: string;
   networkName?: string;
 }

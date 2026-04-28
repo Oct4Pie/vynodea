@@ -8,6 +8,7 @@ import { RuntimeController } from "../apps/server/dist/runtime/runtimeController
 
 class FakeProvider {
   previews = new Map();
+  appliedPolicies = [];
 
   async createWorkspace() {}
   async destroyWorkspace() {}
@@ -39,6 +40,9 @@ class FakeProvider {
       }
     ];
   }
+  async applyNetworkPolicy(workspace) {
+    this.appliedPolicies.push({ workspaceId: workspace.id, policy: workspace.networkPolicy });
+  }
   async getServiceLogs(input) {
     return `logs:${input.service}`;
   }
@@ -66,8 +70,9 @@ async function withController(fn, configOverrides = {}) {
     ...configOverrides
   };
   try {
-    const controller = new RuntimeController(config, new FakeProvider());
-    await fn(controller, config);
+    const provider = new FakeProvider();
+    const controller = new RuntimeController(config, provider);
+    await fn(controller, config, provider);
   } finally {
     await fs.rm(dataDir, { recursive: true, force: true });
   }
@@ -87,6 +92,57 @@ test("filesystem policy blocks traversal, symlink escape, and binary reads", asy
     await fs.writeFile(path.join(workspace.repoPath, "binary.dat"), Buffer.from([0, 1, 2, 3]));
     await assert.rejects(() => controller.readFile({ path: "binary.dat", maxBytes: 1000 }), /Binary files/);
   });
+});
+
+test("network policy blocks offline network activity and dependency installation", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "offline" });
+    await controller.setNetworkPolicy({ policy: "offline" });
+    assert.deepEqual(await controller.networkStatus(), {
+      workspaceId: (await controller.currentWorkspace()).id,
+      policy: "offline",
+      status: "running"
+    });
+
+    await assert.rejects(() => controller.exec({ cmd: "curl https://example.com" }), /offline/);
+    await assert.rejects(() => controller.exec({ cmd: "npm install" }), /offline/);
+    await assert.rejects(() => controller.installDependencies(), /offline/);
+    await assert.rejects(() => controller.openPreview({ port: 3000 }), /offline/);
+
+    const safe = await controller.exec({ cmd: "ls" });
+    assert.equal(safe.exitCode, 0);
+  });
+});
+
+test("deps network policy allows dependency tools but blocks direct network commands", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "deps-policy", template: "blank-node" });
+    await controller.setNetworkPolicy({ policy: "deps" });
+
+    await assert.rejects(() => controller.exec({ cmd: "wget https://example.com/file" }), /deps/);
+    await assert.rejects(() => controller.openPreview({ port: 3000 }), /deps/);
+
+    const result = await controller.installDependencies({ packageManager: "npm" });
+    assert.equal(result.exitCode, 0);
+    assert.match(result.stdout, /npm install/);
+  });
+});
+
+test("open network policy requires approval and applies provider policy", async () => {
+  await withController(
+    async (controller, _config, provider) => {
+      const workspace = await controller.createWorkspace({ name: "open-policy" });
+      await assert.rejects(() => controller.setNetworkPolicy({ policy: "open" }), /Approval required/);
+      const [approval] = await controller.listApprovals();
+      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      const updated = await controller.setNetworkPolicy({ policy: "open", approvalId: approval.id });
+      assert.equal(updated.networkPolicy, "open");
+      assert.deepEqual(provider.appliedPolicies.at(-1), { workspaceId: workspace.id, policy: "open" });
+      assert.equal((await controller.networkStatus()).policy, "open");
+      assert.equal(workspace.id, updated.id);
+    },
+    { approvalSecret: "test-secret" }
+  );
 });
 
 test("dependency detection respects lockfiles", async () => {

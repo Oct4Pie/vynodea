@@ -10,7 +10,7 @@ export class DockerProvider implements RuntimeProvider {
   constructor(private readonly image: string) {}
 
   async createWorkspace(workspace: Workspace): Promise<void> {
-    await this.ensureNetwork(workspace);
+    if (workspace.networkPolicy !== "offline") await this.ensureNetwork(workspace);
   }
 
   async destroyWorkspace(workspace: Workspace): Promise<void> {
@@ -19,11 +19,12 @@ export class DockerProvider implements RuntimeProvider {
   }
 
   async startWorkspace(workspace: Workspace): Promise<void> {
-    await this.ensureNetwork(workspace);
+    if (workspace.networkPolicy !== "offline") await this.ensureNetwork(workspace);
     const containerName = this.containerName(workspace);
     const existing = await execa("docker", ["ps", "-a", "--filter", `name=^/${containerName}$`, "--format", "{{.Names}}"], { reject: false });
     if (existing.stdout.trim() === containerName) {
       await execa("docker", ["start", containerName]);
+      await this.applyNetworkPolicy(workspace);
       return;
     }
 
@@ -33,7 +34,7 @@ export class DockerProvider implements RuntimeProvider {
       "--name",
       containerName,
       "--network",
-      this.networkName(workspace),
+      workspace.networkPolicy === "offline" ? "none" : this.networkName(workspace),
       "--workdir",
       "/workspace/repo",
       "--user",
@@ -55,6 +56,7 @@ export class DockerProvider implements RuntimeProvider {
       "sleep",
       "infinity"
     ]);
+    await this.applyNetworkPolicy(workspace);
   }
 
   async stopWorkspace(workspace: Workspace): Promise<void> {
@@ -107,6 +109,24 @@ export class DockerProvider implements RuntimeProvider {
     ];
   }
 
+  async applyNetworkPolicy(workspace: Workspace): Promise<void> {
+    const containerName = this.containerName(workspace);
+    const exists = await execa("docker", ["inspect", containerName], { reject: false });
+    if (exists.exitCode !== 0) return;
+    const networkName = this.networkName(workspace);
+    const connected = await this.isConnected(containerName, networkName);
+    if (workspace.networkPolicy === "offline") {
+      if (connected) {
+        await execa("docker", ["network", "disconnect", networkName, containerName], { reject: false });
+      }
+      return;
+    }
+    await this.ensureNetwork(workspace);
+    if (!connected) {
+      await execa("docker", ["network", "connect", networkName, containerName], { reject: false });
+    }
+  }
+
   async getServiceLogs(input: { workspace: Workspace; service: string; tail?: number }): Promise<string> {
     this.assertDevService(input.service);
     const result = await execa("docker", ["logs", "--tail", String(input.tail ?? 200), this.containerName(input.workspace)], { reject: false });
@@ -140,6 +160,13 @@ export class DockerProvider implements RuntimeProvider {
     const inspect = await execa("docker", ["network", "inspect", networkName], { reject: false });
     if (inspect.exitCode === 0) return;
     await execa("docker", ["network", "create", "--driver", "bridge", networkName]);
+  }
+
+  private async isConnected(containerName: string, networkName: string): Promise<boolean> {
+    const result = await execa("docker", ["inspect", "-f", `{{if index .NetworkSettings.Networks "${networkName}"}}true{{else}}false{{end}}`, containerName], {
+      reject: false
+    });
+    return result.exitCode === 0 && result.stdout.trim() === "true";
   }
 
   private containerName(workspace: Workspace): string {

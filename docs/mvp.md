@@ -10,6 +10,7 @@ This repo is at a reasonable local MVP boundary.
 - Per-tool OAuth scope filtering and enforcement for remote HTTP sessions.
 - Local sidecar proxy for no-auth localhost clients that need to reach a remote OAuth runtime.
 - Local dashboard for workspaces, approvals, audit log, and current diff.
+- Workspace network policy tools and enforcement for offline/deps/dev/open modes.
 - Docker-backed isolated workspaces.
 - SQLite runtime state.
 - Audit JSONL logging.
@@ -31,6 +32,9 @@ This repo is at a reasonable local MVP boundary.
 - Paths are workspace-relative and symlink escapes are blocked.
 - Recursive deletes, workspace deletes, and git restore require approval.
 - Blocked command patterns include Docker, Podman, mount, nsenter, sudo, and privileged container flags.
+- Offline network policy blocks outbound network commands, package manager commands, dependency tools, and previews.
+- Deps network policy allows dependency tools but blocks direct network commands and previews.
+- Open network policy requires approval.
 
 ## Quick Demo
 

@@ -19,6 +19,7 @@ import {
 } from "@mcp-dev-runtime/shared";
 import type { RuntimeConfig } from "../config.js";
 import { assertCommandAllowed } from "../policy/commandPolicy.js";
+import { assertDependencyAllowedByNetworkPolicy, assertExecAllowedByNetworkPolicy, assertPreviewAllowedByNetworkPolicy } from "../policy/networkPolicy.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { resolveWorkspacePath } from "../policy/pathPolicy.js";
 import { StateStore } from "./stateStore.js";
@@ -149,6 +150,36 @@ export class RuntimeController {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
     workspace.status = await this.provider.getWorkspaceStatus(workspace);
+    await this.store.write(state);
+    return workspace;
+  }
+
+  async networkStatus(workspaceId?: string): Promise<{ workspaceId: string; policy: Workspace["networkPolicy"]; status: Workspace["status"] }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+    workspace.status = await this.provider.getWorkspaceStatus(workspace);
+    await this.store.write(state);
+    return {
+      workspaceId: workspace.id,
+      policy: workspace.networkPolicy,
+      status: workspace.status
+    };
+  }
+
+  async setNetworkPolicy(input: { policy: Workspace["networkPolicy"]; workspaceId?: string; approvalId?: string }): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    if (input.policy === "open") {
+      await this.assertApproved({
+        approvalId: input.approvalId,
+        action: "network.set_policy",
+        workspaceId: workspace.id,
+        request: { policy: input.policy }
+      });
+    }
+    workspace.networkPolicy = input.policy;
+    workspace.lastUsedAt = new Date().toISOString();
+    await this.provider.applyNetworkPolicy(workspace);
     await this.store.write(state);
     return workspace;
   }
@@ -288,6 +319,7 @@ export class RuntimeController {
 
   async exec(input: Omit<ExecInput, "workspaceId">): Promise<ExecResult> {
     const workspace = await this.currentWorkspace();
+    assertExecAllowedByNetworkPolicy(workspace.networkPolicy, input.cmd);
     const risk = classifyCommandRisk(input.cmd);
     if (risk === "blocked") assertCommandAllowed(input.cmd, risk);
     if (risk === "high") {
@@ -305,6 +337,7 @@ export class RuntimeController {
 
   async startProcess(input: Omit<ExecInput, "workspaceId">): Promise<ManagedProcess> {
     const workspace = await this.currentWorkspace();
+    assertExecAllowedByNetworkPolicy(workspace.networkPolicy, input.cmd);
     const risk = classifyCommandRisk(input.cmd);
     if (risk === "blocked") assertCommandAllowed(input.cmd, risk);
     if (risk === "high") {
@@ -418,6 +451,7 @@ export class RuntimeController {
     }
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    assertPreviewAllowedByNetworkPolicy(workspace.networkPolicy);
     const running = await this.provider.getWorkspaceStatus(workspace);
     if (running !== "running") {
       throw new PolicyDeniedError("Workspace container is not running. Call workspace.start first.");
@@ -491,6 +525,8 @@ export class RuntimeController {
   }
 
   async installDependencies(input: { packageManager?: string; approvalId?: string } = {}): Promise<ExecResult> {
+    const workspace = await this.currentWorkspace();
+    assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
     const detected = await this.detectDependencies();
     const packageManager = input.packageManager ?? detected.packageManager;
     const cmd = installCommand(packageManager);
@@ -498,6 +534,8 @@ export class RuntimeController {
   }
 
   async addDependency(input: { name: string; dev?: boolean; packageManager?: string; approvalId?: string }): Promise<ExecResult> {
+    const workspace = await this.currentWorkspace();
+    assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
     const detected = await this.detectDependencies();
     const packageManager = input.packageManager ?? detected.packageManager;
     const cmd = addCommand(packageManager, input.name, input.dev ?? false);

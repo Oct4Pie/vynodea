@@ -304,6 +304,21 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     () => "medium"
   );
 
+  registerTool(server, audit, "network.status", "Return the active workspace network policy and runtime status.", {}, async () => json(await controller.networkStatus()));
+
+  registerTool(
+    server,
+    audit,
+    "network.set_policy",
+    "Set the active workspace network policy. The open policy requires approval.",
+    {
+      policy: z.enum(["offline", "deps", "dev", "open"]),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.setNetworkPolicy(args)),
+    (args) => (args.policy === "open" ? "high" : "medium")
+  );
+
   registerTool(server, audit, "preview.list", "List previews for the active workspace.", {}, async () => json(await controller.listPreviews()));
 
   registerTool(

@@ -140,6 +140,9 @@ service.list
 service.logs
 service.restart
 
+network.status
+network.set_policy
+
 preview.list
 preview.open
 preview.close
