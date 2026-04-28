@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
 import { createRuntimeController, loadConfig, runHttpMcpServer, runStdioMcpServer } from "@mcp-dev-runtime/server";
+import { connectRemote, loadConnectionProfile, startProxy } from "./proxy.js";
 
 const program = new Command();
 
@@ -64,6 +65,57 @@ program
   .description("Print the local MVP start command.")
   .action(() => {
     console.log("Run `devruntime mcp --stdio` from an MCP client, or `pnpm dev:mcp` in this repo.");
+  });
+
+program
+  .command("connect")
+  .argument("<remote-url>", "Remote MCP endpoint, for example https://runtime.example.com/mcp")
+  .description("Authorize and store a remote OAuth MCP connection profile for the local proxy.")
+  .option("--name <name>", "Connection profile name", "default")
+  .option("--callback-port <port>", "Loopback OAuth callback port", "3940")
+  .option("--scope <scope...>", "OAuth scopes to request. Defaults to the server advertised scopes.")
+  .option("--no-open", "Print the authorization URL instead of opening a browser.")
+  .action(async (remoteUrl: string, options: { name: string; callbackPort: string; scope?: string[]; open?: boolean }) => {
+    const profile = await connectRemote({
+      remoteUrl,
+      name: options.name,
+      callbackPort: Number(options.callbackPort),
+      scopes: options.scope,
+      openBrowser: options.open
+    });
+    console.log(`Connected profile '${profile.name}' to ${profile.remoteUrl}`);
+  });
+
+const connection = program.command("connection").description("Manage remote connection profiles.");
+
+connection
+  .command("current")
+  .description("Show the active remote connection profile.")
+  .action(async () => {
+    const profile = await loadConnectionProfile();
+    console.log(JSON.stringify(redactProfile(profile), null, 2));
+  });
+
+program
+  .command("proxy")
+  .description("Start a no-auth localhost MCP proxy to the current remote OAuth connection.")
+  .option("--profile <name>", "Connection profile name")
+  .option("--local-host <host>", "Loopback bind host", "127.0.0.1")
+  .option("--local-port <port>", "Loopback bind port", "3939")
+  .action(async (options: { profile?: string; localHost: string; localPort: string }) => {
+    const handle = await startProxy({
+      profileName: options.profile,
+      localHost: options.localHost,
+      localPort: Number(options.localPort)
+    });
+    console.log(`Local MCP proxy listening at ${handle.url}`);
+    await new Promise<void>((resolve) => {
+      const shutdown = () => {
+        void handle.close().finally(resolve);
+      };
+      process.once("SIGINT", shutdown);
+      process.once("SIGTERM", shutdown);
+    });
   });
 
 const template = program.command("template").description("Manage workspace templates.");
@@ -224,4 +276,13 @@ async function checkPort(port: number, label: string): Promise<{ ok: boolean; la
     });
     server.listen(port, "127.0.0.1");
   });
+}
+
+function redactProfile(profile: Awaited<ReturnType<typeof loadConnectionProfile>>): Record<string, unknown> {
+  return {
+    ...profile,
+    accessToken: profile.accessToken ? "<redacted>" : undefined,
+    refreshToken: profile.refreshToken ? "<redacted>" : undefined,
+    clientSecret: profile.clientSecret ? "<redacted>" : undefined
+  };
 }

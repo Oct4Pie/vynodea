@@ -8,6 +8,7 @@ This repo is at a reasonable local MVP boundary.
 - Local Streamable HTTP MCP server.
 - OAuth-compatible Streamable HTTP mode with DCR, PKCE, protected resource metadata, and JWT bearer validation.
 - Per-tool OAuth scope filtering and enforcement for remote HTTP sessions.
+- Local sidecar proxy for no-auth localhost clients that need to reach a remote OAuth runtime.
 - Docker-backed isolated workspaces.
 - SQLite runtime state.
 - Audit JSONL logging.
@@ -72,9 +73,15 @@ OAuth local/remote endpoint:
 node apps/cli/dist/index.js serve --http --oauth --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
 ```
 
+Local proxy to a remote OAuth runtime:
+
+```bash
+node apps/cli/dist/index.js connect https://runtime.example.com/mcp
+node apps/cli/dist/index.js proxy --local-port 3939
+```
+
 ## Post-MVP
 
-- Local OAuth sidecar proxy.
 - Web dashboard for approvals, diffs, previews, audit logs, and connection profiles.
 - Multi-service templates with Postgres/Redis.
 - Snapshot/restore and disk quotas.

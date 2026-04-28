@@ -77,3 +77,23 @@ http://127.0.0.1:3939/oauth/jwks
 ```
 
 Local stdio does not use OAuth. It runs with the local all-scopes context because the user already controls the local process.
+
+## Local Sidecar Proxy
+
+Some local MCP clients can connect to localhost HTTP servers but do not handle remote OAuth well. Use the sidecar proxy for those clients:
+
+```bash
+node apps/cli/dist/index.js connect https://runtime.example.com/mcp
+node apps/cli/dist/index.js proxy --local-port 3939
+```
+
+The proxy:
+
+- Binds only to loopback addresses.
+- Accepts no-auth local MCP requests.
+- Forwards requests to the remote `/mcp` endpoint.
+- Adds `Authorization: Bearer <access_token>`.
+- Preserves MCP session and protocol headers.
+- Refreshes expired access tokens when a refresh token is available.
+
+Connection profiles are stored in `~/.devruntime/connections.json`.

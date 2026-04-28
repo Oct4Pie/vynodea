@@ -1,0 +1,420 @@
+import { createHash, randomBytes } from "node:crypto";
+import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { execa } from "execa";
+import { loadConfig } from "@mcp-dev-runtime/server";
+
+export interface ConnectionProfile {
+  name: string;
+  remoteUrl: string;
+  resource: string;
+  issuer: string;
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  registrationEndpoint?: string;
+  clientId: string;
+  clientSecret?: string;
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt?: number;
+  scopes: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProxyHandle {
+  url: string;
+  close(): Promise<void>;
+}
+
+interface OAuthProtectedResourceMetadata {
+  resource?: string;
+  authorization_servers?: string[];
+  scopes_supported?: string[];
+}
+
+interface AuthorizationServerMetadata {
+  issuer: string;
+  authorization_endpoint: string;
+  token_endpoint: string;
+  registration_endpoint?: string;
+  code_challenge_methods_supported?: string[];
+}
+
+interface StoredConnections {
+  current?: string;
+  profiles: Record<string, ConnectionProfile>;
+}
+
+export async function connectRemote(input: {
+  remoteUrl: string;
+  name?: string;
+  callbackPort?: number;
+  openBrowser?: boolean;
+  scopes?: string[];
+}): Promise<ConnectionProfile> {
+  const remoteUrl = normalizeRemoteUrl(input.remoteUrl);
+  const resourceMetadata = await discoverProtectedResource(remoteUrl);
+  const issuer = resourceMetadata.authorization_servers?.[0];
+  if (!issuer) throw new Error("Remote MCP server did not advertise an authorization server.");
+  const authMetadata = await discoverAuthorizationServer(issuer);
+  if (!authMetadata.authorization_endpoint || !authMetadata.token_endpoint) {
+    throw new Error("Authorization server metadata is missing required endpoints.");
+  }
+
+  const callbackPort = input.callbackPort ?? 3940;
+  const redirectUri = `http://127.0.0.1:${callbackPort}/oauth/callback`;
+  const client = await registerClient(authMetadata, redirectUri);
+  const verifier = base64Url(randomBytes(32));
+  const challenge = base64Url(createHash("sha256").update(verifier).digest());
+  const state = base64Url(randomBytes(24));
+  const requestedScopes = input.scopes ?? resourceMetadata.scopes_supported ?? [];
+  const authorizationUrl = new URL(authMetadata.authorization_endpoint);
+  authorizationUrl.searchParams.set("client_id", client.client_id);
+  authorizationUrl.searchParams.set("redirect_uri", redirectUri);
+  authorizationUrl.searchParams.set("response_type", "code");
+  authorizationUrl.searchParams.set("state", state);
+  authorizationUrl.searchParams.set("code_challenge", challenge);
+  authorizationUrl.searchParams.set("code_challenge_method", "S256");
+  authorizationUrl.searchParams.set("resource", resourceMetadata.resource ?? remoteUrl);
+  if (requestedScopes.length) authorizationUrl.searchParams.set("scope", ["openid", "offline_access", ...requestedScopes].join(" "));
+
+  const codePromise = waitForAuthorizationCode({ port: callbackPort, expectedState: state });
+  if (input.openBrowser !== false) {
+    await openUrl(authorizationUrl.href);
+  } else {
+    console.log(`Open this URL to authorize the proxy:\n${authorizationUrl.href}`);
+  }
+  const code = await codePromise;
+  const token = await exchangeCode({
+    tokenEndpoint: authMetadata.token_endpoint,
+    clientId: client.client_id,
+    clientSecret: client.client_secret,
+    code,
+    codeVerifier: verifier,
+    redirectUri,
+    resource: resourceMetadata.resource ?? remoteUrl
+  });
+
+  const now = new Date().toISOString();
+  const profile: ConnectionProfile = {
+    name: input.name ?? "default",
+    remoteUrl,
+    resource: resourceMetadata.resource ?? remoteUrl,
+    issuer: authMetadata.issuer,
+    authorizationEndpoint: authMetadata.authorization_endpoint,
+    tokenEndpoint: authMetadata.token_endpoint,
+    registrationEndpoint: authMetadata.registration_endpoint,
+    clientId: client.client_id,
+    clientSecret: client.client_secret,
+    accessToken: token.access_token,
+    refreshToken: token.refresh_token,
+    expiresAt: token.expires_in ? Math.floor(Date.now() / 1000) + Number(token.expires_in) : undefined,
+    scopes: requestedScopes,
+    createdAt: now,
+    updatedAt: now
+  };
+  await saveConnectionProfile(profile);
+  return profile;
+}
+
+export async function startProxy(input: {
+  profileName?: string;
+  localHost?: string;
+  localPort?: number;
+} = {}): Promise<ProxyHandle> {
+  const host = input.localHost ?? "127.0.0.1";
+  if (!isLoopbackHost(host)) throw new Error("Proxy host must be loopback for this MVP.");
+  let profile = await loadConnectionProfile(input.profileName);
+  const port = input.localPort ?? 3939;
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      if (!req.url) {
+        sendText(res, 400, "Missing URL");
+        return;
+      }
+      const url = new URL(req.url, `http://${req.headers.host ?? `${host}:${port}`}`);
+      if (url.pathname === "/health") {
+        sendJson(res, 200, { ok: true, remoteUrl: profile.remoteUrl });
+        return;
+      }
+      if (url.pathname !== "/mcp") {
+        sendText(res, 404, "Not found");
+        return;
+      }
+      profile = await ensureFreshToken(profile);
+      await forwardMcpRequest({ req, res, profile });
+    } catch (error) {
+      if (!res.headersSent) sendText(res, 502, error instanceof Error ? error.message : String(error));
+    }
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => resolve());
+  });
+
+  return {
+    url: `http://${host}:${port}/mcp`,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+      })
+  };
+}
+
+export async function saveConnectionProfile(profile: ConnectionProfile): Promise<void> {
+  const store = await loadConnections();
+  store.profiles[profile.name] = profile;
+  store.current = profile.name;
+  await writeConnections(store);
+}
+
+export async function loadConnectionProfile(name?: string): Promise<ConnectionProfile> {
+  const store = await loadConnections();
+  const profileName = name ?? store.current;
+  if (!profileName) throw new Error("No connection profile found. Run `devruntime connect <remote-url>` first.");
+  const profile = store.profiles[profileName];
+  if (!profile) throw new Error(`Connection profile not found: ${profileName}`);
+  return profile;
+}
+
+async function forwardMcpRequest(input: {
+  req: IncomingMessage;
+  res: ServerResponse;
+  profile: ConnectionProfile;
+}): Promise<void> {
+  const body = input.req.method === "GET" || input.req.method === "HEAD" ? undefined : await readBody(input.req);
+  const response = await fetch(input.profile.remoteUrl, {
+    method: input.req.method,
+    headers: buildForwardHeaders(input.req, input.profile.accessToken),
+    body: body ? new Uint8Array(body) : undefined
+  });
+  input.res.writeHead(response.status, response.statusText, responseHeaders(response.headers));
+  if (!response.body) {
+    input.res.end();
+    return;
+  }
+  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+    input.res.write(Buffer.from(chunk));
+  }
+  input.res.end();
+}
+
+function buildForwardHeaders(req: IncomingMessage, accessToken: string): Headers {
+  const headers = new Headers();
+  const allowed = new Set(["accept", "content-type", "mcp-session-id", "mcp-protocol-version", "last-event-id"]);
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (!allowed.has(name)) continue;
+    if (Array.isArray(value)) {
+      for (const item of value) headers.append(name, item);
+    } else if (value) {
+      headers.set(name, value);
+    }
+  }
+  headers.set("authorization", `Bearer ${accessToken}`);
+  return headers;
+}
+
+function responseHeaders(headers: Headers): Record<string, string> {
+  const output: Record<string, string> = {};
+  for (const [name, value] of headers.entries()) {
+    if (name.toLowerCase() === "transfer-encoding") continue;
+    output[name] = value;
+  }
+  return output;
+}
+
+async function ensureFreshToken(profile: ConnectionProfile): Promise<ConnectionProfile> {
+  if (!profile.expiresAt || profile.expiresAt > Math.floor(Date.now() / 1000) + 60) return profile;
+  if (!profile.refreshToken) throw new Error("OAuth access token expired and no refresh token is available.");
+  const token = await refreshAccessToken(profile);
+  const updated = {
+    ...profile,
+    accessToken: token.access_token,
+    refreshToken: token.refresh_token ?? profile.refreshToken,
+    expiresAt: token.expires_in ? Math.floor(Date.now() / 1000) + Number(token.expires_in) : profile.expiresAt,
+    updatedAt: new Date().toISOString()
+  };
+  await saveConnectionProfile(updated);
+  return updated;
+}
+
+async function refreshAccessToken(profile: ConnectionProfile): Promise<Record<string, any>> {
+  const headers = new Headers({ "content-type": "application/x-www-form-urlencoded" });
+  const body = new URLSearchParams({
+    grant_type: "refresh_token",
+    refresh_token: profile.refreshToken ?? "",
+    client_id: profile.clientId,
+    resource: profile.resource
+  });
+  if (profile.clientSecret) {
+    headers.set("authorization", `Basic ${Buffer.from(`${profile.clientId}:${profile.clientSecret}`).toString("base64")}`);
+  }
+  const response = await fetch(profile.tokenEndpoint, { method: "POST", headers, body });
+  if (!response.ok) throw new Error(`Token refresh failed: ${response.status} ${await response.text()}`);
+  return response.json() as Promise<Record<string, any>>;
+}
+
+async function discoverProtectedResource(remoteUrl: string): Promise<OAuthProtectedResourceMetadata> {
+  const url = new URL(remoteUrl);
+  const candidates = [
+    new URL("/.well-known/oauth-protected-resource", url),
+    new URL(`/.well-known/oauth-protected-resource${url.pathname === "/" ? "" : url.pathname}`, url)
+  ];
+  for (const candidate of candidates) {
+    const response = await fetch(candidate);
+    if (response.ok) return response.json() as Promise<OAuthProtectedResourceMetadata>;
+  }
+  throw new Error("Could not discover OAuth protected resource metadata.");
+}
+
+async function discoverAuthorizationServer(issuer: string): Promise<AuthorizationServerMetadata> {
+  const issuerUrl = new URL(issuer);
+  const candidates = [
+    new URL("/.well-known/oauth-authorization-server", issuerUrl),
+    new URL("/.well-known/openid-configuration", issuerUrl)
+  ];
+  for (const candidate of candidates) {
+    const response = await fetch(candidate);
+    if (response.ok) return response.json() as Promise<AuthorizationServerMetadata>;
+  }
+  throw new Error("Could not discover authorization server metadata.");
+}
+
+async function registerClient(authMetadata: AuthorizationServerMetadata, redirectUri: string): Promise<Record<string, string>> {
+  if (!authMetadata.registration_endpoint) {
+    throw new Error("Authorization server does not advertise dynamic client registration.");
+  }
+  const response = await fetch(authMetadata.registration_endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      client_name: "MCP Dev Runtime Proxy",
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      redirect_uris: [redirectUri],
+      token_endpoint_auth_method: "none"
+    })
+  });
+  if (!response.ok) throw new Error(`Dynamic client registration failed: ${response.status} ${await response.text()}`);
+  return response.json() as Promise<Record<string, string>>;
+}
+
+async function exchangeCode(input: {
+  tokenEndpoint: string;
+  clientId: string;
+  clientSecret?: string;
+  code: string;
+  codeVerifier: string;
+  redirectUri: string;
+  resource: string;
+}): Promise<Record<string, any>> {
+  const headers = new Headers({ "content-type": "application/x-www-form-urlencoded" });
+  const body = new URLSearchParams({
+    grant_type: "authorization_code",
+    client_id: input.clientId,
+    code: input.code,
+    code_verifier: input.codeVerifier,
+    redirect_uri: input.redirectUri,
+    resource: input.resource
+  });
+  if (input.clientSecret) {
+    headers.set("authorization", `Basic ${Buffer.from(`${input.clientId}:${input.clientSecret}`).toString("base64")}`);
+  }
+  const response = await fetch(input.tokenEndpoint, { method: "POST", headers, body });
+  if (!response.ok) throw new Error(`Token exchange failed: ${response.status} ${await response.text()}`);
+  return response.json() as Promise<Record<string, any>>;
+}
+
+async function waitForAuthorizationCode(input: { port: number; expectedState: string }): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      try {
+        const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `127.0.0.1:${input.port}`}`);
+        if (url.pathname !== "/oauth/callback") {
+          sendText(res, 404, "Not found");
+          return;
+        }
+        const error = url.searchParams.get("error");
+        if (error) throw new Error(error);
+        if (url.searchParams.get("state") !== input.expectedState) throw new Error("OAuth state mismatch.");
+        const code = url.searchParams.get("code");
+        if (!code) throw new Error("OAuth callback missing code.");
+        sendText(res, 200, "Authorization complete. You can close this window.");
+        server.close();
+        resolve(code);
+      } catch (error) {
+        sendText(res, 400, error instanceof Error ? error.message : String(error));
+        server.close();
+        reject(error);
+      }
+    });
+    server.once("error", reject);
+    server.listen(input.port, "127.0.0.1");
+  });
+}
+
+async function openUrl(url: string): Promise<void> {
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  await execa(command, args, { reject: false, detached: true, stdio: "ignore" });
+}
+
+async function loadConnections(): Promise<StoredConnections> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(connectionsPath(), "utf8")) as StoredConnections;
+    return { current: parsed.current, profiles: parsed.profiles ?? {} };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    return { profiles: {} };
+  }
+}
+
+async function writeConnections(connections: StoredConnections): Promise<void> {
+  const target = connectionsPath();
+  await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+  await fs.writeFile(target, `${JSON.stringify(connections, null, 2)}\n`, { mode: 0o600 });
+}
+
+function connectionsPath(): string {
+  return path.join(loadConfig().dataDir, "connections.json");
+}
+
+function normalizeRemoteUrl(value: string): string {
+  const url = new URL(value);
+  if (url.pathname === "/" || url.pathname === "") url.pathname = "/mcp";
+  return url.href;
+}
+
+async function readBody(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buffer.length;
+    if (size > 20_000_000) throw new Error("Proxy request body too large.");
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+function sendText(res: ServerResponse, status: number, body: string): void {
+  res.writeHead(status, { "content-type": "text/plain; charset=utf-8" });
+  res.end(body);
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host === "127.0.0.1" || host === "::1" || host === "localhost";
+}
+
+function base64Url(buffer: Buffer): string {
+  return buffer.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}

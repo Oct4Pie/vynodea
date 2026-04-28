@@ -60,6 +60,21 @@ http://127.0.0.1:3939/oauth/token
 http://127.0.0.1:3939/oauth/register
 ```
 
+Local sidecar proxy for clients that cannot handle remote OAuth:
+
+```bash
+node apps/cli/dist/index.js connect https://runtime.example.com/mcp
+node apps/cli/dist/index.js proxy --local-port 3939
+```
+
+Then point the local MCP client at:
+
+```txt
+http://127.0.0.1:3939/mcp
+```
+
+The proxy stores the OAuth connection profile in `~/.devruntime/connections.json`, injects the remote bearer token, and refreshes it when possible.
+
 For direct CLI usage:
 
 ```bash
@@ -132,6 +147,8 @@ By default, local state is stored in `~/.devruntime/runtime.sqlite`, with audit 
 Set `DEVRUNTIME_APPROVAL_SECRET` to enable `approval.respond`. High-risk commands create pending approval records and must be rerun with an approved `approvalId`.
 
 OAuth signing keys are generated once and stored under `~/.devruntime/auth/oauth-jwks.json`. Set `DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET`, or pass `--bootstrap-secret`, before exposing OAuth mode so browser authorization requires the local setup secret.
+
+Remote proxy connection profiles are stored in `~/.devruntime/connections.json`. This file contains OAuth tokens and should be treated as sensitive local state.
 
 Docker workspaces publish common local preview ports when the dev container is first created: `3000`, `3001`, `4173`, `5173`, `8000`, and `8080`. `preview.open` returns the mapped localhost URL for one of those ports.
 
