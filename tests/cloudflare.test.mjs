@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildCloudflaredCommand,
+  createCloudflareTunnelConfig,
+  resolveCloudflareExposeOptions
+} from "../apps/cli/dist/cloudflare.js";
+
+test("Cloudflare expose defaults to dashboard-managed token mode", () => {
+  const resolved = resolveCloudflareExposeOptions({
+    hostname: "runtime.example.com",
+    token: "token-123",
+    bootstrapSecret: "secret-123"
+  });
+  assert.equal(resolved.mode, "token");
+  assert.equal(resolved.publicUrl, "https://runtime.example.com");
+  assert.equal(resolved.localUrl, "http://127.0.0.1:3939");
+  assert.equal(resolved.noAutoupdate, true);
+
+  const command = buildCloudflaredCommand(resolved);
+  assert.deepEqual(command, {
+    bin: "cloudflared",
+    args: ["tunnel", "--no-autoupdate", "run", "--token", "token-123"]
+  });
+});
+
+test("Cloudflare expose builds a local tunnel config when credentials are provided", () => {
+  const resolved = resolveCloudflareExposeOptions({
+    hostname: "runtime.example.com",
+    tunnel: "my-tunnel",
+    credentialsFile: "/Users/me/.cloudflared/uuid.json",
+    localPort: 4949,
+    bootstrapSecret: "secret-123"
+  });
+  assert.equal(resolved.mode, "local-config");
+
+  const config = createCloudflareTunnelConfig({ ...resolved, configPath: "/tmp/runtime.yml" });
+  assert.match(config, /tunnel: my-tunnel/);
+  assert.match(config, /credentials-file: \/Users\/me\/\.cloudflared\/uuid\.json/);
+  assert.match(config, /hostname: runtime\.example\.com/);
+  assert.match(config, /service: http:\/\/127\.0\.0\.1:4949/);
+
+  const command = buildCloudflaredCommand({ ...resolved, configPath: "/tmp/runtime.yml" });
+  assert.deepEqual(command, {
+    bin: "cloudflared",
+    args: ["--config", "/tmp/runtime.yml", "tunnel", "--no-autoupdate", "run", "my-tunnel"]
+  });
+});
+
+test("Cloudflare expose rejects incomplete or conflicting options", () => {
+  assert.throws(
+    () =>
+      resolveCloudflareExposeOptions({
+        hostname: "runtime.example.com",
+        token: "token-123",
+        tunnel: "my-tunnel",
+        credentialsFile: "/tmp/creds.json",
+        bootstrapSecret: "secret-123"
+      }),
+    /Choose either dashboard-managed/
+  );
+  assert.throws(
+    () =>
+      resolveCloudflareExposeOptions({
+        hostname: "runtime.example.com",
+        tunnel: "my-tunnel",
+        bootstrapSecret: "secret-123"
+      }),
+    /Provide either --token/
+  );
+  assert.throws(
+    () =>
+      resolveCloudflareExposeOptions({
+        publicUrl: "http://runtime.example.com",
+        token: "token-123",
+        bootstrapSecret: "secret-123"
+      }),
+    /must use https/
+  );
+});

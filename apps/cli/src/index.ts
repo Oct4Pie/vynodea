@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
 import { createRuntimeController, loadConfig, runDashboardServer, runHttpMcpServer, runStdioMcpServer } from "@mcp-dev-runtime/server";
+import { startCloudflareExposure } from "./cloudflare.js";
 import { connectRemote, loadConnectionProfile, startProxy } from "./proxy.js";
 
 const program = new Command();
@@ -130,6 +131,81 @@ program
       process.once("SIGTERM", shutdown);
     });
   });
+
+const expose = program.command("expose").description("Expose the runtime through a supported public ingress.");
+
+expose
+  .command("cloudflare")
+  .description("Start the local OAuth MCP HTTP runtime and attach a Cloudflare Tunnel replica.")
+  .requiredOption("--hostname <hostname>", "Public Cloudflare hostname, for example runtime.example.com")
+  .requiredOption("--bootstrap-secret <secret>", "OAuth setup secret required on the runtime authorize page")
+  .option("--token <token>", "Dashboard-managed Cloudflare Tunnel token (recommended)")
+  .option("--tunnel <nameOrUuid>", "Locally-managed Cloudflare Tunnel name or UUID")
+  .option("--credentials-file <path>", "Locally-managed Cloudflare Tunnel credentials JSON path")
+  .option("--public-url <url>", "Public runtime origin. Defaults to https://<hostname>")
+  .option("--local-host <host>", "Loopback bind host for the local MCP runtime", "127.0.0.1")
+  .option("--local-port <port>", "Loopback bind port for the local MCP runtime", "3939")
+  .option("--cloudflared-bin <path>", "cloudflared executable path", "cloudflared")
+  .option("--log-level <level>", "cloudflared log level")
+  .option("--autoupdate", "Allow cloudflared to manage its own updates")
+  .action(
+    async (options: {
+      hostname: string;
+      bootstrapSecret: string;
+      token?: string;
+      tunnel?: string;
+      credentialsFile?: string;
+      publicUrl?: string;
+      localHost: string;
+      localPort: string;
+      cloudflaredBin: string;
+      logLevel?: string;
+      autoupdate?: boolean;
+    }) => {
+      const handle = await startCloudflareExposure({
+        hostname: options.hostname,
+        publicUrl: options.publicUrl,
+        localHost: options.localHost,
+        localPort: Number(options.localPort),
+        bootstrapSecret: options.bootstrapSecret,
+        cloudflaredBin: options.cloudflaredBin,
+        logLevel: options.logLevel,
+        noAutoupdate: !options.autoupdate,
+        token: options.token,
+        tunnel: options.tunnel,
+        credentialsFile: options.credentialsFile
+      });
+      console.log(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
+      console.log(`Cloudflare public origin: ${handle.publicUrl}`);
+      console.log(`OAuth metadata: ${handle.publicUrl}/.well-known/oauth-protected-resource`);
+      if (options.token) {
+        console.log(`Cloudflare Tunnel mode: dashboard-managed token`);
+        console.log(`Dashboard route should point ${options.hostname} to ${handle.localUrl}`);
+      } else {
+        console.log(`Cloudflare Tunnel mode: local config`);
+        if (handle.tunnel.configPath) console.log(`Generated config: ${handle.tunnel.configPath}`);
+      }
+      const stop = async (exitCode = 0) => {
+        process.exitCode = exitCode;
+        process.off("SIGINT", onSigint);
+        process.off("SIGTERM", onSigterm);
+        await handle.close();
+      };
+      const onSigint = () => void stop(0);
+      const onSigterm = () => void stop(0);
+      process.once("SIGINT", onSigint);
+      process.once("SIGTERM", onSigterm);
+      try {
+        await handle.tunnel.exited;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(message);
+        await stop(1);
+        return;
+      }
+      await stop(0);
+    }
+  );
 
 program
   .command("dashboard")

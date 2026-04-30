@@ -80,6 +80,17 @@ http://127.0.0.1:3939/oauth/token
 http://127.0.0.1:3939/oauth/register
 ```
 
+Native Cloudflare Tunnel exposure for hosted MCP clients:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --hostname runtime.example.com \
+  --token <cloudflare-tunnel-token> \
+  --bootstrap-secret change-me
+```
+
+This keeps the runtime on loopback, starts OAuth-enabled HTTP transport locally, and attaches a `cloudflared` replica for `https://runtime.example.com`.
+
 Local sidecar proxy for clients that cannot handle remote OAuth:
 
 ```bash
@@ -226,6 +237,7 @@ See [docs/mvp.md](docs/mvp.md) for the local MVP boundary and post-MVP work.
 Useful docs:
 
 - [MCP compatibility](docs/mcp-compatibility.md)
+- [Cloudflare Tunnel deployment](docs/deployment-cloudflare.md)
 - [VPS deployment](docs/deployment-vps.md)
 - [ChatGPT setup](docs/client-setup/chatgpt.md)
 - [Claude Desktop / Claude Code setup](docs/client-setup/claude-desktop.md)
