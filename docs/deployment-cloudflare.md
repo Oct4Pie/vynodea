@@ -71,6 +71,36 @@ node apps/cli/dist/index.js expose cloudflare \
 
 `devruntime` writes a tunnel config file under `~/.devruntime/cloudflare/` and runs `cloudflared` against it.
 
+## Existing custom cloudflared config
+
+If the user already manages `cloudflared` directly and wants to keep a custom config file and credentials layout, use that file as-is:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --hostname runtime.example.com \
+  --tunnel my-tunnel \
+  --config-path ~/.cloudflared/config-runtime.yml \
+  --bootstrap-secret change-me
+```
+
+Example custom config:
+
+```yaml
+tunnel: my-tunnel
+credentials-file: /Users/me/.cloudflared/my-tunnel.json
+
+ingress:
+  - hostname: runtime.example.com
+    service: http://127.0.0.1:3939
+  - service: http_status:404
+```
+
+In this mode:
+
+- `devruntime` does not rewrite the config file
+- credentials stay wherever the user already keeps them
+- the runtime still sets OAuth metadata from `--hostname` or `--public-url`
+
 You still need to create the tunnel and DNS route first:
 
 ```bash

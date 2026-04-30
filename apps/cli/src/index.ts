@@ -141,6 +141,7 @@ expose
   .requiredOption("--bootstrap-secret <secret>", "OAuth setup secret required on the runtime authorize page")
   .option("--token <token>", "Dashboard-managed Cloudflare Tunnel token (recommended)")
   .option("--tunnel <nameOrUuid>", "Locally-managed Cloudflare Tunnel name or UUID")
+  .option("--config-path <path>", "Existing cloudflared config file to run instead of generating one")
   .option("--credentials-file <path>", "Locally-managed Cloudflare Tunnel credentials JSON path")
   .option("--public-url <url>", "Public runtime origin. Defaults to https://<hostname>")
   .option("--local-host <host>", "Loopback bind host for the local MCP runtime", "127.0.0.1")
@@ -154,6 +155,7 @@ expose
       bootstrapSecret: string;
       token?: string;
       tunnel?: string;
+      configPath?: string;
       credentialsFile?: string;
       publicUrl?: string;
       localHost: string;
@@ -173,6 +175,7 @@ expose
         noAutoupdate: !options.autoupdate,
         token: options.token,
         tunnel: options.tunnel,
+        configPath: options.configPath,
         credentialsFile: options.credentialsFile
       });
       console.log(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
@@ -181,8 +184,11 @@ expose
       if (options.token) {
         console.log(`Cloudflare Tunnel mode: dashboard-managed token`);
         console.log(`Dashboard route should point ${options.hostname} to ${handle.localUrl}`);
+      } else if (options.configPath) {
+        console.log(`Cloudflare Tunnel mode: existing local config`);
+        console.log(`Using config: ${options.configPath}`);
       } else {
-        console.log(`Cloudflare Tunnel mode: local config`);
+        console.log(`Cloudflare Tunnel mode: generated local config`);
         if (handle.tunnel.configPath) console.log(`Generated config: ${handle.tunnel.configPath}`);
       }
       const stop = async (exitCode = 0) => {

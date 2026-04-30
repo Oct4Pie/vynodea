@@ -28,7 +28,7 @@ export interface ResolvedCloudflareExposeOptions {
   cloudflaredBin: string;
   logLevel?: string;
   noAutoupdate: boolean;
-  mode: "token" | "local-config";
+  mode: "token" | "generated-config" | "existing-config";
   token?: string;
   tunnel?: string;
   credentialsFile?: string;
@@ -60,11 +60,19 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
   const token = input.token?.trim();
   const tunnel = input.tunnel?.trim();
   const credentialsFile = input.credentialsFile?.trim();
-  if (token && (tunnel || credentialsFile)) {
-    throw new Error("Choose either dashboard-managed Cloudflare Tunnel (--token) or locally-managed tunnel (--tunnel + --credentials-file).");
+  const configPath = input.configPath?.trim();
+  if (token && (tunnel || credentialsFile || configPath)) {
+    throw new Error("Choose either dashboard-managed Cloudflare Tunnel (--token) or a locally-managed tunnel configuration.");
   }
-  if (!token && !(tunnel && credentialsFile)) {
-    throw new Error("Provide either --token, or --tunnel together with --credentials-file.");
+  if (configPath) {
+    if (!tunnel) {
+      throw new Error("Using an existing cloudflared config requires --tunnel so devruntime knows which tunnel replica to run.");
+    }
+    if (credentialsFile) {
+      throw new Error("When --config-path is provided, credentials must come from that config file. Do not also pass --credentials-file.");
+    }
+  } else if (!token && !(tunnel && credentialsFile)) {
+    throw new Error("Provide either --token, --config-path with --tunnel, or --tunnel together with --credentials-file.");
   }
   return {
     hostname,
@@ -76,16 +84,16 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
     cloudflaredBin: input.cloudflaredBin ?? "cloudflared",
     logLevel: input.logLevel,
     noAutoupdate: input.noAutoupdate !== false,
-    mode: token ? "token" : "local-config",
+    mode: token ? "token" : configPath ? "existing-config" : "generated-config",
     token,
     tunnel,
     credentialsFile,
-    configPath: input.configPath
+    configPath
   };
 }
 
 export function createCloudflareTunnelConfig(input: ResolvedCloudflareExposeOptions): string {
-  if (input.mode !== "local-config" || !input.credentialsFile || !input.tunnel) {
+  if (input.mode !== "generated-config" || !input.credentialsFile || !input.tunnel) {
     throw new Error("Local Cloudflare Tunnel config requires a tunnel name/UUID and credentials file.");
   }
   const lines = [
@@ -103,9 +111,9 @@ export function createCloudflareTunnelConfig(input: ResolvedCloudflareExposeOpti
 
 export function buildCloudflaredCommand(input: ResolvedCloudflareExposeOptions): { bin: string; args: string[] } {
   const args: string[] = [];
-  if (input.mode === "local-config") {
+  if (input.mode === "generated-config" || input.mode === "existing-config") {
     if (!input.configPath || !input.tunnel) {
-      throw new Error("Locally-managed Cloudflare Tunnel mode requires a generated config path and tunnel name/UUID.");
+      throw new Error("Locally-managed Cloudflare Tunnel mode requires a config path and tunnel name/UUID.");
     }
     args.push("--config", input.configPath);
   }
@@ -146,11 +154,13 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
 
 export async function startCloudflareTunnel(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
   let configPath = input.configPath;
-  if (input.mode === "local-config") {
+  if (input.mode === "generated-config") {
     const config = loadConfig();
     configPath ??= path.join(config.dataDir, "cloudflare", `${input.hostname}.yml`);
     await fs.mkdir(path.dirname(configPath), { recursive: true });
     await fs.writeFile(configPath, createCloudflareTunnelConfig({ ...input, configPath }), "utf8");
+  } else if (input.mode === "existing-config") {
+    await fs.access(configPath!);
   }
 
   const command = buildCloudflaredCommand({ ...input, configPath });

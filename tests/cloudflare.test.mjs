@@ -32,7 +32,7 @@ test("Cloudflare expose builds a local tunnel config when credentials are provid
     localPort: 4949,
     bootstrapSecret: "secret-123"
   });
-  assert.equal(resolved.mode, "local-config");
+  assert.equal(resolved.mode, "generated-config");
 
   const config = createCloudflareTunnelConfig({ ...resolved, configPath: "/tmp/runtime.yml" });
   assert.match(config, /tunnel: my-tunnel/);
@@ -44,6 +44,22 @@ test("Cloudflare expose builds a local tunnel config when credentials are provid
   assert.deepEqual(command, {
     bin: "cloudflared",
     args: ["--config", "/tmp/runtime.yml", "tunnel", "--no-autoupdate", "run", "my-tunnel"]
+  });
+});
+
+test("Cloudflare expose supports an existing cloudflared config file", () => {
+  const resolved = resolveCloudflareExposeOptions({
+    hostname: "runtime.example.com",
+    tunnel: "my-tunnel",
+    configPath: "/Users/me/.cloudflared/config-runtime.yml",
+    bootstrapSecret: "secret-123"
+  });
+  assert.equal(resolved.mode, "existing-config");
+
+  const command = buildCloudflaredCommand(resolved);
+  assert.deepEqual(command, {
+    bin: "cloudflared",
+    args: ["--config", "/Users/me/.cloudflared/config-runtime.yml", "tunnel", "--no-autoupdate", "run", "my-tunnel"]
   });
 });
 
@@ -67,6 +83,26 @@ test("Cloudflare expose rejects incomplete or conflicting options", () => {
         bootstrapSecret: "secret-123"
       }),
     /Provide either --token/
+  );
+  assert.throws(
+    () =>
+      resolveCloudflareExposeOptions({
+        hostname: "runtime.example.com",
+        configPath: "/tmp/cloudflare.yml",
+        bootstrapSecret: "secret-123"
+      }),
+    /requires --tunnel/
+  );
+  assert.throws(
+    () =>
+      resolveCloudflareExposeOptions({
+        hostname: "runtime.example.com",
+        tunnel: "my-tunnel",
+        configPath: "/tmp/cloudflare.yml",
+        credentialsFile: "/tmp/creds.json",
+        bootstrapSecret: "secret-123"
+      }),
+    /Do not also pass --credentials-file/
   );
   assert.throws(
     () =>
