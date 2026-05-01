@@ -482,6 +482,112 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   registerTool(
     server,
     audit,
+    "browser.open",
+    "Open a headless browser session against the active workspace preview or a local preview URL.",
+    {
+      url: z.string().url().optional(),
+      port: z.number().int().min(1).max(65535).optional(),
+      width: z.number().int().min(320).max(3840).default(1280),
+      height: z.number().int().min(240).max(2160).default(800),
+      timeoutMs: z.number().int().min(100).max(30_000).default(10_000)
+    },
+    async (args) => json(await controller.browserOpen(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "browser.navigate",
+    "Navigate the current browser session to another local workspace preview URL.",
+    {
+      url: z.string().url(),
+      timeoutMs: z.number().int().min(100).max(30_000).default(10_000)
+    },
+    async (args) => json(await controller.browserNavigate(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "browser.snapshot",
+    "Return the current browser page URL, title, visible text, and common interactive controls.",
+    {
+      maxTextBytes: z.number().int().min(1_000).max(100_000).default(20_000)
+    },
+    async (args) => json(await controller.browserSnapshot(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "browser.screenshot",
+    "Capture a PNG screenshot of the current browser page into the workspace runtime directory.",
+    {
+      fullPage: z.boolean().default(false)
+    },
+    async (args) => json(await controller.browserScreenshot(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "browser.console",
+    "Return recent browser console messages for the current browser session.",
+    {
+      level: z.enum(["log", "debug", "info", "warning", "error"]).optional(),
+      maxEntries: z.number().int().min(1).max(500).default(100)
+    },
+    async (args) => json(await controller.browserConsole(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "browser.network",
+    "Return recent browser network requests for the current browser session without request bodies.",
+    {
+      failedOnly: z.boolean().default(false),
+      maxEntries: z.number().int().min(1).max(500).default(100)
+    },
+    async (args) => json(await controller.browserNetwork(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "browser.click",
+    "Click an element in the current browser session by CSS selector or visible text.",
+    {
+      selector: z.string().optional(),
+      text: z.string().optional(),
+      timeoutMs: z.number().int().min(100).max(30_000).default(5_000)
+    },
+    async (args) => json(await controller.browserClick(args)),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "browser.type",
+    "Fill an input in the current browser session by CSS selector.",
+    {
+      selector: z.string().min(1),
+      text: z.string(),
+      submit: z.boolean().default(false),
+      timeoutMs: z.number().int().min(100).max(30_000).default(5_000)
+    },
+    async (args) => json(await controller.browserType(args)),
+    () => "medium"
+  );
+
+  registerTool(server, audit, "browser.close", "Close the current browser session.", {}, async () => json(await controller.browserClose()), () => "medium");
+
+  registerTool(
+    server,
+    audit,
     "secrets.list",
     "List secret names available to the active or selected workspace. Secret values are never returned.",
     {
@@ -665,6 +771,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       longRunningProcesses: "enabled",
       services: "enabled",
       previews: "enabled",
+      browser: "enabled",
       secrets: "enabled",
       storage: "enabled",
       persistence: "sqlite",

@@ -20,6 +20,8 @@ export const DEFAULT_AI_SCOPES = [
   "network:read",
   "preview:read",
   "preview:open",
+  "browser:read",
+  "browser:interact",
   "approval:request",
   "audit:read"
 ] as const;
@@ -96,6 +98,16 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "preview.verify": "preview:read",
   "preview.open": "preview:open",
   "preview.close": "preview:open",
+
+  "browser.open": "browser:interact",
+  "browser.navigate": "browser:interact",
+  "browser.snapshot": "browser:read",
+  "browser.screenshot": "browser:read",
+  "browser.console": "browser:read",
+  "browser.network": "browser:read",
+  "browser.click": "browser:interact",
+  "browser.type": "browser:interact",
+  "browser.close": "browser:interact",
 
   "secrets.list": "secrets:list",
   "secrets.set": "secrets:use",

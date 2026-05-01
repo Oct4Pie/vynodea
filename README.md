@@ -197,6 +197,7 @@ exec.start
 exec.logs
 exec.stop
 exec.list
+exec.cleanup
 
 deps.detect
 deps.install
@@ -207,13 +208,26 @@ service.start
 service.stop
 service.logs
 service.restart
+devserver.detect
 
 network.status
 network.set_policy
 
 preview.list
+preview.verify
 preview.open
 preview.close
+port.status
+
+browser.open
+browser.navigate
+browser.snapshot
+browser.screenshot
+browser.console
+browser.network
+browser.click
+browser.type
+browser.close
 
 secrets.list
 secrets.set
@@ -235,6 +249,12 @@ approval.respond
 
 audit.list
 runtime.status
+```
+
+Browser tools use Playwright Chromium on the runtime host and are restricted to local workspace preview URLs. If Chromium is not installed yet:
+
+```bash
+pnpm --filter @mcp-dev-runtime/server exec playwright install chromium
 ```
 
 ## Runtime home

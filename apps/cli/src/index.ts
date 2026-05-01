@@ -5,6 +5,7 @@ import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
+import path from "node:path";
 import { createRuntimeController, loadConfig, runDashboardServer, runHttpMcpServer, runStdioMcpServer } from "@mcp-dev-runtime/server";
 import { bootstrapProjectCloudflare, startCloudflareExposure } from "./cloudflare.js";
 import { connectRemote, loadConnectionProfile, startProxy } from "./proxy.js";
@@ -46,6 +47,7 @@ program
     const checks = [
       await checkCommand("node", ["--version"], "Node.js"),
       await checkCommand("pnpm", ["--version"], "pnpm"),
+      await checkPlaywrightChromium(),
       await checkCommand("docker", ["--version"], "Docker CLI"),
       await checkCommand("docker", ["info", "--format", "{{.ServerVersion}}"], "Docker daemon"),
       await checkDockerSecurity(config.requireRootlessDocker),
@@ -602,6 +604,28 @@ async function checkPort(port: number, label: string): Promise<{ level: "ok" | "
     });
     server.listen(port, "127.0.0.1");
   });
+}
+
+async function checkPlaywrightChromium(): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+  const result = await execa(
+    "node",
+    [
+      "-e",
+      "import('playwright').then(async ({ chromium }) => { const browser = await chromium.launch({ headless: true }); await browser.close(); console.log('chromium launch ok'); })"
+    ],
+    {
+      cwd: path.join(repoRoot, "apps/server"),
+      reject: false,
+      timeout: 15_000
+    }
+  );
+  if (result.exitCode === 0) return { level: "ok", label: "Playwright Chromium", detail: result.stdout.trim() };
+  return {
+    level: "warn",
+    label: "Playwright Chromium",
+    detail: "browser tools need: pnpm --filter @mcp-dev-runtime/server exec playwright install chromium"
+  };
 }
 
 async function checkDockerSecurity(requireRootlessDocker: boolean): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {

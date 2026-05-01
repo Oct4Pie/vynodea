@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -470,6 +471,63 @@ test("devserver detection reports framework and current mapped URL", async () =>
     assert.equal(detection.hostUrl, `http://127.0.0.1:${provider.devHostPort}`);
     assert.equal(detection.source, "current-service-port-map");
   });
+});
+
+test("browser tools inspect and interact with the current local preview", async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html>
+      <html>
+        <head><title>Browser Tool Test</title></head>
+        <body>
+          <main>
+            <h1>Browser Tool Test</h1>
+            <p id="count">Counter: 0</p>
+            <input id="name" placeholder="Name" />
+            <button id="inc" onclick="document.getElementById('count').textContent = 'Counter: 1'; console.error('clicked inc')">Increment</button>
+          </main>
+          <script>console.log('preview loaded')</script>
+        </body>
+      </html>`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const hostPort = server.address().port;
+
+  try {
+    await withController(async (controller, _config, provider) => {
+      provider.devHostPort = hostPort;
+      await controller.createWorkspace({ name: "browser" });
+      const opened = await controller.browserOpen({ port: 3000, timeoutMs: 5_000 });
+      assert.equal(opened.title, "Browser Tool Test");
+
+      const snapshot = await controller.browserSnapshot();
+      assert.match(snapshot.text, /Counter: 0/);
+      assert.ok(snapshot.controls.some((control) => control.id === "inc"));
+
+      await controller.browserClick({ selector: "#inc" });
+      const afterClick = await controller.browserSnapshot();
+      assert.match(afterClick.text, /Counter: 1/);
+
+      await controller.browserType({ selector: "#name", text: "Ada" });
+      const afterType = await controller.browserSnapshot();
+      assert.ok(afterType.controls.some((control) => control.id === "name" && control.text === "Ada"));
+
+      const consoleEntries = await controller.browserConsole();
+      assert.ok(consoleEntries.entries.some((entry) => entry.text === "preview loaded"));
+      assert.ok(consoleEntries.entries.some((entry) => entry.text === "clicked inc"));
+
+      const networkEntries = await controller.browserNetwork();
+      assert.ok(networkEntries.entries.some((entry) => entry.url === `http://127.0.0.1:${hostPort}/` && entry.status === 200));
+
+      const screenshot = await controller.browserScreenshot();
+      assert.equal(screenshot.mimeType, "image/png");
+      assert.ok(screenshot.bytes > 0);
+
+      assert.deepEqual(await controller.browserClose(), { closed: true });
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test("file move stat and delete preserve path policy", async () => {

@@ -31,11 +31,13 @@ import { appendWorkspaceSnapshot, listWorkspaceSnapshots, pruneWorkspaceSnapshot
 import { measureWorkspaceStorage, type WorkspaceStorageStatus } from "./storage.js";
 import { writeWorkspaceTemplateMetadata, type TemplateMetadata } from "./templateMetadata.js";
 import type { RuntimeProvider } from "./types.js";
+import { BrowserSessionManager } from "./browserSession.js";
 
 export class RuntimeController {
   private readonly store: StateStore;
   private readonly secrets: SecretsStore;
   private readonly runningProcesses = new Map<string, ChildProcess>();
+  private readonly browser = new BrowserSessionManager();
 
   constructor(
     private readonly config: RuntimeConfig,
@@ -880,6 +882,60 @@ export class RuntimeController {
     };
   }
 
+  async browserOpen(input: { url?: string; port?: number; width?: number; height?: number; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+    const workspace = await this.currentWorkspace();
+    const url = input.url ?? (await this.resolvePreviewUrl(input.port, input.timeoutMs));
+    const state = await this.browser.open(workspace, {
+      url,
+      width: input.width,
+      height: input.height,
+      timeoutMs: input.timeoutMs
+    });
+    this.logger.info("Browser session opened", { workspaceId: workspace.id, url: state.url });
+    return { ...state };
+  }
+
+  async browserNavigate(input: { url: string; timeoutMs?: number }): Promise<Record<string, unknown>> {
+    const state = await this.browser.navigate(input);
+    this.logger.debug("Browser session navigated", { url: state.url });
+    return { ...state };
+  }
+
+  async browserSnapshot(input: { maxTextBytes?: number } = {}): Promise<Record<string, unknown>> {
+    return this.browser.snapshot(input);
+  }
+
+  async browserScreenshot(input: { fullPage?: boolean } = {}): Promise<Record<string, unknown>> {
+    const workspace = await this.currentWorkspace();
+    return this.browser.screenshot(workspace, input);
+  }
+
+  async browserConsole(input: { level?: string; maxEntries?: number } = {}): Promise<Record<string, unknown>> {
+    return {
+      entries: this.browser.console(input)
+    };
+  }
+
+  async browserNetwork(input: { failedOnly?: boolean; maxEntries?: number } = {}): Promise<Record<string, unknown>> {
+    return {
+      entries: this.browser.network(input)
+    };
+  }
+
+  async browserClick(input: { selector?: string; text?: string; timeoutMs?: number }): Promise<Record<string, unknown>> {
+    return { ...(await this.browser.click(input)) };
+  }
+
+  async browserType(input: { selector: string; text: string; submit?: boolean; timeoutMs?: number }): Promise<Record<string, unknown>> {
+    return { ...(await this.browser.type(input)) };
+  }
+
+  async browserClose(): Promise<Record<string, unknown>> {
+    const result = await this.browser.close();
+    this.logger.info("Browser session closed", result);
+    return result;
+  }
+
   async detectDependencies(): Promise<{ packageManager: string; evidence: string[] }> {
     const workspace = await this.currentWorkspace();
     const checks: Array<[string, string[]]> = [
@@ -1243,6 +1299,14 @@ export class RuntimeController {
     if (changed) {
       await this.store.write(state);
     }
+  }
+
+  private async resolvePreviewUrl(port?: number, timeoutMs?: number): Promise<string> {
+    const preview = await this.verifyPreview({ port, timeoutMs });
+    if (typeof preview.url !== "string" || !preview.url) {
+      throw new PolicyDeniedError("No published preview URL is available. Start the app and call preview.open or devserver.detect first.");
+    }
+    return preview.url;
   }
 }
 

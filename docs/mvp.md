@@ -26,6 +26,7 @@ This repo is at a reasonable local MVP boundary.
 - Git status/diff/branch/checkout/commit/restore.
 - Approval records for destructive or high-risk actions.
 - Service/log/preview tools for the dev container and template sidecars.
+- Runtime-managed browser tools for local previews: open, navigate, inspect visible text/controls, capture screenshots, read console/network activity, click, type, and close.
 - Workspace-scoped secret list/set/use with command injection but no raw secret reads.
 - CLI doctor, template listing, and workspace commands.
 - Shared cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go inside the dev container.
@@ -44,6 +45,7 @@ This repo is at a reasonable local MVP boundary.
 - Deps network policy allows dependency tools but blocks direct network commands and previews.
 - Deps network policy also moves the dev container onto a dedicated install bridge and stops non-dev sidecars until the workspace returns to dev/open mode.
 - Open network policy requires approval.
+- Browser tools are limited to local workspace preview URLs rather than arbitrary internet browsing.
 - `secrets.set` requires approval, secret values are stored outside the workspace tree, and secret reads are not exposed as a tool.
 
 ## Quick Demo

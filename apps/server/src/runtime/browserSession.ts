@@ -1,0 +1,285 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import crypto from "node:crypto";
+import type { Browser, BrowserContext, ConsoleMessage, Page, Request } from "playwright";
+import type { Workspace } from "@mcp-dev-runtime/shared";
+import { PolicyDeniedError } from "@mcp-dev-runtime/shared";
+
+export interface BrowserOpenInput {
+  url: string;
+  width?: number;
+  height?: number;
+  timeoutMs?: number;
+}
+
+export interface BrowserClickInput {
+  selector?: string;
+  text?: string;
+  timeoutMs?: number;
+}
+
+export interface BrowserTypeInput {
+  selector: string;
+  text: string;
+  submit?: boolean;
+  timeoutMs?: number;
+}
+
+export interface BrowserSessionState {
+  workspaceId: string;
+  url: string;
+  title: string;
+  viewport: { width: number; height: number } | null;
+}
+
+export class BrowserSessionManager {
+  private browser?: Browser;
+  private context?: BrowserContext;
+  private page?: Page;
+  private workspaceId?: string;
+  private consoleMessages: BrowserConsoleEntry[] = [];
+  private networkEntries = new Map<string, BrowserNetworkEntry>();
+
+  async open(workspace: Workspace, input: BrowserOpenInput): Promise<BrowserSessionState> {
+    assertLocalBrowserUrl(input.url);
+    const { chromium } = await import("playwright");
+    await this.close();
+
+    try {
+      this.browser = await chromium.launch({ headless: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("Executable doesn't exist") || message.includes("playwright install")) {
+        throw new PolicyDeniedError("Playwright Chromium is not installed. Run: pnpm --filter @mcp-dev-runtime/server exec playwright install chromium");
+      }
+      throw error;
+    }
+    this.context = await this.browser.newContext({
+      viewport: {
+        width: input.width ?? 1280,
+        height: input.height ?? 800
+      }
+    });
+    this.page = await this.context.newPage();
+    this.workspaceId = workspace.id;
+    this.consoleMessages = [];
+    this.networkEntries.clear();
+    this.attachPageListeners(this.page);
+
+    await this.page.goto(input.url, {
+      waitUntil: "domcontentloaded",
+      timeout: input.timeoutMs ?? 10_000
+    });
+    return this.state();
+  }
+
+  async navigate(input: { url: string; timeoutMs?: number }): Promise<BrowserSessionState> {
+    assertLocalBrowserUrl(input.url);
+    const page = this.requirePage();
+    await page.goto(input.url, {
+      waitUntil: "domcontentloaded",
+      timeout: input.timeoutMs ?? 10_000
+    });
+    return this.state();
+  }
+
+  async state(): Promise<BrowserSessionState> {
+    const page = this.requirePage();
+    return {
+      workspaceId: this.workspaceId ?? "",
+      url: page.url(),
+      title: await page.title().catch(() => ""),
+      viewport: page.viewportSize()
+    };
+  }
+
+  async snapshot(input: { maxTextBytes?: number } = {}): Promise<Record<string, unknown>> {
+    const page = this.requirePage();
+    const maxTextBytes = input.maxTextBytes ?? 20_000;
+    const [title, bodyText, controls] = await Promise.all([
+      page.title().catch(() => ""),
+      page.locator("body").innerText({ timeout: 2_000 }).catch(() => ""),
+      page
+        .evaluate(() =>
+          Array.from(document.querySelectorAll("a,button,input,textarea,select,[role='button'],[role='link']"))
+            .slice(0, 100)
+            .map((element) => {
+              const htmlElement = element as HTMLElement;
+              const input = element as HTMLInputElement;
+              return {
+                tag: element.tagName.toLowerCase(),
+                id: htmlElement.id || null,
+                name: input.name || null,
+                type: input.type || null,
+                text: (htmlElement.innerText || input.value || "").trim().slice(0, 200),
+                ariaLabel: element.getAttribute("aria-label"),
+                placeholder: input.placeholder || null,
+                role: element.getAttribute("role")
+              };
+            })
+        )
+        .catch(() => [])
+    ]);
+
+    const truncatedText = bodyText.length > maxTextBytes ? `${bodyText.slice(0, maxTextBytes)}\n... text truncated ...` : bodyText;
+    return {
+      url: page.url(),
+      title,
+      text: truncatedText,
+      textTruncated: bodyText.length > maxTextBytes,
+      controls
+    };
+  }
+
+  async screenshot(workspace: Workspace, input: { fullPage?: boolean } = {}): Promise<Record<string, unknown>> {
+    const page = this.requirePage();
+    const browserDir = path.join(workspace.rootPath, ".runtime", "browser");
+    await fs.mkdir(browserDir, { recursive: true });
+    const filename = `screenshot-${Date.now()}-${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}.png`;
+    const absolutePath = path.join(browserDir, filename);
+    await page.screenshot({ path: absolutePath, fullPage: input.fullPage ?? false });
+    const stat = await fs.stat(absolutePath);
+    return {
+      url: page.url(),
+      runtimePath: `.runtime/browser/${filename}`,
+      bytes: stat.size,
+      mimeType: "image/png"
+    };
+  }
+
+  async click(input: BrowserClickInput): Promise<BrowserSessionState> {
+    const page = this.requirePage();
+    const timeout = input.timeoutMs ?? 5_000;
+    if (input.selector) {
+      await page.locator(input.selector).first().click({ timeout });
+      return this.state();
+    }
+    if (input.text) {
+      await page.getByText(input.text, { exact: false }).first().click({ timeout });
+      return this.state();
+    }
+    throw new PolicyDeniedError("browser.click requires selector or text.");
+  }
+
+  async type(input: BrowserTypeInput): Promise<BrowserSessionState> {
+    const page = this.requirePage();
+    const locator = page.locator(input.selector).first();
+    await locator.fill(input.text, { timeout: input.timeoutMs ?? 5_000 });
+    if (input.submit) {
+      await locator.press("Enter");
+    }
+    return this.state();
+  }
+
+  console(input: { level?: string; maxEntries?: number } = {}): BrowserConsoleEntry[] {
+    const level = input.level;
+    const entries = level ? this.consoleMessages.filter((entry) => entry.type === level) : this.consoleMessages;
+    return entries.slice(-(input.maxEntries ?? 100));
+  }
+
+  network(input: { failedOnly?: boolean; maxEntries?: number } = {}): BrowserNetworkEntry[] {
+    const entries = Array.from(this.networkEntries.values()).filter((entry) => !input.failedOnly || entry.failure);
+    return entries.slice(-(input.maxEntries ?? 100));
+  }
+
+  async close(): Promise<{ closed: boolean }> {
+    const hadPage = Boolean(this.page || this.context || this.browser);
+    await this.context?.close().catch(() => undefined);
+    await this.browser?.close().catch(() => undefined);
+    this.page = undefined;
+    this.context = undefined;
+    this.browser = undefined;
+    this.workspaceId = undefined;
+    return { closed: hadPage };
+  }
+
+  private attachPageListeners(page: Page): void {
+    page.on("console", (message) => {
+      this.consoleMessages.push(toConsoleEntry(message));
+      this.consoleMessages = this.consoleMessages.slice(-500);
+    });
+    page.on("request", (request) => {
+      this.networkEntries.set(requestKey(request), {
+        method: request.method(),
+        url: request.url(),
+        resourceType: request.resourceType(),
+        timestamp: new Date().toISOString()
+      });
+    });
+    page.on("response", (response) => {
+      const request = response.request();
+      const key = requestKey(request);
+      this.networkEntries.set(key, {
+        ...(this.networkEntries.get(key) ?? {
+          method: request.method(),
+          url: request.url(),
+          resourceType: request.resourceType(),
+          timestamp: new Date().toISOString()
+        }),
+        status: response.status()
+      });
+    });
+    page.on("requestfailed", (request) => {
+      const key = requestKey(request);
+      this.networkEntries.set(key, {
+        ...(this.networkEntries.get(key) ?? {
+          method: request.method(),
+          url: request.url(),
+          resourceType: request.resourceType(),
+          timestamp: new Date().toISOString()
+        }),
+        failure: request.failure()?.errorText ?? "request failed"
+      });
+    });
+  }
+
+  private requirePage(): Page {
+    if (!this.page) throw new PolicyDeniedError("No browser session is open. Call browser.open first.");
+    return this.page;
+  }
+}
+
+interface BrowserConsoleEntry {
+  type: string;
+  text: string;
+  location: { url: string; lineNumber: number; columnNumber: number };
+  timestamp: string;
+}
+
+interface BrowserNetworkEntry {
+  method: string;
+  url: string;
+  resourceType: string;
+  timestamp: string;
+  status?: number;
+  failure?: string;
+}
+
+function toConsoleEntry(message: ConsoleMessage): BrowserConsoleEntry {
+  return {
+    type: message.type(),
+    text: message.text(),
+    location: message.location(),
+    timestamp: new Date().toISOString()
+  };
+}
+
+function requestKey(request: Request): string {
+  return `${request.method()} ${request.url()} ${request.timing().startTime}`;
+}
+
+function assertLocalBrowserUrl(rawUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new PolicyDeniedError("browser URLs must be absolute http(s) URLs.");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new PolicyDeniedError("browser URLs must use http or https.");
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (hostname !== "localhost" && hostname !== "127.0.0.1" && hostname !== "::1") {
+    throw new PolicyDeniedError("browser tools are limited to local workspace preview URLs.");
+  }
+}
