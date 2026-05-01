@@ -1,0 +1,14 @@
+node_modules/
+frontend/node_modules/
+.npm-cache/
+.pnpm-home/
+.yarn-cache/
+.corepack/
+.pip-cache/
+.uv-cache/
+dist/
+frontend/dist/
+coverage/
+.cache/
+__pycache__/
+.pytest_cache/

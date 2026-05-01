@@ -276,7 +276,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       path: z.string().optional(),
       maxResults: z.number().int().min(1).max(1000).default(100),
       timeoutMs: z.number().int().min(100).max(60_000).default(10_000),
-      includeIgnored: z.boolean().default(false)
+      includeIgnored: z.boolean().default(false),
+      literal: z.boolean().default(true)
     },
     async (args) => text(await controller.search(args))
   );
@@ -314,7 +315,17 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     (args) => classifyCommandRisk(args.cmd)
   );
 
-  registerTool(server, audit, "exec.list", "List tracked long-running processes.", {}, async () => json(await controller.listProcesses()));
+  registerTool(
+    server,
+    audit,
+    "exec.list",
+    "List tracked long-running processes. Defaults to the active workspace.",
+    {
+      workspaceId: z.string().optional(),
+      all: z.boolean().default(false)
+    },
+    async (args) => json(await controller.listProcesses(args))
+  );
 
   registerTool(
     server,

@@ -440,7 +440,7 @@ export class RuntimeController {
     return entries;
   }
 
-  async search(input: { query: string; path?: string; maxResults?: number; timeoutMs?: number; includeIgnored?: boolean }): Promise<string> {
+  async search(input: { query: string; path?: string; maxResults?: number; timeoutMs?: number; includeIgnored?: boolean; literal?: boolean }): Promise<string> {
     const workspace = await this.currentWorkspace();
     const target = input.path ? await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true }) : workspace.repoPath;
     const timeoutMs = input.timeoutMs ?? 10_000;
@@ -456,6 +456,7 @@ export class RuntimeController {
         String(input.maxResults ?? 100),
         "--max-filesize",
         "1M",
+        ...(input.literal ?? true ? ["--fixed-strings"] : []),
         ...defaultIgnoreArgs(input.includeIgnored ?? false),
         input.query,
         target
@@ -552,9 +553,11 @@ export class RuntimeController {
     return record;
   }
 
-  async listProcesses(): Promise<ManagedProcess[]> {
+  async listProcesses(input: { workspaceId?: string; all?: boolean } = {}): Promise<ManagedProcess[]> {
     const state = await this.store.read();
-    return state.processes;
+    if (input.all) return state.processes;
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    return state.processes.filter((processRecord) => processRecord.workspaceId === workspace.id);
   }
 
   async processLogs(input: { processId: string; maxBytes?: number }): Promise<string> {
@@ -817,8 +820,8 @@ export class RuntimeController {
     const verification =
       host && hostPort ? await probeHttpUrl(`http://${host}:${hostPort}`, input.timeoutMs ?? 2_000) : { reachable: false, error: "Port is not published." };
 
-    const managedProcesses = (await this.listProcesses())
-      .filter((processRecord) => processRecord.workspaceId === workspace.id && processRecord.status === "running")
+    const managedProcesses = (await this.listProcesses({ workspaceId: workspace.id }))
+      .filter((processRecord) => processRecord.status === "running")
       .filter((processRecord) => {
         const hintedPort = detectPortFromText(processRecord.cmd);
         return hintedPort === containerPort || hintedPort === hostPort || hintedPort === input.port;
@@ -850,8 +853,8 @@ export class RuntimeController {
     const workspace = await this.currentWorkspace();
     const services = await this.provider.listServices(workspace);
     const devService = services.find((service) => service.name === "dev");
-    const processes = (await this.listProcesses())
-      .filter((processRecord) => processRecord.workspaceId === workspace.id && processRecord.status === "running")
+    const processes = (await this.listProcesses({ workspaceId: workspace.id }))
+      .filter((processRecord) => processRecord.status === "running")
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
     const processRecord = processes.find((process) => isLikelyDevServerCommand(process.cmd)) ?? processes[0];
     const logs = processRecord ? await this.processLogs({ processId: processRecord.id, maxBytes: 50_000 }).catch(() => "") : "";
@@ -1178,7 +1181,7 @@ export class RuntimeController {
     const untracked = await execa("git", ["ls-files", "--others", "--exclude-standard"], { cwd: current.repoPath, reject: false });
     if (!untracked.stdout.trim()) return result.stdout;
     const fileDiffs: string[] = [result.stdout].filter(Boolean);
-    for (const file of untracked.stdout.split("\n").filter(Boolean).slice(0, 50)) {
+    for (const file of untracked.stdout.split("\n").filter((file) => file && !isDefaultIgnoredPath(file)).slice(0, 50)) {
       const content = await fs.readFile(path.join(current.repoPath, file), "utf8").catch(() => "");
       fileDiffs.push(`diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n${content
         .split("\n")
@@ -1349,6 +1352,11 @@ function diffDelta(before: string, after: string): string {
 function defaultIgnoreArgs(includeIgnored: boolean): string[] {
   if (includeIgnored) return [];
   return Array.from(DEFAULT_IGNORED_NAMES).flatMap((name) => ["--glob", `!${name}/**`]);
+}
+
+function isDefaultIgnoredPath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, "/");
+  return normalized.split("/").some((segment) => DEFAULT_IGNORED_NAMES.has(segment));
 }
 
 function parseRipgrepMatches(stdout: string, repoPath: string): Array<{ path: string; line: number; text: string }> {

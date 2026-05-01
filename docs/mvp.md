@@ -18,9 +18,9 @@ This repo is at a reasonable local MVP boundary.
 - Workspace create/list/switch/start/stop/archive/delete.
 - Workspace snapshot/list/restore with approval-gated rollback.
 - Workspace storage accounting and configurable repo quota enforcement for controller-managed file writes.
-- Template-seeded workspaces.
+- Template-seeded workspaces with starter `.gitignore` files for dependency caches, build output, and runtime noise.
 - Multi-service templates including a blank full-stack starter with Postgres and Redis sidecars.
-- Guarded workspace-relative filesystem tools.
+- Guarded workspace-relative filesystem tools with literal text search by default and optional regex mode.
 - Short and long-running exec tools.
 - Dependency detection/install/add wrappers.
 - Git status/diff/branch/checkout/commit/restore.
@@ -39,6 +39,7 @@ This repo is at a reasonable local MVP boundary.
 - No Docker socket exposed to workspace containers.
 - Workspace containers run as non-root with dropped capabilities.
 - Paths are workspace-relative and symlink escapes are blocked.
+- Process listing defaults to the active workspace; cross-workspace listing is explicit.
 - Recursive deletes, workspace deletes, and git restore require approval.
 - Blocked command patterns include Docker, Podman, mount, nsenter, sudo, and privileged container flags.
 - Offline network policy blocks outbound network commands, package manager commands, dependency tools, and previews.

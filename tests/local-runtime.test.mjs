@@ -213,6 +213,9 @@ test("fs search returns structured matches and tree ignores cache directories by
       { path: "src/main.jsx", line: 1, text: "import React from 'react';" },
       { path: "src/main.jsx", line: 2, text: "console.log(React);" }
     ]);
+
+    const phraseResults = JSON.parse(await controller.search({ query: "import React", path: "src" }));
+    assert.deepEqual(phraseResults, [{ path: "src/main.jsx", line: 1, text: "import React from 'react';" }]);
   });
 });
 
@@ -226,6 +229,7 @@ test("templates can seed new workspaces", async () => {
     await controller.createWorkspace({ name: "templated", template: "blank-node" });
     const packageJson = await controller.readFile({ path: "package.json", maxBytes: 10_000 });
     assert.match(packageJson, /blank-node/);
+    assert.match(await controller.readFile({ path: ".gitignore", maxBytes: 10_000 }), /node_modules/);
     assert.deepEqual(await controller.detectDependencies(), {
       packageManager: "npm",
       evidence: ["package.json"]
@@ -402,6 +406,33 @@ test("exec cleanup stops tracked processes and port status reports mapped previe
   });
 });
 
+test("exec list defaults to the active workspace and can include all processes", async () => {
+  await withController(async (controller) => {
+    const first = await controller.createWorkspace({ name: "proc-one" });
+    const firstProcess = await controller.startProcess({ cmd: "sleep 30" });
+    const second = await controller.createWorkspace({ name: "proc-two" });
+    const secondProcess = await controller.startProcess({ cmd: "sleep 30" });
+
+    assert.deepEqual(
+      (await controller.listProcesses()).map((processRecord) => processRecord.id),
+      [secondProcess.id]
+    );
+    assert.deepEqual(
+      (await controller.listProcesses({ workspaceId: first.id })).map((processRecord) => processRecord.id),
+      [firstProcess.id]
+    );
+    assert.deepEqual(
+      new Set((await controller.listProcesses({ all: true })).map((processRecord) => processRecord.id)),
+      new Set([firstProcess.id, secondProcess.id])
+    );
+
+    await controller.switchWorkspace(first.id);
+    await controller.cleanupProcesses();
+    await controller.switchWorkspace(second.id);
+    await controller.cleanupProcesses();
+  });
+});
+
 test("sqlite state persists across controller instances", async () => {
   await withController(async (controller, config) => {
     const workspace = await controller.createWorkspace({ name: "persisted" });
@@ -543,6 +574,22 @@ test("file move stat and delete preserve path policy", async () => {
 
     await controller.writeFile({ path: "dir/c.txt", content: "c" });
     await assert.rejects(() => controller.deleteFile({ path: "dir", recursive: true }), /Approval required/);
+  });
+});
+
+test("nested new-file writes return useful diffs even when cache directories exist", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "nested-diff" });
+    await fs.mkdir(path.join(workspace.repoPath, "node_modules", "noisy"), { recursive: true });
+    await fs.writeFile(path.join(workspace.repoPath, "node_modules", "noisy", "ignored.js"), "noise\n");
+    await fs.mkdir(path.join(workspace.repoPath, ".npm-cache", "noisy"), { recursive: true });
+    await fs.writeFile(path.join(workspace.repoPath, ".npm-cache", "noisy", "ignored.txt"), "noise\n");
+
+    const diff = await controller.writeFile({ path: "agentic-audit/test1-summary.md", content: "# Summary\n\nNested file diff works.\n" });
+    assert.match(diff, /agentic-audit\/test1-summary\.md/);
+    assert.match(diff, /\+Nested file diff works\./);
+    assert.doesNotMatch(diff, /node_modules/);
+    assert.doesNotMatch(diff, /\.npm-cache/);
   });
 });
 

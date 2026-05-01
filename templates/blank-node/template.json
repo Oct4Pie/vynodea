@@ -3,8 +3,8 @@
   "title": "Blank Node.js",
   "services": ["dev"],
   "defaultPort": 3000,
-  "packageManager": "pnpm",
-  "postCreate": ["pnpm install"],
-  "startCommand": "pnpm dev",
-  "testCommand": "pnpm test"
+  "packageManager": "npm",
+  "postCreate": ["npm install"],
+  "startCommand": "npm run dev",
+  "testCommand": "npm test"
 }
