@@ -75,6 +75,7 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "exec.list": "exec:long_running",
   "exec.logs": "exec:long_running",
   "exec.stop": "exec:long_running",
+  "exec.cleanup": "exec:long_running",
 
   "deps.detect": "deps:read",
   "deps.install": "deps:install",
@@ -91,6 +92,7 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "network.set_policy": "network:write",
 
   "preview.list": "preview:read",
+  "port.status": "preview:read",
   "preview.verify": "preview:read",
   "preview.open": "preview:open",
   "preview.close": "preview:open",

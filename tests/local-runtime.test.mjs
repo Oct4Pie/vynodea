@@ -381,6 +381,26 @@ test("long-running process tracking writes logs", async () => {
   });
 });
 
+test("exec cleanup stops tracked processes and port status reports mapped preview state", async () => {
+  await withController(async (controller, _config, provider) => {
+    await controller.createWorkspace({ name: "cleanup" });
+    const processRecord = await controller.startProcess({ cmd: "sleep 30" });
+    const preview = await controller.openPreview({ port: 3000 });
+
+    const port = await controller.portStatus({ port: 3000, timeoutMs: 50 });
+    assert.equal(port.service, "dev");
+    assert.equal(port.containerPort, 3000);
+    assert.equal(port.hostPort, provider.devHostPort);
+    assert.equal(port.preview.id, preview.id);
+
+    const cleanup = await controller.cleanupProcesses({ processId: processRecord.id });
+    assert.deepEqual(cleanup.stoppedProcessIds, [processRecord.id]);
+    assert.deepEqual(cleanup.remainingRunningProcessIds, []);
+    const settled = (await controller.listProcesses()).find((item) => item.id === processRecord.id);
+    assert.equal(settled?.status, "stopped");
+  });
+});
+
 test("sqlite state persists across controller instances", async () => {
   await withController(async (controller, config) => {
     const workspace = await controller.createWorkspace({ name: "persisted" });

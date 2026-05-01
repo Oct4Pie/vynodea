@@ -595,6 +595,67 @@ export class RuntimeController {
     return processRecord;
   }
 
+  async cleanupProcesses(input: { processId?: string } = {}): Promise<Record<string, unknown>> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    const now = new Date().toISOString();
+    const targetProcesses = state.processes.filter(
+      (processRecord) =>
+        processRecord.workspaceId === workspace.id &&
+        (!input.processId || processRecord.id === input.processId) &&
+        (processRecord.status === "running" || processRecord.status === "unknown")
+    );
+    if (input.processId && targetProcesses.length === 0) {
+      throw new NotFoundError(`Process not found or already settled: ${input.processId}`);
+    }
+
+    const stoppedProcessIds: string[] = [];
+    const markedUnknownProcessIds: string[] = [];
+    for (const processRecord of targetProcesses) {
+      const child = this.runningProcesses.get(processRecord.id);
+      if (child && child.exitCode === null && !child.killed) {
+        child.kill("SIGTERM");
+        await waitForExit(child, 2_000);
+        if (child.exitCode === null && !child.killed) {
+          child.kill("SIGKILL");
+        }
+        processRecord.status = "stopped";
+        processRecord.endedAt = now;
+        stoppedProcessIds.push(processRecord.id);
+        continue;
+      }
+      processRecord.status = "unknown";
+      processRecord.endedAt = processRecord.endedAt ?? now;
+      markedUnknownProcessIds.push(processRecord.id);
+    }
+
+    const openPreviewsBefore = new Set(
+      state.previews.filter((preview) => preview.workspaceId === workspace.id && preview.status === "open").map((preview) => preview.id)
+    );
+    await this.syncPreviewMappings(state, workspace, { closeUnmapped: true });
+    const closedPreviewIds = state.previews
+      .filter((preview) => preview.workspaceId === workspace.id && preview.status === "closed" && openPreviewsBefore.has(preview.id))
+      .map((preview) => preview.id);
+
+    await this.store.write(state);
+    this.logger.info("Workspace process cleanup completed", {
+      workspaceId: workspace.id,
+      stoppedProcessIds,
+      markedUnknownProcessIds,
+      closedPreviewIds
+    });
+    return {
+      workspaceId: workspace.id,
+      targetedProcessIds: targetProcesses.map((processRecord) => processRecord.id),
+      stoppedProcessIds,
+      markedUnknownProcessIds,
+      closedPreviewIds,
+      remainingRunningProcessIds: state.processes
+        .filter((processRecord) => processRecord.workspaceId === workspace.id && processRecord.status === "running")
+        .map((processRecord) => processRecord.id)
+    };
+  }
+
   async listServices(): Promise<Service[]> {
     const workspace = await this.currentWorkspace();
     return this.provider.listServices(workspace);
@@ -730,6 +791,56 @@ export class RuntimeController {
       source: "current-service-port-map",
       httpStatus: verification.statusCode,
       error: verification.error
+    };
+  }
+
+  async portStatus(input: { port: number; timeoutMs?: number }): Promise<Record<string, unknown>> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    await this.syncPreviewMappings(state, workspace);
+    const services = await this.provider.listServices(workspace);
+    const matchingService = services.find((service) =>
+      service.ports.some((port) => port.containerPort === input.port || port.hostPort === input.port)
+    );
+    const matchingPort = matchingService?.ports.find((port) => port.containerPort === input.port || port.hostPort === input.port);
+    const matchingPreview = state.previews.find(
+      (preview) =>
+        preview.workspaceId === workspace.id &&
+        (preview.port === input.port || preview.hostPort === input.port) &&
+        preview.status === "open"
+    );
+    const containerPort = matchingPort?.containerPort ?? matchingPreview?.port ?? input.port;
+    const host = matchingPort?.host ?? matchingPreview?.host;
+    const hostPort = matchingPort?.hostPort ?? matchingPreview?.hostPort;
+    const verification =
+      host && hostPort ? await probeHttpUrl(`http://${host}:${hostPort}`, input.timeoutMs ?? 2_000) : { reachable: false, error: "Port is not published." };
+
+    const managedProcesses = (await this.listProcesses())
+      .filter((processRecord) => processRecord.workspaceId === workspace.id && processRecord.status === "running")
+      .filter((processRecord) => {
+        const hintedPort = detectPortFromText(processRecord.cmd);
+        return hintedPort === containerPort || hintedPort === hostPort || hintedPort === input.port;
+      })
+      .map((processRecord) => ({ id: processRecord.id, cmd: processRecord.cmd, status: processRecord.status }));
+
+    return {
+      queryPort: input.port,
+      service: matchingService?.name ?? null,
+      containerPort,
+      host: host ?? null,
+      hostPort: hostPort ?? null,
+      published: Boolean(host && hostPort),
+      preview: matchingPreview
+        ? {
+            id: matchingPreview.id,
+            status: matchingPreview.status,
+            url: matchingPreview.url
+          }
+        : null,
+      reachable: verification.reachable,
+      httpStatus: verification.statusCode ?? null,
+      error: verification.error,
+      managedProcesses
     };
   }
 

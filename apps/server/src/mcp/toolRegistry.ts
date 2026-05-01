@@ -340,6 +340,18 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     () => "medium"
   );
 
+  registerTool(
+    server,
+    audit,
+    "exec.cleanup",
+    "Reconcile and clean up tracked long-running processes for the active workspace or a specific process id.",
+    {
+      processId: z.string().min(1).optional()
+    },
+    async (args) => json(await controller.cleanupProcesses(args)),
+    () => "medium"
+  );
+
   registerTool(server, audit, "service.list", "List services in the active workspace.", {}, async () => json(await controller.listServices()));
 
   registerTool(
@@ -417,6 +429,18 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   );
 
   registerTool(server, audit, "preview.list", "List previews for the active workspace.", {}, async () => json(await controller.listPreviews()));
+
+  registerTool(
+    server,
+    audit,
+    "port.status",
+    "Inspect the current runtime view of a container or host port, including preview and reachability details.",
+    {
+      port: z.number().int().min(1).max(65535),
+      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
+    },
+    async (args) => json(await controller.portStatus(args))
+  );
 
   registerTool(
     server,
