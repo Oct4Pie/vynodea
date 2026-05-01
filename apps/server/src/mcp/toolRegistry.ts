@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { PolicyDeniedError, type RiskLevel } from "@mcp-dev-runtime/shared";
 import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
@@ -808,9 +809,9 @@ function registerCompactTools(
     server,
     audit,
     "workspace.manage",
-    "Manage workspaces, templates, storage, and snapshots with an action field.",
+    "Manage workspace lifecycle and recovery. Use this for creating or switching workspaces, checking the current workspace, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are approval-gated by the runtime.",
     {
-      action: z.enum(["list", "current", "create", "switch", "status", "storage", "start", "stop", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]),
+      action: z.enum(["list", "current", "create", "switch", "status", "storage", "start", "stop", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
@@ -874,10 +875,10 @@ function registerCompactTools(
     server,
     audit,
     "fs.manage",
-    "Inspect, read, attach, search, and mutate workspace files using workspace-relative paths.",
+    "Read, search, attach, and edit files in the active workspace. All paths are workspace-relative and are checked against traversal and symlink escapes. Prefer search/tree before reading many files; write/patch/move/delete return bounded diffs when they change files.",
     {
-      action: z.enum(["tree", "read", "attach", "write", "patch", "move", "delete", "stat", "search"]),
-      path: z.string().optional(),
+      action: z.enum(["tree", "read", "attach", "write", "patch", "move", "delete", "stat", "search"]).describe("Filesystem operation to perform."),
+      path: z.string().optional().describe("Workspace-relative path. Absolute host paths and parent-directory escapes are rejected."),
       from: z.string().optional(),
       to: z.string().optional(),
       content: z.string().max(5_000_000).optional(),
@@ -932,11 +933,11 @@ function registerCompactTools(
     server,
     audit,
     "exec.manage",
-    "Run commands and manage tracked long-running workspace processes.",
+    "Run commands or manage tracked long-running processes inside the workspace container. Use run for bounded commands like tests and builds; use start/logs/stop for dev servers. Commands are policy-checked, timed, audited, and high-risk commands require approval.",
     {
-      action: z.enum(["run", "start", "list", "logs", "stop", "cleanup"]),
-      cmd: z.string().max(4000).optional(),
-      cwd: z.string().default("."),
+      action: z.enum(["run", "start", "list", "logs", "stop", "cleanup"]).describe("Command/process operation to perform."),
+      cmd: z.string().max(4000).optional().describe("Shell command to run inside the workspace service container."),
+      cwd: z.string().default(".").describe("Workspace-relative working directory."),
       timeoutMs: z.number().int().min(1000).max(300_000).optional(),
       maxOutputBytes: z.number().int().min(1024).max(2_000_000).optional(),
       service: z.string().optional(),
@@ -975,10 +976,10 @@ function registerCompactTools(
     server,
     audit,
     "service.manage",
-    "Inspect service state, service logs, sidecar lifecycle, and dev-server detection.",
+    "Inspect and control workspace services such as the dev container and template sidecars. Use list/logs to understand running services, restart when port mappings or dev servers become stale, and detect_devserver to find the currently reachable app URL. Lifecycle actions may change container state and are audited.",
     {
-      action: z.enum(["list", "logs", "start", "stop", "restart", "detect_devserver"]),
-      service: z.string().default("dev"),
+      action: z.enum(["list", "logs", "start", "stop", "restart", "detect_devserver"]).describe("Service operation to perform."),
+      service: z.string().default("dev").describe("Workspace service name, usually dev unless a template defines sidecars."),
       tail: z.number().int().min(1).max(5000).default(200),
       timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
     },
@@ -1012,10 +1013,10 @@ function registerCompactTools(
     server,
     audit,
     "preview.manage",
-    "Manage local previews, current port mappings, and preview reachability.",
+    "Open, list, close, and verify local preview URLs for services in the active workspace. Use port_status or verify when a dev server restarts, because host ports can change. Public previews are not created by this tool; it only exposes local runtime URLs.",
     {
-      action: z.enum(["list", "port_status", "verify", "open", "close"]),
-      port: z.number().int().min(1).max(65535).optional(),
+      action: z.enum(["list", "port_status", "verify", "open", "close"]).describe("Preview operation to perform."),
+      port: z.number().int().min(1).max(65535).optional().describe("Container port to map or inspect, for example 5173 for Vite."),
       previewId: z.string().optional(),
       timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
     },
@@ -1046,10 +1047,10 @@ function registerCompactTools(
     server,
     audit,
     "browser.manage",
-    "Inspect and interact with a runtime-managed browser pointed at local workspace previews.",
+    "Inspect and interact with a runtime-managed Playwright browser for local workspace previews. Use open with a preview URL or port, then snapshot/console/network/screenshot to verify UI state. Navigation is restricted to local preview URLs; click and type mutate only the browser/app session and are audited.",
     {
-      action: z.enum(["open", "navigate", "snapshot", "screenshot", "console", "network", "click", "type", "close"]),
-      url: z.string().url().optional(),
+      action: z.enum(["open", "navigate", "snapshot", "screenshot", "console", "network", "click", "type", "close"]).describe("Browser operation to perform."),
+      url: z.string().url().optional().describe("Local preview URL to open or navigate to."),
       port: z.number().int().min(1).max(65535).optional(),
       width: z.number().int().min(320).max(3840).default(1280),
       height: z.number().int().min(240).max(2160).default(800),
@@ -1104,11 +1105,11 @@ function registerCompactTools(
     server,
     audit,
     "deps.manage",
-    "Detect, install, or add workspace dependencies using the runtime's safe package-manager defaults.",
+    "Detect, install, or add dependencies using the workspace package manager. The runtime prefers lockfiles, uses writable cache defaults, audits package changes, and returns command status separately from tool status. Use this instead of raw shell installs when you want dependency-aware behavior and consistent cache/network policy handling.",
     {
-      action: z.enum(["detect", "install", "add"]),
-      packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional(),
-      name: z.string().optional(),
+      action: z.enum(["detect", "install", "add"]).describe("Dependency operation to perform."),
+      packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional().describe("Override detected package manager when needed."),
+      name: z.string().optional().describe("Package name for add."),
       dev: z.boolean().default(false),
       approvalId: z.string().optional()
     },
@@ -1133,10 +1134,10 @@ function registerCompactTools(
     server,
     audit,
     "git.manage",
-    "Inspect and make local git changes inside the active workspace.",
+    "Inspect and make local git changes inside the active workspace. Use status/diff/branch for read-only context and commit for local commits. Restore is destructive and approval-gated; push and remote-changing operations are intentionally not exposed here.",
     {
-      action: z.enum(["status", "diff", "branch", "checkout", "commit", "restore"]),
-      branch: z.string().optional(),
+      action: z.enum(["status", "diff", "branch", "checkout", "commit", "restore"]).describe("Git operation to perform."),
+      branch: z.string().optional().describe("Local branch name for checkout."),
       create: z.boolean().default(false),
       message: z.string().optional(),
       paths: z.array(z.string()).max(100).optional(),
@@ -1174,11 +1175,11 @@ function registerCompactTools(
     server,
     audit,
     "secrets.manage",
-    "List, set, or use workspace secrets without exposing raw secret values to the model.",
+    "List, set, or use workspace secrets without exposing raw secret values to the model. Use list to discover secret names and use to inject one secret into a command environment. Raw secret reads are intentionally unavailable; setting secrets may require approval.",
     {
-      action: z.enum(["list", "set", "use"]),
+      action: z.enum(["list", "set", "use"]).describe("Secret operation to perform."),
       workspaceId: z.string().optional(),
-      name: z.string().optional(),
+      name: z.string().optional().describe("Secret name, such as DATABASE_URL."),
       value: z.string().optional(),
       envName: z.string().optional(),
       cmd: z.string().optional(),
@@ -1209,11 +1210,11 @@ function registerCompactTools(
     server,
     audit,
     "approval.manage",
-    "Request, inspect, list, or respond to approvals for higher-risk runtime actions.",
+    "Request, inspect, list, or respond to approvals for higher-risk runtime actions. Agents may request and check approvals, but responding requires the local approval secret so the model cannot approve its own risky action. Use approvalId returned here when retrying the blocked action.",
     {
-      action: z.enum(["request", "list", "status", "respond"]),
+      action: z.enum(["request", "list", "status", "respond"]).describe("Approval operation to perform."),
       approvalId: z.string().optional(),
-      targetAction: z.string().optional(),
+      targetAction: z.string().optional().describe("Name of the action that needs approval, for example git.restore or network.set_policy."),
       decision: z.enum(["approved", "denied"]).optional(),
       secret: z.string().optional(),
       reason: z.string().optional(),
@@ -1243,10 +1244,10 @@ function registerCompactTools(
     server,
     audit,
     "network.manage",
-    "Inspect or update the active workspace network policy.",
+    "Inspect or update the active workspace network policy. Policies are offline, deps, dev, and open; offline blocks outbound work, deps allows dependency tools, dev allows normal local development, and open requires approval. Prefer status before changing policy.",
     {
-      action: z.enum(["status", "set_policy"]),
-      policy: z.enum(["offline", "deps", "dev", "open"]).optional(),
+      action: z.enum(["status", "set_policy"]).describe("Network policy operation to perform."),
+      policy: z.enum(["offline", "deps", "dev", "open"]).optional().describe("Target network policy for set_policy."),
       approvalId: z.string().optional()
     },
     async (args) => {
@@ -1267,9 +1268,9 @@ function registerCompactTools(
     server,
     audit,
     "audit.list",
-    "List recent audit log entries.",
+    "List recent audit log entries for tool calls. Use this to inspect what clients did, which tools ran, their risk classification, whether they succeeded, and any approval linkage. Results are bounded by limit to avoid flooding context.",
     {
-      limit: z.number().int().min(1).max(500).default(100)
+      limit: z.number().int().min(1).max(500).default(100).describe("Maximum audit entries to return.")
     },
     async (args) => {
       requireScope("audit:read");
@@ -1277,7 +1278,14 @@ function registerCompactTools(
     }
   );
 
-  registerTool(server, audit, "runtime.status", "Return local runtime subsystem status.", {}, async () => runtimeStatus(config));
+  registerTool(
+    server,
+    audit,
+    "runtime.status",
+    "Return local runtime subsystem status and capability flags. Use this at the start of a session to learn which subsystems are enabled, how container hardening is configured, and where runtime state is stored. This is read-only.",
+    {},
+    async () => runtimeStatus(config)
+  );
 }
 
 function registerTool(
@@ -1297,8 +1305,10 @@ function registerTool(
   const registeredTool = server.registerTool(
     name,
     {
+      title: titleForTool(name),
       description,
-      inputSchema
+      inputSchema,
+      annotations: annotationsForTool(name)
     },
     async (args) => {
       const computedRisk = risk(args);
@@ -1331,6 +1341,101 @@ function registerTool(
     logger?.debug("Disabling MCP tool for scope mismatch", { tool: name, requiredScope, grantedScopes: authContext.scopes });
     registeredTool.disable();
   }
+}
+
+function titleForTool(name: string): string {
+  return name
+    .split(/[._-]/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function annotationsForTool(name: string): ToolAnnotations {
+  const title = titleForTool(name);
+  const readOnlyTools = new Set([
+    "workspace.list",
+    "workspace.current",
+    "workspace.status",
+    "workspace.storage",
+    "workspace.snapshots",
+    "template.list",
+    "runtime.status",
+    "fs.tree",
+    "fs.read",
+    "fs.attach",
+    "fs.stat",
+    "fs.search",
+    "exec.list",
+    "exec.logs",
+    "service.list",
+    "service.logs",
+    "devserver.detect",
+    "network.status",
+    "preview.list",
+    "port.status",
+    "preview.verify",
+    "browser.snapshot",
+    "browser.screenshot",
+    "browser.console",
+    "browser.network",
+    "secrets.list",
+    "git.status",
+    "git.diff",
+    "git.branch",
+    "approval.status",
+    "approval.list",
+    "audit.list"
+  ]);
+  if (readOnlyTools.has(name)) {
+    return { title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  }
+
+  if (name === "fs.manage" || name === "workspace.manage" || name === "git.manage") {
+    return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
+  }
+
+  if (name.startsWith("fs.")) {
+    return { title, readOnlyHint: false, destructiveHint: ["fs.write", "fs.move", "fs.patch", "fs.delete"].includes(name), idempotentHint: false, openWorldHint: false };
+  }
+
+  if (name.startsWith("workspace.")) {
+    return { title, readOnlyHint: false, destructiveHint: ["workspace.delete", "workspace.restore"].includes(name), idempotentHint: false, openWorldHint: false };
+  }
+
+  if (name.startsWith("git.")) {
+    return { title, readOnlyHint: false, destructiveHint: name === "git.restore", idempotentHint: false, openWorldHint: false };
+  }
+
+  if (name.startsWith("fs.delete") || name.startsWith("workspace.delete") || name.startsWith("workspace.restore") || name.startsWith("git.restore")) {
+    return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
+  }
+
+  if (name === "exec.manage" || name.startsWith("exec.") || name === "deps.manage" || name.startsWith("deps.")) {
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
+  }
+
+  if (name === "browser.manage" || name.startsWith("browser.")) {
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+  }
+
+  if (name === "network.manage" || name.startsWith("network.")) {
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
+  }
+
+  if (name === "secrets.manage" || name.startsWith("secrets.")) {
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+  }
+
+  if (name === "approval.manage" || name.startsWith("approval.")) {
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+  }
+
+  if (name === "service.manage" || name.startsWith("service.") || name === "preview.manage" || name.startsWith("preview.")) {
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
+  }
+
+  return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
 }
 
 function text(value: string): ToolResult {
