@@ -15,7 +15,9 @@ RUN apt-get update \
     ripgrep \
   && rm -rf /var/lib/apt/lists/*
 
-RUN corepack enable
+RUN corepack enable \
+  && corepack prepare pnpm@latest --activate \
+  && corepack prepare yarn@stable --activate
 
 WORKDIR /workspace/repo
 

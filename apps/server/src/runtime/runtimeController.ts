@@ -429,23 +429,55 @@ export class RuntimeController {
     };
   }
 
-  async tree(input: { path?: string; maxEntries?: number }): Promise<string[]> {
+  async tree(input: { path?: string; maxEntries?: number; includeIgnored?: boolean }): Promise<string[]> {
     const workspace = await this.currentWorkspace();
     const root = input.path ? await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true }) : workspace.repoPath;
     const maxEntries = input.maxEntries ?? 200;
     const entries: string[] = [];
-    await walk(root, workspace.repoPath, entries, maxEntries);
+    await walk(root, workspace.repoPath, entries, maxEntries, input.includeIgnored ?? false);
     return entries;
   }
 
-  async search(input: { query: string; path?: string; maxResults?: number }): Promise<string> {
+  async search(input: { query: string; path?: string; maxResults?: number; timeoutMs?: number; includeIgnored?: boolean }): Promise<string> {
     const workspace = await this.currentWorkspace();
-    const cwd = input.path ? await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true }) : workspace.repoPath;
-    const result = await execa("rg", ["--line-number", "--no-heading", "--color", "never", "--max-count", String(input.maxResults ?? 100), input.query], {
-      cwd,
-      reject: false
-    });
-    return result.stdout || result.stderr || "";
+    const target = input.path ? await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true }) : workspace.repoPath;
+    const timeoutMs = input.timeoutMs ?? 10_000;
+    const result = await execa(
+      "rg",
+      [
+        "--line-number",
+        "--no-heading",
+        "--color",
+        "never",
+        "--json",
+        "--max-count",
+        String(input.maxResults ?? 100),
+        "--max-filesize",
+        "1M",
+        ...defaultIgnoreArgs(input.includeIgnored ?? false),
+        input.query,
+        target
+      ],
+      {
+        cwd: workspace.repoPath,
+        timeout: timeoutMs,
+        reject: false
+      }
+    ).catch(async () =>
+      execa("grep", ["-R", "-n", "--binary-files=without-match", input.query, target], {
+        cwd: workspace.repoPath,
+        timeout: timeoutMs,
+        reject: false
+      })
+    );
+
+    if (!result.stdout.trim() && result.exitCode !== 0) {
+      return "[]";
+    }
+    if (result.stdout.includes("\"type\":\"match\"")) {
+      return JSON.stringify(parseRipgrepMatches(result.stdout, workspace.repoPath), null, 2);
+    }
+    return JSON.stringify(parseGrepMatches(result.stdout || result.stderr || "", workspace.repoPath), null, 2);
   }
 
   async exec(input: Omit<ExecInput, "workspaceId">): Promise<ExecResult> {
@@ -549,8 +581,12 @@ export class RuntimeController {
     const processRecord = state.processes.find((item) => item.id === input.processId);
     if (!processRecord) throw new NotFoundError(`Process not found: ${input.processId}`);
     const child = this.runningProcesses.get(input.processId);
-    if (child && !child.killed) {
+    if (child && !child.killed && child.exitCode === null) {
       child.kill("SIGTERM");
+      await waitForExit(child, 2_000);
+      if (child.exitCode === null && !child.killed) {
+        child.kill("SIGKILL");
+      }
     }
     processRecord.status = "stopped";
     processRecord.endedAt = new Date().toISOString();
@@ -568,6 +604,10 @@ export class RuntimeController {
     const workspace = await this.currentWorkspace();
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     await this.provider.startService({ workspace, service: input.service ?? "dev" });
+    if ((input.service ?? "dev") === "dev") {
+      const state = await this.store.read();
+      await this.syncPreviewMappings(state, workspace);
+    }
     this.logger.info("Workspace service started", { workspaceId: workspace.id, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
   }
@@ -575,6 +615,10 @@ export class RuntimeController {
   async stopService(input: { service?: string }): Promise<Service[]> {
     const workspace = await this.currentWorkspace();
     await this.provider.stopService({ workspace, service: input.service ?? "dev" });
+    if ((input.service ?? "dev") === "dev") {
+      const state = await this.store.read();
+      await this.syncPreviewMappings(state, workspace, { closeUnmapped: true });
+    }
     this.logger.info("Workspace service stopped", { workspaceId: workspace.id, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
   }
@@ -588,6 +632,10 @@ export class RuntimeController {
     const workspace = await this.currentWorkspace();
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     await this.provider.restartService({ workspace, service: input.service ?? "dev" });
+    if ((input.service ?? "dev") === "dev") {
+      const state = await this.store.read();
+      await this.syncPreviewMappings(state, workspace, { closeUnmapped: true });
+    }
     this.logger.info("Workspace service restarted", { workspaceId: workspace.id, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
   }
@@ -595,6 +643,7 @@ export class RuntimeController {
   async listPreviews(): Promise<Preview[]> {
     const state = await this.store.read();
     const workspace = await this.currentWorkspace();
+    await this.syncPreviewMappings(state, workspace);
     return state.previews.filter((preview) => preview.workspaceId === workspace.id);
   }
 
@@ -610,6 +659,7 @@ export class RuntimeController {
       throw new PolicyDeniedError("Workspace container is not running. Call workspace.start first.");
     }
 
+    await this.syncPreviewMappings(state, workspace);
     const existing = state.previews.find((preview) => preview.workspaceId === workspace.id && preview.port === input.port && preview.status === "open");
     if (existing) return existing;
 
@@ -685,7 +735,13 @@ export class RuntimeController {
     const detected = await this.detectDependencies();
     const packageManager = input.packageManager ?? detected.packageManager;
     const cmd = installCommand(packageManager);
-    return this.exec({ cmd, timeoutMs: 300_000, maxOutputBytes: 1_000_000, approvalId: input.approvalId });
+    return this.exec({
+      cmd,
+      timeoutMs: 300_000,
+      maxOutputBytes: 1_000_000,
+      approvalId: input.approvalId,
+      env: dependencyCommandEnv()
+    });
   }
 
   async addDependency(input: { name: string; dev?: boolean; packageManager?: string; approvalId?: string }): Promise<ExecResult> {
@@ -694,7 +750,13 @@ export class RuntimeController {
     const detected = await this.detectDependencies();
     const packageManager = input.packageManager ?? detected.packageManager;
     const cmd = addCommand(packageManager, input.name, input.dev ?? false);
-    return this.exec({ cmd, timeoutMs: 300_000, maxOutputBytes: 1_000_000, approvalId: input.approvalId });
+    return this.exec({
+      cmd,
+      timeoutMs: 300_000,
+      maxOutputBytes: 1_000_000,
+      approvalId: input.approvalId,
+      env: dependencyCommandEnv()
+    });
   }
 
   async listSecrets(input: { workspaceId?: string } = {}): Promise<SecretMetadata[]> {
@@ -807,11 +869,18 @@ export class RuntimeController {
     return result.stdout;
   }
 
-  async gitBranch(): Promise<string> {
+  async gitBranch(): Promise<{ current: string | null; branches: string[]; detached: boolean }> {
     const workspace = await this.currentWorkspace();
     const result = await execa("git", ["branch", "--show-current"], { cwd: workspace.repoPath, reject: false });
     const branches = await execa("git", ["branch", "--list"], { cwd: workspace.repoPath, reject: false });
-    return [result.stdout ? `current: ${result.stdout}` : "current: detached", branches.stdout].filter(Boolean).join("\n");
+    return {
+      current: result.stdout.trim() || null,
+      branches: branches.stdout
+        .split("\n")
+        .map((line) => line.replace(/^[* ]+/, "").trim())
+        .filter(Boolean),
+      detached: !result.stdout.trim()
+    };
   }
 
   async gitCheckout(input: { branch: string; create?: boolean }): Promise<string> {
@@ -962,6 +1031,38 @@ export class RuntimeController {
       throw new PolicyDeniedError(`Workspace quota exceeded (${storage.repoBytes} > ${storage.quotaBytes}).`);
     }
   }
+
+  private async syncPreviewMappings(state: RuntimeState, workspace: Workspace, options: { closeUnmapped?: boolean } = {}): Promise<void> {
+    const services = await this.provider.listServices(workspace).catch(() => [] as Service[]);
+    const devService = services.find((service) => service.name === "dev");
+    let changed = false;
+
+    for (const preview of state.previews) {
+      if (preview.workspaceId !== workspace.id || preview.status !== "open") continue;
+      const mapping = devService?.ports.find((port) => port.containerPort === preview.port && port.host && port.hostPort);
+      if (!mapping) {
+        if (options.closeUnmapped) {
+          preview.status = "closed";
+          preview.closedAt = new Date().toISOString();
+          changed = true;
+        }
+        continue;
+      }
+      const host = mapping.host!;
+      const hostPort = mapping.hostPort!;
+      const nextUrl = `http://${host}:${hostPort}`;
+      if (preview.host !== host || preview.hostPort !== hostPort || preview.url !== nextUrl) {
+        preview.host = host;
+        preview.hostPort = hostPort;
+        preview.url = nextUrl;
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      await this.store.write(state);
+    }
+  }
 }
 
 function id(prefix: string): string {
@@ -977,17 +1078,19 @@ function slugify(value: string): string {
     .slice(0, 80);
 }
 
-async function walk(root: string, base: string, entries: string[], maxEntries: number): Promise<void> {
+const DEFAULT_IGNORED_NAMES = new Set([".git", "node_modules", ".npm-cache", ".runtime", "dist", "coverage", ".next", ".cache"]);
+
+async function walk(root: string, base: string, entries: string[], maxEntries: number, includeIgnored: boolean): Promise<void> {
   if (entries.length >= maxEntries) return;
   const dirents = await fs.readdir(root, { withFileTypes: true });
   for (const dirent of dirents) {
     if (entries.length >= maxEntries) return;
-    if (dirent.name === ".git" || dirent.name === "node_modules") continue;
+    if (!includeIgnored && DEFAULT_IGNORED_NAMES.has(dirent.name)) continue;
     const fullPath = path.join(root, dirent.name);
     const relative = path.relative(base, fullPath);
     entries.push(dirent.isDirectory() ? `${relative}/` : relative);
     if (dirent.isDirectory()) {
-      await walk(fullPath, base, entries, maxEntries);
+      await walk(fullPath, base, entries, maxEntries, includeIgnored);
     }
   }
 }
@@ -996,6 +1099,65 @@ function diffDelta(before: string, after: string): string {
   if (!before) return after;
   if (after.startsWith(before)) return after.slice(before.length).trimStart();
   return after;
+}
+
+function defaultIgnoreArgs(includeIgnored: boolean): string[] {
+  if (includeIgnored) return [];
+  return Array.from(DEFAULT_IGNORED_NAMES).flatMap((name) => ["--glob", `!${name}/**`]);
+}
+
+function parseRipgrepMatches(stdout: string, repoPath: string): Array<{ path: string; line: number; text: string }> {
+  const matches: Array<{ path: string; line: number; text: string }> = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as Record<string, any>;
+      if (parsed.type !== "match") continue;
+      matches.push({
+        path: normalizeMatchPath(parsed.data.path.text, repoPath),
+        line: parsed.data.line_number,
+        text: parsed.data.lines.text.replace(/\r?\n$/, "")
+      });
+    } catch {
+      continue;
+    }
+  }
+  return matches;
+}
+
+function parseGrepMatches(output: string, repoPath: string): Array<{ path: string; line: number; text: string }> {
+  return output
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const match = line.match(/^(.*?):(\d+):(.*)$/);
+      if (!match) return null;
+      return {
+        path: normalizeMatchPath(match[1], repoPath),
+        line: Number(match[2]),
+        text: match[3]
+      };
+    })
+    .filter((item): item is { path: string; line: number; text: string } => item !== null);
+}
+
+function normalizeMatchPath(rawPath: string, repoPath: string): string {
+  if (path.isAbsolute(rawPath)) return trimRepoPrefix(path.relative(repoPath, rawPath), rawPath);
+  if (rawPath.startsWith("./") || rawPath.startsWith("../")) {
+    return trimRepoPrefix(path.relative(repoPath, path.resolve(repoPath, rawPath)), rawPath);
+  }
+  return rawPath.replace(/^\.\//, "");
+}
+
+function trimRepoPrefix(candidate: string, rawPath: string): string {
+  if (!candidate.startsWith("..")) return candidate.replace(/^\.\//, "");
+  const normalizedRaw = rawPath.replace(/\\/g, "/");
+  const marker = "/repo/";
+  const markerIndex = normalizedRaw.lastIndexOf(marker);
+  if (markerIndex >= 0) {
+    return normalizedRaw.slice(markerIndex + marker.length);
+  }
+  return candidate.replace(/^\.\//, "");
 }
 
 function markWorkspaceProcessesStopped(state: RuntimeState, workspaceId: string): void {
@@ -1024,6 +1186,20 @@ function redactSecretValue(text: string, secretValue: string): string {
   return text.split(secretValue).join("[REDACTED]");
 }
 
+function dependencyCommandEnv(): Record<string, string> {
+  return {
+    NPM_CONFIG_CACHE: "/workspace/repo/.npm-cache",
+    PNPM_HOME: "/workspace/repo/.pnpm-home",
+    YARN_CACHE_FOLDER: "/workspace/repo/.yarn-cache",
+    PIP_CACHE_DIR: "/workspace/repo/.pip-cache",
+    UV_CACHE_DIR: "/workspace/repo/.uv-cache",
+    CARGO_HOME: "/workspace/repo/.cargo-home",
+    GOMODCACHE: "/workspace/repo/.go-cache/pkg/mod",
+    GOCACHE: "/workspace/repo/.go-cache/build",
+    COREPACK_HOME: "/workspace/repo/.corepack"
+  };
+}
+
 function expireApprovalIfNeeded(approval: Approval): Approval {
   if (approval.status === "pending" && Date.parse(approval.expiresAt) < Date.now()) {
     return { ...approval, status: "expired" };
@@ -1031,14 +1207,25 @@ function expireApprovalIfNeeded(approval: Approval): Approval {
   return approval;
 }
 
+function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
+  if (child.exitCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timeout = setTimeout(resolve, timeoutMs);
+    child.once("exit", () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+  });
+}
+
 function installCommand(packageManager: string): string {
   switch (packageManager) {
     case "pnpm":
-      return "pnpm install";
+      return "corepack pnpm install";
     case "npm":
       return "npm install";
     case "yarn":
-      return "yarn install";
+      return "corepack yarn install";
     case "uv":
       return "uv sync";
     case "poetry":
@@ -1062,11 +1249,11 @@ function addCommand(packageManager: string, name: string, dev: boolean): string 
   }
   switch (packageManager) {
     case "pnpm":
-      return dev ? `pnpm add -D ${name}` : `pnpm add ${name}`;
+      return dev ? `corepack pnpm add -D ${name}` : `corepack pnpm add ${name}`;
     case "npm":
       return dev ? `npm install --save-dev ${name}` : `npm install ${name}`;
     case "yarn":
-      return dev ? `yarn add --dev ${name}` : `yarn add ${name}`;
+      return dev ? `corepack yarn add --dev ${name}` : `corepack yarn add ${name}`;
     case "uv":
       return dev ? `uv add --dev ${name}` : `uv add ${name}`;
     case "poetry":

@@ -103,7 +103,7 @@ export class DockerProvider implements RuntimeProvider {
 
   async startProcess(input: ExecInput, workspace: Workspace): Promise<ChildProcess> {
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
-    return spawn("docker", ["exec", "-w", cwd, ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", input.cmd], {
+    return spawn("docker", ["exec", "-w", cwd, ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", `exec ${input.cmd}`], {
       stdio: ["ignore", "pipe", "pipe"]
     });
   }

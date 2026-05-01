@@ -14,6 +14,12 @@ type ToolResult = {
   isError?: boolean;
 };
 
+type RegisteredToolResult = {
+  toolResult: ToolResult;
+  auditResult?: "success" | "error" | "denied";
+  auditError?: string;
+};
+
 export interface McpAuthContext {
   scopes: string[];
 }
@@ -177,7 +183,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "List files under the active workspace. Paths are workspace-relative.",
     {
       path: z.string().optional(),
-      maxEntries: z.number().int().min(1).max(1000).default(200)
+      maxEntries: z.number().int().min(1).max(1000).default(200),
+      includeIgnored: z.boolean().default(false)
     },
     async (args) => text((await controller.tree(args)).join("\n"))
   );
@@ -203,7 +210,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       path: z.string().min(1),
       content: z.string().max(5_000_000)
     },
-    async (args) => text(await controller.writeFile(args)),
+    async (args) => json(diffResult("fs.write", args.path, await controller.writeFile(args))),
     () => "medium"
   );
 
@@ -217,7 +224,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       oldText: z.string().min(1),
       newText: z.string()
     },
-    async (args) => text(await controller.patchFile(args)),
+    async (args) => json(diffResult("fs.patch", args.path, await controller.patchFile(args))),
     () => "medium"
   );
 
@@ -230,7 +237,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       from: z.string().min(1),
       to: z.string().min(1)
     },
-    async (args) => text(await controller.moveFile(args)),
+    async (args) => json(diffResult("fs.move", `${args.from} -> ${args.to}`, await controller.moveFile(args))),
     () => "medium"
   );
 
@@ -244,7 +251,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       recursive: z.boolean().default(false),
       approvalId: z.string().optional()
     },
-    async (args) => text(await controller.deleteFile(args)),
+    async (args) => json(diffResult("fs.delete", args.path, await controller.deleteFile(args))),
     (args) => (args.recursive ? "high" : "medium")
   );
 
@@ -267,7 +274,9 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     {
       query: z.string().min(1).max(500),
       path: z.string().optional(),
-      maxResults: z.number().int().min(1).max(1000).default(100)
+      maxResults: z.number().int().min(1).max(1000).default(100),
+      timeoutMs: z.number().int().min(100).max(60_000).default(10_000),
+      includeIgnored: z.boolean().default(false)
     },
     async (args) => text(await controller.search(args))
   );
@@ -285,7 +294,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       service: z.string().optional(),
       approvalId: z.string().optional()
     },
-    async (args) => json(await controller.exec(args)),
+    async (args) => commandResult(await controller.exec(args)),
     (args) => classifyCommandRisk(args.cmd)
   );
 
@@ -342,7 +351,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       service: z.string().default("dev"),
       tail: z.number().int().min(1).max(5000).default(200)
     },
-    async (args) => text(await controller.serviceLogs(args))
+    async (args) => text((await controller.serviceLogs(args)) || "No logs available for this service yet.")
   );
 
   registerTool(
@@ -465,7 +474,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       service: z.string().optional(),
       approvalId: z.string().optional()
     },
-    async (args) => json(await controller.useSecret(args)),
+    async (args) => commandResult(await controller.useSecret(args)),
     () => "medium"
   );
 
@@ -480,7 +489,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional(),
       approvalId: z.string().optional()
     },
-    async (args) => json(await controller.installDependencies(args)),
+    async (args) => commandResult(await controller.installDependencies(args)),
     () => "medium"
   );
 
@@ -495,13 +504,13 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go"]).optional(),
       approvalId: z.string().optional()
     },
-    async (args) => json(await controller.addDependency(args)),
+    async (args) => commandResult(await controller.addDependency(args)),
     () => "medium"
   );
 
   registerTool(server, audit, "git.status", "Return git status for the active workspace.", {}, async () => text(await controller.gitStatus()));
   registerTool(server, audit, "git.diff", "Return git diff for the active workspace.", {}, async () => text(await controller.gitDiff()));
-  registerTool(server, audit, "git.branch", "Return the current branch and local branch list.", {}, async () => text(await controller.gitBranch()));
+  registerTool(server, audit, "git.branch", "Return the current branch and local branch list.", {}, async () => json(await controller.gitBranch()));
 
   registerTool(
     server,
@@ -539,7 +548,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       staged: z.boolean().default(false),
       approvalId: z.string().optional()
     },
-    async (args) => text(await controller.gitRestore(args)),
+    async (args) => json(diffResult("git.restore", args.path, await controller.gitRestore(args))),
     () => "high"
   );
 
@@ -626,7 +635,7 @@ function registerTool(
   name: string,
   description: string,
   inputSchema: Record<string, z.ZodTypeAny>,
-  handler: (args: any) => Promise<ToolResult>,
+  handler: (args: any) => Promise<ToolResult | RegisteredToolResult>,
   risk: (args: any) => RiskLevel = () => riskForTool(name)
 ): void {
   const logger = (server as unknown as { logger?: Logger }).logger;
@@ -646,9 +655,16 @@ function registerTool(
       logger?.verbose("MCP tool args", { tool: name, args });
       try {
         const result = await handler(args);
-        await audit.record({ tool: name, args, risk: computedRisk, result: "success" });
+        const normalized = "toolResult" in result ? result : { toolResult: result, auditResult: "success" as const };
+        await audit.record({
+          tool: name,
+          args,
+          risk: computedRisk,
+          result: normalized.auditResult ?? "success",
+          error: normalized.auditError
+        });
         logger?.debug("MCP tool success", { tool: name, risk: computedRisk });
-        return result;
+        return normalized.toolResult;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         await audit.record({ tool: name, args, risk: computedRisk, result: computedRisk === "blocked" ? "denied" : "error", error: message });
@@ -674,4 +690,30 @@ function text(value: string): ToolResult {
 
 function json(value: unknown): ToolResult {
   return text(JSON.stringify(value, null, 2));
+}
+
+function commandResult<T extends { exitCode: number; stderr: string; stdout: string }>(value: T): RegisteredToolResult {
+  const commandStatus = value.exitCode === 0 ? "succeeded" : "failed";
+  return {
+    toolResult: json({
+      toolStatus: "success",
+      commandStatus,
+      ...value
+    }),
+    auditResult: value.exitCode === 0 ? "success" : "error",
+    auditError: value.exitCode === 0 ? undefined : value.stderr || `Command exited with code ${value.exitCode}`
+  };
+}
+
+function diffResult(operation: string, pathValue: string, diff: string): Record<string, unknown> {
+  const trimmed = diff.trim();
+  const diffTruncated = trimmed.length > 120_000;
+  return {
+    ok: true,
+    operation,
+    path: pathValue,
+    diff: diffTruncated ? `${trimmed.slice(0, 120_000)}\n... diff truncated ...` : trimmed,
+    diffTruncated,
+    warnings: trimmed ? [] : ["No visible git diff was produced. The file may be ignored, unchanged, or only metadata moved."]
+  };
 }

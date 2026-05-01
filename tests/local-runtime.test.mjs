@@ -11,6 +11,7 @@ class FakeProvider {
   appliedPolicies = [];
   serviceStates = new Map();
   execCalls = [];
+  devHostPort = 39000;
 
   async createWorkspace(workspace) {
     this.serviceStates.set(workspace.id, new Map([["dev", "running"]]));
@@ -58,7 +59,7 @@ class FakeProvider {
       image: service.image ?? "fake",
       role: service.role,
       status: service.name === "dev" ? "running" : state.get(service.name) ?? "created",
-      ports: service.name === "dev" ? [{ containerPort: 3000, host: "127.0.0.1", hostPort: 39000 }] : service.containerPort ? [{ containerPort: service.containerPort }] : []
+      ports: service.name === "dev" ? [{ containerPort: 3000, host: "127.0.0.1", hostPort: this.devHostPort }] : service.containerPort ? [{ containerPort: service.containerPort }] : []
     }));
   }
   async startService({ workspace, service }) {
@@ -77,9 +78,11 @@ class FakeProvider {
   async getServiceLogs(input) {
     return `logs:${input.service}`;
   }
-  async restartService() {}
+  async restartService() {
+    this.devHostPort += 1;
+  }
   async exposePort(input) {
-    const preview = { host: "127.0.0.1", hostPort: 39000 + this.previews.size, url: `http://127.0.0.1:${39000 + this.previews.size}` };
+    const preview = { host: "127.0.0.1", hostPort: this.devHostPort, url: `http://127.0.0.1:${this.devHostPort}` };
     this.previews.set(input.previewId, preview);
     return preview;
   }
@@ -190,6 +193,25 @@ test("dependency detection respects lockfiles", async () => {
       packageManager: "pnpm",
       evidence: ["pnpm-lock.yaml", "package.json"]
     });
+  });
+});
+
+test("fs search returns structured matches and tree ignores cache directories by default", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "searchable" });
+    await controller.writeFile({ path: "src/main.jsx", content: "import React from 'react';\nconsole.log(React);\n" });
+    await fs.mkdir(path.join(workspace.repoPath, ".npm-cache"), { recursive: true });
+    await fs.writeFile(path.join(workspace.repoPath, ".npm-cache", "ignored.txt"), "React should be ignored\n");
+
+    const tree = await controller.tree({});
+    assert.ok(tree.includes("src/"));
+    assert.ok(!tree.some((entry) => entry.startsWith(".npm-cache")));
+
+    const results = JSON.parse(await controller.search({ query: "React", path: "src" }));
+    assert.deepEqual(results, [
+      { path: "src/main.jsx", line: 1, text: "import React from 'react';" },
+      { path: "src/main.jsx", line: 2, text: "console.log(React);" }
+    ]);
   });
 });
 
@@ -377,7 +399,7 @@ test("sqlite state persists across controller instances", async () => {
 });
 
 test("service and preview tools use provider boundary and persist preview records", async () => {
-  await withController(async (controller, config) => {
+  await withController(async (controller, config, provider) => {
     await controller.createWorkspace({ name: "preview" });
     const services = await controller.listServices();
     assert.equal(services[0].name, "dev");
@@ -387,6 +409,11 @@ test("service and preview tools use provider boundary and persist preview record
     assert.equal(preview.status, "open");
     assert.match(preview.url, /^http:\/\/127\.0\.0\.1:/);
     assert.equal((await controller.listPreviews()).length, 1);
+    const restartedServices = await controller.restartService({ service: "dev" });
+    assert.equal(restartedServices[0].ports[0].hostPort, provider.devHostPort);
+    const refreshedPreview = (await controller.listPreviews())[0];
+    assert.equal(refreshedPreview.hostPort, provider.devHostPort);
+    assert.equal(refreshedPreview.url, `http://127.0.0.1:${provider.devHostPort}`);
 
     const restarted = new RuntimeController(config, new FakeProvider());
     assert.equal((await restarted.listPreviews()).length, 1);
@@ -421,7 +448,9 @@ test("git branch checkout commit and restore approval flow", async () => {
       assert.match(commit, /initial|root-commit|\[.+\]/);
 
       await controller.gitCheckout({ branch: "feature/test", create: true });
-      assert.match(await controller.gitBranch(), /feature\/test/);
+      const branch = await controller.gitBranch();
+      assert.equal(branch.current, "feature/test");
+      assert.ok(branch.branches.includes("feature/test"));
 
       await controller.writeFile({ path: "one.txt", content: "changed\n" });
       await assert.rejects(() => controller.gitRestore({ path: "one.txt" }), /Approval required/);
