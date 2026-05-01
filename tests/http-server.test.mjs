@@ -101,18 +101,21 @@ test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer 
       assert.equal(missingToken.status, 401);
       assert.match(missingToken.headers.get("www-authenticate") ?? "", /Bearer/);
 
-      const resourceMetadata = await fetch(`${config.publicUrl}/.well-known/oauth-protected-resource`).then((response) => response.json());
+      const metadataBaseUrl = url.replace(/\/mcp$/, "");
+      const resourceMetadata = await fetch(`${metadataBaseUrl}/.well-known/oauth-protected-resource`).then((response) => response.json());
       assert.equal(resourceMetadata.resource, config.mcpResource);
       assert.deepEqual(resourceMetadata.authorization_servers, [config.oauthIssuer]);
       assert.ok(resourceMetadata.scopes_supported.includes("workspace:read"));
 
-      const authMetadata = await fetch(`${config.publicUrl}/.well-known/oauth-authorization-server`).then((response) => response.json());
+      const authMetadata = await fetch(`${metadataBaseUrl}/.well-known/oauth-authorization-server`).then((response) => response.json());
       assert.equal(authMetadata.issuer, config.oauthIssuer);
       assert.equal(authMetadata.registration_endpoint, `${config.publicUrl}/oauth/register`);
       assert.equal(authMetadata.token_endpoint, `${config.publicUrl}/oauth/token`);
+      assert.equal(authMetadata.authorization_endpoint, `${config.publicUrl}/oauth/authorize`);
+      assert.equal(authMetadata.jwks_uri, `${config.publicUrl}/oauth/jwks`);
       assert.ok(authMetadata.code_challenge_methods_supported.includes("S256"));
 
-      const registered = await fetch(`${config.publicUrl}/oauth/register`, {
+      const registered = await fetch(`${metadataBaseUrl}/oauth/register`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -130,7 +133,7 @@ test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer 
 
       const verifier = base64Url(randomBytes(32));
       const challenge = base64Url(createHash("sha256").update(verifier).digest());
-      const authorizationUrl = new URL(`${config.publicUrl}/oauth/authorize`);
+      const authorizationUrl = new URL(`${metadataBaseUrl}/oauth/authorize`);
       authorizationUrl.searchParams.set("client_id", registered.client_id);
       authorizationUrl.searchParams.set("redirect_uri", "http://127.0.0.1/callback");
       authorizationUrl.searchParams.set("response_type", "code");
@@ -147,7 +150,7 @@ test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer 
       const code = callbackUrl.searchParams.get("code");
       assert.ok(code);
 
-      const token = await fetch(`${config.publicUrl}/oauth/token`, {
+      const token = await fetch(`${metadataBaseUrl}/oauth/token`, {
         method: "POST",
         headers: {
           "content-type": "application/x-www-form-urlencoded"
@@ -183,9 +186,9 @@ test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer 
     },
     (port) => ({
       oauthEnabled: true,
-      publicUrl: `http://127.0.0.1:${port}`,
-      oauthIssuer: `http://127.0.0.1:${port}`,
-      mcpResource: `http://127.0.0.1:${port}/mcp`,
+      publicUrl: `https://runtime.example.test`,
+      oauthIssuer: `https://runtime.example.test`,
+      mcpResource: `https://runtime.example.test/mcp`,
       oauthBootstrapSecret: "test-secret"
     })
   );

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createRemoteJWKSet, exportJWK, generateKeyPair, jwtVerify } from "jose";
+import { createLocalJWKSet, exportJWK, generateKeyPair, jwtVerify } from "jose";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RuntimeConfig } from "../config.js";
 import { DEFAULT_AI_SCOPES } from "../policy/scopes.js";
@@ -11,6 +11,7 @@ type DatabaseSyncConstructor = typeof import("node:sqlite").DatabaseSync;
 export interface OAuthRuntime {
   handle(req: IncomingMessage, res: ServerResponse): Promise<void>;
   protectedResourceMetadata(): Record<string, unknown>;
+  authorizationServerMetadata(): Record<string, unknown>;
   verifyBearer(token: string): Promise<{ clientId?: string; scopes: string[]; subject?: string }>;
 }
 
@@ -19,6 +20,7 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
   const { DatabaseSync } = await import("node:sqlite");
   const jwks = await loadOrCreateJwks(config.dataDir);
   const provider = new Provider(config.oauthIssuer, {
+    proxy: true,
     jwks,
     adapter: createSqliteOidcAdapter(config.dbPath, DatabaseSync),
     routes: {
@@ -95,7 +97,7 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
   });
 
   const callback = provider.callback();
-  const remoteJwks = createRemoteJWKSet(new URL("/oauth/jwks", config.oauthIssuer));
+  const localJwks = createLocalJWKSet(toPublicJwks(jwks));
 
   return {
     async handle(req, res) {
@@ -114,8 +116,37 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
         resource_name: "MCP Dev Runtime"
       };
     },
+    authorizationServerMetadata() {
+      return {
+        issuer: config.oauthIssuer,
+        authorization_endpoint: `${config.publicUrl}/oauth/authorize`,
+        token_endpoint: `${config.publicUrl}/oauth/token`,
+        registration_endpoint: `${config.publicUrl}/oauth/register`,
+        jwks_uri: `${config.publicUrl}/oauth/jwks`,
+        userinfo_endpoint: `${config.publicUrl}/oauth/me`,
+        introspection_endpoint: `${config.publicUrl}/oauth/introspect`,
+        revocation_endpoint: `${config.publicUrl}/oauth/revoke`,
+        end_session_endpoint: `${config.publicUrl}/session/end`,
+        pushed_authorization_request_endpoint: `${config.publicUrl}/request`,
+        authorization_response_iss_parameter_supported: true,
+        code_challenge_methods_supported: ["S256"],
+        grant_types_supported: ["implicit", "authorization_code", "refresh_token"],
+        response_modes_supported: ["form_post", "fragment", "query"],
+        response_types_supported: ["code id_token", "code", "id_token", "none"],
+        scopes_supported: ["openid", "offline_access", ...DEFAULT_AI_SCOPES, "profile"],
+        subject_types_supported: ["public"],
+        token_endpoint_auth_methods_supported: ["client_secret_basic", "client_secret_jwt", "client_secret_post", "private_key_jwt", "none"],
+        token_endpoint_auth_signing_alg_values_supported: ["HS256", "RS256", "PS256", "ES256", "Ed25519", "EdDSA"],
+        id_token_signing_alg_values_supported: ["RS256"],
+        claims_supported: ["sub", "name", "sid", "auth_time", "iss"],
+        claim_types_supported: ["normal"],
+        claims_parameter_supported: false,
+        request_uri_parameter_supported: false,
+        dpop_signing_alg_values_supported: ["ES256", "Ed25519", "EdDSA"]
+      };
+    },
     async verifyBearer(token: string) {
-      const { payload } = await jwtVerify(token, remoteJwks, {
+      const { payload } = await jwtVerify(token, localJwks, {
         issuer: config.oauthIssuer,
         audience: config.mcpResource
       });
@@ -126,6 +157,22 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
         subject: typeof payload.sub === "string" ? payload.sub : undefined
       };
     }
+  };
+}
+
+function toPublicJwks(jwks: { keys: Array<Record<string, unknown>> }): { keys: Array<Record<string, unknown>> } {
+  return {
+    keys: jwks.keys.map((key) => {
+      const publicKey = { ...key };
+      delete (publicKey as { d?: unknown }).d;
+      delete (publicKey as { p?: unknown }).p;
+      delete (publicKey as { q?: unknown }).q;
+      delete (publicKey as { dp?: unknown }).dp;
+      delete (publicKey as { dq?: unknown }).dq;
+      delete (publicKey as { qi?: unknown }).qi;
+      delete (publicKey as { oth?: unknown }).oth;
+      return publicKey;
+    })
   };
 }
 

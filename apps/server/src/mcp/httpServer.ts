@@ -42,7 +42,12 @@ export async function startHttpServer(controller: RuntimeController, config: Run
         sendJson(res, 200, oauth.protectedResourceMetadata());
         return;
       }
+      if (oauth && isAuthorizationServerMetadataPath(url.pathname)) {
+        sendJson(res, 200, oauth.authorizationServerMetadata());
+        return;
+      }
       if (oauth && isOAuthPath(url.pathname)) {
+        applyExternalOriginHeaders(req, config);
         await oauth.handle(req, res);
         return;
       }
@@ -269,6 +274,18 @@ function isProtectedResourceMetadataPath(pathname: string): boolean {
 
 function isOAuthPath(pathname: string): boolean {
   return pathname.startsWith("/oauth/") || pathname.startsWith("/interaction/") || pathname === "/.well-known/oauth-authorization-server" || pathname === "/.well-known/openid-configuration";
+}
+
+function isAuthorizationServerMetadataPath(pathname: string): boolean {
+  return pathname === "/.well-known/oauth-authorization-server" || pathname === "/.well-known/openid-configuration";
+}
+
+function applyExternalOriginHeaders(req: IncomingMessage, config: RuntimeConfig): void {
+  const publicUrl = new URL(config.publicUrl);
+  req.headers["x-forwarded-proto"] = publicUrl.protocol.replace(/:$/, "");
+  req.headers["x-forwarded-host"] = publicUrl.host;
+  req.headers["x-forwarded-port"] = publicUrl.port || (publicUrl.protocol === "https:" ? "443" : "80");
+  req.headers.forwarded = `proto=${publicUrl.protocol.replace(/:$/, "")};host=${publicUrl.host}`;
 }
 
 function sendUnauthorized(res: ServerResponse, oauth: OAuthRuntime, message: string): void {
