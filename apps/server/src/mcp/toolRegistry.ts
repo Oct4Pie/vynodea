@@ -19,6 +19,7 @@ type ToolContent =
 
 type ToolResult = {
   content: ToolContent[];
+  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 };
 
@@ -1301,6 +1302,7 @@ function registerTool(
   const requiredScope = TOOL_SCOPES[name];
   const authContext = (server as unknown as { authContext?: McpAuthContext }).authContext ?? { scopes: [...ALL_SCOPES] };
   const authorized = requiredScope ? hasScope(authContext.scopes, requiredScope) : false;
+  const outputSchema = outputSchemaForTool(name);
 
   const registeredTool = server.registerTool(
     name,
@@ -1308,6 +1310,7 @@ function registerTool(
       title: titleForTool(name),
       description,
       inputSchema,
+      outputSchema,
       annotations: annotationsForTool(name)
     },
     async (args) => {
@@ -1325,7 +1328,7 @@ function registerTool(
           error: normalized.auditError
         });
         logger?.debug("MCP tool success", { tool: name, risk: computedRisk });
-        return normalized.toolResult;
+        return outputSchema ? ensureStructuredContent(normalized.toolResult) : normalized.toolResult;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         await audit.record({ tool: name, args, risk: computedRisk, result: computedRisk === "blocked" ? "denied" : "error", error: message });
@@ -1438,6 +1441,104 @@ function annotationsForTool(name: string): ToolAnnotations {
   return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
 }
 
+function outputSchemaForTool(name: string): z.ZodObject<any> | undefined {
+  const commandOutput = z
+    .object({
+      toolStatus: z.string().optional(),
+      commandStatus: z.enum(["succeeded", "failed"]).optional(),
+      exitCode: z.number().optional(),
+      stdout: z.string().optional(),
+      stderr: z.string().optional()
+    })
+    .passthrough();
+  const mutationOutput = z
+    .object({
+      ok: z.boolean().optional(),
+      operation: z.string().optional(),
+      path: z.string().optional(),
+      diff: z.string().optional(),
+      diffTruncated: z.boolean().optional(),
+      warnings: z.array(z.string()).optional()
+    })
+    .passthrough();
+  const textOutput = z
+    .object({
+      text: z.string().optional(),
+      result: z.unknown().optional()
+    })
+    .passthrough();
+  const workspaceOutput = z
+    .object({
+      id: z.string().optional(),
+      name: z.string().optional(),
+      status: z.string().optional(),
+      result: z.unknown().optional()
+    })
+    .passthrough();
+  const previewOutput = z
+    .object({
+      url: z.string().optional(),
+      port: z.number().optional(),
+      hostPort: z.number().optional(),
+      reachable: z.boolean().optional(),
+      httpStatus: z.number().optional(),
+      result: z.unknown().optional()
+    })
+    .passthrough();
+  const browserOutput = z
+    .object({
+      url: z.string().optional(),
+      title: z.string().optional(),
+      text: z.string().optional(),
+      path: z.string().optional(),
+      mimeType: z.string().optional(),
+      contentTypes: z.array(z.string()).optional(),
+      result: z.unknown().optional()
+    })
+    .passthrough();
+
+  if (name === "exec.manage" || name.startsWith("exec.") || name === "deps.manage" || name.startsWith("deps.") || name === "secrets.use") return commandOutput;
+  if (name.startsWith("fs.write") || name.startsWith("fs.patch") || name.startsWith("fs.move") || name.startsWith("fs.delete") || name === "git.restore") return mutationOutput;
+  if (name === "workspace.manage" || name.startsWith("workspace.") || name === "template.list") return workspaceOutput;
+  if (name === "preview.manage" || name.startsWith("preview.") || name === "port.status" || name === "service.manage" || name.startsWith("service.") || name === "devserver.detect") return previewOutput;
+  if (name === "browser.manage" || name.startsWith("browser.") || name === "fs.attach") return browserOutput;
+  if (name === "fs.manage" || name.startsWith("fs.") || name === "git.manage" || name.startsWith("git.") || name === "approval.manage" || name.startsWith("approval.") || name === "network.manage" || name.startsWith("network.") || name === "secrets.manage" || name.startsWith("secrets.") || name === "audit.list" || name === "runtime.status") return textOutput;
+  return undefined;
+}
+
+function ensureStructuredContent(result: ToolResult): ToolResult {
+  if (result.structuredContent || result.isError) return result;
+  return {
+    ...result,
+    structuredContent: structuredFromContent(result.content)
+  };
+}
+
+function structuredFromContent(content: ToolContent[]): Record<string, unknown> {
+  const textBlocks = content.filter((item): item is Extract<ToolContent, { type: "text" }> => item.type === "text").map((item) => item.text);
+  if (textBlocks.length === 1) {
+    const parsed = tryParseJsonObject(textBlocks[0]);
+    if (parsed) return parsed;
+  }
+  return {
+    text: textBlocks.join("\n"),
+    contentTypes: content.map((item) => item.type)
+  };
+}
+
+function structuredFromValue(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  return { result: value };
+}
+
+function tryParseJsonObject(value: string): Record<string, unknown> | undefined {
+  try {
+    return structuredFromValue(JSON.parse(value));
+  } catch {
+    return undefined;
+  }
+}
+
 function text(value: string): ToolResult {
   return {
     content: [{ type: "text", text: value || "" }]
@@ -1445,7 +1546,10 @@ function text(value: string): ToolResult {
 }
 
 function json(value: unknown): ToolResult {
-  return text(JSON.stringify(value, null, 2));
+  return {
+    content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+    structuredContent: structuredFromValue(value)
+  };
 }
 
 function screenshotResult(value: Record<string, unknown>, attach: boolean): ToolResult {
@@ -1456,7 +1560,7 @@ function screenshotResult(value: Record<string, unknown>, attach: boolean): Tool
   if (attach && data) {
     content.push({ type: "image", data, mimeType: String(metadata.mimeType ?? "image/png") });
   }
-  return { content };
+  return { content, structuredContent: { ...metadata, contentTypes: content.map((item) => item.type) } };
 }
 
 function attachedFileResult(value: Record<string, unknown>): ToolResult {
@@ -1483,7 +1587,7 @@ function attachedFileResult(value: Record<string, unknown>): ToolResult {
       if (data) content.push({ type: "resource", resource: { uri, mimeType, blob: data } });
       break;
   }
-  return { content };
+  return { content, structuredContent: { ...metadata, contentTypes: content.map((item) => item.type) } };
 }
 
 function runtimeStatus(config: ReturnType<typeof loadConfig>): ToolResult {

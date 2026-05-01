@@ -190,6 +190,8 @@ Set `DEVRUNTIME_TOOL_PROFILE=full` to expose the legacy granular tool names as w
 
 Tools include MCP annotations such as `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint` so clients can present better safety prompts. These are hints only; the runtime still enforces scopes, policy checks, approvals, and audit logging server-side.
 
+Compact tools also publish MCP `outputSchema` metadata and return `structuredContent` alongside the text fallback, so clients can validate and consume JSON results without scraping text.
+
 `fs.attach` returns images/audio as native MCP media content blocks when supported, and falls back to embedded resources for other files. `browser.screenshot` returns screenshot metadata plus an attached MCP image by default.
 
 Browser tools use Playwright Chromium on the runtime host and are restricted to local workspace preview URLs. If Chromium is not installed yet:

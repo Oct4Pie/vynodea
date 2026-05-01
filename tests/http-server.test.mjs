@@ -73,9 +73,13 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
     assert.equal(tools.tools.find((tool) => tool.name === "audit.list")?.annotations?.readOnlyHint, true);
     assert.equal(tools.tools.find((tool) => tool.name === "fs.manage")?.annotations?.destructiveHint, true);
     assert.equal(tools.tools.find((tool) => tool.name === "exec.manage")?.annotations?.openWorldHint, true);
+    assert.ok(tools.tools.find((tool) => tool.name === "workspace.manage")?.outputSchema);
     assert.ok(!tools.tools.some((tool) => tool.name === "template.list"));
     const templates = await client.callTool({ name: "workspace.manage", arguments: { action: "templates" } });
     assert.match(templates.content[0].text, /blank-node/);
+    assert.ok(Array.isArray(templates.structuredContent?.result));
+    const status = await client.callTool({ name: "runtime.status", arguments: {} });
+    assert.equal(status.structuredContent?.audit, "enabled");
     await transport.close();
   });
 });
