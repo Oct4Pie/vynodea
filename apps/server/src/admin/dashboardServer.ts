@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AuditLogger } from "../audit/auditLogger.js";
 import type { RuntimeConfig } from "../config.js";
+import type { Logger } from "../logging/logger.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 
 export interface DashboardServerHandle {
@@ -15,7 +16,8 @@ export interface DashboardServerHandle {
 export async function startDashboardServer(
   controller: RuntimeController,
   config: RuntimeConfig,
-  input: { host?: string; port?: number } = {}
+  input: { host?: string; port?: number } = {},
+  logger?: Logger
 ): Promise<DashboardServerHandle> {
   const host = input.host ?? "127.0.0.1";
   if (!isLoopbackHost(host) && !config.dashboardToken) {
@@ -34,6 +36,7 @@ export async function startDashboardServer(
         return;
       }
       const url = new URL(req.url, `http://${req.headers.host ?? `${host}:${port}`}`);
+      logger?.debug("Dashboard request", { method: req.method, path: url.pathname });
       if (url.pathname === "/health") {
         sendJson(res, 200, { ok: true });
         return;
@@ -93,6 +96,7 @@ export async function startDashboardServer(
     server.once("error", reject);
     server.listen(port, host, () => resolve());
   });
+  logger?.info("Dashboard server listening", { host, port });
 
   return {
     url: `http://${host}:${port}`,

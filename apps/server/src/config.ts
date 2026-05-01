@@ -7,6 +7,7 @@ export interface RuntimeConfig {
   statePath: string;
   dbPath: string;
   auditLogPath: string;
+  runtimeLogPath: string;
   secretsPath: string;
   workspaceRoot: string;
   templatesDir: string;
@@ -26,6 +27,7 @@ export interface RuntimeConfig {
   snapshotRetentionCount: number;
   strictContainers: boolean;
   requireRootlessDocker: boolean;
+  logLevel: string;
 }
 
 export function loadConfig(): RuntimeConfig {
@@ -39,6 +41,7 @@ export function loadConfig(): RuntimeConfig {
     statePath: path.join(dataDir, "state.json"),
     dbPath: path.join(dataDir, "runtime.sqlite"),
     auditLogPath: path.join(dataDir, "audit.log"),
+    runtimeLogPath: path.join(dataDir, "runtime.log"),
     secretsPath: path.join(dataDir, "secrets.json"),
     workspaceRoot: path.join(dataDir, "workspaces"),
     templatesDir: process.env.DEVRUNTIME_TEMPLATES_DIR ?? path.join(repoRoot, "templates"),
@@ -60,6 +63,7 @@ export function loadConfig(): RuntimeConfig {
     workspaceQuotaBytes: Number(process.env.DEVRUNTIME_WORKSPACE_QUOTA_BYTES ?? "2147483648"),
     snapshotRetentionCount: Number(process.env.DEVRUNTIME_SNAPSHOT_RETENTION ?? "5"),
     strictContainers: process.env.DEVRUNTIME_STRICT_CONTAINERS !== "false",
-    requireRootlessDocker: process.env.DEVRUNTIME_REQUIRE_ROOTLESS_DOCKER === "true"
+    requireRootlessDocker: process.env.DEVRUNTIME_REQUIRE_ROOTLESS_DOCKER === "true",
+    logLevel: process.env.DEVRUNTIME_LOG_LEVEL ?? "info"
   };
 }

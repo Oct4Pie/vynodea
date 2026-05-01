@@ -20,6 +20,7 @@ import {
   type WorkspaceSnapshot
 } from "@mcp-dev-runtime/shared";
 import type { RuntimeConfig } from "../config.js";
+import { createNoopLogger, type Logger } from "../logging/logger.js";
 import { assertCommandAllowed } from "../policy/commandPolicy.js";
 import { assertDependencyAllowedByNetworkPolicy, assertExecAllowedByNetworkPolicy, assertPreviewAllowedByNetworkPolicy, assertServiceAllowedByNetworkPolicy } from "../policy/networkPolicy.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
@@ -38,7 +39,8 @@ export class RuntimeController {
 
   constructor(
     private readonly config: RuntimeConfig,
-    private readonly provider: RuntimeProvider
+    private readonly provider: RuntimeProvider,
+    private readonly logger: Logger = createNoopLogger()
   ) {
     this.store = new StateStore(config.dbPath, config.statePath);
     this.secrets = new SecretsStore(config.secretsPath);
@@ -99,6 +101,7 @@ export class RuntimeController {
     }
     await this.initGit(repoPath);
     await this.provider.createWorkspace(workspace);
+    this.logger.info("Workspace created", { workspaceId: workspace.id, name: workspace.name, template: input.template ?? null });
 
     state.workspaces.push(workspace);
     state.currentWorkspaceId = workspace.id;
@@ -143,6 +146,7 @@ export class RuntimeController {
     workspace.lastUsedAt = new Date().toISOString();
     state.currentWorkspaceId = workspace.id;
     await this.store.write(state);
+    this.logger.info("Workspace started", { workspaceId: workspace.id });
     return workspace;
   }
 
@@ -152,6 +156,7 @@ export class RuntimeController {
     await this.provider.stopWorkspace(workspace);
     workspace.status = "stopped";
     await this.store.write(state);
+    this.logger.info("Workspace stopped", { workspaceId: workspace.id });
     return workspace;
   }
 
@@ -190,6 +195,7 @@ export class RuntimeController {
     workspace.lastUsedAt = new Date().toISOString();
     await this.provider.applyNetworkPolicy(workspace);
     await this.store.write(state);
+    this.logger.info("Workspace network policy updated", { workspaceId: workspace.id, policy: input.policy });
     return workspace;
   }
 
@@ -457,7 +463,10 @@ export class RuntimeController {
     if (running !== "running") {
       throw new PolicyDeniedError("Workspace container is not running. Call workspace.start first.");
     }
-    return this.provider.exec({ workspaceId: workspace.id, ...input }, workspace);
+    this.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd: input.cmd, cwd: input.cwd ?? ".", risk });
+    const result = await this.provider.exec({ workspaceId: workspace.id, ...input }, workspace);
+    this.logger.info("Workspace command finished", { workspaceId: workspace.id, cmd: input.cmd, exitCode: result.exitCode, timedOut: result.timedOut, risk });
+    return result;
   }
 
   async startProcess(input: Omit<ExecInput, "workspaceId">): Promise<ManagedProcess> {
@@ -497,6 +506,7 @@ export class RuntimeController {
       logPath
     };
     await this.upsertProcess(record);
+    this.logger.info("Workspace process started", { workspaceId: workspace.id, processId, cmd: input.cmd, risk });
 
     child.on("exit", (code) => {
       void this.markProcessExited(processId, code).finally(() => {
@@ -545,6 +555,7 @@ export class RuntimeController {
     processRecord.status = "stopped";
     processRecord.endedAt = new Date().toISOString();
     await this.store.write(state);
+    this.logger.info("Workspace process stopped", { processId: input.processId });
     return processRecord;
   }
 
@@ -557,12 +568,14 @@ export class RuntimeController {
     const workspace = await this.currentWorkspace();
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     await this.provider.startService({ workspace, service: input.service ?? "dev" });
+    this.logger.info("Workspace service started", { workspaceId: workspace.id, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
   }
 
   async stopService(input: { service?: string }): Promise<Service[]> {
     const workspace = await this.currentWorkspace();
     await this.provider.stopService({ workspace, service: input.service ?? "dev" });
+    this.logger.info("Workspace service stopped", { workspaceId: workspace.id, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
   }
 
@@ -575,6 +588,7 @@ export class RuntimeController {
     const workspace = await this.currentWorkspace();
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     await this.provider.restartService({ workspace, service: input.service ?? "dev" });
+    this.logger.info("Workspace service restarted", { workspaceId: workspace.id, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
   }
 
@@ -613,6 +627,7 @@ export class RuntimeController {
     };
     state.previews.push(preview);
     await this.store.write(state);
+    this.logger.info("Workspace preview opened", { workspaceId: workspace.id, port: input.port, url: preview.url });
     return preview;
   }
 
@@ -630,6 +645,7 @@ export class RuntimeController {
     preview.status = "closed";
     preview.closedAt = new Date().toISOString();
     await this.store.write(state);
+    this.logger.info("Workspace preview closed", { workspaceId: workspace.id, previewId: preview.id, port: preview.port });
     return preview;
   }
 
@@ -697,7 +713,9 @@ export class RuntimeController {
       workspaceId: workspace.id,
       request: { name: input.name }
     });
-    return this.secrets.set(workspace.id, input.name, input.value);
+    const metadata = await this.secrets.set(workspace.id, input.name, input.value);
+    this.logger.info("Workspace secret updated", { workspaceId: workspace.id, name: input.name });
+    return metadata;
   }
 
   async useSecret(input: {
@@ -752,6 +770,7 @@ export class RuntimeController {
     const state = await this.store.read();
     state.approvals.push(approval);
     await this.store.write(state);
+    this.logger.info("Approval requested", { approvalId: approval.id, action: approval.action, workspaceId: approval.workspaceId, risk: approval.risk });
     return approval;
   }
 
@@ -778,6 +797,7 @@ export class RuntimeController {
     approval.status = input.decision;
     approval.resolvedAt = new Date().toISOString();
     await this.store.write(state);
+    this.logger.info("Approval resolved", { approvalId: approval.id, decision: approval.status });
     return approval;
   }
 

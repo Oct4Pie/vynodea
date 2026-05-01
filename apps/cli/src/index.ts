@@ -17,10 +17,12 @@ program
   .command("mcp")
   .description("Start an MCP server transport.")
   .option("--stdio", "Start stdio transport")
-  .action(async (options: { stdio?: boolean }) => {
+  .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
+  .action(async (options: { stdio?: boolean; runtimeLogLevel?: string }) => {
     if (!options.stdio) {
       throw new Error("Only --stdio is implemented in this MVP.");
     }
+    if (options.runtimeLogLevel) process.env.DEVRUNTIME_LOG_LEVEL = options.runtimeLogLevel;
     await runStdioMcpServer();
   });
 
@@ -141,6 +143,7 @@ expose
   .requiredOption("--bootstrap-secret <secret>", "OAuth setup secret required on the runtime authorize page")
   .option("--quick", "Use a random trycloudflare.com quick tunnel for temporary trials")
   .option("--token <token>", "Dashboard-managed Cloudflare Tunnel token (recommended)")
+  .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
   .option("--tunnel <nameOrUuid>", "Locally-managed Cloudflare Tunnel name or UUID")
   .option("--project-local", "Create and reuse a project-local .cloudflared/ setup under the current working directory")
   .option("--tunnel-name <name>", "Tunnel name to use when bootstrapping project-local Cloudflare config")
@@ -170,8 +173,10 @@ expose
       localPort: string;
       cloudflaredBin: string;
       logLevel?: string;
+      runtimeLogLevel?: string;
       autoupdate?: boolean;
     }) => {
+      if (options.runtimeLogLevel) process.env.DEVRUNTIME_LOG_LEVEL = options.runtimeLogLevel;
       if (options.quick && options.projectLocal) {
         throw new Error("Choose either --quick or --project-local, not both.");
       }
@@ -210,6 +215,7 @@ expose
       console.log(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
       console.log(`Cloudflare public origin: ${handle.publicUrl}`);
       console.log(`OAuth metadata: ${handle.publicUrl}/.well-known/oauth-protected-resource`);
+      console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
       if (options.quick) {
         console.log(`Cloudflare Tunnel mode: quick tunnel`);
         console.log(`This URL is ephemeral and intended for short-lived trials.`);
@@ -254,10 +260,13 @@ program
   .option("--host <host>", "Loopback bind host", "127.0.0.1")
   .option("--port <port>", "Dashboard port", "3941")
   .option("--token <token>", "Dashboard access token required for remote/non-loopback access")
-  .action(async (options: { host: string; port: string; token?: string }) => {
+  .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
+  .action(async (options: { host: string; port: string; token?: string; runtimeLogLevel?: string }) => {
     if (options.token) process.env.DEVRUNTIME_DASHBOARD_TOKEN = options.token;
+    if (options.runtimeLogLevel) process.env.DEVRUNTIME_LOG_LEVEL = options.runtimeLogLevel;
     const handle = await runDashboardServer({ host: options.host, port: Number(options.port) });
     console.log(`Dashboard listening at ${handle.url}`);
+    console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
     await new Promise<void>((resolve) => {
       const shutdown = () => {
         void handle.close().finally(resolve);
@@ -454,7 +463,8 @@ program
   .option("--issuer <url>", "OAuth issuer URL. Defaults to --public-url")
   .option("--resource <url>", "OAuth protected resource/audience. Defaults to <public-url>/mcp")
   .option("--bootstrap-secret <secret>", "Setup secret required on the OAuth interaction page")
-  .action(async (options: { http?: boolean; host?: string; port?: string; token?: string; oauth?: boolean; publicUrl?: string; issuer?: string; resource?: string; bootstrapSecret?: string }) => {
+  .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
+  .action(async (options: { http?: boolean; host?: string; port?: string; token?: string; oauth?: boolean; publicUrl?: string; issuer?: string; resource?: string; bootstrapSecret?: string; runtimeLogLevel?: string }) => {
     if (!options.http) {
       throw new Error("Use --http to start the Streamable HTTP transport.");
     }
@@ -466,8 +476,10 @@ program
     if (options.issuer) process.env.DEVRUNTIME_OAUTH_ISSUER = options.issuer;
     if (options.resource) process.env.DEVRUNTIME_MCP_RESOURCE = options.resource;
     if (options.bootstrapSecret) process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET = options.bootstrapSecret;
+    if (options.runtimeLogLevel) process.env.DEVRUNTIME_LOG_LEVEL = options.runtimeLogLevel;
     const handle = await runHttpMcpServer();
     console.log(`MCP Streamable HTTP listening at ${handle.url}`);
+    console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
     if (options.oauth) {
       const publicUrl = (process.env.DEVRUNTIME_PUBLIC_URL ?? handle.url.replace(/\/mcp$/, "")).replace(/\/$/, "");
       console.log(`OAuth metadata: ${publicUrl}/.well-known/oauth-protected-resource`);

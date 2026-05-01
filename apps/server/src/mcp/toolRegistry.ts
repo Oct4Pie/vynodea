@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { RiskLevel } from "@mcp-dev-runtime/shared";
 import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
+import type { Logger } from "../logging/logger.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { ALL_SCOPES, TOOL_SCOPES, hasScope } from "../policy/scopes.js";
@@ -17,13 +18,14 @@ export interface McpAuthContext {
   scopes: string[];
 }
 
-export function createMcpServer(controller: RuntimeController, auth: McpAuthContext = { scopes: [...ALL_SCOPES] }): McpServer {
+export function createMcpServer(controller: RuntimeController, auth: McpAuthContext = { scopes: [...ALL_SCOPES] }, logger?: Logger): McpServer {
   const config = loadConfig();
   const server = new McpServer({
     name: "mcp-dev-runtime",
     version: "0.1.0"
   });
   (server as unknown as { authContext: McpAuthContext }).authContext = auth;
+  (server as unknown as { logger?: Logger }).logger = logger;
   const audit = new AuditLogger(config.auditLogPath);
 
   registerTool(server, audit, "workspace.list", "List known workspaces.", {}, async () => {
@@ -627,6 +629,7 @@ function registerTool(
   handler: (args: any) => Promise<ToolResult>,
   risk: (args: any) => RiskLevel = () => riskForTool(name)
 ): void {
+  const logger = (server as unknown as { logger?: Logger }).logger;
   const requiredScope = TOOL_SCOPES[name];
   const authContext = (server as unknown as { authContext?: McpAuthContext }).authContext ?? { scopes: [...ALL_SCOPES] };
   const authorized = requiredScope ? hasScope(authContext.scopes, requiredScope) : false;
@@ -639,13 +642,17 @@ function registerTool(
     },
     async (args) => {
       const computedRisk = risk(args);
+      logger?.info("MCP tool call", { tool: name, risk: computedRisk });
+      logger?.verbose("MCP tool args", { tool: name, args });
       try {
         const result = await handler(args);
         await audit.record({ tool: name, args, risk: computedRisk, result: "success" });
+        logger?.debug("MCP tool success", { tool: name, risk: computedRisk });
         return result;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         await audit.record({ tool: name, args, risk: computedRisk, result: computedRisk === "blocked" ? "denied" : "error", error: message });
+        logger?.warn("MCP tool error", { tool: name, risk: computedRisk, message });
         return {
           isError: true,
           content: [{ type: "text", text: message }]
@@ -653,7 +660,10 @@ function registerTool(
       }
     }
   );
-  if (!authorized) registeredTool.disable();
+  if (!authorized) {
+    logger?.debug("Disabling MCP tool for scope mismatch", { tool: name, requiredScope, grantedScopes: authContext.scopes });
+    registeredTool.disable();
+  }
 }
 
 function text(value: string): ToolResult {

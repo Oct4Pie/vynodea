@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createOAuthRuntime, type OAuthRuntime } from "../auth/oauthServer.js";
 import type { RuntimeConfig } from "../config.js";
+import type { Logger } from "../logging/logger.js";
 import { ALL_SCOPES } from "../policy/scopes.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 import { createMcpServer } from "./toolRegistry.js";
@@ -15,7 +16,7 @@ export interface HttpServerHandle {
   close(): Promise<void>;
 }
 
-export async function startHttpServer(controller: RuntimeController, config: RuntimeConfig): Promise<HttpServerHandle> {
+export async function startHttpServer(controller: RuntimeController, config: RuntimeConfig, logger?: Logger): Promise<HttpServerHandle> {
   const transports: TransportMap = {};
   const oauth = config.oauthEnabled ? await createOAuthRuntime(config) : undefined;
   const requireBearer = config.oauthEnabled || !isLoopbackHost(config.httpHost) || Boolean(config.httpBearerToken);
@@ -30,6 +31,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
         return;
       }
       const url = new URL(req.url, `http://${req.headers.host ?? `${config.httpHost}:${config.httpPort}`}`);
+      logger?.debug("HTTP request", { method: req.method, path: url.pathname, origin: header(req, "origin"), sessionId: header(req, "mcp-session-id") });
       if (url.pathname === "/health") {
         sendJson(res, 200, { ok: true });
         return;
@@ -73,7 +75,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
       if (req.method === "POST") {
         const scopes = await authenticateRequest({ req, res, config, oauth, requireBearer });
         if (!scopes) return;
-        await handlePost({ req, res, transports, controller, scopes });
+        await handlePost({ req, res, transports, controller, scopes, logger });
         return;
       }
       if (req.method === "GET" || req.method === "DELETE") {
@@ -85,6 +87,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
       sendText(res, 405, "Method not allowed");
     } catch (error) {
       if (!res.headersSent) {
+        logger?.error("HTTP server error", { path: req.url, message: error instanceof Error ? error.message : String(error) });
         sendJson(res, 500, {
           jsonrpc: "2.0",
           error: {
@@ -103,6 +106,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
   });
 
   const url = `http://${config.httpHost}:${config.httpPort}/mcp`;
+  logger?.info("MCP HTTP server listening", { host: config.httpHost, port: config.httpPort, publicUrl: config.publicUrl, oauthEnabled: config.oauthEnabled });
   return {
     url,
     async close() {
@@ -120,6 +124,7 @@ async function handlePost(input: {
   transports: TransportMap;
   controller: RuntimeController;
   scopes: string[];
+  logger?: Logger;
 }): Promise<void> {
   const body = await readJsonBody(input.req);
   const sessionId = header(input.req, "mcp-session-id");
@@ -137,7 +142,8 @@ async function handlePost(input: {
       const closedSessionId = transport?.sessionId;
       if (closedSessionId) delete input.transports[closedSessionId];
     };
-    await createMcpServer(input.controller, { scopes: input.scopes }).connect(transport);
+    input.logger?.debug("Initializing MCP session", { scopes: input.scopes });
+    await createMcpServer(input.controller, { scopes: input.scopes }, input.logger).connect(transport);
   }
 
   if (!transport) {
