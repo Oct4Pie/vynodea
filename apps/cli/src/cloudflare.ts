@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
@@ -16,6 +17,7 @@ export interface CloudflareExposeOptions {
   tunnel?: string;
   credentialsFile?: string;
   configPath?: string;
+  cwd?: string;
 }
 
 export interface ResolvedCloudflareExposeOptions {
@@ -49,6 +51,31 @@ export interface CloudflareExposeHandle {
   runtime: { url: string; close(): Promise<void> };
   tunnel: CloudflareTunnelHandle;
   close(): Promise<void>;
+}
+
+export interface ProjectCloudflareBootstrapOptions {
+  hostname: string;
+  publicUrl?: string;
+  bootstrapSecret?: string;
+  localHost?: string;
+  localPort?: number;
+  cloudflaredBin?: string;
+  logLevel?: string;
+  noAutoupdate?: boolean;
+  cwd?: string;
+  tunnelName?: string;
+  overwriteDns?: boolean;
+}
+
+interface ProjectCloudflareMetadata {
+  version: 1;
+  hostname: string;
+  publicUrl: string;
+  tunnelName: string;
+  tunnelId?: string;
+  configPath: string;
+  credentialsFile: string;
+  certPath: string;
 }
 
 export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): ResolvedCloudflareExposeOptions {
@@ -89,6 +116,32 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
     tunnel,
     credentialsFile,
     configPath
+  };
+}
+
+export function deriveProjectTunnelName(cwd: string): string {
+  const base = path.basename(cwd).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "devruntime";
+  const suffix = createHash("sha1").update(path.resolve(cwd)).digest("hex").slice(0, 8);
+  return `${base}-${suffix}`;
+}
+
+export function planProjectCloudflarePaths(input: { cwd: string; tunnelName?: string }): {
+  baseDir: string;
+  configPath: string;
+  certPath: string;
+  credentialsFile: string;
+  metadataPath: string;
+  tunnelName: string;
+} {
+  const baseDir = path.join(path.resolve(input.cwd), ".cloudflared");
+  const tunnelName = input.tunnelName ?? deriveProjectTunnelName(input.cwd);
+  return {
+    baseDir,
+    configPath: path.join(baseDir, "config.yml"),
+    certPath: path.join(baseDir, "cert.pem"),
+    credentialsFile: path.join(baseDir, `${tunnelName}.json`),
+    metadataPath: path.join(baseDir, "devruntime.json"),
+    tunnelName
   };
 }
 
@@ -152,6 +205,97 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
   }
 }
 
+export async function bootstrapProjectCloudflare(input: ProjectCloudflareBootstrapOptions): Promise<CloudflareExposeOptions> {
+  const cwd = path.resolve(input.cwd ?? process.cwd());
+  const cloudflaredBin = input.cloudflaredBin ?? "cloudflared";
+  await assertCloudflaredInstalled(cloudflaredBin);
+
+  const planned = planProjectCloudflarePaths({ cwd, tunnelName: input.tunnelName });
+  await fs.mkdir(planned.baseDir, { recursive: true });
+
+  const existingMetadata = await readProjectCloudflareMetadata(planned.metadataPath);
+  const tunnelName = existingMetadata?.tunnelName ?? planned.tunnelName;
+  const project = planProjectCloudflarePaths({ cwd, tunnelName });
+
+  if (!(await fileExists(project.certPath))) {
+    await runCloudflaredCommand({
+      bin: cloudflaredBin,
+      args: ["tunnel", "--origincert", project.certPath, "login"],
+      stdio: "inherit"
+    });
+  }
+
+  if (!(await fileExists(project.credentialsFile))) {
+    await runCloudflaredCommand({
+      bin: cloudflaredBin,
+      args: ["tunnel", "--origincert", project.certPath, "create", tunnelName, "--cred-file", project.credentialsFile],
+      stdio: "inherit"
+    });
+  }
+
+  const tunnelId = await readTunnelId(project.credentialsFile);
+  const publicUrl = normalizePublicUrl(input.publicUrl ?? `https://${input.hostname}`);
+  const metadata: ProjectCloudflareMetadata = {
+    version: 1,
+    hostname: input.hostname,
+    publicUrl,
+    tunnelName,
+    tunnelId,
+    configPath: project.configPath,
+    credentialsFile: project.credentialsFile,
+    certPath: project.certPath
+  };
+
+  const shouldProvisionDns =
+    !existingMetadata ||
+    existingMetadata.hostname !== input.hostname ||
+    existingMetadata.tunnelName !== tunnelName ||
+    input.overwriteDns === true;
+  if (shouldProvisionDns) {
+    const routeArgs = ["tunnel", "--origincert", project.certPath, "route", "dns", tunnelName, input.hostname];
+    if (input.overwriteDns) routeArgs.push("--overwrite-dns");
+    await runCloudflaredCommand({
+      bin: cloudflaredBin,
+      args: routeArgs,
+      stdio: "inherit"
+    });
+  }
+
+  const resolvedForConfig = resolveCloudflareExposeOptions({
+    hostname: input.hostname,
+    publicUrl,
+    localHost: input.localHost,
+    localPort: input.localPort,
+    bootstrapSecret: input.bootstrapSecret,
+    cloudflaredBin,
+    logLevel: input.logLevel,
+    noAutoupdate: input.noAutoupdate,
+    tunnel: tunnelName,
+    credentialsFile: project.credentialsFile,
+    cwd
+  });
+  await fs.writeFile(
+    project.configPath,
+    createCloudflareTunnelConfig({ ...resolvedForConfig, mode: "generated-config", tunnel: tunnelId ?? tunnelName }),
+    "utf8"
+  );
+  await fs.writeFile(project.metadataPath, JSON.stringify(metadata, null, 2), "utf8");
+
+  return {
+    hostname: input.hostname,
+    publicUrl,
+    localHost: input.localHost,
+    localPort: input.localPort,
+    bootstrapSecret: input.bootstrapSecret,
+    cloudflaredBin,
+    logLevel: input.logLevel,
+    noAutoupdate: input.noAutoupdate,
+    tunnel: tunnelName,
+    configPath: project.configPath,
+    cwd
+  };
+}
+
 export async function startCloudflareTunnel(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
   let configPath = input.configPath;
   if (input.mode === "generated-config") {
@@ -199,6 +343,42 @@ async function assertCloudflaredInstalled(bin: string): Promise<void> {
   const result = await execa(bin, ["--version"], { reject: false, timeout: 10_000 });
   if (result.exitCode !== 0) {
     throw new Error(`cloudflared is not available. Install it first or pass --cloudflared-bin. ${result.stderr || result.shortMessage || ""}`.trim());
+  }
+}
+
+async function runCloudflaredCommand(input: { bin: string; args: string[]; stdio: "inherit" | "pipe" }): Promise<void> {
+  const result = await execa(input.bin, input.args, {
+    stdio: input.stdio,
+    reject: false
+  });
+  if (result.exitCode !== 0) {
+    throw new Error(`cloudflared ${input.args.join(" ")} failed: ${(result.stderr || result.shortMessage || "command failed").trim()}`);
+  }
+}
+
+async function readTunnelId(credentialsFile: string): Promise<string | undefined> {
+  const raw = await fs.readFile(credentialsFile, "utf8");
+  const parsed = JSON.parse(raw) as { TunnelID?: string };
+  return parsed.TunnelID;
+}
+
+async function readProjectCloudflareMetadata(metadataPath: string): Promise<ProjectCloudflareMetadata | undefined> {
+  try {
+    const raw = await fs.readFile(metadataPath, "utf8");
+    return JSON.parse(raw) as ProjectCloudflareMetadata;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+async function fileExists(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
   }
 }
 

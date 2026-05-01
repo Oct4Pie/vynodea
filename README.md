@@ -85,11 +85,20 @@ Native Cloudflare Tunnel exposure for hosted MCP clients:
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
   --hostname runtime.example.com \
-  --token <cloudflare-tunnel-token> \
+  --project-local \
   --bootstrap-secret change-me
 ```
 
-This keeps the runtime on loopback, starts OAuth-enabled HTTP transport locally, and attaches a `cloudflared` replica for `https://runtime.example.com`.
+This creates and reuses a project-local `.cloudflared/` directory, logs into Cloudflare when needed, creates a tunnel when needed, writes `config.yml` locally, provisions the DNS route, keeps the runtime on loopback, and attaches a `cloudflared` replica for `https://runtime.example.com`.
+
+If you prefer the Cloudflare dashboard-managed token flow:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --hostname runtime.example.com \
+  --token <cloudflare-tunnel-token> \
+  --bootstrap-secret change-me
+```
 
 If a user already manages `cloudflared` with a custom config file and credentials, point `devruntime` at that config:
 

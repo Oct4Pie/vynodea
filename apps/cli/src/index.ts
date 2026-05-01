@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
 import { createRuntimeController, loadConfig, runDashboardServer, runHttpMcpServer, runStdioMcpServer } from "@mcp-dev-runtime/server";
-import { startCloudflareExposure } from "./cloudflare.js";
+import { bootstrapProjectCloudflare, startCloudflareExposure } from "./cloudflare.js";
 import { connectRemote, loadConnectionProfile, startProxy } from "./proxy.js";
 
 const program = new Command();
@@ -141,6 +141,9 @@ expose
   .requiredOption("--bootstrap-secret <secret>", "OAuth setup secret required on the runtime authorize page")
   .option("--token <token>", "Dashboard-managed Cloudflare Tunnel token (recommended)")
   .option("--tunnel <nameOrUuid>", "Locally-managed Cloudflare Tunnel name or UUID")
+  .option("--project-local", "Create and reuse a project-local .cloudflared/ setup under the current working directory")
+  .option("--tunnel-name <name>", "Tunnel name to use when bootstrapping project-local Cloudflare config")
+  .option("--overwrite-dns", "Overwrite the Cloudflare DNS route during project-local bootstrap")
   .option("--config-path <path>", "Existing cloudflared config file to run instead of generating one")
   .option("--credentials-file <path>", "Locally-managed Cloudflare Tunnel credentials JSON path")
   .option("--public-url <url>", "Public runtime origin. Defaults to https://<hostname>")
@@ -155,6 +158,9 @@ expose
       bootstrapSecret: string;
       token?: string;
       tunnel?: string;
+      projectLocal?: boolean;
+      tunnelName?: string;
+      overwriteDns?: boolean;
       configPath?: string;
       credentialsFile?: string;
       publicUrl?: string;
@@ -164,26 +170,43 @@ expose
       logLevel?: string;
       autoupdate?: boolean;
     }) => {
-      const handle = await startCloudflareExposure({
-        hostname: options.hostname,
-        publicUrl: options.publicUrl,
-        localHost: options.localHost,
-        localPort: Number(options.localPort),
-        bootstrapSecret: options.bootstrapSecret,
-        cloudflaredBin: options.cloudflaredBin,
-        logLevel: options.logLevel,
-        noAutoupdate: !options.autoupdate,
-        token: options.token,
-        tunnel: options.tunnel,
-        configPath: options.configPath,
-        credentialsFile: options.credentialsFile
-      });
+      const exposureOptions = options.projectLocal
+        ? await bootstrapProjectCloudflare({
+            hostname: options.hostname,
+            publicUrl: options.publicUrl,
+            bootstrapSecret: options.bootstrapSecret,
+            localHost: options.localHost,
+            localPort: Number(options.localPort),
+            cloudflaredBin: options.cloudflaredBin,
+            logLevel: options.logLevel,
+            noAutoupdate: !options.autoupdate,
+            tunnelName: options.tunnelName,
+            overwriteDns: options.overwriteDns
+          })
+        : {
+            hostname: options.hostname,
+            publicUrl: options.publicUrl,
+            localHost: options.localHost,
+            localPort: Number(options.localPort),
+            bootstrapSecret: options.bootstrapSecret,
+            cloudflaredBin: options.cloudflaredBin,
+            logLevel: options.logLevel,
+            noAutoupdate: !options.autoupdate,
+            token: options.token,
+            tunnel: options.tunnel,
+            configPath: options.configPath,
+            credentialsFile: options.credentialsFile
+          };
+      const handle = await startCloudflareExposure(exposureOptions);
       console.log(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
       console.log(`Cloudflare public origin: ${handle.publicUrl}`);
       console.log(`OAuth metadata: ${handle.publicUrl}/.well-known/oauth-protected-resource`);
       if (options.token) {
         console.log(`Cloudflare Tunnel mode: dashboard-managed token`);
         console.log(`Dashboard route should point ${options.hostname} to ${handle.localUrl}`);
+      } else if (options.projectLocal) {
+        console.log(`Cloudflare Tunnel mode: project-local bootstrap`);
+        if (handle.tunnel.configPath) console.log(`Project config: ${handle.tunnel.configPath}`);
       } else if (options.configPath) {
         console.log(`Cloudflare Tunnel mode: existing local config`);
         console.log(`Using config: ${options.configPath}`);

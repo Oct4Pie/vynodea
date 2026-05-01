@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import test from "node:test";
 import {
   buildCloudflaredCommand,
   createCloudflareTunnelConfig,
+  deriveProjectTunnelName,
+  planProjectCloudflarePaths,
   resolveCloudflareExposeOptions
 } from "../apps/cli/dist/cloudflare.js";
 
@@ -61,6 +64,24 @@ test("Cloudflare expose supports an existing cloudflared config file", () => {
     bin: "cloudflared",
     args: ["--config", "/Users/me/.cloudflared/config-runtime.yml", "tunnel", "--no-autoupdate", "run", "my-tunnel"]
   });
+});
+
+test("project-local Cloudflare paths live under $PWD/.cloudflared", () => {
+  const cwd = "/Users/dev/work/demo-app";
+  const tunnelName = deriveProjectTunnelName(cwd);
+  const planned = planProjectCloudflarePaths({ cwd });
+  assert.equal(planned.baseDir, path.join(cwd, ".cloudflared"));
+  assert.equal(planned.tunnelName, tunnelName);
+  assert.equal(planned.configPath, path.join(cwd, ".cloudflared", "config.yml"));
+  assert.equal(planned.certPath, path.join(cwd, ".cloudflared", "cert.pem"));
+  assert.equal(planned.credentialsFile, path.join(cwd, ".cloudflared", `${tunnelName}.json`));
+  assert.equal(planned.metadataPath, path.join(cwd, ".cloudflared", "devruntime.json"));
+});
+
+test("project-local tunnel name is stable for a given working directory", () => {
+  const cwd = "/Users/dev/work/demo-app";
+  assert.equal(deriveProjectTunnelName(cwd), deriveProjectTunnelName(cwd));
+  assert.notEqual(deriveProjectTunnelName(cwd), deriveProjectTunnelName("/Users/dev/work/another-app"));
 });
 
 test("Cloudflare expose rejects incomplete or conflicting options", () => {

@@ -4,12 +4,12 @@ This is the easiest supported way to expose a local OAuth-enabled MCP runtime to
 
 ## Recommended shape
 
-Use a dashboard-managed Cloudflare Tunnel token and let `devruntime` start both the local MCP HTTP server and the `cloudflared` replica.
+Use the project-local bootstrap mode and let `devruntime` create `.cloudflared/` in the current repo, generate the local config, provision the tunnel, and start both the MCP runtime and the `cloudflared` replica.
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
   --hostname runtime.example.com \
-  --token <cloudflare-tunnel-token> \
+  --project-local \
   --bootstrap-secret change-me
 ```
 
@@ -18,6 +18,7 @@ That command:
 - binds the MCP runtime to `127.0.0.1:3939`
 - enables OAuth
 - sets the runtime public origin to `https://runtime.example.com`
+- stores Cloudflare files in `$PWD/.cloudflared/`
 - starts `cloudflared`
 
 Public endpoints then live at:
@@ -39,27 +40,24 @@ Install `cloudflared`:
 brew install cloudflared
 ```
 
-Create a tunnel in the Cloudflare Zero Trust dashboard:
+On first run, `cloudflared tunnel login` opens the Cloudflare login/browser flow so you can authorize the local machine. After that, reruns reuse the local cert, credentials, and config.
 
-1. Zero Trust
-2. Networks
-3. Tunnels
-4. Create tunnel
-5. Choose the `cloudflared` connector
-6. Copy the tunnel token
+## Dashboard token mode
 
-In the tunnel dashboard, configure a public hostname:
+If you prefer the dashboard-managed tunnel token flow:
 
-```txt
-Hostname: runtime.example.com
-Service:  http://127.0.0.1:3939
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --hostname runtime.example.com \
+  --token <cloudflare-tunnel-token> \
+  --bootstrap-secret change-me
 ```
 
-Then start the command above.
+Create the public hostname in the Cloudflare dashboard and point it to `http://127.0.0.1:3939`.
 
 ## Local config mode
 
-If you prefer locally-managed tunnel config instead of a dashboard token:
+If you prefer locally-managed tunnel config instead of either project-local bootstrap or a dashboard token:
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
