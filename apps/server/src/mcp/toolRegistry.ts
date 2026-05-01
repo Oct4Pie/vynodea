@@ -9,8 +9,15 @@ import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { ALL_SCOPES, TOOL_SCOPES, hasScope } from "../policy/scopes.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
 
+type ToolContent =
+  | { type: "text"; text: string }
+  | { type: "image"; data: string; mimeType: string }
+  | { type: "audio"; data: string; mimeType: string }
+  | { type: "resource"; resource: { uri: string; mimeType?: string; text: string } }
+  | { type: "resource"; resource: { uri: string; mimeType?: string; blob: string } };
+
 type ToolResult = {
-  content: Array<{ type: "text"; text: string }>;
+  content: ToolContent[];
   isError?: boolean;
 };
 
@@ -199,6 +206,18 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       maxBytes: z.number().int().min(1).max(200_000).default(50_000)
     },
     async (args) => text(await controller.readFile(args))
+  );
+
+  registerTool(
+    server,
+    audit,
+    "fs.attach",
+    "Attach a workspace file as MCP content. Images and audio are returned inline when supported; other files are returned as embedded resources.",
+    {
+      path: z.string().min(1),
+      maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000)
+    },
+    async (args) => attachedFileResult(await controller.attachFile(args))
   );
 
   registerTool(
@@ -534,11 +553,13 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     server,
     audit,
     "browser.screenshot",
-    "Capture a PNG screenshot of the current browser page into the workspace runtime directory.",
+    "Capture a PNG screenshot of the current browser page and optionally attach it as MCP image content.",
     {
-      fullPage: z.boolean().default(false)
+      fullPage: z.boolean().default(false),
+      attach: z.boolean().default(true),
+      maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000)
     },
-    async (args) => json(await controller.browserScreenshot(args))
+    async (args) => screenshotResult(await controller.browserScreenshot(args), args.attach ?? true)
   );
 
   registerTool(
@@ -855,6 +876,44 @@ function text(value: string): ToolResult {
 
 function json(value: unknown): ToolResult {
   return text(JSON.stringify(value, null, 2));
+}
+
+function screenshotResult(value: Record<string, unknown>, attach: boolean): ToolResult {
+  const metadata = { ...value };
+  const data = typeof metadata.data === "string" ? metadata.data : undefined;
+  delete metadata.data;
+  const content: ToolContent[] = [{ type: "text", text: JSON.stringify(metadata, null, 2) }];
+  if (attach && data) {
+    content.push({ type: "image", data, mimeType: String(metadata.mimeType ?? "image/png") });
+  }
+  return { content };
+}
+
+function attachedFileResult(value: Record<string, unknown>): ToolResult {
+  const metadata = { ...value };
+  const data = typeof metadata.data === "string" ? metadata.data : undefined;
+  const fileText = typeof metadata.text === "string" ? metadata.text : undefined;
+  delete metadata.data;
+  delete metadata.text;
+
+  const content: ToolContent[] = [{ type: "text", text: JSON.stringify(metadata, null, 2) }];
+  const mimeType = String(metadata.mimeType ?? "application/octet-stream");
+  const uri = String(metadata.uri ?? `workspace://unknown/${metadata.path ?? "file"}`);
+  switch (metadata.kind) {
+    case "image":
+      if (data) content.push({ type: "image", data, mimeType });
+      break;
+    case "audio":
+      if (data) content.push({ type: "audio", data, mimeType });
+      break;
+    case "text":
+      content.push({ type: "resource", resource: { uri, mimeType, text: fileText ?? "" } });
+      break;
+    default:
+      if (data) content.push({ type: "resource", resource: { uri, mimeType, blob: data } });
+      break;
+  }
+  return { content };
 }
 
 function commandResult<T extends { exitCode: number; stderr: string; stdout: string }>(value: T): RegisteredToolResult {

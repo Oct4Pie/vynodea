@@ -185,6 +185,7 @@ workspace.restore
 
 fs.tree
 fs.read
+fs.attach
 fs.write
 fs.patch
 fs.move
@@ -250,6 +251,8 @@ approval.respond
 audit.list
 runtime.status
 ```
+
+`fs.attach` returns images/audio as native MCP media content blocks when supported, and falls back to embedded resources for other files. `browser.screenshot` returns screenshot metadata plus an attached MCP image by default.
 
 Browser tools use Playwright Chromium on the runtime host and are restricted to local workspace preview URLs. If Chromium is not installed yet:
 

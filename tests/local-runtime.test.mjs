@@ -132,6 +132,43 @@ test("filesystem policy blocks traversal, symlink escape, and binary reads", asy
   });
 });
 
+test("fs attach returns base64 media metadata for binary workspace files", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "attach" });
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await fs.writeFile(path.join(workspace.repoPath, "pixel.png"), png);
+
+    const attached = await controller.attachFile({ path: "pixel.png" });
+    assert.equal(attached.mimeType, "image/png");
+    assert.equal(attached.kind, "image");
+    assert.equal(attached.data, png.toString("base64"));
+    assert.equal(attached.text, undefined);
+    assert.equal(attached.uri, `workspace://${workspace.id}/repo/pixel.png`);
+  });
+});
+
+test("fs attach returns embedded text resource metadata for text workspace files", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "attach-text" });
+    await controller.writeFile({ path: "notes.md", content: "# Notes\n" });
+
+    const attached = await controller.attachFile({ path: "notes.md" });
+    assert.equal(attached.mimeType, "text/markdown");
+    assert.equal(attached.kind, "text");
+    assert.equal(attached.text, "# Notes\n");
+    assert.equal(attached.data, undefined);
+    assert.equal(attached.uri, `workspace://${workspace.id}/repo/notes.md`);
+  });
+});
+
+test("fs attach enforces size limits", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "attach-limit" });
+    await fs.writeFile(path.join(workspace.repoPath, "large.bin"), Buffer.alloc(16));
+    await assert.rejects(() => controller.attachFile({ path: "large.bin", maxBytes: 8 }), /exceeds maxBytes/);
+  });
+});
+
 test("network policy blocks offline network activity and dependency installation", async () => {
   await withController(async (controller) => {
     await controller.createWorkspace({ name: "offline" });
@@ -553,6 +590,7 @@ test("browser tools inspect and interact with the current local preview", async 
       const screenshot = await controller.browserScreenshot();
       assert.equal(screenshot.mimeType, "image/png");
       assert.ok(screenshot.bytes > 0);
+      assert.match(screenshot.data, /^[A-Za-z0-9+/]+=*$/);
 
       assert.deepEqual(await controller.browserClose(), { closed: true });
     });

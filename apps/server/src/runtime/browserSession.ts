@@ -131,7 +131,7 @@ export class BrowserSessionManager {
     };
   }
 
-  async screenshot(workspace: Workspace, input: { fullPage?: boolean } = {}): Promise<Record<string, unknown>> {
+  async screenshot(workspace: Workspace, input: { fullPage?: boolean; includeData?: boolean; maxBytes?: number } = {}): Promise<Record<string, unknown>> {
     const page = this.requirePage();
     const browserDir = path.join(workspace.rootPath, ".runtime", "browser");
     await fs.mkdir(browserDir, { recursive: true });
@@ -139,12 +139,20 @@ export class BrowserSessionManager {
     const absolutePath = path.join(browserDir, filename);
     await page.screenshot({ path: absolutePath, fullPage: input.fullPage ?? false });
     const stat = await fs.stat(absolutePath);
-    return {
+    const result: Record<string, unknown> = {
       url: page.url(),
       runtimePath: `.runtime/browser/${filename}`,
       bytes: stat.size,
       mimeType: "image/png"
     };
+    if (input.includeData ?? false) {
+      const maxBytes = input.maxBytes ?? 5_000_000;
+      if (stat.size > maxBytes) {
+        throw new PolicyDeniedError(`Screenshot exceeds maxBytes (${maxBytes}).`);
+      }
+      result.data = await fs.readFile(absolutePath, "base64");
+    }
+    return result;
   }
 
   async click(input: BrowserClickInput): Promise<BrowserSessionState> {

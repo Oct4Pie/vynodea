@@ -341,6 +341,28 @@ export class RuntimeController {
     return buffer.toString("utf8");
   }
 
+  async attachFile(input: { path: string; maxBytes?: number }): Promise<Record<string, unknown>> {
+    const workspace = await this.currentWorkspace();
+    const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile()) throw new PolicyDeniedError("Only regular files can be attached.");
+    const maxBytes = input.maxBytes ?? 5_000_000;
+    if (stat.size > maxBytes) throw new PolicyDeniedError(`File exceeds maxBytes (${maxBytes}).`);
+
+    const buffer = await fs.readFile(resolved);
+    const mimeType = detectMimeType(input.path, buffer);
+    const isText = isTextMimeType(mimeType) && !buffer.includes(0);
+    return {
+      path: input.path,
+      uri: `workspace://${workspace.id}/repo/${encodeWorkspaceUriPath(input.path)}`,
+      mimeType,
+      bytes: stat.size,
+      kind: mediaKindForMimeType(mimeType),
+      data: isText ? undefined : buffer.toString("base64"),
+      text: isText ? buffer.toString("utf8") : undefined
+    };
+  }
+
   async writeFile(input: { path: string; content: string }): Promise<string> {
     const workspace = await this.currentWorkspace();
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path);
@@ -908,9 +930,13 @@ export class RuntimeController {
     return this.browser.snapshot(input);
   }
 
-  async browserScreenshot(input: { fullPage?: boolean } = {}): Promise<Record<string, unknown>> {
+  async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number } = {}): Promise<Record<string, unknown>> {
     const workspace = await this.currentWorkspace();
-    return this.browser.screenshot(workspace, input);
+    return this.browser.screenshot(workspace, {
+      fullPage: input.fullPage,
+      includeData: input.attach ?? true,
+      maxBytes: input.maxBytes
+    });
   }
 
   async browserConsole(input: { level?: string; maxEntries?: number } = {}): Promise<Record<string, unknown>> {
@@ -1521,6 +1547,87 @@ function extractDevServerLogHint(logs: string): string | null {
     .map((line) => line.trim())
     .filter(Boolean);
   return lines.find((line) => /ready|local:|localhost:|vite|compiled|listening/i.test(line)) ?? lines.at(-1) ?? null;
+}
+
+function encodeWorkspaceUriPath(inputPath: string): string {
+  return inputPath
+    .replaceAll("\\", "/")
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
+function mediaKindForMimeType(mimeType: string): "image" | "audio" | "resource" | "text" {
+  if (isMcpImageMimeType(mimeType)) return "image";
+  if (mimeType.startsWith("audio/")) return "audio";
+  if (isTextMimeType(mimeType)) return "text";
+  return "resource";
+}
+
+function isMcpImageMimeType(mimeType: string): boolean {
+  return ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mimeType);
+}
+
+function isTextMimeType(mimeType: string): boolean {
+  return mimeType.startsWith("text/") || ["application/json", "application/javascript", "application/xml", "image/svg+xml"].includes(mimeType);
+}
+
+function detectMimeType(filePath: string, buffer: Buffer): string {
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (buffer.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return "image/jpeg";
+  if (buffer.subarray(0, 6).toString("ascii") === "GIF87a" || buffer.subarray(0, 6).toString("ascii") === "GIF89a") return "image/gif";
+  if (buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  if (buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WAVE") return "audio/wav";
+  if (buffer.subarray(0, 3).toString("ascii") === "ID3") return "audio/mpeg";
+  if (buffer.subarray(4, 8).toString("ascii") === "ftyp") {
+    const brand = buffer.subarray(8, 12).toString("ascii");
+    if (brand.startsWith("M4A")) return "audio/mp4";
+    return "video/mp4";
+  }
+
+  switch (path.extname(filePath).toLowerCase()) {
+    case ".png":
+      return "image/png";
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    case ".gif":
+      return "image/gif";
+    case ".webp":
+      return "image/webp";
+    case ".svg":
+      return "image/svg+xml";
+    case ".wav":
+      return "audio/wav";
+    case ".mp3":
+      return "audio/mpeg";
+    case ".m4a":
+      return "audio/mp4";
+    case ".ogg":
+      return "audio/ogg";
+    case ".mp4":
+      return "video/mp4";
+    case ".webm":
+      return "video/webm";
+    case ".pdf":
+      return "application/pdf";
+    case ".json":
+      return "application/json";
+    case ".js":
+    case ".mjs":
+    case ".cjs":
+      return "application/javascript";
+    case ".md":
+      return "text/markdown";
+    case ".html":
+      return "text/html";
+    case ".css":
+      return "text/css";
+    case ".txt":
+      return "text/plain";
+    default:
+      return buffer.includes(0) ? "application/octet-stream" : "text/plain";
+  }
 }
 
 function installCommand(packageManager: string): string {

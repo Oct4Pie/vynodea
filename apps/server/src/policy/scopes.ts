@@ -65,6 +65,7 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
 
   "fs.tree": "fs:read",
   "fs.read": "fs:read",
+  "fs.attach": "fs:read",
   "fs.stat": "fs:read",
   "fs.search": "fs:search",
   "fs.write": "fs:write",

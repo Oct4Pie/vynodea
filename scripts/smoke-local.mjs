@@ -52,6 +52,9 @@ try {
   });
   const read = await client.callTool({ name: "fs.read", arguments: { path: "SMOKE.md" } });
   assert.match(read.content[0].text, /local stdio ok/);
+  const attached = await client.callTool({ name: "fs.attach", arguments: { path: "SMOKE.md" } });
+  assert.equal(attached.content[1].type, "resource");
+  assert.match(attached.content[1].resource.text, /local stdio ok/);
 
   const diff = await client.callTool({ name: "git.diff", arguments: {} });
   assert.match(diff.content[0].text, /SMOKE.md/);

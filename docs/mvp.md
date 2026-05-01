@@ -20,13 +20,13 @@ This repo is at a reasonable local MVP boundary.
 - Workspace storage accounting and configurable repo quota enforcement for controller-managed file writes.
 - Template-seeded workspaces with starter `.gitignore` files for dependency caches, build output, and runtime noise.
 - Multi-service templates including a blank full-stack starter with Postgres and Redis sidecars.
-- Guarded workspace-relative filesystem tools with literal text search by default and optional regex mode.
+- Guarded workspace-relative filesystem tools with literal text search by default, optional regex mode, and MCP media attachment for workspace files.
 - Short and long-running exec tools.
 - Dependency detection/install/add wrappers.
 - Git status/diff/branch/checkout/commit/restore.
 - Approval records for destructive or high-risk actions.
 - Service/log/preview tools for the dev container and template sidecars.
-- Runtime-managed browser tools for local previews: open, navigate, inspect visible text/controls, capture screenshots, read console/network activity, click, type, and close.
+- Runtime-managed browser tools for local previews: open, navigate, inspect visible text/controls, capture screenshots as MCP images, read console/network activity, click, type, and close.
 - Workspace-scoped secret list/set/use with command injection but no raw secret reads.
 - CLI doctor, template listing, and workspace commands.
 - Shared cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go inside the dev container.
