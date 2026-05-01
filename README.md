@@ -82,6 +82,18 @@ http://127.0.0.1:3939/oauth/register
 
 Native Cloudflare Tunnel exposure for hosted MCP clients:
 
+For a quick temporary trial with a random `trycloudflare.com` URL:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --quick \
+  --bootstrap-secret change-me
+```
+
+This starts a Cloudflare Quick Tunnel, prints the random public URL, and uses it as the runtime OAuth origin for the current run. It is intentionally ephemeral.
+
+For a project-local reusable setup:
+
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
   --hostname runtime.example.com \

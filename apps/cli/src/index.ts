@@ -137,8 +137,9 @@ const expose = program.command("expose").description("Expose the runtime through
 expose
   .command("cloudflare")
   .description("Start the local OAuth MCP HTTP runtime and attach a Cloudflare Tunnel replica.")
-  .requiredOption("--hostname <hostname>", "Public Cloudflare hostname, for example runtime.example.com")
+  .option("--hostname <hostname>", "Public Cloudflare hostname, for example runtime.example.com")
   .requiredOption("--bootstrap-secret <secret>", "OAuth setup secret required on the runtime authorize page")
+  .option("--quick", "Use a random trycloudflare.com quick tunnel for temporary trials")
   .option("--token <token>", "Dashboard-managed Cloudflare Tunnel token (recommended)")
   .option("--tunnel <nameOrUuid>", "Locally-managed Cloudflare Tunnel name or UUID")
   .option("--project-local", "Create and reuse a project-local .cloudflared/ setup under the current working directory")
@@ -154,8 +155,9 @@ expose
   .option("--autoupdate", "Allow cloudflared to manage its own updates")
   .action(
     async (options: {
-      hostname: string;
+      hostname?: string;
       bootstrapSecret: string;
+      quick?: boolean;
       token?: string;
       tunnel?: string;
       projectLocal?: boolean;
@@ -170,9 +172,15 @@ expose
       logLevel?: string;
       autoupdate?: boolean;
     }) => {
+      if (options.quick && options.projectLocal) {
+        throw new Error("Choose either --quick or --project-local, not both.");
+      }
+      if (options.projectLocal && !options.hostname) {
+        throw new Error("Project-local Cloudflare bootstrap requires --hostname.");
+      }
       const exposureOptions = options.projectLocal
         ? await bootstrapProjectCloudflare({
-            hostname: options.hostname,
+            hostname: options.hostname!,
             publicUrl: options.publicUrl,
             bootstrapSecret: options.bootstrapSecret,
             localHost: options.localHost,
@@ -184,6 +192,7 @@ expose
             overwriteDns: options.overwriteDns
           })
         : {
+            quick: options.quick,
             hostname: options.hostname,
             publicUrl: options.publicUrl,
             localHost: options.localHost,
@@ -201,7 +210,10 @@ expose
       console.log(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
       console.log(`Cloudflare public origin: ${handle.publicUrl}`);
       console.log(`OAuth metadata: ${handle.publicUrl}/.well-known/oauth-protected-resource`);
-      if (options.token) {
+      if (options.quick) {
+        console.log(`Cloudflare Tunnel mode: quick tunnel`);
+        console.log(`This URL is ephemeral and intended for short-lived trials.`);
+      } else if (options.token) {
         console.log(`Cloudflare Tunnel mode: dashboard-managed token`);
         console.log(`Dashboard route should point ${options.hostname} to ${handle.localUrl}`);
       } else if (options.projectLocal) {

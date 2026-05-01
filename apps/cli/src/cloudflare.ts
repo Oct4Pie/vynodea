@@ -5,6 +5,7 @@ import { execa } from "execa";
 import { loadConfig, runHttpMcpServer } from "@mcp-dev-runtime/server";
 
 export interface CloudflareExposeOptions {
+  quick?: boolean;
   hostname?: string;
   publicUrl?: string;
   localHost?: string;
@@ -21,6 +22,7 @@ export interface CloudflareExposeOptions {
 }
 
 export interface ResolvedCloudflareExposeOptions {
+  quick: boolean;
   hostname: string;
   publicUrl: string;
   localHost: string;
@@ -30,7 +32,7 @@ export interface ResolvedCloudflareExposeOptions {
   cloudflaredBin: string;
   logLevel?: string;
   noAutoupdate: boolean;
-  mode: "token" | "generated-config" | "existing-config";
+  mode: "quick" | "token" | "generated-config" | "existing-config";
   token?: string;
   tunnel?: string;
   credentialsFile?: string;
@@ -41,6 +43,7 @@ export interface CloudflareTunnelHandle {
   mode: ResolvedCloudflareExposeOptions["mode"];
   command: { bin: string; args: string[] };
   configPath?: string;
+  publicUrl?: string;
   close(): Promise<void>;
   exited: Promise<void>;
 }
@@ -79,15 +82,36 @@ interface ProjectCloudflareMetadata {
 }
 
 export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): ResolvedCloudflareExposeOptions {
+  const quick = input.quick === true;
   const localHost = input.localHost ?? "127.0.0.1";
   const localPort = input.localPort ?? 3939;
   const localUrl = `http://${localHost}:${localPort}`;
-  const publicUrl = normalizePublicUrl(input.publicUrl ?? (input.hostname ? `https://${input.hostname}` : undefined));
-  const hostname = input.hostname ?? new URL(publicUrl).hostname;
+  const publicUrl = quick
+    ? normalizeQuickPublicUrl(input.publicUrl)
+    : normalizePublicUrl(input.publicUrl ?? (input.hostname ? `https://${input.hostname}` : undefined));
+  const hostname = quick ? new URL(publicUrl).hostname : input.hostname ?? new URL(publicUrl).hostname;
   const token = input.token?.trim();
   const tunnel = input.tunnel?.trim();
   const credentialsFile = input.credentialsFile?.trim();
   const configPath = input.configPath?.trim();
+  if (quick && (token || tunnel || credentialsFile || configPath || input.hostname)) {
+    throw new Error("Cloudflare quick mode (--quick) cannot be combined with hostname, token, tunnel, credentials, or config options.");
+  }
+  if (quick) {
+    return {
+      quick,
+      hostname,
+      publicUrl,
+      localHost,
+      localPort,
+      localUrl,
+      bootstrapSecret: input.bootstrapSecret,
+      cloudflaredBin: input.cloudflaredBin ?? "cloudflared",
+      logLevel: input.logLevel,
+      noAutoupdate: input.noAutoupdate !== false,
+      mode: "quick"
+    };
+  }
   if (token && (tunnel || credentialsFile || configPath)) {
     throw new Error("Choose either dashboard-managed Cloudflare Tunnel (--token) or a locally-managed tunnel configuration.");
   }
@@ -102,6 +126,7 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
     throw new Error("Provide either --token, --config-path with --tunnel, or --tunnel together with --credentials-file.");
   }
   return {
+    quick,
     hostname,
     publicUrl,
     localHost,
@@ -183,9 +208,41 @@ export function buildCloudflaredCommand(input: ResolvedCloudflareExposeOptions):
   return { bin: input.cloudflaredBin, args };
 }
 
+export function buildCloudflaredQuickCommand(input: ResolvedCloudflareExposeOptions): { bin: string; args: string[] } {
+  const args = ["tunnel"];
+  if (input.noAutoupdate) args.push("--no-autoupdate");
+  if (input.logLevel) args.push("--loglevel", input.logLevel);
+  args.push("--url", input.localUrl);
+  return { bin: input.cloudflaredBin, args };
+}
+
+export function extractQuickTunnelUrl(text: string): string | undefined {
+  const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/iu);
+  return match?.[0];
+}
+
 export async function startCloudflareExposure(input: CloudflareExposeOptions): Promise<CloudflareExposeHandle> {
   const resolved = resolveCloudflareExposeOptions(input);
   await assertCloudflaredInstalled(resolved.cloudflaredBin);
+  if (resolved.mode === "quick") {
+    const tunnel = await startCloudflareQuickTunnel(resolved);
+    try {
+      const runtime = await startRuntimeForCloudflare({ ...resolved, publicUrl: tunnel.publicUrl ?? resolved.publicUrl });
+      return {
+        publicUrl: tunnel.publicUrl ?? resolved.publicUrl,
+        localUrl: resolved.localUrl,
+        runtime,
+        tunnel,
+        close: async () => {
+          await tunnel.close();
+          await runtime.close();
+        }
+      };
+    } catch (error) {
+      await tunnel.close();
+      throw error;
+    }
+  }
   const runtime = await startRuntimeForCloudflare(resolved);
   try {
     const tunnel = await startCloudflareTunnel(resolved);
@@ -205,7 +262,54 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
   }
 }
 
+export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
+  const config = loadConfig();
+  await fs.mkdir(config.dataDir, { recursive: true });
+  const quickHome = await fs.mkdtemp(path.join(config.dataDir, "cloudflare-quick-home-"));
+  const command = buildCloudflaredQuickCommand(input);
+  const child = execa(command.bin, command.args, {
+    stdout: "pipe",
+    stderr: "pipe",
+    stdin: "ignore",
+    reject: false,
+    env: {
+      ...process.env,
+      HOME: quickHome
+    }
+  });
+
+  let discoveredUrl: string | undefined;
+  const relay = (chunk: Buffer | string) => {
+    const text = chunk.toString();
+    process.stderr.write(text);
+    discoveredUrl ??= extractQuickTunnelUrl(text);
+  };
+  child.stdout?.on("data", relay);
+  child.stderr?.on("data", relay);
+
+  const publicUrl = await waitForQuickTunnelUrl(child, () => discoveredUrl);
+  const exited = child.then((result) => {
+    if (result.exitCode && result.exitCode !== 0) {
+      throw new Error(`cloudflared quick tunnel exited with code ${result.exitCode}`);
+    }
+  });
+
+  return {
+    mode: "quick",
+    command,
+    publicUrl,
+    close: async () => {
+      await stopChild(child);
+      await fs.rm(quickHome, { recursive: true, force: true });
+    },
+    exited
+  };
+}
+
 export async function bootstrapProjectCloudflare(input: ProjectCloudflareBootstrapOptions): Promise<CloudflareExposeOptions> {
+  if (!input.hostname) {
+    throw new Error("Project-local Cloudflare bootstrap requires --hostname.");
+  }
   const cwd = path.resolve(input.cwd ?? process.cwd());
   const cloudflaredBin = input.cloudflaredBin ?? "cloudflared";
   await assertCloudflaredInstalled(cloudflaredBin);
@@ -346,6 +450,23 @@ async function assertCloudflaredInstalled(bin: string): Promise<void> {
   }
 }
 
+async function waitForQuickTunnelUrl(
+  child: { exitCode: number | null; catch: (onRejected?: (reason: unknown) => unknown) => Promise<unknown> },
+  getUrl: () => string | undefined
+): Promise<string> {
+  const timeoutAt = Date.now() + 30_000;
+  while (Date.now() < timeoutAt) {
+    const url = getUrl();
+    if (url) return url;
+    if (child.exitCode !== null) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  await child.catch(() => undefined);
+  const url = getUrl();
+  if (url) return url;
+  throw new Error("cloudflared quick tunnel did not report a trycloudflare.com URL within 30 seconds.");
+}
+
 async function runCloudflaredCommand(input: { bin: string; args: string[]; stdio: "inherit" | "pipe" }): Promise<void> {
   const result = await execa(input.bin, input.args, {
     stdio: input.stdio,
@@ -396,6 +517,14 @@ function normalizePublicUrl(value?: string): string {
   const url = new URL(value);
   if (url.protocol !== "https:") throw new Error("Cloudflare public URL must use https.");
   if (url.pathname !== "/" && url.pathname !== "") throw new Error("Cloudflare public URL must be an origin such as https://runtime.example.com, not a path.");
+  url.pathname = "";
+  return url.href.replace(/\/$/, "");
+}
+
+function normalizeQuickPublicUrl(value?: string): string {
+  if (!value) return "https://pending.trycloudflare.invalid";
+  const url = new URL(value);
+  if (url.protocol !== "https:") throw new Error("Cloudflare quick public URL must use https.");
   url.pathname = "";
   return url.href.replace(/\/$/, "");
 }

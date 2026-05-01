@@ -42,6 +42,25 @@ brew install cloudflared
 
 On first run, `cloudflared tunnel login` opens the Cloudflare login/browser flow so you can authorize the local machine. After that, reruns reuse the local cert, credentials, and config.
 
+## Quick trial mode
+
+For a short-lived trial or demo, use a random Cloudflare Quick Tunnel URL:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --quick \
+  --bootstrap-secret change-me
+```
+
+`devruntime` waits for `cloudflared` to print the random `https://...trycloudflare.com` URL, then uses that URL for the runtime's OAuth metadata during the current session.
+
+Notes:
+
+- this URL changes every run
+- it is best for trials, not long-lived ChatGPT connector setups
+- it does not require local `cloudflared` config, tunnel credentials, or a hostname
+- Cloudflare documents quick tunnels as random `trycloudflare.com` URLs for experimentation
+
 ## Dashboard token mode
 
 If you prefer the dashboard-managed tunnel token flow:

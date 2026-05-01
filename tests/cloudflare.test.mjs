@@ -3,11 +3,29 @@ import path from "node:path";
 import test from "node:test";
 import {
   buildCloudflaredCommand,
+  buildCloudflaredQuickCommand,
   createCloudflareTunnelConfig,
   deriveProjectTunnelName,
+  extractQuickTunnelUrl,
   planProjectCloudflarePaths,
   resolveCloudflareExposeOptions
 } from "../apps/cli/dist/cloudflare.js";
+
+test("Cloudflare quick mode builds a trycloudflare command", () => {
+  const resolved = resolveCloudflareExposeOptions({
+    quick: true,
+    localPort: 4949,
+    bootstrapSecret: "secret-123"
+  });
+  assert.equal(resolved.mode, "quick");
+  assert.equal(resolved.publicUrl, "https://pending.trycloudflare.invalid");
+
+  const command = buildCloudflaredQuickCommand(resolved);
+  assert.deepEqual(command, {
+    bin: "cloudflared",
+    args: ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:4949"]
+  });
+});
 
 test("Cloudflare expose defaults to dashboard-managed token mode", () => {
   const resolved = resolveCloudflareExposeOptions({
@@ -84,7 +102,21 @@ test("project-local tunnel name is stable for a given working directory", () => 
   assert.notEqual(deriveProjectTunnelName(cwd), deriveProjectTunnelName("/Users/dev/work/another-app"));
 });
 
+test("Cloudflare quick mode extracts the random trycloudflare URL from logs", () => {
+  const url = extractQuickTunnelUrl("INF +--------------------------------------------------------------------------------------------+\nINF |  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable): |\nINF |  https://bold-hall-example.trycloudflare.com                                              |\nINF +--------------------------------------------------------------------------------------------+");
+  assert.equal(url, "https://bold-hall-example.trycloudflare.com");
+});
+
 test("Cloudflare expose rejects incomplete or conflicting options", () => {
+  assert.throws(
+    () =>
+      resolveCloudflareExposeOptions({
+        quick: true,
+        hostname: "runtime.example.com",
+        bootstrapSecret: "secret-123"
+      }),
+    /cannot be combined/
+  );
   assert.throws(
     () =>
       resolveCloudflareExposeOptions({
