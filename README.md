@@ -177,7 +177,12 @@ exec.manage
 service.manage
 preview.manage
 browser.manage
-project.manage
+deps.manage
+git.manage
+secrets.manage
+approval.manage
+network.manage
+audit.list
 runtime.status
 ```
 

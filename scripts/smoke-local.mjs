@@ -59,7 +59,7 @@ try {
   assert.equal(attached.content[1].type, "resource");
   assert.match(attached.content[1].resource.text, /local stdio ok/);
 
-  const diff = await client.callTool({ name: "project.manage", arguments: { domain: "git", action: "diff" } });
+  const diff = await client.callTool({ name: "git.manage", arguments: { action: "diff" } });
   assert.match(diff.content[0].text, /SMOKE.md/);
 
   console.log(`ok local stdio smoke workspace=${workspace.id}`);

@@ -794,17 +794,6 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     () => "high"
   );
 
-  registerTool(
-    server,
-    audit,
-    "audit.list",
-    "List recent audit log entries.",
-    {
-      limit: z.number().int().min(1).max(500).default(100)
-    },
-    async (args) => json(await audit.list(args))
-  );
-
   return server;
 }
 
@@ -1114,21 +1103,82 @@ function registerCompactTools(
   registerTool(
     server,
     audit,
-    "project.manage",
-    "Manage dependencies, git, secrets, approvals, audit logs, and runtime/network status.",
+    "deps.manage",
+    "Detect, install, or add workspace dependencies using the runtime's safe package-manager defaults.",
     {
-      domain: z.enum(["deps", "git", "secrets", "approval", "audit", "network", "runtime"]),
-      action: z.string().min(1).max(80),
+      action: z.enum(["detect", "install", "add"]),
       packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional(),
       name: z.string().optional(),
       dev: z.boolean().default(false),
+      approvalId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
+        case "detect":
+          requireScope("deps:read");
+          return json(await controller.detectDependencies());
+        case "install":
+          requireScope("deps:install");
+          return commandResult(await controller.installDependencies({ packageManager: args.packageManager, approvalId: args.approvalId }));
+        case "add":
+          requireScope("deps:add");
+          return commandResult(await controller.addDependency({ name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager as any, approvalId: args.approvalId }));
+      }
+      throw new PolicyDeniedError(`Unsupported deps.manage action: ${args.action}`);
+    },
+    (args) => (["install", "add"].includes(args.action) ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "git.manage",
+    "Inspect and make local git changes inside the active workspace.",
+    {
+      action: z.enum(["status", "diff", "branch", "checkout", "commit", "restore"]),
       branch: z.string().optional(),
       create: z.boolean().default(false),
       message: z.string().optional(),
       paths: z.array(z.string()).max(100).optional(),
       path: z.string().optional(),
       staged: z.boolean().default(false),
+      approvalId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
+        case "status":
+          requireScope("git:read");
+          return text(await controller.gitStatus());
+        case "diff":
+          requireScope("git:read");
+          return text(await controller.gitDiff());
+        case "branch":
+          requireScope("git:read");
+          return json(await controller.gitBranch());
+        case "checkout":
+          requireScope("git:write");
+          return text(await controller.gitCheckout({ branch: required(args.branch, "branch"), create: args.create }));
+        case "commit":
+          requireScope("git:commit");
+          return text(await controller.gitCommit({ message: required(args.message, "message"), paths: args.paths }));
+        case "restore":
+          requireScope("git:write");
+          return json(diffResult("git.restore", required(args.path, "path"), await controller.gitRestore({ path: required(args.path, "path"), staged: args.staged, approvalId: args.approvalId })));
+      }
+      throw new PolicyDeniedError(`Unsupported git.manage action: ${args.action}`);
+    },
+    (args) => (args.action === "restore" ? "high" : ["checkout", "commit"].includes(args.action) ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "secrets.manage",
+    "List, set, or use workspace secrets without exposing raw secret values to the model.",
+    {
+      action: z.enum(["list", "set", "use"]),
       workspaceId: z.string().optional(),
+      name: z.string().optional(),
       value: z.string().optional(),
       envName: z.string().optional(),
       cmd: z.string().optional(),
@@ -1136,114 +1186,95 @@ function registerCompactTools(
       service: z.string().optional(),
       timeoutMs: z.number().int().min(1).max(3_600_000).optional(),
       maxOutputBytes: z.number().int().min(1).max(2_000_000).optional(),
-      policy: z.enum(["offline", "deps", "dev", "open"]).optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
+        case "list":
+          requireScope("secrets:list");
+          return json(await controller.listSecrets({ workspaceId: args.workspaceId }));
+        case "set":
+          requireScope("secrets:use");
+          return json(await controller.setSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), value: args.value ?? "", approvalId: args.approvalId }));
+        case "use":
+          requireScope("secrets:use");
+          return commandResult(await controller.useSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), envName: args.envName, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
+      }
+      throw new PolicyDeniedError(`Unsupported secrets.manage action: ${args.action}`);
+    },
+    (args) => (args.action === "set" ? "high" : args.action === "use" ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "approval.manage",
+    "Request, inspect, list, or respond to approvals for higher-risk runtime actions.",
+    {
+      action: z.enum(["request", "list", "status", "respond"]),
       approvalId: z.string().optional(),
+      targetAction: z.string().optional(),
       decision: z.enum(["approved", "denied"]).optional(),
       secret: z.string().optional(),
       reason: z.string().optional(),
-      risk: z.enum(["medium", "high"]).default("high"),
+      risk: z.enum(["medium", "high"]).default("high")
+    },
+    async (args) => {
+      switch (args.action) {
+        case "request":
+          requireScope("approval:request");
+          return json(await controller.requestApproval({ action: required(args.targetAction, "targetAction"), reason: required(args.reason, "reason"), risk: args.risk }));
+        case "list":
+          requireScope("approval:request");
+          return json(await controller.listApprovals());
+        case "status":
+          requireScope("approval:request");
+          return args.approvalId ? json(await controller.approvalStatus(args.approvalId)) : json({ enabled: true, respondRequiresSecret: true });
+        case "respond":
+          requireScope("approval:respond");
+          return json(await controller.respondApproval({ approvalId: required(args.approvalId, "approvalId"), decision: required(args.decision, "decision") as "approved" | "denied", secret: args.secret }));
+      }
+      throw new PolicyDeniedError(`Unsupported approval.manage action: ${args.action}`);
+    },
+    (args) => (args.action === "respond" ? "high" : args.action === "request" ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "network.manage",
+    "Inspect or update the active workspace network policy.",
+    {
+      action: z.enum(["status", "set_policy"]),
+      policy: z.enum(["offline", "deps", "dev", "open"]).optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
+        case "status":
+          requireScope("network:read");
+          return json(await controller.networkStatus());
+        case "set_policy":
+          requireScope("network:write");
+          return json(await controller.setNetworkPolicy({ policy: required(args.policy, "policy") as any, approvalId: args.approvalId }));
+      }
+      throw new PolicyDeniedError(`Unsupported network.manage action: ${args.action}`);
+    },
+    (args) => (args.action === "set_policy" && args.policy === "open" ? "high" : args.action === "set_policy" ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "audit.list",
+    "List recent audit log entries.",
+    {
       limit: z.number().int().min(1).max(500).default(100)
     },
     async (args) => {
-      if (args.domain === "deps") {
-        if (args.action === "detect") {
-          requireScope("deps:read");
-          return json(await controller.detectDependencies());
-        }
-        if (args.action === "install") {
-          requireScope("deps:install");
-          return commandResult(await controller.installDependencies({ packageManager: args.packageManager, approvalId: args.approvalId }));
-        }
-        if (args.action === "add") {
-          requireScope("deps:add");
-          return commandResult(await controller.addDependency({ name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager as any, approvalId: args.approvalId }));
-        }
-      }
-      if (args.domain === "git") {
-        if (args.action === "status") {
-          requireScope("git:read");
-          return text(await controller.gitStatus());
-        }
-        if (args.action === "diff") {
-          requireScope("git:read");
-          return text(await controller.gitDiff());
-        }
-        if (args.action === "branch") {
-          requireScope("git:read");
-          return json(await controller.gitBranch());
-        }
-        if (args.action === "checkout") {
-          requireScope("git:write");
-          return text(await controller.gitCheckout({ branch: required(args.branch, "branch"), create: args.create }));
-        }
-        if (args.action === "commit") {
-          requireScope("git:commit");
-          return text(await controller.gitCommit({ message: required(args.message, "message"), paths: args.paths }));
-        }
-        if (args.action === "restore") {
-          requireScope("git:write");
-          return json(diffResult("git.restore", required(args.path, "path"), await controller.gitRestore({ path: required(args.path, "path"), staged: args.staged, approvalId: args.approvalId })));
-        }
-      }
-      if (args.domain === "secrets") {
-        if (args.action === "list") {
-          requireScope("secrets:list");
-          return json(await controller.listSecrets({ workspaceId: args.workspaceId }));
-        }
-        if (args.action === "set") {
-          requireScope("secrets:use");
-          return json(await controller.setSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), value: args.value ?? "", approvalId: args.approvalId }));
-        }
-        if (args.action === "use") {
-          requireScope("secrets:use");
-          return commandResult(await controller.useSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), envName: args.envName, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
-        }
-      }
-      if (args.domain === "approval") {
-        if (args.action === "request") {
-          requireScope("approval:request");
-          return json(await controller.requestApproval({ action: required(args.name, "name"), reason: required(args.reason, "reason"), risk: args.risk }));
-        }
-        if (args.action === "list") {
-          requireScope("approval:request");
-          return json(await controller.listApprovals());
-        }
-        if (args.action === "status") {
-          requireScope("approval:request");
-          return args.approvalId ? json(await controller.approvalStatus(args.approvalId)) : json({ enabled: true, respondRequiresSecret: true });
-        }
-        if (args.action === "respond") {
-          requireScope("approval:respond");
-          return json(await controller.respondApproval({ approvalId: required(args.approvalId, "approvalId"), decision: required(args.decision, "decision") as "approved" | "denied", secret: args.secret }));
-        }
-      }
-      if (args.domain === "audit" && args.action === "list") {
-        requireScope("audit:read");
-        return json(await audit.list({ limit: args.limit }));
-      }
-      if (args.domain === "network") {
-        if (args.action === "status") {
-          requireScope("network:read");
-          return json(await controller.networkStatus());
-        }
-        if (args.action === "set_policy") {
-          requireScope("network:write");
-          return json(await controller.setNetworkPolicy({ policy: required(args.policy, "policy") as any, approvalId: args.approvalId }));
-        }
-      }
-      if (args.domain === "runtime" && args.action === "status") return runtimeStatus(config);
-      throw new PolicyDeniedError(`Unsupported project.manage action: ${args.domain}.${args.action}`);
-    },
-    (args) =>
-      args.domain === "git" && args.action === "restore"
-        ? "high"
-        : args.domain === "network" && args.action === "set_policy" && args.policy === "open"
-          ? "high"
-          : args.domain === "secrets" && args.action === "set"
-            ? "high"
-            : ["install", "add", "checkout", "commit", "use", "respond"].includes(args.action)
-              ? "medium"
-              : "safe"
+      requireScope("audit:read");
+      return json(await audit.list(args));
+    }
   );
 
   registerTool(server, audit, "runtime.status", "Return local runtime subsystem status.", {}, async () => runtimeStatus(config));

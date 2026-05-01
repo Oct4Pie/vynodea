@@ -52,7 +52,21 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
     const tools = await client.listTools();
     assert.deepEqual(
       tools.tools.map((tool) => tool.name).sort(),
-      ["browser.manage", "exec.manage", "fs.manage", "preview.manage", "project.manage", "runtime.status", "service.manage", "workspace.manage"]
+      [
+        "approval.manage",
+        "audit.list",
+        "browser.manage",
+        "deps.manage",
+        "exec.manage",
+        "fs.manage",
+        "git.manage",
+        "network.manage",
+        "preview.manage",
+        "runtime.status",
+        "secrets.manage",
+        "service.manage",
+        "workspace.manage"
+      ]
     );
     assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
     assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));

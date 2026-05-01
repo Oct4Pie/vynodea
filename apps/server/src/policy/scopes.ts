@@ -52,7 +52,11 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "service.manage": "service:read",
   "preview.manage": "preview:read",
   "browser.manage": "browser:read",
-  "project.manage": "workspace:read",
+  "deps.manage": "deps:read",
+  "git.manage": "git:read",
+  "secrets.manage": "secrets:list",
+  "approval.manage": "approval:request",
+  "network.manage": "network:read",
 
   "workspace.list": "workspace:read",
   "workspace.current": "workspace:read",

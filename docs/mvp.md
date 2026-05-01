@@ -32,7 +32,7 @@ This repo is at a reasonable local MVP boundary.
 - Shared cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go inside the dev container.
 - Snapshot retention pruning with configurable per-workspace limits.
 - Strict dev-container profile with read-only rootfs, tmpfs runtime paths, non-root user, dropped capabilities, and no-new-privileges by default.
-- Default `DEVRUNTIME_TOOL_PROFILE=compact` exposes 8 consolidated tools; `DEVRUNTIME_TOOL_PROFILE=full` also exposes legacy granular tool names.
+- Default `DEVRUNTIME_TOOL_PROFILE=compact` exposes domain-scoped consolidated tools; `DEVRUNTIME_TOOL_PROFILE=full` also exposes legacy granular tool names.
 
 ## Default Safety Rules
 
