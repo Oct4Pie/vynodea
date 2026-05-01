@@ -390,6 +390,17 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     () => "medium"
   );
 
+  registerTool(
+    server,
+    audit,
+    "devserver.detect",
+    "Detect the likely active dev server, framework, mapped port, and reachable host URL.",
+    {
+      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
+    },
+    async (args) => json(await controller.detectDevServer(args))
+  );
+
   registerTool(server, audit, "network.status", "Return the active workspace network policy and runtime status.", {}, async () => json(await controller.networkStatus()));
 
   registerTool(
@@ -406,6 +417,18 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   );
 
   registerTool(server, audit, "preview.list", "List previews for the active workspace.", {}, async () => json(await controller.listPreviews()));
+
+  registerTool(
+    server,
+    audit,
+    "preview.verify",
+    "Verify the current host URL and reachability for a workspace preview port using live service port mappings.",
+    {
+      port: z.number().int().min(1).max(65535).optional(),
+      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
+    },
+    async (args) => json(await controller.verifyPreview(args))
+  );
 
   registerTool(
     server,

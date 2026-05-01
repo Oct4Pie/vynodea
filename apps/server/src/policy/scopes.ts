@@ -85,11 +85,13 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "service.start": "service:lifecycle",
   "service.stop": "service:lifecycle",
   "service.restart": "service:lifecycle",
+  "devserver.detect": "service:read",
 
   "network.status": "network:read",
   "network.set_policy": "network:write",
 
   "preview.list": "preview:read",
+  "preview.verify": "preview:read",
   "preview.open": "preview:open",
   "preview.close": "preview:open",
 

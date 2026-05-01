@@ -699,6 +699,76 @@ export class RuntimeController {
     return preview;
   }
 
+  async verifyPreview(input: { port?: number; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    await this.syncPreviewMappings(state, workspace);
+    const services = await this.provider.listServices(workspace);
+    const devService = services.find((service) => service.name === "dev");
+    const candidates = (devService?.ports ?? []).filter((port) => port.host && port.hostPort);
+    const mapping =
+      (input.port ? candidates.find((port) => port.containerPort === input.port) : undefined) ??
+      candidates.find((port) => port.containerPort === 5173) ??
+      candidates.find((port) => port.containerPort === 5174) ??
+      candidates[0];
+
+    if (!mapping?.host || !mapping.hostPort) {
+      return {
+        status: "unpublished",
+        port: input.port ?? null,
+        url: null,
+        source: "service-port-map"
+      };
+    }
+
+    const url = `http://${mapping.host}:${mapping.hostPort}`;
+    const verification = await probeHttpUrl(url, input.timeoutMs ?? 2_000);
+    return {
+      port: mapping.containerPort,
+      status: verification.reachable ? "reachable" : "unreachable",
+      url,
+      source: "current-service-port-map",
+      httpStatus: verification.statusCode,
+      error: verification.error
+    };
+  }
+
+  async detectDevServer(input: { timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+    const workspace = await this.currentWorkspace();
+    const services = await this.provider.listServices(workspace);
+    const devService = services.find((service) => service.name === "dev");
+    const processes = (await this.listProcesses())
+      .filter((processRecord) => processRecord.workspaceId === workspace.id && processRecord.status === "running")
+      .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+    const processRecord = processes.find((process) => isLikelyDevServerCommand(process.cmd)) ?? processes[0];
+    const logs = processRecord ? await this.processLogs({ processId: processRecord.id, maxBytes: 50_000 }).catch(() => "") : "";
+    const packageJson = await fs.readFile(path.join(workspace.repoPath, "package.json"), "utf8").catch(() => "");
+    const framework = detectFramework(packageJson, processRecord?.cmd, logs);
+
+    const hintedPort =
+      detectPortFromText(logs) ??
+      detectPortFromText(processRecord?.cmd ?? "") ??
+      devService?.ports.find((port) => port.containerPort === 5173)?.containerPort ??
+      devService?.ports.find((port) => port.containerPort === 5174)?.containerPort ??
+      devService?.ports.find((port) => port.host && port.hostPort)?.containerPort ??
+      null;
+
+    const preview = await this.verifyPreview({ port: hintedPort ?? undefined, timeoutMs: input.timeoutMs });
+    const logHint = extractDevServerLogHint(logs);
+    return {
+      framework,
+      processId: processRecord?.id ?? null,
+      command: processRecord?.cmd ?? null,
+      containerPort: preview.port ?? hintedPort,
+      hostUrl: preview.url ?? null,
+      healthy: preview.status === "reachable",
+      status: preview.status,
+      httpStatus: preview.httpStatus ?? null,
+      logsHint: logHint,
+      source: preview.source ?? "process-and-service-inspection"
+    };
+  }
+
   async detectDependencies(): Promise<{ packageManager: string; evidence: string[] }> {
     const workspace = await this.currentWorkspace();
     const checks: Array<[string, string[]]> = [
@@ -1216,6 +1286,58 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
       resolve();
     });
   });
+}
+
+async function probeHttpUrl(url: string, timeoutMs: number): Promise<{ reachable: boolean; statusCode?: number; error?: string }> {
+  try {
+    const response = await fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: "manual"
+    });
+    return { reachable: true, statusCode: response.status };
+  } catch (error) {
+    return {
+      reachable: false,
+      error: error instanceof Error ? error.message : String(error)
+    };
+  }
+}
+
+function isLikelyDevServerCommand(command: string): boolean {
+  return /\b(vite|next dev|react-scripts start|npm run dev|pnpm dev|yarn dev|uvicorn|webpack serve)\b/i.test(command);
+}
+
+function detectFramework(packageJson: string, command: string | undefined, logs: string): string | null {
+  const haystack = [packageJson, command ?? "", logs].join("\n").toLowerCase();
+  if (haystack.includes("\"vite\"") || /\bvite\b/.test(haystack)) return "vite";
+  if (haystack.includes("\"next\"") || /\bnext dev\b/.test(haystack)) return "next";
+  if (haystack.includes("react-scripts")) return "react-scripts";
+  if (haystack.includes("uvicorn")) return "fastapi";
+  if (haystack.includes("express")) return "express";
+  return null;
+}
+
+function detectPortFromText(text: string): number | null {
+  const patterns = [
+    /127\.0\.0\.1:(\d{2,5})/,
+    /localhost:(\d{2,5})/,
+    /--port\s+(\d{2,5})/,
+    /\bport\s+(\d{2,5})\b/i
+  ];
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
+function extractDevServerLogHint(logs: string): string | null {
+  const lines = logs
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return lines.find((line) => /ready|local:|localhost:|vite|compiled|listening/i.test(line)) ?? lines.at(-1) ?? null;
 }
 
 function installCommand(packageManager: string): string {

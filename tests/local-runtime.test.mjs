@@ -409,6 +409,10 @@ test("service and preview tools use provider boundary and persist preview record
     assert.equal(preview.status, "open");
     assert.match(preview.url, /^http:\/\/127\.0\.0\.1:/);
     assert.equal((await controller.listPreviews()).length, 1);
+    const verified = await controller.verifyPreview({ port: 3000, timeoutMs: 50 });
+    assert.equal(verified.port, 3000);
+    assert.equal(verified.url, `http://127.0.0.1:${provider.devHostPort}`);
+    assert.equal(verified.source, "current-service-port-map");
     const restartedServices = await controller.restartService({ service: "dev" });
     assert.equal(restartedServices[0].ports[0].hostPort, provider.devHostPort);
     const refreshedPreview = (await controller.listPreviews())[0];
@@ -420,6 +424,31 @@ test("service and preview tools use provider boundary and persist preview record
 
     const closed = await restarted.closePreview({ port: 3000 });
     assert.equal(closed.status, "closed");
+  });
+});
+
+test("devserver detection reports framework and current mapped URL", async () => {
+  await withController(async (controller, _config, provider) => {
+    await controller.createWorkspace({ name: "detect" });
+    await controller.writeFile({
+      path: "package.json",
+      content: JSON.stringify(
+        {
+          name: "detect",
+          private: true,
+          scripts: { dev: "vite --host 0.0.0.0 --port 3000 --strictPort" },
+          devDependencies: { vite: "^6.0.0" }
+        },
+        null,
+        2
+      )
+    });
+
+    const detection = await controller.detectDevServer({ timeoutMs: 50 });
+    assert.equal(detection.framework, "vite");
+    assert.equal(detection.containerPort, 3000);
+    assert.equal(detection.hostUrl, `http://127.0.0.1:${provider.devHostPort}`);
+    assert.equal(detection.source, "current-service-port-map");
   });
 });
 

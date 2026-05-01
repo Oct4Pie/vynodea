@@ -6,7 +6,7 @@ import { buildDevContainerHardeningArgs } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
 import type { RuntimeProvider } from "../../types.js";
 
-const previewPorts = [3000, 3001, 4173, 5173, 8000, 8080];
+const previewPorts = [3000, 3001, 4173, 4174, 5173, 5174, 8000, 8080];
 
 export class DockerProvider implements RuntimeProvider {
   constructor(
