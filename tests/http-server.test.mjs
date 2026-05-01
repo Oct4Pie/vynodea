@@ -50,11 +50,37 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
     const transport = new StreamableHTTPClientTransport(new URL(url));
     await client.connect(transport);
     const tools = await client.listTools();
-    assert.ok(tools.tools.some((tool) => tool.name === "template.list"));
-    const templates = await client.callTool({ name: "template.list", arguments: {} });
+    assert.deepEqual(
+      tools.tools.map((tool) => tool.name).sort(),
+      ["browser.manage", "exec.manage", "fs.manage", "preview.manage", "project.manage", "runtime.status", "service.manage", "workspace.manage"]
+    );
+    assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
+    assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));
+    assert.ok(!tools.tools.some((tool) => tool.name === "template.list"));
+    const templates = await client.callTool({ name: "workspace.manage", arguments: { action: "templates" } });
     assert.match(templates.content[0].text, /blank-node/);
     await transport.close();
   });
+});
+
+test("full tool profile also exposes legacy granular tools", async () => {
+  const previous = process.env.DEVRUNTIME_TOOL_PROFILE;
+  process.env.DEVRUNTIME_TOOL_PROFILE = "full";
+  try {
+    await withHttpServer(async ({ url }) => {
+      const client = new Client({ name: "http-full-tools-test", version: "0.0.0" });
+      const transport = new StreamableHTTPClientTransport(new URL(url));
+      await client.connect(transport);
+      const tools = await client.listTools();
+      assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
+      assert.ok(tools.tools.some((tool) => tool.name === "workspace.create"));
+      assert.ok(tools.tools.some((tool) => tool.name === "fs.write"));
+      await transport.close();
+    });
+  } finally {
+    if (previous === undefined) delete process.env.DEVRUNTIME_TOOL_PROFILE;
+    else process.env.DEVRUNTIME_TOOL_PROFILE = previous;
+  }
 });
 
 test("streamable HTTP rejects missing bearer token when configured", async () => {
@@ -176,12 +202,12 @@ test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer 
       });
       await client.connect(transport);
       const tools = await client.listTools();
-      assert.ok(tools.tools.some((tool) => tool.name === "workspace.list"));
-      assert.ok(tools.tools.some((tool) => tool.name === "fs.read"));
+      assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
+      assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));
       assert.ok(!tools.tools.some((tool) => tool.name === "fs.write"));
-      const writeResult = await client.callTool({ name: "fs.write", arguments: { path: "blocked.txt", content: "nope" } });
+      const writeResult = await client.callTool({ name: "fs.manage", arguments: { action: "write", path: "blocked.txt", content: "nope" } });
       assert.equal(writeResult.isError, true);
-      assert.match(writeResult.content[0].text, /not found|disabled/i);
+      assert.match(writeResult.content[0].text, /fs:write/);
       await transport.close();
     },
     (port) => ({

@@ -28,13 +28,15 @@ try {
   await client.connect(transport);
 
   const tools = await client.listTools();
-  assert.ok(tools.tools.some((tool) => tool.name === "workspace.create"));
-  assert.ok(tools.tools.some((tool) => tool.name === "fs.write"));
+  assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
+  assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));
+  assert.ok(!tools.tools.some((tool) => tool.name === "workspace.create"));
 
   workspace = toolJson(
     await client.callTool({
-      name: "workspace.create",
+      name: "workspace.manage",
       arguments: {
+        action: "create",
         name: `smoke-${randomSuffix()}`,
         template: "blank-node"
       }
@@ -44,19 +46,20 @@ try {
   assert.ok(workspace.networkName);
 
   await client.callTool({
-    name: "fs.write",
+    name: "fs.manage",
     arguments: {
+      action: "write",
       path: "SMOKE.md",
       content: "# Smoke\n\nlocal stdio ok\n"
     }
   });
-  const read = await client.callTool({ name: "fs.read", arguments: { path: "SMOKE.md" } });
+  const read = await client.callTool({ name: "fs.manage", arguments: { action: "read", path: "SMOKE.md" } });
   assert.match(read.content[0].text, /local stdio ok/);
-  const attached = await client.callTool({ name: "fs.attach", arguments: { path: "SMOKE.md" } });
+  const attached = await client.callTool({ name: "fs.manage", arguments: { action: "attach", path: "SMOKE.md" } });
   assert.equal(attached.content[1].type, "resource");
   assert.match(attached.content[1].resource.text, /local stdio ok/);
 
-  const diff = await client.callTool({ name: "git.diff", arguments: {} });
+  const diff = await client.callTool({ name: "project.manage", arguments: { domain: "git", action: "diff" } });
   assert.match(diff.content[0].text, /SMOKE.md/);
 
   console.log(`ok local stdio smoke workspace=${workspace.id}`);

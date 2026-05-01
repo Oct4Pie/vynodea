@@ -1,12 +1,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { RiskLevel } from "@mcp-dev-runtime/shared";
+import { PolicyDeniedError, type RiskLevel } from "@mcp-dev-runtime/shared";
 import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
-import { ALL_SCOPES, TOOL_SCOPES, hasScope } from "../policy/scopes.js";
+import { ALL_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope } from "../policy/scopes.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
 
 type ToolContent =
@@ -40,6 +40,15 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   (server as unknown as { authContext: McpAuthContext }).authContext = auth;
   (server as unknown as { logger?: Logger }).logger = logger;
   const audit = new AuditLogger(config.auditLogPath);
+  const toolProfile = (process.env.DEVRUNTIME_TOOL_PROFILE ?? "compact").toLowerCase();
+  const requireScope = (scope: RuntimeScope): void => {
+    if (!hasScope(auth.scopes, scope)) {
+      throw new PolicyDeniedError(`Tool action requires scope: ${scope}`);
+    }
+  };
+
+  registerCompactTools(server, audit, controller, config, requireScope);
+  if (toolProfile === "compact") return server;
 
   registerTool(server, audit, "workspace.list", "List known workspaces.", {}, async () => {
     const workspaces = await controller.listWorkspaces();
@@ -796,23 +805,448 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     async (args) => json(await audit.list(args))
   );
 
-  registerTool(server, audit, "runtime.status", "Return local runtime subsystem status.", {}, async () =>
-    json({
-      approvals: "enabled",
-      audit: "enabled",
-      longRunningProcesses: "enabled",
-      services: "enabled",
-      previews: "enabled",
-      browser: "enabled",
-      secrets: "enabled",
-      storage: "enabled",
-      persistence: "sqlite",
-      containerHardening: describeContainerHardening({ strictContainers: config.strictContainers }),
-      rootlessDockerRequired: config.requireRootlessDocker
-    })
+  return server;
+}
+
+function registerCompactTools(
+  server: McpServer,
+  audit: AuditLogger,
+  controller: RuntimeController,
+  config: ReturnType<typeof loadConfig>,
+  requireScope: (scope: RuntimeScope) => void
+): void {
+  registerTool(
+    server,
+    audit,
+    "workspace.manage",
+    "Manage workspaces, templates, storage, and snapshots with an action field.",
+    {
+      action: z.enum(["list", "current", "create", "switch", "status", "storage", "start", "stop", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]),
+      workspace: z.string().optional(),
+      workspaceId: z.string().optional(),
+      name: z.string().min(1).max(80).optional(),
+      projectName: z.string().min(1).max(80).optional(),
+      template: z.string().min(1).max(80).optional(),
+      snapshotId: z.string().optional(),
+      label: z.string().min(1).max(120).optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
+        case "list":
+          requireScope("workspace:read");
+          return json(await controller.listWorkspaces());
+        case "current":
+          requireScope("workspace:read");
+          return json(await controller.currentWorkspace());
+        case "create":
+          requireScope("workspace:create");
+          return json(await controller.createWorkspace({ name: required(args.name, "name"), projectName: args.projectName, template: args.template }));
+        case "switch":
+          requireScope("workspace:switch");
+          return json(await controller.switchWorkspace(required(args.workspace ?? args.workspaceId, "workspace")));
+        case "status":
+          requireScope("workspace:read");
+          return json(await controller.status(args.workspaceId));
+        case "storage":
+          requireScope("workspace:read");
+          return json(await controller.storageStatus({ workspaceId: args.workspaceId }));
+        case "start":
+          requireScope("workspace:start");
+          return json(await controller.startWorkspace(args.workspaceId));
+        case "stop":
+          requireScope("workspace:stop");
+          return json(await controller.stopWorkspace(args.workspaceId));
+        case "archive":
+          requireScope("workspace:delete");
+          return json(await controller.archiveWorkspace({ workspaceId: args.workspaceId }));
+        case "delete":
+          requireScope("workspace:delete");
+          return json(await controller.deleteWorkspace({ workspaceId: args.workspaceId, approvalId: args.approvalId }));
+        case "templates":
+          requireScope("workspace:read");
+          return json(await controller.listTemplates());
+        case "snapshots":
+          requireScope("workspace:read");
+          return json(await controller.snapshots({ workspaceId: args.workspaceId }));
+        case "snapshot":
+          requireScope("workspace:read");
+          return json(await controller.createSnapshot({ workspaceId: args.workspaceId, label: args.label }));
+        case "restore":
+          requireScope("workspace:delete");
+          return json(await controller.restoreSnapshot({ workspaceId: args.workspaceId, snapshotId: args.snapshotId, approvalId: args.approvalId }));
+      }
+      throw new PolicyDeniedError(`Unsupported workspace.manage action: ${args.action}`);
+    },
+    (args) => (["delete", "restore"].includes(args.action) ? "high" : ["start", "stop", "archive", "snapshot"].includes(args.action) ? "medium" : "safe")
   );
 
-  return server;
+  registerTool(
+    server,
+    audit,
+    "fs.manage",
+    "Inspect, read, attach, search, and mutate workspace files using workspace-relative paths.",
+    {
+      action: z.enum(["tree", "read", "attach", "write", "patch", "move", "delete", "stat", "search"]),
+      path: z.string().optional(),
+      from: z.string().optional(),
+      to: z.string().optional(),
+      content: z.string().max(5_000_000).optional(),
+      oldText: z.string().optional(),
+      newText: z.string().optional(),
+      query: z.string().max(500).optional(),
+      maxBytes: z.number().int().min(1).max(20_000_000).optional(),
+      maxEntries: z.number().int().min(1).max(1000).optional(),
+      maxResults: z.number().int().min(1).max(1000).optional(),
+      timeoutMs: z.number().int().min(100).max(60_000).optional(),
+      includeIgnored: z.boolean().default(false),
+      literal: z.boolean().default(true),
+      recursive: z.boolean().default(false),
+      approvalId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
+        case "tree":
+          requireScope("fs:read");
+          return text((await controller.tree(args)).join("\n"));
+        case "read":
+          requireScope("fs:read");
+          return text(await controller.readFile({ path: required(args.path, "path"), maxBytes: args.maxBytes ?? 50_000 }));
+        case "attach":
+          requireScope("fs:read");
+          return attachedFileResult(await controller.attachFile({ path: required(args.path, "path"), maxBytes: args.maxBytes }));
+        case "write":
+          requireScope("fs:write");
+          return json(diffResult("fs.write", required(args.path, "path"), await controller.writeFile({ path: required(args.path, "path"), content: args.content ?? "" })));
+        case "patch":
+          requireScope("fs:patch");
+          return json(diffResult("fs.patch", required(args.path, "path"), await controller.patchFile({ path: required(args.path, "path"), oldText: required(args.oldText, "oldText"), newText: args.newText ?? "" })));
+        case "move":
+          requireScope("fs:write");
+          return json(diffResult("fs.move", `${required(args.from, "from")} -> ${required(args.to, "to")}`, await controller.moveFile({ from: required(args.from, "from"), to: required(args.to, "to") })));
+        case "delete":
+          requireScope("fs:delete");
+          return json(diffResult("fs.delete", required(args.path, "path"), await controller.deleteFile({ path: required(args.path, "path"), recursive: args.recursive, approvalId: args.approvalId })));
+        case "stat":
+          requireScope("fs:read");
+          return json(await controller.statFile({ path: required(args.path, "path") }));
+        case "search":
+          requireScope("fs:search");
+          return text(await controller.search({ query: required(args.query, "query"), path: args.path, maxResults: args.maxResults, timeoutMs: args.timeoutMs, includeIgnored: args.includeIgnored, literal: args.literal }));
+      }
+      throw new PolicyDeniedError(`Unsupported fs.manage action: ${args.action}`);
+    },
+    (args) => (args.action === "delete" && args.recursive ? "high" : ["write", "patch", "move", "delete"].includes(args.action) ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "exec.manage",
+    "Run commands and manage tracked long-running workspace processes.",
+    {
+      action: z.enum(["run", "start", "list", "logs", "stop", "cleanup"]),
+      cmd: z.string().max(4000).optional(),
+      cwd: z.string().default("."),
+      timeoutMs: z.number().int().min(1000).max(300_000).optional(),
+      maxOutputBytes: z.number().int().min(1024).max(2_000_000).optional(),
+      service: z.string().optional(),
+      processId: z.string().optional(),
+      workspaceId: z.string().optional(),
+      all: z.boolean().default(false),
+      approvalId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
+        case "run":
+          requireScope("exec:run");
+          return commandResult(await controller.exec({ cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
+        case "start":
+          requireScope("exec:long_running");
+          return json(await controller.startProcess({ cmd: required(args.cmd, "cmd"), cwd: args.cwd, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
+        case "list":
+          requireScope("exec:long_running");
+          return json(await controller.listProcesses({ workspaceId: args.workspaceId, all: args.all }));
+        case "logs":
+          requireScope("exec:long_running");
+          return text(await controller.processLogs({ processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }));
+        case "stop":
+          requireScope("exec:long_running");
+          return json(await controller.stopProcess({ processId: required(args.processId, "processId") }));
+        case "cleanup":
+          requireScope("exec:long_running");
+          return json(await controller.cleanupProcesses({ processId: args.processId }));
+      }
+      throw new PolicyDeniedError(`Unsupported exec.manage action: ${args.action}`);
+    },
+    (args) => (args.action === "run" || args.action === "start" ? classifyCommandRisk(args.cmd ?? "") : ["stop", "cleanup"].includes(args.action) ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "service.manage",
+    "Inspect service state, service logs, sidecar lifecycle, and dev-server detection.",
+    {
+      action: z.enum(["list", "logs", "start", "stop", "restart", "detect_devserver"]),
+      service: z.string().default("dev"),
+      tail: z.number().int().min(1).max(5000).default(200),
+      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
+    },
+    async (args) => {
+      switch (args.action) {
+        case "list":
+          requireScope("service:read");
+          return json(await controller.listServices());
+        case "logs":
+          requireScope("service:read");
+          return text((await controller.serviceLogs(args)) || "No logs available for this service yet.");
+        case "start":
+          requireScope("service:lifecycle");
+          return json(await controller.startService(args));
+        case "stop":
+          requireScope("service:lifecycle");
+          return json(await controller.stopService(args));
+        case "restart":
+          requireScope("service:lifecycle");
+          return json(await controller.restartService(args));
+        case "detect_devserver":
+          requireScope("service:read");
+          return json(await controller.detectDevServer({ timeoutMs: args.timeoutMs }));
+      }
+      throw new PolicyDeniedError(`Unsupported service.manage action: ${args.action}`);
+    },
+    (args) => (["start", "stop", "restart"].includes(args.action) ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "preview.manage",
+    "Manage local previews, current port mappings, and preview reachability.",
+    {
+      action: z.enum(["list", "port_status", "verify", "open", "close"]),
+      port: z.number().int().min(1).max(65535).optional(),
+      previewId: z.string().optional(),
+      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
+    },
+    async (args) => {
+      switch (args.action) {
+        case "list":
+          requireScope("preview:read");
+          return json(await controller.listPreviews());
+        case "port_status":
+          requireScope("preview:read");
+          return json(await controller.portStatus({ port: required(args.port, "port"), timeoutMs: args.timeoutMs }));
+        case "verify":
+          requireScope("preview:read");
+          return json(await controller.verifyPreview({ port: args.port, timeoutMs: args.timeoutMs }));
+        case "open":
+          requireScope("preview:open");
+          return json(await controller.openPreview({ port: required(args.port, "port") }));
+        case "close":
+          requireScope("preview:open");
+          return json(await controller.closePreview({ previewId: args.previewId, port: args.port }));
+      }
+      throw new PolicyDeniedError(`Unsupported preview.manage action: ${args.action}`);
+    },
+    (args) => (["open", "close"].includes(args.action) ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "browser.manage",
+    "Inspect and interact with a runtime-managed browser pointed at local workspace previews.",
+    {
+      action: z.enum(["open", "navigate", "snapshot", "screenshot", "console", "network", "click", "type", "close"]),
+      url: z.string().url().optional(),
+      port: z.number().int().min(1).max(65535).optional(),
+      width: z.number().int().min(320).max(3840).default(1280),
+      height: z.number().int().min(240).max(2160).default(800),
+      timeoutMs: z.number().int().min(100).max(30_000).default(10_000),
+      maxTextBytes: z.number().int().min(1_000).max(100_000).default(20_000),
+      fullPage: z.boolean().default(false),
+      attach: z.boolean().default(true),
+      maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000),
+      level: z.enum(["log", "debug", "info", "warning", "error"]).optional(),
+      maxEntries: z.number().int().min(1).max(500).default(100),
+      failedOnly: z.boolean().default(false),
+      selector: z.string().optional(),
+      text: z.string().optional(),
+      submit: z.boolean().default(false)
+    },
+    async (args) => {
+      switch (args.action) {
+        case "open":
+          requireScope("browser:interact");
+          return json(await controller.browserOpen(args));
+        case "navigate":
+          requireScope("browser:interact");
+          return json(await controller.browserNavigate({ url: required(args.url, "url"), timeoutMs: args.timeoutMs }));
+        case "snapshot":
+          requireScope("browser:read");
+          return json(await controller.browserSnapshot({ maxTextBytes: args.maxTextBytes }));
+        case "screenshot":
+          requireScope("browser:read");
+          return screenshotResult(await controller.browserScreenshot(args), args.attach);
+        case "console":
+          requireScope("browser:read");
+          return json(await controller.browserConsole({ level: args.level, maxEntries: args.maxEntries }));
+        case "network":
+          requireScope("browser:read");
+          return json(await controller.browserNetwork({ failedOnly: args.failedOnly, maxEntries: args.maxEntries }));
+        case "click":
+          requireScope("browser:interact");
+          return json(await controller.browserClick({ selector: args.selector, text: args.text, timeoutMs: args.timeoutMs }));
+        case "type":
+          requireScope("browser:interact");
+          return json(await controller.browserType({ selector: required(args.selector, "selector"), text: args.text ?? "", submit: args.submit, timeoutMs: args.timeoutMs }));
+        case "close":
+          requireScope("browser:interact");
+          return json(await controller.browserClose());
+      }
+      throw new PolicyDeniedError(`Unsupported browser.manage action: ${args.action}`);
+    },
+    (args) => (["open", "navigate", "click", "type", "close"].includes(args.action) ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "project.manage",
+    "Manage dependencies, git, secrets, approvals, audit logs, and runtime/network status.",
+    {
+      domain: z.enum(["deps", "git", "secrets", "approval", "audit", "network", "runtime"]),
+      action: z.string().min(1).max(80),
+      packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional(),
+      name: z.string().optional(),
+      dev: z.boolean().default(false),
+      branch: z.string().optional(),
+      create: z.boolean().default(false),
+      message: z.string().optional(),
+      paths: z.array(z.string()).max(100).optional(),
+      path: z.string().optional(),
+      staged: z.boolean().default(false),
+      workspaceId: z.string().optional(),
+      value: z.string().optional(),
+      envName: z.string().optional(),
+      cmd: z.string().optional(),
+      cwd: z.string().optional(),
+      service: z.string().optional(),
+      timeoutMs: z.number().int().min(1).max(3_600_000).optional(),
+      maxOutputBytes: z.number().int().min(1).max(2_000_000).optional(),
+      policy: z.enum(["offline", "deps", "dev", "open"]).optional(),
+      approvalId: z.string().optional(),
+      decision: z.enum(["approved", "denied"]).optional(),
+      secret: z.string().optional(),
+      reason: z.string().optional(),
+      risk: z.enum(["medium", "high"]).default("high"),
+      limit: z.number().int().min(1).max(500).default(100)
+    },
+    async (args) => {
+      if (args.domain === "deps") {
+        if (args.action === "detect") {
+          requireScope("deps:read");
+          return json(await controller.detectDependencies());
+        }
+        if (args.action === "install") {
+          requireScope("deps:install");
+          return commandResult(await controller.installDependencies({ packageManager: args.packageManager, approvalId: args.approvalId }));
+        }
+        if (args.action === "add") {
+          requireScope("deps:add");
+          return commandResult(await controller.addDependency({ name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager as any, approvalId: args.approvalId }));
+        }
+      }
+      if (args.domain === "git") {
+        if (args.action === "status") {
+          requireScope("git:read");
+          return text(await controller.gitStatus());
+        }
+        if (args.action === "diff") {
+          requireScope("git:read");
+          return text(await controller.gitDiff());
+        }
+        if (args.action === "branch") {
+          requireScope("git:read");
+          return json(await controller.gitBranch());
+        }
+        if (args.action === "checkout") {
+          requireScope("git:write");
+          return text(await controller.gitCheckout({ branch: required(args.branch, "branch"), create: args.create }));
+        }
+        if (args.action === "commit") {
+          requireScope("git:commit");
+          return text(await controller.gitCommit({ message: required(args.message, "message"), paths: args.paths }));
+        }
+        if (args.action === "restore") {
+          requireScope("git:write");
+          return json(diffResult("git.restore", required(args.path, "path"), await controller.gitRestore({ path: required(args.path, "path"), staged: args.staged, approvalId: args.approvalId })));
+        }
+      }
+      if (args.domain === "secrets") {
+        if (args.action === "list") {
+          requireScope("secrets:list");
+          return json(await controller.listSecrets({ workspaceId: args.workspaceId }));
+        }
+        if (args.action === "set") {
+          requireScope("secrets:use");
+          return json(await controller.setSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), value: args.value ?? "", approvalId: args.approvalId }));
+        }
+        if (args.action === "use") {
+          requireScope("secrets:use");
+          return commandResult(await controller.useSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), envName: args.envName, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
+        }
+      }
+      if (args.domain === "approval") {
+        if (args.action === "request") {
+          requireScope("approval:request");
+          return json(await controller.requestApproval({ action: required(args.name, "name"), reason: required(args.reason, "reason"), risk: args.risk }));
+        }
+        if (args.action === "list") {
+          requireScope("approval:request");
+          return json(await controller.listApprovals());
+        }
+        if (args.action === "status") {
+          requireScope("approval:request");
+          return args.approvalId ? json(await controller.approvalStatus(args.approvalId)) : json({ enabled: true, respondRequiresSecret: true });
+        }
+        if (args.action === "respond") {
+          requireScope("approval:respond");
+          return json(await controller.respondApproval({ approvalId: required(args.approvalId, "approvalId"), decision: required(args.decision, "decision") as "approved" | "denied", secret: args.secret }));
+        }
+      }
+      if (args.domain === "audit" && args.action === "list") {
+        requireScope("audit:read");
+        return json(await audit.list({ limit: args.limit }));
+      }
+      if (args.domain === "network") {
+        if (args.action === "status") {
+          requireScope("network:read");
+          return json(await controller.networkStatus());
+        }
+        if (args.action === "set_policy") {
+          requireScope("network:write");
+          return json(await controller.setNetworkPolicy({ policy: required(args.policy, "policy") as any, approvalId: args.approvalId }));
+        }
+      }
+      if (args.domain === "runtime" && args.action === "status") return runtimeStatus(config);
+      throw new PolicyDeniedError(`Unsupported project.manage action: ${args.domain}.${args.action}`);
+    },
+    (args) =>
+      args.domain === "git" && args.action === "restore"
+        ? "high"
+        : args.domain === "network" && args.action === "set_policy" && args.policy === "open"
+          ? "high"
+          : args.domain === "secrets" && args.action === "set"
+            ? "high"
+            : ["install", "add", "checkout", "commit", "use", "respond"].includes(args.action)
+              ? "medium"
+              : "safe"
+  );
+
+  registerTool(server, audit, "runtime.status", "Return local runtime subsystem status.", {}, async () => runtimeStatus(config));
 }
 
 function registerTool(
@@ -916,6 +1350,23 @@ function attachedFileResult(value: Record<string, unknown>): ToolResult {
   return { content };
 }
 
+function runtimeStatus(config: ReturnType<typeof loadConfig>): ToolResult {
+  return json({
+    approvals: "enabled",
+    audit: "enabled",
+    longRunningProcesses: "enabled",
+    services: "enabled",
+    previews: "enabled",
+    browser: "enabled",
+    secrets: "enabled",
+    storage: "enabled",
+    persistence: "sqlite",
+    toolProfile: process.env.DEVRUNTIME_TOOL_PROFILE ?? "compact",
+    containerHardening: describeContainerHardening({ strictContainers: config.strictContainers }),
+    rootlessDockerRequired: config.requireRootlessDocker
+  });
+}
+
 function commandResult<T extends { exitCode: number; stderr: string; stdout: string }>(value: T): RegisteredToolResult {
   const commandStatus = value.exitCode === 0 ? "succeeded" : "failed";
   return {
@@ -940,4 +1391,11 @@ function diffResult(operation: string, pathValue: string, diff: string): Record<
     diffTruncated,
     warnings: trimmed ? [] : ["No visible git diff was produced. The file may be ignored, unchanged, or only metadata moved."]
   };
+}
+
+function required<T>(value: T | undefined | null, name: string): T {
+  if (value === undefined || value === null || value === "") {
+    throw new PolicyDeniedError(`${name} is required for this action.`);
+  }
+  return value;
 }

@@ -7,7 +7,7 @@ This repo is at a reasonable local MVP boundary.
 - Local stdio MCP server.
 - Local Streamable HTTP MCP server.
 - OAuth-compatible Streamable HTTP mode with DCR, PKCE, protected resource metadata, and JWT bearer validation.
-- Per-tool OAuth scope filtering and enforcement for remote HTTP sessions.
+- Per-action OAuth scope filtering and enforcement for remote HTTP sessions, including compact consolidated tools.
 - Local sidecar proxy for no-auth localhost clients that need to reach a remote OAuth runtime.
 - Local dashboard for workspaces, approvals, audit log, and current diff.
 - Dashboard remote mode with access-token login and bearer auth for `/admin/*`.
@@ -32,6 +32,7 @@ This repo is at a reasonable local MVP boundary.
 - Shared cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go inside the dev container.
 - Snapshot retention pruning with configurable per-workspace limits.
 - Strict dev-container profile with read-only rootfs, tmpfs runtime paths, non-root user, dropped capabilities, and no-new-privileges by default.
+- Default `DEVRUNTIME_TOOL_PROFILE=compact` exposes 8 consolidated tools; `DEVRUNTIME_TOOL_PROFILE=full` also exposes legacy granular tool names.
 
 ## Default Safety Rules
 

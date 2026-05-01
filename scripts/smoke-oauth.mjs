@@ -124,8 +124,12 @@ try {
   });
   await client.connect(transport);
   const tools = await client.listTools();
-  assert.ok(tools.tools.some((tool) => tool.name === "workspace.list"));
+  assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
+  assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));
   assert.ok(!tools.tools.some((tool) => tool.name === "fs.write"));
+  const writeResult = await client.callTool({ name: "fs.manage", arguments: { action: "write", path: "blocked.txt", content: "nope" } });
+  assert.equal(writeResult.isError, true);
+  assert.match(writeResult.content[0].text, /fs:write/);
   await transport.close();
 
   console.log(`ok oauth smoke url=${handle.url}`);

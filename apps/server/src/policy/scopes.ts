@@ -46,6 +46,14 @@ export const ALL_SCOPES = [
 export type RuntimeScope = (typeof ALL_SCOPES)[number];
 
 export const TOOL_SCOPES: Record<string, RuntimeScope> = {
+  "workspace.manage": "workspace:read",
+  "fs.manage": "fs:read",
+  "exec.manage": "exec:run",
+  "service.manage": "service:read",
+  "preview.manage": "preview:read",
+  "browser.manage": "browser:read",
+  "project.manage": "workspace:read",
+
   "workspace.list": "workspace:read",
   "workspace.current": "workspace:read",
   "workspace.status": "workspace:read",
