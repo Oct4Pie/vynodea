@@ -26,6 +26,7 @@ This repo is at a reasonable local MVP boundary.
 - Git status/diff/branch/checkout/commit/restore.
 - GitHub repo sources that prepare credential-free, remote-free local workspaces on a single `devruntime/work/*` branch.
 - Internal GitHub PR draft proposals with normalized `devruntime/*` branch names and stored diffs for dashboard review.
+- Dashboard/CLI publishing for internal PR drafts through runtime-held GitHub App credentials.
 - Approval records for destructive or high-risk actions.
 - Service/log/preview tools for the dev container and template sidecars.
 - Runtime-managed browser tools for local previews: open, navigate, inspect visible text/controls, capture screenshots as MCP images or repo artifacts, read console/network activity, click, type, and close.

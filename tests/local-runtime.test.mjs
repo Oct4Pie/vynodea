@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -711,6 +712,76 @@ test("github repo sources prepare single-branch workspaces without remotes", asy
   });
 });
 
+test("github pr drafts publish through app-layer installation token and create a remote PR", async () => {
+  const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const api = await startFakeGithubApi();
+  try {
+    await withController(
+      async (controller) => {
+        const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-pr-source-"));
+        const bareDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-pr-bare-"));
+        await fs.rm(bareDir, { recursive: true, force: true });
+        try {
+          git(["init"], sourceDir);
+          git(["checkout", "-b", "main"], sourceDir);
+          await fs.writeFile(path.join(sourceDir, "README.md"), "source\n");
+          git(["add", "README.md"], sourceDir);
+          git(["commit", "-m", "initial"], sourceDir);
+          git(["clone", "--bare", sourceDir, bareDir], path.dirname(bareDir));
+
+          const source = await controller.addGithubRepository({
+            fullName: "acme/app",
+            cloneUrl: bareDir,
+            defaultBranch: "main",
+            installationId: "123"
+          });
+          const workspace = await controller.prepareGithubWorkspace({ repoSourceId: source.id });
+          await controller.writeFile({ path: "src/feature.txt", content: "publish me\n" });
+          const draft = await controller.draftPullRequest({
+            title: "Add publish feature",
+            description: "Created through app-layer publishing.",
+            branchName: "publish feature"
+          });
+
+          const published = await controller.publishPullRequestDraft({ draftId: draft.id });
+          assert.equal(published.status, "published");
+          assert.equal(published.number, 7);
+          assert.equal(published.url, "https://github.test/acme/app/pull/7");
+          assert.equal(published.branchName, "devruntime/publish-feature");
+          assert.match(git(["--git-dir", bareDir, "rev-parse", "refs/heads/devruntime/publish-feature"], path.dirname(bareDir)), /^[0-9a-f]{40}$/);
+
+          const detail = await controller.getPullRequestDraft({ draftId: draft.id });
+          assert.equal(detail.publishedUrl, "https://github.test/acme/app/pull/7");
+          assert.equal(detail.publishedNumber, 7);
+
+          assert.equal(api.requests.tokens.length, 1);
+          assert.match(api.requests.tokens[0].authorization, /^Bearer /);
+          assert.deepEqual(api.requests.tokens[0].body.repositories, ["app"]);
+          assert.equal(api.requests.tokens[0].body.permissions.contents, "write");
+          assert.equal(api.requests.tokens[0].body.permissions.pull_requests, "write");
+          assert.equal(api.requests.pulls.length, 1);
+          assert.equal(api.requests.pulls[0].body.title, "Add publish feature");
+          assert.equal(api.requests.pulls[0].body.head, "devruntime/publish-feature");
+          assert.equal(api.requests.pulls[0].body.base, "main");
+          assert.equal(api.requests.pulls[0].body.draft, true);
+          assert.equal(workspace.source.fullName, "acme/app");
+        } finally {
+          await fs.rm(sourceDir, { recursive: true, force: true });
+          await fs.rm(bareDir, { recursive: true, force: true });
+        }
+      },
+      {
+        githubAppId: "98765",
+        githubAppPrivateKey: privateKey,
+        githubApiBaseUrl: api.url,
+        githubWebBaseUrl: "https://github.test"
+      }
+    );
+  } finally {
+    await api.close();
+  }
+});
+
 test("pull request drafts capture normalized branch metadata and workspace diff", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "pr-draft" });
@@ -812,4 +883,52 @@ function git(args, cwd) {
     throw new Error(`git ${args.join(" ")} failed: ${result.stderr || result.stdout}`);
   }
   return result.stdout.trim();
+}
+
+function startFakeGithubApi() {
+  const requests = {
+    tokens: [],
+    pulls: []
+  };
+  const server = http.createServer(async (req, res) => {
+    const body = await readJson(req);
+    if (req.method === "POST" && req.url === "/app/installations/123/access_tokens") {
+      requests.tokens.push({ authorization: req.headers.authorization ?? "", body });
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify({ token: "fake-installation-token", expires_at: new Date(Date.now() + 3600_000).toISOString() }));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/repos/acme/app/pulls") {
+      requests.pulls.push({ authorization: req.headers.authorization ?? "", body });
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify({ html_url: "https://github.test/acme/app/pull/7", number: 7 }));
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ message: "not found" }));
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address !== "object") {
+        reject(new Error("fake GitHub API did not bind"));
+        return;
+      }
+      resolve({
+        url: `http://127.0.0.1:${address.port}`,
+        requests,
+        close: () => new Promise((resolveClose, rejectClose) => server.close((error) => (error ? rejectClose(error) : resolveClose())))
+      });
+    });
+  });
+}
+
+async function readJson(req) {
+  const chunks = [];
+  for await (const chunk of req) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  return text ? JSON.parse(text) : {};
 }

@@ -197,7 +197,7 @@ Compact tools also publish MCP `outputSchema` metadata and return `structuredCon
 
 `git.manage` supports both repo-wide diffs and path-scoped diffs with `{"action":"diff","path":"src/file.ts"}`. Agents should prefer path-scoped diffs after locating the relevant files because they are easier to review and less likely to flood context.
 
-`github.manage` is intentionally app-layer mediated. Users/admins add approved GitHub repo sources through the dashboard or CLI; agents can list those sources, prepare a local workspace from one, refresh a clean workspace, and draft PR title/body/branch metadata with the current diff. The prepared workspace has no GitHub token and no `origin` remote. Its single work branch is renamed under `devruntime/work/*`, while future PR draft branch names are normalized under `devruntime/*`. The tool still does not create remote branches or GitHub PRs; that remains a dashboard/user action.
+`github.manage` is intentionally app-layer mediated. Users/admins add approved GitHub repo sources through the dashboard or CLI; agents can list those sources, prepare a local workspace from one, refresh a clean workspace, and draft PR title/body/branch metadata with the current diff. The prepared workspace has no GitHub token and no `origin` remote. Its single work branch is renamed under `devruntime/work/*`, while future PR draft branch names are normalized under `devruntime/*`. Creating the actual GitHub PR is a dashboard/CLI action that uses runtime-held GitHub App credentials, pushes the stored draft diff to a `devruntime/*` branch, and opens a GitHub draft PR.
 
 CLI helpers for repo sources:
 
@@ -205,7 +205,18 @@ CLI helpers for repo sources:
 node apps/cli/dist/index.js github repo add owner/repo --target-branch main
 node apps/cli/dist/index.js github repo list
 node apps/cli/dist/index.js github prepare owner/repo --workspace repo-main
+node apps/cli/dist/index.js github publish-pr prdraft_abc123
 ```
+
+GitHub App publishing uses these runtime-only settings:
+
+```bash
+export DEVRUNTIME_GITHUB_APP_ID=12345
+export DEVRUNTIME_GITHUB_APP_SLUG=your-app-slug
+export DEVRUNTIME_GITHUB_APP_PRIVATE_KEY_PATH=/secure/path/private-key.pem
+```
+
+For local testing only, `DEVRUNTIME_GITHUB_INSTALLATION_TOKEN` can bypass JWT token generation with a pre-issued installation token. The token is never mounted into agent workspaces.
 
 Browser tools use Playwright Chromium on the runtime host and are restricted to local workspace preview URLs. If Chromium is not installed yet:
 

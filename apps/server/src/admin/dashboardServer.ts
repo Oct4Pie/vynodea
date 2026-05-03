@@ -217,6 +217,21 @@ async function handleAdminRequest(input: {
     return;
   }
 
+  const prDraftPublishMatch = input.url.pathname.match(/^\/admin\/pr-drafts\/([^/]+)\/publish$/);
+  if (input.req.method === "POST" && prDraftPublishMatch) {
+    const body = await readJson(input.req);
+    sendJson(
+      input.res,
+      200,
+      await input.controller.publishPullRequestDraft({
+        draftId: decodeURIComponent(prDraftPublishMatch[1]),
+        githubDraft: body.githubDraft !== false,
+        installationToken: optionalString(body.installationToken)
+      })
+    );
+    return;
+  }
+
   const approvalMatch = input.url.pathname.match(/^\/admin\/approvals\/([^/]+)\/respond$/);
   if (input.req.method === "POST" && approvalMatch) {
     const body = await readJson(input.req);

@@ -471,6 +471,27 @@ github
     console.log(JSON.stringify(await controller.refreshGithubWorkspace({ workspaceId: options.workspace, authToken: options.authToken }), null, 2));
   });
 
+github
+  .command("publish-pr")
+  .argument("<draftId>", "Internal PR draft id")
+  .option("--ready", "Create a normal PR instead of a GitHub draft PR")
+  .option("--installation-token <token>", "Short-lived installation token for this publish only")
+  .description("Publish an internal PR draft to GitHub through the app-layer credentials.")
+  .action(async (draftId: string, options: { ready?: boolean; installationToken?: string }) => {
+    const controller = createRuntimeController();
+    console.log(
+      JSON.stringify(
+        await controller.publishPullRequestDraft({
+          draftId,
+          githubDraft: !options.ready,
+          installationToken: options.installationToken
+        }),
+        null,
+        2
+      )
+    );
+  });
+
 const secrets = program.command("secrets").description("Manage workspace-scoped secrets.");
 
 secrets

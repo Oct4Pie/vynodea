@@ -104,7 +104,14 @@ function renderPrDrafts(drafts) {
   container.replaceChildren(
     ...drafts.map((draft) =>
       item([
-        row([strong(draft.title), row([badge(draft.status), actionButton("View Diff", () => loadPrDraftDiff(draft.id))])]),
+        row([
+          strong(draft.title),
+          row([
+            badge(draft.status),
+            actionButton("View Diff", () => loadPrDraftDiff(draft.id)),
+            draft.status === "draft" ? actionButton("Create PR", () => publishPrDraft(draft.id)) : linkButton("Open PR", draft.publishedUrl)
+          ])
+        ]),
         meta(`${draft.sourceRepo ?? "unlinked repo"} · ${draft.targetBranch} ← ${draft.branchName}`),
         meta(`${draft.id} · workspace ${draft.workspaceId}`),
         draft.description ? meta(draft.description.slice(0, 220)) : meta("No description provided.")
@@ -124,6 +131,13 @@ async function loadPrDraftDiff(draftId) {
   }
   const draft = await response.json();
   target.textContent = draft.diff || "No diff captured for this draft.";
+}
+
+async function publishPrDraft(draftId) {
+  setStatus("Creating GitHub pull request...");
+  const draft = await postJson(`/admin/pr-drafts/${encodeURIComponent(draftId)}/publish`, { githubDraft: true });
+  setStatus(`Created PR #${draft.number}: ${draft.url}`);
+  await loadSummary();
 }
 
 function renderAudit(entries) {
@@ -206,6 +220,22 @@ function actionButton(text, onClick) {
   node.type = "button";
   node.textContent = text;
   node.addEventListener("click", onClick);
+  return node;
+}
+
+function linkButton(text, href) {
+  if (!href) {
+    const node = document.createElement("span");
+    node.className = "meta";
+    node.textContent = text;
+    return node;
+  }
+  const node = document.createElement("a");
+  node.className = "button-link";
+  node.href = href;
+  node.target = "_blank";
+  node.rel = "noreferrer";
+  node.textContent = text;
   return node;
 }
 

@@ -128,7 +128,11 @@ create table if not exists pull_request_drafts (
   created_by text not null,
   created_at text not null,
   updated_at text not null,
-  published_at text
+  published_at text,
+  published_url text,
+  published_number integer,
+  published_branch text,
+  published_head_sha text
 );
 
 create table if not exists audit_logs (

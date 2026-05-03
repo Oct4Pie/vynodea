@@ -28,6 +28,13 @@ export interface RuntimeConfig {
   strictContainers: boolean;
   requireRootlessDocker: boolean;
   logLevel: string;
+  githubAppId?: string;
+  githubAppSlug?: string;
+  githubAppPrivateKey?: string;
+  githubAppPrivateKeyPath?: string;
+  githubApiBaseUrl: string;
+  githubWebBaseUrl: string;
+  githubInstallationToken?: string;
 }
 
 export function loadConfig(): RuntimeConfig {
@@ -64,6 +71,18 @@ export function loadConfig(): RuntimeConfig {
     snapshotRetentionCount: Number(process.env.DEVRUNTIME_SNAPSHOT_RETENTION ?? "5"),
     strictContainers: process.env.DEVRUNTIME_STRICT_CONTAINERS !== "false",
     requireRootlessDocker: process.env.DEVRUNTIME_REQUIRE_ROOTLESS_DOCKER === "true",
-    logLevel: process.env.DEVRUNTIME_LOG_LEVEL ?? "info"
+    logLevel: process.env.DEVRUNTIME_LOG_LEVEL ?? "info",
+    githubAppId: process.env.DEVRUNTIME_GITHUB_APP_ID,
+    githubAppSlug: process.env.DEVRUNTIME_GITHUB_APP_SLUG,
+    githubAppPrivateKey: normalizePrivateKey(process.env.DEVRUNTIME_GITHUB_APP_PRIVATE_KEY),
+    githubAppPrivateKeyPath: process.env.DEVRUNTIME_GITHUB_APP_PRIVATE_KEY_PATH,
+    githubApiBaseUrl: (process.env.DEVRUNTIME_GITHUB_API_BASE_URL ?? "https://api.github.com").replace(/\/$/, ""),
+    githubWebBaseUrl: (process.env.DEVRUNTIME_GITHUB_WEB_BASE_URL ?? "https://github.com").replace(/\/$/, ""),
+    githubInstallationToken: process.env.DEVRUNTIME_GITHUB_INSTALLATION_TOKEN
   };
+}
+
+function normalizePrivateKey(input: string | undefined): string | undefined {
+  if (!input) return undefined;
+  return input.includes("\\n") ? input.replaceAll("\\n", "\n") : input;
 }

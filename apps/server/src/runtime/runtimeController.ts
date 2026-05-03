@@ -138,6 +138,8 @@ export class RuntimeController {
     mode: string;
     createsRemotePr: boolean;
     remoteCredentialsExposed: boolean;
+    appConfigured: boolean;
+    installUrl?: string;
     repoSources: number;
     preparedWorkspaces: number;
     branchPrefix: string;
@@ -147,8 +149,10 @@ export class RuntimeController {
     return {
       enabled: true,
       mode: "repo_sources_and_pr_drafts",
-      createsRemotePr: false,
+      createsRemotePr: Boolean(this.config.githubInstallationToken || (this.config.githubAppId && (this.config.githubAppPrivateKey || this.config.githubAppPrivateKeyPath))),
       remoteCredentialsExposed: false,
+      appConfigured: Boolean(this.config.githubInstallationToken || (this.config.githubAppId && (this.config.githubAppPrivateKey || this.config.githubAppPrivateKeyPath))),
+      installUrl: this.config.githubAppSlug ? `${this.config.githubWebBaseUrl}/apps/${this.config.githubAppSlug}/installations/new` : undefined,
       repoSources: state.githubRepoSources.length,
       preparedWorkspaces: state.gitWorkspaceSources.length,
       branchPrefix: "devruntime/",
@@ -1398,6 +1402,125 @@ export class RuntimeController {
     return { ...draft, diff };
   }
 
+  async publishPullRequestDraft(input: { draftId: string; installationToken?: string; githubDraft?: boolean }):
+    Promise<PullRequestDraft & { url: string; number: number; branchName: string; headSha: string }> {
+    const state = await this.store.read();
+    const draft = state.pullRequestDrafts.find((item) => item.id === input.draftId);
+    if (!draft) throw new NotFoundError(`PR draft not found: ${input.draftId}`);
+    if (draft.status === "published" && draft.publishedUrl && draft.publishedNumber) {
+      return {
+        ...draft,
+        url: draft.publishedUrl,
+        number: draft.publishedNumber,
+        branchName: draft.publishedBranch ?? draft.branchName,
+        headSha: draft.publishedHeadSha ?? ""
+      };
+    }
+    const workspace = this.findWorkspace(state, draft.workspaceId);
+    const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
+    if (!workspaceSource) throw new PolicyDeniedError("Only GitHub-backed workspaces can publish PR drafts.");
+    const repoSource = state.githubRepoSources.find((source) => source.id === workspaceSource.repoSourceId);
+    if (!repoSource) throw new NotFoundError("GitHub repo source not found for PR draft.");
+    if (!repoSource.installationId && !input.installationToken && !this.config.githubInstallationToken) {
+      throw new PolicyDeniedError("GitHub App installation id is required before publishing this PR draft.");
+    }
+    const diff = await fs.readFile(draft.diffPath, "utf8").catch(() => "");
+    if (!diff.trim()) {
+      throw new PolicyDeniedError("Cannot publish a PR draft with an empty stored diff.");
+    }
+
+    const token = input.installationToken ?? this.config.githubInstallationToken ?? (await this.createGithubInstallationToken(repoSource));
+    const publishDir = path.join(workspace.rootPath, ".runtime", "pr-publish", `${draft.id}-${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`);
+    const repoPath = path.join(publishDir, "repo");
+    const diffPath = path.join(publishDir, "draft.diff");
+    await fs.mkdir(publishDir, { recursive: true });
+    try {
+      await execa("git", ["clone", "--single-branch", "--branch", draft.targetBranch, workspaceSource.mirrorPath, repoPath]);
+      await execa("git", ["checkout", "-b", draft.branchName], { cwd: repoPath });
+      await fs.writeFile(diffPath, diff, "utf8");
+      const apply = await execa("git", ["apply", "--index", "--whitespace=nowarn", diffPath], { cwd: repoPath, reject: false });
+      if (apply.exitCode !== 0) throw new PolicyDeniedError(apply.stderr || apply.stdout || "Could not apply stored PR draft diff.");
+      await execa("git", ["commit", "-m", draft.title], {
+        cwd: repoPath,
+        env: gitIdentityEnv()
+      });
+      const headSha = (await execa("git", ["rev-parse", "HEAD"], { cwd: repoPath })).stdout.trim();
+      await withGitAskpass(publishDir, token, async (env) => {
+        await execa("git", ["push", repoSource.cloneUrl, `HEAD:refs/heads/${draft.branchName}`], { cwd: repoPath, env });
+      });
+      const pr = await this.createGithubPullRequest(repoSource, token, {
+        title: draft.title,
+        body: draft.description,
+        head: draft.branchName,
+        base: draft.targetBranch,
+        draft: input.githubDraft ?? true
+      });
+      const now = new Date().toISOString();
+      draft.status = "published";
+      draft.publishedAt = now;
+      draft.updatedAt = now;
+      draft.publishedUrl = pr.url;
+      draft.publishedNumber = pr.number;
+      draft.publishedBranch = draft.branchName;
+      draft.publishedHeadSha = headSha;
+      await this.store.write(state);
+      this.logger.info("Pull request draft published", { draftId: draft.id, workspaceId: workspace.id, url: pr.url, number: pr.number });
+      return { ...draft, url: pr.url, number: pr.number, branchName: draft.branchName, headSha };
+    } finally {
+      await fs.rm(publishDir, { recursive: true, force: true });
+    }
+  }
+
+  private async createGithubInstallationToken(repoSource: GitHubRepoSource): Promise<string> {
+    if (!this.config.githubAppId) throw new PolicyDeniedError("DEVRUNTIME_GITHUB_APP_ID is required to generate GitHub installation tokens.");
+    if (!repoSource.installationId) throw new PolicyDeniedError("GitHub repo source has no installation id.");
+    const privateKey = await this.githubPrivateKey();
+    const jwt = createGithubAppJwt(this.config.githubAppId, privateKey);
+    const response = await githubJson(this.config.githubApiBaseUrl, `/app/installations/${repoSource.installationId}/access_tokens`, {
+      method: "POST",
+      token: jwt,
+      body: {
+        repositories: [repoSource.repo],
+        permissions: {
+          contents: "write",
+          pull_requests: "write"
+        }
+      }
+    });
+    if (typeof response.token !== "string" || !response.token) {
+      throw new PolicyDeniedError("GitHub installation token response did not include a token.");
+    }
+    return response.token;
+  }
+
+  private async githubPrivateKey(): Promise<string> {
+    if (this.config.githubAppPrivateKey) return this.config.githubAppPrivateKey;
+    if (this.config.githubAppPrivateKeyPath) return fs.readFile(this.config.githubAppPrivateKeyPath, "utf8");
+    throw new PolicyDeniedError("DEVRUNTIME_GITHUB_APP_PRIVATE_KEY or DEVRUNTIME_GITHUB_APP_PRIVATE_KEY_PATH is required.");
+  }
+
+  private async createGithubPullRequest(
+    repoSource: GitHubRepoSource,
+    token: string,
+    input: { title: string; body: string; head: string; base: string; draft: boolean }
+  ): Promise<{ url: string; number: number }> {
+    const response = await githubJson(this.config.githubApiBaseUrl, `/repos/${repoSource.owner}/${repoSource.repo}/pulls`, {
+      method: "POST",
+      token,
+      body: {
+        title: input.title,
+        body: input.body,
+        head: input.head,
+        base: input.base,
+        draft: input.draft
+      }
+    });
+    if (typeof response.html_url !== "string" || typeof response.number !== "number") {
+      throw new PolicyDeniedError("GitHub pull request response was missing html_url or number.");
+    }
+    return { url: response.html_url, number: response.number };
+  }
+
   async gitStatus(): Promise<string> {
     const workspace = await this.currentWorkspace();
     const result = await execa("git", ["status", "--short"], { cwd: workspace.repoPath, reject: false });
@@ -1740,6 +1863,48 @@ function workspaceWorkBranch(workspace: Workspace, targetBranch: string): string
   return branch;
 }
 
+function createGithubAppJwt(appId: string, privateKey: string): string {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlJson({ alg: "RS256", typ: "JWT" });
+  const payload = base64UrlJson({
+    iat: now - 60,
+    exp: now + 9 * 60,
+    iss: appId
+  });
+  const signingInput = `${header}.${payload}`;
+  const signature = crypto.createSign("RSA-SHA256").update(signingInput).sign(privateKey).toString("base64url");
+  return `${signingInput}.${signature}`;
+}
+
+function base64UrlJson(input: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(input)).toString("base64url");
+}
+
+async function githubJson(
+  apiBaseUrl: string,
+  pathName: string,
+  input: { method: "POST" | "GET"; token: string; body?: Record<string, unknown> }
+): Promise<Record<string, any>> {
+  const response = await fetch(`${apiBaseUrl}${pathName}`, {
+    method: input.method,
+    headers: {
+      accept: "application/vnd.github+json",
+      authorization: `Bearer ${input.token}`,
+      "content-type": "application/json",
+      "x-github-api-version": "2026-03-10",
+      "user-agent": "mcp-dev-runtime"
+    },
+    body: input.body ? JSON.stringify(input.body) : undefined
+  });
+  const text = await response.text();
+  const body = text ? (JSON.parse(text) as Record<string, any>) : {};
+  if (!response.ok) {
+    const message = typeof body.message === "string" ? body.message : text || `HTTP ${response.status}`;
+    throw new PolicyDeniedError(`GitHub API request failed: ${message}`);
+  }
+  return body;
+}
+
 async function withGitAskpass<T>(runtimeDir: string, authToken: string | undefined, fn: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
   if (!authToken) {
     return fn({ ...process.env, GIT_TERMINAL_PROMPT: "0" });
@@ -1767,6 +1932,16 @@ esac
   } finally {
     await fs.rm(askpassPath, { force: true });
   }
+}
+
+function gitIdentityEnv(): NodeJS.ProcessEnv {
+  return {
+    ...process.env,
+    GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "MCP Dev Runtime",
+    GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "devruntime.local@example.invalid",
+    GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "MCP Dev Runtime",
+    GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "devruntime.local@example.invalid"
+  };
 }
 
 async function removeGitRemotesAndTrackingRefs(repoPath: string): Promise<void> {

@@ -175,6 +175,10 @@ export interface PullRequestDraft {
   createdAt: string;
   updatedAt: string;
   publishedAt?: string;
+  publishedUrl?: string;
+  publishedNumber?: number;
+  publishedBranch?: string;
+  publishedHeadSha?: string;
 }
 
 export interface WorkspaceSnapshot {

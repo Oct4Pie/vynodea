@@ -210,8 +210,9 @@ export class StateStore {
         `insert into pull_request_drafts (
           id, workspace_id, title, description, branch_name, target_branch, base_sha,
           work_ref, source_repo, diff_path, paths_json, status, created_by,
-          created_at, updated_at, published_at
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          created_at, updated_at, published_at, published_url, published_number,
+          published_branch, published_head_sha
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const draft of state.pullRequestDrafts) {
         insertPullRequestDraft.run(
@@ -230,7 +231,11 @@ export class StateStore {
           draft.createdBy,
           draft.createdAt,
           draft.updatedAt,
-          draft.publishedAt ?? null
+          draft.publishedAt ?? null,
+          draft.publishedUrl ?? null,
+          draft.publishedNumber ?? null,
+          draft.publishedBranch ?? null,
+          draft.publishedHeadSha ?? null
         );
       }
 
@@ -252,8 +257,16 @@ export class StateStore {
     this.db.exec("pragma journal_mode = wal");
     this.db.exec("pragma foreign_keys = on");
     this.db.exec(sqliteSchema);
+    this.applyLightweightMigrations(this.db);
     await this.migrateLegacyJsonIfNeeded();
     return this.db;
+  }
+
+  private applyLightweightMigrations(db: Database): void {
+    addColumnIfMissing(db, "pull_request_drafts", "published_url", "text");
+    addColumnIfMissing(db, "pull_request_drafts", "published_number", "integer");
+    addColumnIfMissing(db, "pull_request_drafts", "published_branch", "text");
+    addColumnIfMissing(db, "pull_request_drafts", "published_head_sha", "text");
   }
 
   private async migrateLegacyJsonIfNeeded(): Promise<void> {
@@ -305,6 +318,12 @@ function normalizeState(state: Partial<RuntimeState>): RuntimeState {
 function getSetting(db: Database, key: string): string | undefined {
   const row = db.prepare("select value from runtime_settings where key = ?").get(key) as { value?: string } | undefined;
   return row?.value || undefined;
+}
+
+function addColumnIfMissing(db: Database, table: string, column: string, definition: string): void {
+  const columns = db.prepare(`pragma table_info(${table})`).all() as Array<{ name?: string }>;
+  if (columns.some((item) => item.name === column)) return;
+  db.exec(`alter table ${table} add column ${column} ${definition}`);
 }
 
 function projectFromRow(row: unknown): Project {
@@ -440,7 +459,11 @@ function pullRequestDraftFromRow(row: unknown): PullRequestDraft {
     createdBy: stringValue(record.created_by) as PullRequestDraft["createdBy"],
     createdAt: stringValue(record.created_at),
     updatedAt: stringValue(record.updated_at),
-    publishedAt: nullableString(record.published_at)
+    publishedAt: nullableString(record.published_at),
+    publishedUrl: nullableString(record.published_url),
+    publishedNumber: nullableNumber(record.published_number),
+    publishedBranch: nullableString(record.published_branch),
+    publishedHeadSha: nullableString(record.published_head_sha)
   };
 }
 
@@ -455,4 +478,10 @@ function nullableString(value: unknown): string | undefined {
 
 function numberValue(value: unknown): number {
   return typeof value === "number" ? value : Number(value);
+}
+
+function nullableNumber(value: unknown): number | undefined {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && value) return Number(value);
+  return undefined;
 }

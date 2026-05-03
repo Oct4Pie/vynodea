@@ -23,6 +23,23 @@ button {
   cursor: pointer;
 }
 
+a.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #bac3cf;
+  background: #ffffff;
+  color: #17202a;
+  border-radius: 6px;
+  padding: 0.55rem 0.8rem;
+  font: inherit;
+  text-decoration: none;
+}
+
+a.button-link:hover {
+  background: #edf2f7;
+}
+
 input {
   border: 1px solid #bac3cf;
   border-radius: 6px;
