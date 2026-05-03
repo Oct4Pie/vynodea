@@ -14,7 +14,10 @@
     "smoke:proxy": "pnpm build && node --no-warnings scripts/smoke-proxy.mjs",
     "dev:mcp": "node apps/cli/dist/index.js mcp --stdio",
     "dashboard": "node apps/cli/dist/index.js dashboard",
-    "doctor": "node apps/cli/dist/index.js doctor"
+    "doctor": "node apps/cli/dist/index.js doctor",
+    "control:build": "pnpm --filter @mcp-dev-runtime/control-plane build",
+    "control:dev": "pnpm --filter @mcp-dev-runtime/control-plane dev",
+    "control:serve": "pnpm --filter @mcp-dev-runtime/control-plane serve"
   },
   "devDependencies": {
     "@types/node": "^22.15.3",

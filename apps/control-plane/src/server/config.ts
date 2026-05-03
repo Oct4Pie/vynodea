@@ -1,0 +1,30 @@
+import os from "node:os";
+import path from "node:path";
+import type { ControlPlaneConfig } from "./types.js";
+
+export function loadControlPlaneConfig(): ControlPlaneConfig {
+  const dataDir = process.env.DEVRUNTIME_CONTROL_PLANE_HOME ?? path.join(os.homedir(), ".devruntime-control-plane");
+  const host = process.env.DEVRUNTIME_CONTROL_PLANE_HOST ?? "127.0.0.1";
+  const port = Number(process.env.DEVRUNTIME_CONTROL_PLANE_PORT ?? "3977");
+  const rootDomain = (process.env.DEVRUNTIME_CONTROL_PLANE_DOMAIN ?? "devruntime.dev").replace(/^\*\./, "").replace(/\.$/, "");
+  const apiToken = process.env.CLOUDFLARE_API_TOKEN ?? process.env.DEVRUNTIME_CLOUDFLARE_API_TOKEN;
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID ?? process.env.DEVRUNTIME_CLOUDFLARE_ACCOUNT_ID;
+  const zoneId = process.env.CLOUDFLARE_ZONE_ID ?? process.env.DEVRUNTIME_CLOUDFLARE_ZONE_ID;
+  const liveCloudflare = Boolean(apiToken && accountId && zoneId);
+  return {
+    host,
+    port,
+    publicBaseUrl: (process.env.DEVRUNTIME_CONTROL_PLANE_PUBLIC_URL ?? `http://${host}:${port}`).replace(/\/$/, ""),
+    dataDir,
+    statePath: path.join(dataDir, "state.json"),
+    rootDomain,
+    runtimeLocalService: process.env.DEVRUNTIME_CONTROL_PLANE_RUNTIME_SERVICE ?? "http://127.0.0.1:3939",
+    cloudflare: {
+      mode: liveCloudflare ? "live" : "mock",
+      apiBaseUrl: (process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4").replace(/\/$/, ""),
+      apiToken,
+      accountId,
+      zoneId
+    }
+  };
+}

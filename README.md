@@ -248,6 +248,30 @@ The dev container mounts shared package-manager cache volumes for npm, pnpm, yar
 
 Workspace repo storage is capped by `DEVRUNTIME_WORKSPACE_QUOTA_BYTES` and older snapshots are pruned after `DEVRUNTIME_SNAPSHOT_RETENTION` entries per workspace. `workspace.storage` reports repo bytes, snapshot bytes, snapshot count, quota bytes, and remaining repo headroom.
 
+## Hosted control plane
+
+The hosted-mode prototype lives in `apps/control-plane`. It is a React TSX frontend plus a Node API server that provisions user runtime slugs such as `user2738.devruntime.dev`.
+
+Local mock mode, no Cloudflare credentials:
+
+```bash
+pnpm control:build
+pnpm control:serve
+```
+
+Live Cloudflare mode:
+
+```bash
+export DEVRUNTIME_CONTROL_PLANE_DOMAIN=devruntime.dev
+export CLOUDFLARE_ACCOUNT_ID=...
+export CLOUDFLARE_ZONE_ID=...
+export CLOUDFLARE_API_TOKEN=...
+pnpm control:build
+pnpm control:serve
+```
+
+The control plane API creates a remotely-managed Cloudflare Tunnel, writes ingress for `https://<slug>.devruntime.dev` to the user runtime's loopback MCP server, creates the CNAME to `<tunnel-id>.cfargotunnel.com`, and returns a connection bundle containing the tunnel token and runtime MCP URL.
+
 `deps` network policy now moves the dev container onto a separate install bridge and stops non-dev sidecars, so dependency installs still work but workspace services and previews stay unavailable until the policy returns to `dev` or `open`.
 
 Dev containers run in strict mode by default: non-root user, dropped capabilities, `no-new-privileges`, read-only root filesystem, and tmpfs mounts for writable runtime paths. Set `DEVRUNTIME_STRICT_CONTAINERS=false` to relax that profile. `DEVRUNTIME_REQUIRE_ROOTLESS_DOCKER=true` makes `doctor` fail unless the Docker daemon reports rootless mode.
