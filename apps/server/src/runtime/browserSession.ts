@@ -2,8 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import type { Browser, BrowserContext, ConsoleMessage, Page, Request } from "playwright";
-import type { Workspace } from "@mcp-dev-runtime/shared";
-import { PolicyDeniedError } from "@mcp-dev-runtime/shared";
+import type { Workspace } from "@devruntime/shared";
+import { PolicyDeniedError } from "@devruntime/shared";
 
 export interface BrowserOpenInput {
   url: string;
@@ -50,7 +50,7 @@ export class BrowserSessionManager {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes("Executable doesn't exist") || message.includes("playwright install")) {
-        throw new PolicyDeniedError("Playwright Chromium is not installed. Run: pnpm --filter @mcp-dev-runtime/server exec playwright install chromium");
+        throw new PolicyDeniedError("Playwright Chromium is not installed. Run: pnpm --filter @devruntime/server exec playwright install chromium");
       }
       throw error;
     }

@@ -1,6 +1,8 @@
-# MCP Dev Runtime
+# DevRuntime
 
-An MCP-native safe development runtime. MCP clients connect to this runtime, and the runtime mediates access to isolated project workspaces, files, commands, git, services, previews, policy, approvals, and audit logs.
+Integrated MCP server for safe coding-agent workspaces.
+
+DevRuntime lets ChatGPT, Claude, Gemini, Cursor, and other MCP clients create isolated workspaces, edit files, run commands, inspect browser output, open previews, and draft GitHub PRs with policy, approvals, and audit logs.
 
 This first implementation slice ships a local stdio MCP server, Docker-backed workspace lifecycle hooks, guarded filesystem tools, guarded command execution, git diff/status tools, and a CLI doctor.
 
@@ -162,8 +164,8 @@ Browser users sign in at `/login`. Scripts can send `Authorization: Bearer <toke
 For direct CLI usage:
 
 ```bash
-pnpm --filter @mcp-dev-runtime/cli devruntime mcp --stdio
-pnpm --filter @mcp-dev-runtime/cli devruntime doctor
+pnpm --filter @devruntime/cli devruntime mcp --stdio
+pnpm --filter @devruntime/cli devruntime doctor
 ```
 
 ## Current tools
@@ -221,7 +223,7 @@ For local testing only, `DEVRUNTIME_GITHUB_INSTALLATION_TOKEN` can bypass JWT to
 Browser tools use Playwright Chromium on the runtime host and are restricted to local workspace preview URLs. If Chromium is not installed yet:
 
 ```bash
-pnpm --filter @mcp-dev-runtime/server exec playwright install chromium
+pnpm --filter @devruntime/server exec playwright install chromium
 ```
 
 ## Runtime home
@@ -262,10 +264,10 @@ pnpm control:serve
 Production Cloudflare Worker mode:
 
 ```bash
-pnpm --filter @mcp-dev-runtime/control-plane exec wrangler d1 create devruntime-control-plane
-pnpm --filter @mcp-dev-runtime/control-plane exec wrangler r2 bucket create devruntime-control-plane-artifacts
-pnpm --filter @mcp-dev-runtime/control-plane d1:migrate:remote
-pnpm --filter @mcp-dev-runtime/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
+pnpm --filter @devruntime/control-plane exec wrangler d1 create devruntime-control-plane
+pnpm --filter @devruntime/control-plane exec wrangler r2 bucket create devruntime-control-plane-artifacts
+pnpm --filter @devruntime/control-plane d1:migrate:remote
+pnpm --filter @devruntime/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
 pnpm control:worker:deploy
 ```
 

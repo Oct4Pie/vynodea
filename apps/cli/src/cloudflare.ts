@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
-import { loadConfig, runHttpMcpServer } from "@mcp-dev-runtime/server";
+import { loadConfig, runHttpMcpServer } from "@devruntime/server";
 
 export interface CloudflareExposeOptions {
   quick?: boolean;

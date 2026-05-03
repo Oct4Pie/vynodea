@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { PolicyDeniedError } from "@mcp-dev-runtime/shared";
+import { PolicyDeniedError } from "@devruntime/shared";
 
 const deniedSegments = new Set([".git/objects", ".runtime/secrets"]);
 

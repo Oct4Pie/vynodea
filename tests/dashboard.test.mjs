@@ -49,7 +49,7 @@ test("dashboard serves static app and local admin endpoints", async () => {
   const handle = await startDashboardServer(controller, config, { port });
   try {
     const html = await fetch(`${handle.url}/`).then((response) => response.text());
-    assert.match(html, /MCP Dev Runtime/);
+    assert.match(html, /DevRuntime/);
 
     const summary = await fetch(`${handle.url}/admin/summary`).then((response) => response.json());
     assert.equal(summary.workspaces.length, 1);

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { SecretMetadata } from "@mcp-dev-runtime/shared";
+import type { SecretMetadata } from "@devruntime/shared";
 
 interface StoredSecret extends SecretMetadata {
   value: string;

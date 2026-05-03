@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { AuditLogEntry, RiskLevel } from "@mcp-dev-runtime/shared";
+import type { AuditLogEntry, RiskLevel } from "@devruntime/shared";
 
 export class AuditLogger {
   constructor(private readonly auditLogPath: string) {}

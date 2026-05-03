@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { execa } from "execa";
-import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@mcp-dev-runtime/shared";
+import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@devruntime/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import { buildDevContainerHardeningArgs } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";

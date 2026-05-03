@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Service, Workspace } from "@mcp-dev-runtime/shared";
+import type { Service, Workspace } from "@devruntime/shared";
 
 export interface TemplateServiceMetadata {
   name: string;

@@ -21,7 +21,7 @@ import {
   type Service,
   type Workspace,
   type WorkspaceSnapshot
-} from "@mcp-dev-runtime/shared";
+} from "@devruntime/shared";
 import type { RuntimeConfig } from "../config.js";
 import { createNoopLogger, type Logger } from "../logging/logger.js";
 import { assertCommandAllowed } from "../policy/commandPolicy.js";
@@ -1566,9 +1566,9 @@ export class RuntimeController {
       reject: false,
       env: {
         ...process.env,
-        GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "MCP Dev Runtime",
+        GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "DevRuntime",
         GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "devruntime.local@example.invalid",
-        GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "MCP Dev Runtime",
+        GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "DevRuntime",
         GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "devruntime.local@example.invalid"
       }
     });
@@ -1892,7 +1892,7 @@ async function githubJson(
       authorization: `Bearer ${input.token}`,
       "content-type": "application/json",
       "x-github-api-version": "2026-03-10",
-      "user-agent": "mcp-dev-runtime"
+      "user-agent": "devruntime"
     },
     body: input.body ? JSON.stringify(input.body) : undefined
   });
@@ -1937,9 +1937,9 @@ esac
 function gitIdentityEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
-    GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "MCP Dev Runtime",
+    GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "DevRuntime",
     GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "devruntime.local@example.invalid",
-    GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "MCP Dev Runtime",
+    GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "DevRuntime",
     GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "devruntime.local@example.invalid"
   };
 }

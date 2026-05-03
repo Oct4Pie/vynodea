@@ -113,7 +113,7 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
         authorization_servers: [config.oauthIssuer],
         scopes_supported: DEFAULT_AI_SCOPES,
         bearer_methods_supported: ["header"],
-        resource_name: "MCP Dev Runtime"
+        resource_name: "DevRuntime"
       };
     },
     authorizationServerMetadata() {

@@ -873,9 +873,9 @@ function git(args, cwd) {
     encoding: "utf8",
     env: {
       ...process.env,
-      GIT_AUTHOR_NAME: "MCP Dev Runtime Test",
+      GIT_AUTHOR_NAME: "DevRuntime Test",
       GIT_AUTHOR_EMAIL: "test@example.invalid",
-      GIT_COMMITTER_NAME: "MCP Dev Runtime Test",
+      GIT_COMMITTER_NAME: "DevRuntime Test",
       GIT_COMMITTER_EMAIL: "test@example.invalid"
     }
   });

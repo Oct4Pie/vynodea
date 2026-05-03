@@ -3,7 +3,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
-import { loadConfig } from "@mcp-dev-runtime/server";
+import { loadConfig } from "@devruntime/server";
 
 export interface ConnectionProfile {
   name: string;
@@ -292,7 +292,7 @@ async function registerClient(authMetadata: AuthorizationServerMetadata, redirec
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      client_name: "MCP Dev Runtime Proxy",
+      client_name: "DevRuntime Proxy",
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       redirect_uris: [redirectUri],

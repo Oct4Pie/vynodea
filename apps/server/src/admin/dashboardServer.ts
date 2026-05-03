@@ -417,7 +417,7 @@ function loginHtml(): string {
   <body>
     <form method="post" action="/login">
       <div>
-        <h1>MCP Dev Runtime</h1>
+        <h1>DevRuntime</h1>
         <p>Dashboard access token required.</p>
       </div>
       <label>Dashboard token<input required type="password" name="token" autocomplete="current-password"></label>

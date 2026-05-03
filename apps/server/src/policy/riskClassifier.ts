@@ -1,4 +1,4 @@
-import type { RiskLevel } from "@mcp-dev-runtime/shared";
+import type { RiskLevel } from "@devruntime/shared";
 
 const blockedPatterns = [
   /\bdocker\b/,

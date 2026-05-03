@@ -12,7 +12,7 @@ import type {
   RuntimeState,
   Workspace,
   WorkspaceStatus
-} from "@mcp-dev-runtime/shared";
+} from "@devruntime/shared";
 import { sqliteSchema } from "../db/schema.js";
 
 type Database = import("node:sqlite").DatabaseSync;

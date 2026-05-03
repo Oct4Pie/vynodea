@@ -17,7 +17,7 @@ importers:
 
   apps/cli:
     dependencies:
-      '@mcp-dev-runtime/server':
+      '@devruntime/server':
         specifier: workspace:*
         version: link:../server
       commander:
@@ -75,7 +75,7 @@ importers:
 
   apps/server:
     dependencies:
-      '@mcp-dev-runtime/shared':
+      '@devruntime/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@modelcontextprotocol/sdk':

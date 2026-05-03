@@ -1,5 +1,5 @@
 {
-  "name": "@mcp-dev-runtime/server",
+  "name": "@devruntime/server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@mcp-dev-runtime/shared": "workspace:*",
+    "@devruntime/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "execa": "^9.6.1",
     "jose": "^6.2.3",

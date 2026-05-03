@@ -1,5 +1,5 @@
-import type { Workspace } from "@mcp-dev-runtime/shared";
-import { PolicyDeniedError } from "@mcp-dev-runtime/shared";
+import type { Workspace } from "@devruntime/shared";
+import { PolicyDeniedError } from "@devruntime/shared";
 
 export type NetworkPolicy = Workspace["networkPolicy"];
 

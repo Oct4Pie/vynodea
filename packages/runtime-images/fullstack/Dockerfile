@@ -1,4 +1,4 @@
-FROM mcp-dev-runtime-node-python:latest
+FROM devruntime-node-python:latest
 
 USER root
 

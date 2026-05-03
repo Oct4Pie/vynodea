@@ -17,8 +17,8 @@ user machine / VPS
 ## Packages
 
 ```bash
-pnpm --filter @mcp-dev-runtime/control-plane build
-pnpm --filter @mcp-dev-runtime/control-plane serve
+pnpm --filter @devruntime/control-plane build
+pnpm --filter @devruntime/control-plane serve
 ```
 
 `serve` runs the local Node control-plane API and static frontend. It is useful for development and local demos.
@@ -26,8 +26,8 @@ pnpm --filter @mcp-dev-runtime/control-plane serve
 The production target is a Cloudflare Worker:
 
 ```bash
-pnpm --filter @mcp-dev-runtime/control-plane worker:dev
-pnpm --filter @mcp-dev-runtime/control-plane deploy
+pnpm --filter @devruntime/control-plane worker:dev
+pnpm --filter @devruntime/control-plane deploy
 ```
 
 The Worker serves the React build from the Workers assets binding and handles `/api/*` from the same deployment.
@@ -59,8 +59,8 @@ ARTIFACTS  Cloudflare R2 bucket for redacted provisioning receipts
 Create the resources:
 
 ```bash
-pnpm --filter @mcp-dev-runtime/control-plane exec wrangler d1 create devruntime-control-plane
-pnpm --filter @mcp-dev-runtime/control-plane exec wrangler r2 bucket create devruntime-control-plane-artifacts
+pnpm --filter @devruntime/control-plane exec wrangler d1 create devruntime-control-plane
+pnpm --filter @devruntime/control-plane exec wrangler r2 bucket create devruntime-control-plane-artifacts
 ```
 
 Put the returned D1 `database_id` into `apps/control-plane/wrangler.jsonc`.
@@ -68,14 +68,14 @@ Put the returned D1 `database_id` into `apps/control-plane/wrangler.jsonc`.
 Apply D1 migrations:
 
 ```bash
-pnpm --filter @mcp-dev-runtime/control-plane d1:migrate:local
-pnpm --filter @mcp-dev-runtime/control-plane d1:migrate:remote
+pnpm --filter @devruntime/control-plane d1:migrate:local
+pnpm --filter @devruntime/control-plane d1:migrate:remote
 ```
 
 Set the Cloudflare API token as a Worker secret:
 
 ```bash
-pnpm --filter @mcp-dev-runtime/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
+pnpm --filter @devruntime/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
 ```
 
 The Worker secret needs:
@@ -113,7 +113,7 @@ Set the public client id in `apps/control-plane/wrangler.jsonc`:
 Set the client secret as a Worker secret:
 
 ```bash
-pnpm --filter @mcp-dev-runtime/control-plane exec wrangler secret put GITHUB_OAUTH_CLIENT_SECRET
+pnpm --filter @devruntime/control-plane exec wrangler secret put GITHUB_OAUTH_CLIENT_SECRET
 ```
 
 Auth data is stored in D1:

@@ -1,5 +1,5 @@
 {
-  "name": "@mcp-dev-runtime/cli",
+  "name": "@devruntime/cli",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -12,7 +12,7 @@
     "devruntime": "node dist/index.js"
   },
   "dependencies": {
-    "@mcp-dev-runtime/server": "workspace:*",
+    "@devruntime/server": "workspace:*",
     "commander": "^14.0.3",
     "execa": "^9.6.1"
   }

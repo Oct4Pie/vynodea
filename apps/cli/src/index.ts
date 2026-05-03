@@ -6,13 +6,13 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
-import { createRuntimeController, loadConfig, runDashboardServer, runHttpMcpServer, runStdioMcpServer } from "@mcp-dev-runtime/server";
+import { createRuntimeController, loadConfig, runDashboardServer, runHttpMcpServer, runStdioMcpServer } from "@devruntime/server";
 import { bootstrapProjectCloudflare, startCloudflareExposure } from "./cloudflare.js";
 import { connectRemote, loadConnectionProfile, startProxy } from "./proxy.js";
 
 const program = new Command();
 
-program.name("devruntime").description("MCP-native safe development runtime").version("0.1.0");
+program.name("devruntime").description("Integrated MCP server for safe coding-agent workspaces").version("0.1.0");
 
 program
   .command("mcp")
@@ -719,7 +719,7 @@ async function checkPlaywrightChromium(): Promise<{ level: "ok" | "warn" | "fail
   return {
     level: "warn",
     label: "Playwright Chromium",
-    detail: "browser tools need: pnpm --filter @mcp-dev-runtime/server exec playwright install chromium"
+    detail: "browser tools need: pnpm --filter @devruntime/server exec playwright install chromium"
   };
 }
 

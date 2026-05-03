@@ -9,7 +9,7 @@ Add an MCP server entry pointing at the built CLI:
   "mcpServers": {
     "devruntime": {
       "command": "node",
-      "args": ["/absolute/path/to/mcp-dock/apps/cli/dist/index.js", "mcp", "--stdio"]
+      "args": ["/absolute/path/to/devruntime/apps/cli/dist/index.js", "mcp", "--stdio"]
     }
   }
 }

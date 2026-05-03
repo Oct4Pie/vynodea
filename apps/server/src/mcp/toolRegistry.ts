@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { PolicyDeniedError, type RiskLevel } from "@mcp-dev-runtime/shared";
+import { PolicyDeniedError, type RiskLevel } from "@devruntime/shared";
 import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
@@ -36,7 +36,7 @@ export interface McpAuthContext {
 export function createMcpServer(controller: RuntimeController, auth: McpAuthContext = { scopes: [...ALL_SCOPES] }, logger?: Logger): McpServer {
   const config = loadConfig();
   const server = new McpServer({
-    name: "mcp-dev-runtime",
+    name: "devruntime",
     version: "0.1.0"
   });
   (server as unknown as { authContext: McpAuthContext }).authContext = auth;

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Workspace } from "@mcp-dev-runtime/shared";
+import type { Workspace } from "@devruntime/shared";
 import { listWorkspaceSnapshots, snapshotRepoPath } from "./snapshots.js";
 
 export interface WorkspaceStorageStatus {
