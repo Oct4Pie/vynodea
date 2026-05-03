@@ -115,16 +115,18 @@ async function handleAdminRequest(input: {
   audit: AuditLogger;
 }): Promise<void> {
   if (input.req.method === "GET" && input.url.pathname === "/admin/summary") {
-    const [workspaces, approvals, auditEntries, prDrafts] = await Promise.all([
+    const [workspaces, approvals, auditEntries, prDrafts, githubRepos] = await Promise.all([
       input.controller.listWorkspaces(),
       input.controller.listApprovals(),
       input.audit.list({ limit: 25 }),
-      input.controller.listPullRequestDrafts({ all: true })
+      input.controller.listPullRequestDrafts({ all: true }),
+      input.controller.listGithubRepositories()
     ]);
     sendJson(input.res, 200, {
       workspaces,
       approvals,
       prDrafts,
+      githubRepos,
       audit: auditEntries,
       pendingApprovals: approvals.filter((approval) => approval.status === "pending").length
     });
@@ -154,6 +156,58 @@ async function handleAdminRequest(input: {
 
   if (input.req.method === "GET" && input.url.pathname === "/admin/pr-drafts") {
     sendJson(input.res, 200, await input.controller.listPullRequestDrafts({ all: true }));
+    return;
+  }
+
+  if (input.req.method === "GET" && input.url.pathname === "/admin/github/repos") {
+    sendJson(input.res, 200, await input.controller.listGithubRepositories());
+    return;
+  }
+
+  if (input.req.method === "POST" && input.url.pathname === "/admin/github/repos") {
+    const body = await readJson(input.req);
+    sendJson(
+      input.res,
+      200,
+      await input.controller.addGithubRepository({
+        fullName: requiredString(body.fullName, "fullName"),
+        cloneUrl: optionalString(body.cloneUrl),
+        defaultBranch: optionalString(body.defaultBranch),
+        targetBranch: optionalString(body.targetBranch),
+        installationId: optionalString(body.installationId)
+      })
+    );
+    return;
+  }
+
+  const githubWorkspaceMatch = input.url.pathname.match(/^\/admin\/github\/repos\/([^/]+)\/workspace$/);
+  if (input.req.method === "POST" && githubWorkspaceMatch) {
+    const body = await readJson(input.req);
+    sendJson(
+      input.res,
+      200,
+      await input.controller.prepareGithubWorkspace({
+        repoSourceId: decodeURIComponent(githubWorkspaceMatch[1]),
+        workspaceName: optionalString(body.workspaceName),
+        projectName: optionalString(body.projectName),
+        targetBranch: optionalString(body.targetBranch),
+        authToken: optionalString(body.authToken)
+      })
+    );
+    return;
+  }
+
+  const githubWorkspaceRefreshMatch = input.url.pathname.match(/^\/admin\/github\/workspaces\/([^/]+)\/refresh$/);
+  if (input.req.method === "POST" && githubWorkspaceRefreshMatch) {
+    const body = await readJson(input.req);
+    sendJson(
+      input.res,
+      200,
+      await input.controller.refreshGithubWorkspace({
+        workspaceId: decodeURIComponent(githubWorkspaceRefreshMatch[1]),
+        authToken: optionalString(body.authToken)
+      })
+    );
     return;
   }
 
@@ -218,6 +272,15 @@ async function readJson(req: IncomingMessage): Promise<Record<string, any>> {
   const body = await readBody(req, 100_000);
   if (!body) return {};
   return JSON.parse(body) as Record<string, any>;
+}
+
+function requiredString(input: unknown, name: string): string {
+  if (typeof input !== "string" || !input.trim()) throw new Error(`${name} is required.`);
+  return input;
+}
+
+function optionalString(input: unknown): string | undefined {
+  return typeof input === "string" && input.trim() ? input : undefined;
 }
 
 async function readForm(req: IncomingMessage): Promise<Record<string, string>> {

@@ -197,7 +197,15 @@ Compact tools also publish MCP `outputSchema` metadata and return `structuredCon
 
 `git.manage` supports both repo-wide diffs and path-scoped diffs with `{"action":"diff","path":"src/file.ts"}`. Agents should prefer path-scoped diffs after locating the relevant files because they are easier to review and less likely to flood context.
 
-`github.manage` is currently draft-only: agents can propose PR title/body/branch metadata and capture the workspace diff for dashboard review, but the tool does not create remote branches or GitHub PRs. Branch names are normalized under `devruntime/*`.
+`github.manage` is intentionally app-layer mediated. Users/admins add approved GitHub repo sources through the dashboard or CLI; agents can list those sources, prepare a local workspace from one, refresh a clean workspace, and draft PR title/body/branch metadata with the current diff. The prepared workspace has no GitHub token and no `origin` remote. Its single work branch is renamed under `devruntime/work/*`, while future PR draft branch names are normalized under `devruntime/*`. The tool still does not create remote branches or GitHub PRs; that remains a dashboard/user action.
+
+CLI helpers for repo sources:
+
+```bash
+node apps/cli/dist/index.js github repo add owner/repo --target-branch main
+node apps/cli/dist/index.js github repo list
+node apps/cli/dist/index.js github prepare owner/repo --workspace repo-main
+```
 
 Browser tools use Playwright Chromium on the runtime host and are restricted to local workspace preview URLs. If Chromium is not installed yet:
 

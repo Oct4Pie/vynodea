@@ -23,6 +23,14 @@ button {
   cursor: pointer;
 }
 
+input {
+  border: 1px solid #bac3cf;
+  border-radius: 6px;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+  min-width: 0;
+}
+
 button:hover {
   background: #edf2f7;
 }
@@ -89,6 +97,13 @@ h2 {
   display: grid;
   gap: 0.65rem;
   padding: 0.8rem;
+}
+
+.inline-form {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1fr) minmax(8rem, 0.7fr) minmax(12rem, 1.2fr) auto;
+  gap: 0.65rem;
+  padding: 0.8rem 0.8rem 0;
 }
 
 .item {
@@ -158,6 +173,10 @@ code {
   }
 
   .layout {
+    grid-template-columns: 1fr;
+  }
+
+  .inline-form {
     grid-template-columns: 1fr;
   }
 }

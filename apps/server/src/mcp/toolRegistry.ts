@@ -1189,9 +1189,18 @@ function registerCompactTools(
     server,
     audit,
     "github.manage",
-    "Prepare GitHub pull request drafts without giving the agent GitHub credentials or creating a remote PR. Use draft_pr when work is ready for human review; the runtime stores title, description, normalized devruntime/* branch name, and the current workspace diff for the dashboard.",
+    "Use GitHub-connected repository sources without exposing remotes or GitHub credentials to the agent. List user-approved repos, prepare a single-branch local workspace from one, refresh it when clean, and draft PR metadata/diffs for dashboard review. This tool does not create remote branches or GitHub PRs.",
     {
-      action: z.enum(["status", "draft_pr", "list_pr_drafts", "get_pr_draft"]).describe("GitHub integration operation to perform."),
+      action: z
+        .enum(["status", "list_repos", "add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "list_pr_drafts", "get_pr_draft"])
+        .describe("GitHub integration operation to perform."),
+      repoSourceId: z.string().optional().describe("Runtime id for a user-approved GitHub repo source."),
+      workspaceId: z.string().optional(),
+      fullName: z.string().max(200).optional().describe("GitHub repository full name, for example owner/repo."),
+      cloneUrl: z.string().max(500).optional().describe("Admin-only clone URL. Usually https://github.com/owner/repo.git; local/file URLs are accepted for tests and imports."),
+      defaultBranch: z.string().max(160).optional(),
+      workspaceName: z.string().max(100).optional(),
+      projectName: z.string().max(100).optional(),
       title: z.string().min(1).max(200).optional(),
       description: z.string().max(20_000).optional(),
       branchName: z.string().max(160).optional().describe("Suggested PR branch name. The runtime normalizes it to devruntime/*."),
@@ -1204,7 +1213,35 @@ function registerCompactTools(
       switch (args.action) {
         case "status":
           requireScope("github:read");
-          return json({ enabled: true, mode: "draft_only", createsRemotePr: false, branchPrefix: "devruntime/" });
+          return json(await controller.githubStatus());
+        case "list_repos":
+          requireScope("github:read");
+          return json(await controller.listGithubRepositories());
+        case "add_repo":
+          requireScope("github:admin");
+          return json(
+            await controller.addGithubRepository({
+              fullName: required(args.fullName, "fullName"),
+              cloneUrl: args.cloneUrl,
+              defaultBranch: args.defaultBranch,
+              targetBranch: args.targetBranch
+            })
+          );
+        case "prepare_workspace":
+          requireScope("github:workspace");
+          requireScope("workspace:create");
+          return json(
+            await controller.prepareGithubWorkspace({
+              repoSourceId: args.repoSourceId,
+              fullName: args.fullName,
+              workspaceName: args.workspaceName,
+              projectName: args.projectName,
+              targetBranch: args.targetBranch
+            })
+          );
+        case "refresh_workspace":
+          requireScope("github:workspace");
+          return json(await controller.refreshGithubWorkspace({ workspaceId: args.workspaceId }));
         case "draft_pr":
           requireScope("github:pr_draft");
           return json(
@@ -1226,7 +1263,7 @@ function registerCompactTools(
       }
       throw new PolicyDeniedError(`Unsupported github.manage action: ${args.action}`);
     },
-    (args) => (args.action === "draft_pr" ? "medium" : "safe")
+    (args) => (["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(

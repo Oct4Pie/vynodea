@@ -56,6 +56,18 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(summary.pendingApprovals, 1);
     assert.equal(summary.audit.length, 1);
     assert.equal(summary.prDrafts.length, 1);
+    assert.equal(summary.githubRepos.length, 0);
+
+    const repo = await fetch(`${handle.url}/admin/github/repos`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ fullName: "acme/dashboard", targetBranch: "main" })
+    }).then((response) => response.json());
+    assert.equal(repo.fullName, "acme/dashboard");
+
+    const repos = await fetch(`${handle.url}/admin/github/repos`).then((response) => response.json());
+    assert.equal(repos.length, 1);
+    assert.equal(repos[0].cloneUrl, "https://github.com/acme/dashboard.git");
 
     const diff = await fetch(`${handle.url}/admin/diff`).then((response) => response.text());
     assert.match(diff, /DASHBOARD.md/);

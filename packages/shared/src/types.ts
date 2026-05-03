@@ -32,6 +32,7 @@ export interface Workspace {
   networkPolicy: NetworkPolicy;
   containerName?: string;
   networkName?: string;
+  source?: WorkspaceSourceSummary;
 }
 
 export interface RuntimeState {
@@ -40,6 +41,8 @@ export interface RuntimeState {
   approvals: Approval[];
   processes: ManagedProcess[];
   previews: Preview[];
+  githubRepoSources: GitHubRepoSource[];
+  gitWorkspaceSources: GitWorkspaceSource[];
   pullRequestDrafts: PullRequestDraft[];
   currentWorkspaceId?: string;
 }
@@ -112,6 +115,47 @@ export interface Preview {
   status: "open" | "closed";
   createdAt: string;
   closedAt?: string;
+}
+
+export interface GitHubRepoSource {
+  id: string;
+  provider: "github";
+  owner: string;
+  repo: string;
+  fullName: string;
+  cloneUrl: string;
+  htmlUrl: string;
+  defaultBranch: string;
+  targetBranch: string;
+  installationId?: string;
+  visibility?: "public" | "private" | "internal" | "unknown";
+  status: "available" | "error";
+  createdAt: string;
+  updatedAt: string;
+  lastFetchedAt?: string;
+  lastError?: string;
+}
+
+export interface GitWorkspaceSource {
+  workspaceId: string;
+  repoSourceId: string;
+  targetBranch: string;
+  workBranch: string;
+  baseSha: string;
+  sourceHeadSha: string;
+  mirrorPath: string;
+  preparedAt: string;
+  lastFetchedAt?: string;
+}
+
+export interface WorkspaceSourceSummary {
+  kind: "github";
+  repoSourceId: string;
+  fullName: string;
+  targetBranch: string;
+  workBranch: string;
+  baseSha: string;
+  sourceHeadSha: string;
 }
 
 export interface PullRequestDraft {

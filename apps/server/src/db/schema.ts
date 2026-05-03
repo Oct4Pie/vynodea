@@ -81,6 +81,37 @@ create table if not exists previews (
   closed_at text
 );
 
+create table if not exists github_repo_sources (
+  id text primary key,
+  provider text not null,
+  owner text not null,
+  repo text not null,
+  full_name text not null unique,
+  clone_url text not null,
+  html_url text not null,
+  default_branch text not null,
+  target_branch text not null,
+  installation_id text,
+  visibility text,
+  status text not null,
+  created_at text not null,
+  updated_at text not null,
+  last_fetched_at text,
+  last_error text
+);
+
+create table if not exists git_workspace_sources (
+  workspace_id text primary key,
+  repo_source_id text not null,
+  target_branch text not null,
+  work_branch text not null,
+  base_sha text not null,
+  source_head_sha text not null,
+  mirror_path text not null,
+  prepared_at text not null,
+  last_fetched_at text
+);
+
 create table if not exists pull_request_drafts (
   id text primary key,
   workspace_id text not null,

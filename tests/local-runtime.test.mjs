@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -655,6 +655,62 @@ test("git diff can be scoped to a workspace-relative path", async () => {
   });
 });
 
+test("github repo sources prepare single-branch workspaces without remotes", async () => {
+  await withController(async (controller) => {
+    const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-source-repo-"));
+    try {
+      git(["init"], sourceDir);
+      git(["checkout", "-b", "main"], sourceDir);
+      await fs.writeFile(path.join(sourceDir, "README.md"), "source v1\n");
+      git(["add", "README.md"], sourceDir);
+      git(["commit", "-m", "initial"], sourceDir);
+      git(["checkout", "-b", "feature/read-only"], sourceDir);
+      await fs.writeFile(path.join(sourceDir, "FEATURE.md"), "feature branch only\n");
+      git(["add", "FEATURE.md"], sourceDir);
+      git(["commit", "-m", "feature branch"], sourceDir);
+      git(["checkout", "main"], sourceDir);
+
+      const source = await controller.addGithubRepository({
+        fullName: "acme/app",
+        cloneUrl: sourceDir,
+        defaultBranch: "main"
+      });
+      const workspace = await controller.prepareGithubWorkspace({ repoSourceId: source.id, workspaceName: "acme-main" });
+
+      assert.equal(workspace.source?.kind, "github");
+      assert.equal(workspace.source?.fullName, "acme/app");
+      assert.equal(workspace.source?.targetBranch, "main");
+      assert.match(workspace.source?.workBranch ?? "", /^devruntime\/work\/main-/);
+      assert.equal(await fs.readFile(path.join(workspace.repoPath, "README.md"), "utf8"), "source v1\n");
+      await assert.rejects(() => fs.readFile(path.join(workspace.repoPath, "FEATURE.md"), "utf8"), /ENOENT/);
+      assert.equal(git(["remote"], workspace.repoPath), "");
+      assert.equal(git(["branch", "--show-current"], workspace.repoPath), workspace.source?.workBranch);
+      assert.deepEqual(
+        git(["branch", "--list"], workspace.repoPath)
+          .split("\n")
+          .map((line) => line.replace(/^[* ]+/, "").trim())
+          .filter(Boolean),
+        [workspace.source?.workBranch]
+      );
+
+      const [listed] = await controller.listWorkspaces();
+      assert.equal(listed.source?.repoSourceId, source.id);
+
+      await fs.writeFile(path.join(sourceDir, "README.md"), "source v2\n");
+      git(["add", "README.md"], sourceDir);
+      git(["commit", "-m", "update main"], sourceDir);
+      const refreshed = await controller.refreshGithubWorkspace({ workspaceId: workspace.id });
+      assert.equal(refreshed.refreshed, true);
+      assert.equal(await fs.readFile(path.join(workspace.repoPath, "README.md"), "utf8"), "source v2\n");
+
+      await fs.writeFile(path.join(workspace.repoPath, "LOCAL.md"), "local change\n");
+      await assert.rejects(() => controller.refreshGithubWorkspace({ workspaceId: workspace.id }), /uncommitted changes/);
+    } finally {
+      await fs.rm(sourceDir, { recursive: true, force: true });
+    }
+  });
+});
+
 test("pull request drafts capture normalized branch metadata and workspace diff", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "pr-draft" });
@@ -738,4 +794,22 @@ async function waitForLogs(controller, processId, pattern) {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   return logs;
+}
+
+function git(args, cwd) {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: "MCP Dev Runtime Test",
+      GIT_AUTHOR_EMAIL: "test@example.invalid",
+      GIT_COMMITTER_NAME: "MCP Dev Runtime Test",
+      GIT_COMMITTER_EMAIL: "test@example.invalid"
+    }
+  });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(" ")} failed: ${result.stderr || result.stdout}`);
+  }
+  return result.stdout.trim();
 }

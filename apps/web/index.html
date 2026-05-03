@@ -34,6 +34,20 @@
 
       <section class="panel wide">
         <div class="panel-header">
+          <h2>GitHub Repos</h2>
+          <span id="github-repo-count" class="badge">0</span>
+        </div>
+        <form id="github-repo-form" class="inline-form">
+          <input id="github-full-name" name="fullName" autocomplete="off" placeholder="owner/repo" required>
+          <input id="github-target-branch" name="targetBranch" autocomplete="off" placeholder="target branch">
+          <input id="github-clone-url" name="cloneUrl" autocomplete="off" placeholder="clone URL (optional)">
+          <button type="submit">Add Repo</button>
+        </form>
+        <div id="github-repos" class="list"></div>
+      </section>
+
+      <section class="panel wide">
+        <div class="panel-header">
           <h2>PR Drafts</h2>
           <span id="pr-draft-count" class="badge">0</span>
         </div>

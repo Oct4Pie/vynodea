@@ -4,6 +4,7 @@ const state = {
 
 document.getElementById("refresh").addEventListener("click", loadSummary);
 document.getElementById("load-diff").addEventListener("click", loadDiff);
+document.getElementById("github-repo-form").addEventListener("submit", addGithubRepo);
 
 await loadSummary();
 
@@ -13,9 +14,12 @@ async function loadSummary() {
   state.summary = summary;
   renderWorkspaces(summary.workspaces ?? []);
   renderApprovals(summary.approvals ?? []);
+  renderGithubRepos(summary.githubRepos ?? []);
   renderPrDrafts(summary.prDrafts ?? []);
   renderAudit(summary.audit ?? []);
-  setStatus(`${summary.workspaces?.length ?? 0} workspace(s), ${summary.pendingApprovals ?? 0} pending approval(s), ${summary.prDrafts?.length ?? 0} PR draft(s)`);
+  setStatus(
+    `${summary.workspaces?.length ?? 0} workspace(s), ${summary.githubRepos?.length ?? 0} GitHub repo source(s), ${summary.pendingApprovals ?? 0} pending approval(s), ${summary.prDrafts?.length ?? 0} PR draft(s)`
+  );
 }
 
 async function loadDiff() {
@@ -32,8 +36,9 @@ function renderWorkspaces(workspaces) {
     ...workspaces.map((workspace) =>
       item([
         strong(workspace.name),
-        meta(`${workspace.status} · ${workspace.runtimeProvider} · ${workspace.networkPolicy}`),
+        meta(`${workspace.status} · ${workspace.runtimeProvider} · ${workspace.networkPolicy}${workspace.source ? ` · ${workspace.source.fullName}` : ""}`),
         mono(workspace.id),
+        workspace.source ? meta(`${workspace.source.targetBranch} → ${workspace.source.workBranch}`) : meta("template/local workspace"),
         meta(workspace.repoPath)
       ])
     )
@@ -55,6 +60,42 @@ function renderApprovals(approvals) {
     )
   );
   if (!approvals.length) container.append(empty("No approval requests."));
+}
+
+function renderGithubRepos(repos) {
+  document.getElementById("github-repo-count").textContent = String(repos.length);
+  const container = document.getElementById("github-repos");
+  container.replaceChildren(
+    ...repos.map((repo) =>
+      item([
+        row([strong(repo.fullName), row([badge(repo.status), actionButton("Prepare Workspace", () => prepareGithubWorkspace(repo.id))])]),
+        meta(`${repo.targetBranch || repo.defaultBranch} · ${repo.visibility ?? "unknown"} · credentials stay in runtime`),
+        mono(repo.cloneUrl),
+        repo.lastError ? meta(repo.lastError) : meta(repo.lastFetchedAt ? `last fetched ${repo.lastFetchedAt}` : "not fetched yet")
+      ])
+    )
+  );
+  if (!repos.length) container.append(empty("No GitHub repo sources yet."));
+}
+
+async function addGithubRepo(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const formData = new FormData(form);
+  const body = {
+    fullName: String(formData.get("fullName") ?? ""),
+    targetBranch: String(formData.get("targetBranch") ?? "") || undefined,
+    cloneUrl: String(formData.get("cloneUrl") ?? "") || undefined
+  };
+  await postJson("/admin/github/repos", body);
+  form.reset();
+  await loadSummary();
+}
+
+async function prepareGithubWorkspace(repoSourceId) {
+  setStatus("Preparing GitHub workspace...");
+  await postJson(`/admin/github/repos/${encodeURIComponent(repoSourceId)}/workspace`, {});
+  await loadSummary();
 }
 
 function renderPrDrafts(drafts) {
@@ -102,6 +143,16 @@ function renderAudit(entries) {
 
 async function fetchJson(url) {
   const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+async function postJson(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }

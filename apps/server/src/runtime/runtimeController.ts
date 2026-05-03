@@ -6,6 +6,8 @@ import path from "node:path";
 import { execa } from "execa";
 import {
   type Approval,
+  type GitHubRepoSource,
+  type GitWorkspaceSource,
   type ManagedProcess,
   type Preview,
   NotFoundError,
@@ -51,14 +53,14 @@ export class RuntimeController {
 
   async listWorkspaces(): Promise<Workspace[]> {
     const state = await this.store.read();
-    return state.workspaces;
+    return attachWorkspaceSources(state);
   }
 
   async currentWorkspace(): Promise<Workspace> {
     const state = await this.store.read();
     const workspace = state.workspaces.find((item) => item.id === state.currentWorkspaceId);
     if (!workspace) throw new NotFoundError("No active workspace. Create or switch to a workspace first.");
-    return workspace;
+    return attachWorkspaceSource(workspace, state);
   }
 
   async createWorkspace(input: { name: string; projectName?: string; template?: string }): Promise<Workspace> {
@@ -129,6 +131,204 @@ export class RuntimeController {
       }
     }
     return templates;
+  }
+
+  async githubStatus(): Promise<{
+    enabled: boolean;
+    mode: string;
+    createsRemotePr: boolean;
+    remoteCredentialsExposed: boolean;
+    repoSources: number;
+    preparedWorkspaces: number;
+    branchPrefix: string;
+    workspaceBranchPrefix: string;
+  }> {
+    const state = await this.store.read();
+    return {
+      enabled: true,
+      mode: "repo_sources_and_pr_drafts",
+      createsRemotePr: false,
+      remoteCredentialsExposed: false,
+      repoSources: state.githubRepoSources.length,
+      preparedWorkspaces: state.gitWorkspaceSources.length,
+      branchPrefix: "devruntime/",
+      workspaceBranchPrefix: "devruntime/work/"
+    };
+  }
+
+  async listGithubRepositories(): Promise<GitHubRepoSource[]> {
+    const state = await this.store.read();
+    return state.githubRepoSources;
+  }
+
+  async addGithubRepository(input: {
+    fullName: string;
+    cloneUrl?: string;
+    defaultBranch?: string;
+    targetBranch?: string;
+    installationId?: string;
+    visibility?: GitHubRepoSource["visibility"];
+  }): Promise<GitHubRepoSource> {
+    const state = await this.store.read();
+    const normalized = normalizeGithubFullName(input.fullName);
+    const [owner, repo] = normalized.split("/");
+    const cloneUrl = normalizeGitCloneUrl(input.cloneUrl ?? `https://github.com/${normalized}.git`);
+    const now = new Date().toISOString();
+    const existing = state.githubRepoSources.find((source) => source.fullName.toLowerCase() === normalized.toLowerCase());
+    if (existing) {
+      existing.cloneUrl = cloneUrl;
+      existing.defaultBranch = normalizeTargetBranch(input.defaultBranch ?? existing.defaultBranch);
+      existing.targetBranch = normalizeTargetBranch(input.targetBranch ?? input.defaultBranch ?? existing.targetBranch);
+      existing.installationId = input.installationId ?? existing.installationId;
+      existing.visibility = input.visibility ?? existing.visibility;
+      existing.status = "available";
+      existing.lastError = undefined;
+      existing.updatedAt = now;
+      await this.store.write(state);
+      return existing;
+    }
+
+    const source: GitHubRepoSource = {
+      id: id("ghrepo"),
+      provider: "github",
+      owner,
+      repo,
+      fullName: normalized,
+      cloneUrl,
+      htmlUrl: `https://github.com/${normalized}`,
+      defaultBranch: normalizeTargetBranch(input.defaultBranch ?? "main"),
+      targetBranch: normalizeTargetBranch(input.targetBranch ?? input.defaultBranch ?? "main"),
+      installationId: input.installationId,
+      visibility: input.visibility ?? "unknown",
+      status: "available",
+      createdAt: now,
+      updatedAt: now
+    };
+    state.githubRepoSources.push(source);
+    await this.store.write(state);
+    this.logger.info("GitHub repository source added", { repoSourceId: source.id, fullName: source.fullName });
+    return source;
+  }
+
+  async prepareGithubWorkspace(input: {
+    repoSourceId?: string;
+    fullName?: string;
+    workspaceName?: string;
+    projectName?: string;
+    targetBranch?: string;
+    authToken?: string;
+  }): Promise<Workspace> {
+    const state = await this.store.read();
+    const source = this.findGithubSource(state, input.repoSourceId, input.fullName);
+    const targetBranch = normalizeTargetBranch(input.targetBranch ?? source.targetBranch ?? source.defaultBranch);
+    const now = new Date().toISOString();
+    const projectName = input.projectName ?? source.fullName;
+    const projectSlug = slugify(projectName);
+    let project = state.projects.find((item) => item.slug === projectSlug);
+    if (!project) {
+      project = {
+        id: id("proj"),
+        name: projectName,
+        slug: projectSlug,
+        createdAt: now
+      };
+      state.projects.push(project);
+    }
+
+    const workspaceId = id("ws");
+    const rootPath = path.join(this.config.workspaceRoot, workspaceId);
+    const repoPath = path.join(rootPath, "repo");
+    const mirrorPath = path.join(rootPath, ".runtime", "git", "mirror.git");
+    const workspace: Workspace = {
+      id: workspaceId,
+      projectId: project.id,
+      name: input.workspaceName ?? `${source.repo}-${targetBranch}`,
+      slug: slugify(input.workspaceName ?? `${source.repo}-${targetBranch}`),
+      runtimeProvider: "docker",
+      rootPath,
+      repoPath,
+      status: "created",
+      createdAt: now,
+      lastUsedAt: now,
+      networkPolicy: "dev",
+      containerName: `devruntime_${workspaceId}_dev`,
+      networkName: `devruntime_${workspaceId}`
+    };
+
+    await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });
+    await fs.mkdir(path.dirname(mirrorPath), { recursive: true });
+    try {
+      await this.cloneMirror(source.cloneUrl, mirrorPath, input.authToken);
+      await this.cloneWorktreeFromMirror({ mirrorPath, repoPath, targetBranch });
+      const workBranch = workspaceWorkBranch(workspace, targetBranch);
+      await execa("git", ["branch", "-m", workBranch], { cwd: repoPath });
+      await removeGitRemotesAndTrackingRefs(repoPath);
+      const baseSha = await this.gitHeadSha(workspace);
+      const sourceHeadSha = await gitRevParseMirror(mirrorPath, targetBranch);
+      const workspaceSource: GitWorkspaceSource = {
+        workspaceId: workspace.id,
+        repoSourceId: source.id,
+        targetBranch,
+        workBranch,
+        baseSha,
+        sourceHeadSha,
+        mirrorPath,
+        preparedAt: now,
+        lastFetchedAt: now
+      };
+      source.targetBranch = targetBranch;
+      source.lastFetchedAt = now;
+      source.status = "available";
+      source.lastError = undefined;
+      source.updatedAt = now;
+      state.workspaces.push(workspace);
+      state.gitWorkspaceSources.push(workspaceSource);
+      state.currentWorkspaceId = workspace.id;
+      await this.provider.createWorkspace(workspace);
+      await this.store.write(state);
+      this.logger.info("GitHub workspace prepared", { workspaceId: workspace.id, repoSourceId: source.id, targetBranch, workBranch });
+      return attachWorkspaceSource(workspace, state);
+    } catch (error) {
+      await fs.rm(rootPath, { recursive: true, force: true });
+      source.status = "error";
+      source.lastError = error instanceof Error ? error.message : String(error);
+      source.updatedAt = new Date().toISOString();
+      await this.store.write(state);
+      throw error;
+    }
+  }
+
+  async refreshGithubWorkspace(input: { workspaceId?: string; authToken?: string } = {}): Promise<Workspace & { refreshed: boolean; sourceHeadSha: string }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
+    if (!workspaceSource) throw new NotFoundError("Active workspace is not backed by a GitHub repo source.");
+    const source = state.githubRepoSources.find((item) => item.id === workspaceSource.repoSourceId);
+    if (!source) throw new NotFoundError("GitHub repo source not found for workspace.");
+    await assertGitClean(workspace.repoPath);
+    await this.refreshMirror(source.cloneUrl, workspaceSource.mirrorPath, input.authToken);
+    const sourceHeadSha = await gitRevParseMirror(workspaceSource.mirrorPath, workspaceSource.targetBranch);
+    const currentSha = await this.gitHeadSha(workspace);
+    let refreshed = false;
+    if (sourceHeadSha !== currentSha) {
+      const tempRef = `refs/devruntime/source/${workspaceSource.targetBranch.replace(/[^a-zA-Z0-9._/-]+/g, "-")}`;
+      await execa("git", ["fetch", workspaceSource.mirrorPath, `refs/heads/${workspaceSource.targetBranch}:${tempRef}`], { cwd: workspace.repoPath });
+      await execa("git", ["reset", "--hard", sourceHeadSha], { cwd: workspace.repoPath });
+      await execa("git", ["update-ref", "-d", tempRef], { cwd: workspace.repoPath, reject: false });
+      await removeGitRemotesAndTrackingRefs(workspace.repoPath);
+      refreshed = true;
+    }
+    const now = new Date().toISOString();
+    workspaceSource.sourceHeadSha = sourceHeadSha;
+    workspaceSource.baseSha = sourceHeadSha;
+    workspaceSource.lastFetchedAt = now;
+    source.lastFetchedAt = now;
+    source.status = "available";
+    source.lastError = undefined;
+    source.updatedAt = now;
+    workspace.lastUsedAt = now;
+    await this.store.write(state);
+    return { ...attachWorkspaceSource(workspace, state), refreshed, sourceHeadSha };
   }
 
   async switchWorkspace(workspaceIdOrName: string): Promise<Workspace> {
@@ -1145,10 +1345,12 @@ export class RuntimeController {
   }): Promise<PullRequestDraft & { diff: string; warnings: string[] }> {
     const state = await this.store.read();
     const workspace = input.workspaceId ? this.findWorkspace(state, input.workspaceId) : await this.currentWorkspace();
+    const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
+    const repoSource = workspaceSource ? state.githubRepoSources.find((source) => source.id === workspaceSource.repoSourceId) : undefined;
     const title = input.title.trim();
     if (!title) throw new PolicyDeniedError("PR draft title cannot be empty.");
     const branchName = normalizePrBranchName(input.branchName || title, workspace.id);
-    const targetBranch = normalizeTargetBranch(input.targetBranch ?? "main");
+    const targetBranch = normalizeTargetBranch(input.targetBranch ?? workspaceSource?.targetBranch ?? "main");
     const paths = input.paths?.length ? input.paths.map(normalizeWorkspaceRelativePath) : undefined;
     const baseSha = await this.gitHeadSha(workspace);
     const workRef = await this.gitCurrentBranch(workspace);
@@ -1167,7 +1369,7 @@ export class RuntimeController {
       targetBranch,
       baseSha,
       workRef,
-      sourceRepo: input.sourceRepo,
+      sourceRepo: input.sourceRepo ?? repoSource?.fullName,
       diffPath,
       paths,
       status: "draft",
@@ -1310,6 +1512,37 @@ export class RuntimeController {
     return workspace;
   }
 
+  private findGithubSource(state: RuntimeState, repoSourceId?: string, fullName?: string): GitHubRepoSource {
+    const normalizedFullName = fullName ? normalizeGithubFullName(fullName) : undefined;
+    const source = state.githubRepoSources.find(
+      (item) => item.id === repoSourceId || (normalizedFullName && item.fullName.toLowerCase() === normalizedFullName.toLowerCase())
+    );
+    if (!source) throw new NotFoundError("GitHub repo source not found.");
+    return source;
+  }
+
+  private async cloneMirror(cloneUrl: string, mirrorPath: string, authToken?: string): Promise<void> {
+    await withGitAskpass(path.dirname(path.dirname(mirrorPath)), authToken, async (env) => {
+      await execa("git", ["clone", "--mirror", cloneUrl, mirrorPath], { env });
+    });
+  }
+
+  private async refreshMirror(cloneUrl: string, mirrorPath: string, authToken?: string): Promise<void> {
+    await withGitAskpass(path.dirname(path.dirname(mirrorPath)), authToken, async (env) => {
+      const hasMirror = await fs.stat(path.join(mirrorPath, "HEAD")).then(() => true).catch(() => false);
+      if (!hasMirror) {
+        await execa("git", ["clone", "--mirror", cloneUrl, mirrorPath], { env });
+        return;
+      }
+      await execa("git", ["remote", "set-url", "origin", cloneUrl], { cwd: mirrorPath, env, reject: false });
+      await execa("git", ["fetch", "--prune", "origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"], { cwd: mirrorPath, env });
+    });
+  }
+
+  private async cloneWorktreeFromMirror(input: { mirrorPath: string; repoPath: string; targetBranch: string }): Promise<void> {
+    await execa("git", ["clone", "--single-branch", "--branch", input.targetBranch, input.mirrorPath, input.repoPath]);
+  }
+
   private async initGit(repoPath: string): Promise<void> {
     const gitDir = path.join(repoPath, ".git");
     try {
@@ -1430,6 +1663,29 @@ function id(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
 }
 
+function attachWorkspaceSources(state: RuntimeState): Workspace[] {
+  return state.workspaces.map((workspace) => attachWorkspaceSource(workspace, state));
+}
+
+function attachWorkspaceSource(workspace: Workspace, state: RuntimeState): Workspace {
+  const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
+  if (!workspaceSource) return workspace;
+  const repoSource = state.githubRepoSources.find((source) => source.id === workspaceSource.repoSourceId);
+  if (!repoSource) return workspace;
+  return {
+    ...workspace,
+    source: {
+      kind: "github",
+      repoSourceId: repoSource.id,
+      fullName: repoSource.fullName,
+      targetBranch: workspaceSource.targetBranch,
+      workBranch: workspaceSource.workBranch,
+      baseSha: workspaceSource.baseSha,
+      sourceHeadSha: workspaceSource.sourceHeadSha
+    }
+  };
+}
+
 function slugify(value: string): string {
   return value
     .trim()
@@ -1437,6 +1693,23 @@ function slugify(value: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80);
+}
+
+function normalizeGithubFullName(input: string): string {
+  const value = input.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/^\/+|\/+$/g, "");
+  const match = value.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/);
+  if (!match) throw new PolicyDeniedError("GitHub repo fullName must look like owner/repo.");
+  return `${match[1]}/${match[2]}`;
+}
+
+function normalizeGitCloneUrl(input: string): string {
+  const value = input.trim();
+  if (!value) throw new PolicyDeniedError("Git clone URL cannot be empty.");
+  if (/^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\.git)?$/.test(value)) {
+    return value.endsWith(".git") ? value : `${value}.git`;
+  }
+  if (/^(file:\/\/|\/|\.\.?\/)/.test(value)) return value;
+  throw new PolicyDeniedError("Git clone URL must be a github.com HTTPS URL or a local/file URL managed by the runtime.");
 }
 
 function normalizePrBranchName(input: string, workspaceId: string): string {
@@ -1459,6 +1732,65 @@ function normalizeTargetBranch(input: string): string {
   const branch = input.trim().replace(/^refs\/heads\//, "");
   assertSafeGitRef(branch);
   return branch;
+}
+
+function workspaceWorkBranch(workspace: Workspace, targetBranch: string): string {
+  const branch = `devruntime/work/${slugify(targetBranch) || "branch"}-${workspace.id.replace(/^ws_/, "")}`;
+  assertSafeGitRef(branch);
+  return branch;
+}
+
+async function withGitAskpass<T>(runtimeDir: string, authToken: string | undefined, fn: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
+  if (!authToken) {
+    return fn({ ...process.env, GIT_TERMINAL_PROMPT: "0" });
+  }
+  await fs.mkdir(runtimeDir, { recursive: true });
+  const askpassPath = path.join(runtimeDir, `git-askpass-${crypto.randomUUID().replaceAll("-", "")}.sh`);
+  await fs.writeFile(
+    askpassPath,
+    `#!/bin/sh
+case "$1" in
+  *Username*) printf "%s\\n" "x-access-token" ;;
+  *Password*) printf "%s\\n" "$DEVRUNTIME_GIT_TOKEN" ;;
+  *) printf "\\n" ;;
+esac
+`,
+    { mode: 0o700 }
+  );
+  try {
+    return await fn({
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_ASKPASS: askpassPath,
+      DEVRUNTIME_GIT_TOKEN: authToken
+    });
+  } finally {
+    await fs.rm(askpassPath, { force: true });
+  }
+}
+
+async function removeGitRemotesAndTrackingRefs(repoPath: string): Promise<void> {
+  const remotes = await execa("git", ["remote"], { cwd: repoPath, reject: false });
+  for (const remote of remotes.stdout.split("\n").map((line) => line.trim()).filter(Boolean)) {
+    await execa("git", ["remote", "remove", remote], { cwd: repoPath, reject: false });
+  }
+  const refs = await execa("git", ["for-each-ref", "--format=%(refname)", "refs/remotes"], { cwd: repoPath, reject: false });
+  for (const ref of refs.stdout.split("\n").map((line) => line.trim()).filter(Boolean)) {
+    await execa("git", ["update-ref", "-d", ref], { cwd: repoPath, reject: false });
+  }
+}
+
+async function gitRevParseMirror(mirrorPath: string, branch: string): Promise<string> {
+  const result = await execa("git", ["--git-dir", mirrorPath, "rev-parse", `refs/heads/${branch}`], { reject: false });
+  if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || `Branch not found in source mirror: ${branch}`);
+  return result.stdout.trim();
+}
+
+async function assertGitClean(repoPath: string): Promise<void> {
+  const status = await execa("git", ["status", "--porcelain"], { cwd: repoPath, reject: false });
+  if (status.stdout.trim()) {
+    throw new PolicyDeniedError("Cannot refresh a GitHub-backed workspace with uncommitted changes. Commit, draft, or discard the workspace diff first.");
+  }
 }
 
 const DEFAULT_IGNORED_NAMES = new Set([".git", "node_modules", ".npm-cache", ".runtime", "dist", "coverage", ".next", ".cache"]);

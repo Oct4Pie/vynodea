@@ -397,6 +397,80 @@ workspace
     await execa("docker", ["exec", "-it", current.containerName ?? `devruntime_${current.id}_dev`, "bash"], { stdio: "inherit" });
   });
 
+const github = program.command("github").description("Manage GitHub-backed repo sources without exposing remotes to agents.");
+
+const githubRepo = github.command("repo").description("Manage user-approved GitHub repository sources.");
+
+githubRepo
+  .command("list")
+  .description("List GitHub repo sources.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.listGithubRepositories(), null, 2));
+  });
+
+githubRepo
+  .command("add")
+  .argument("<fullName>", "GitHub repository full name, for example owner/repo")
+  .option("--clone-url <url>", "Clone URL. Defaults to https://github.com/<owner>/<repo>.git")
+  .option("--default-branch <branch>", "Default branch", "main")
+  .option("--target-branch <branch>", "Target branch for prepared workspaces")
+  .option("--installation-id <id>", "GitHub App installation id metadata")
+  .description("Add or update a repo source that agents can prepare as a workspace.")
+  .action(async (fullName: string, options: { cloneUrl?: string; defaultBranch?: string; targetBranch?: string; installationId?: string }) => {
+    const controller = createRuntimeController();
+    console.log(
+      JSON.stringify(
+        await controller.addGithubRepository({
+          fullName,
+          cloneUrl: options.cloneUrl,
+          defaultBranch: options.defaultBranch,
+          targetBranch: options.targetBranch,
+          installationId: options.installationId
+        }),
+        null,
+        2
+      )
+    );
+  });
+
+github
+  .command("prepare")
+  .argument("<repo>", "Repo source id or owner/repo")
+  .option("--workspace <name>", "Workspace name")
+  .option("--project <name>", "Project name")
+  .option("--target-branch <branch>", "Target branch")
+  .option("--auth-token <token>", "Short-lived app-layer token used for this clone only")
+  .description("Prepare a single-branch workspace from a repo source and strip remotes before agent use.")
+  .action(async (repo: string, options: { workspace?: string; project?: string; targetBranch?: string; authToken?: string }) => {
+    const controller = createRuntimeController();
+    const isFullName = repo.includes("/");
+    console.log(
+      JSON.stringify(
+        await controller.prepareGithubWorkspace({
+          repoSourceId: isFullName ? undefined : repo,
+          fullName: isFullName ? repo : undefined,
+          workspaceName: options.workspace,
+          projectName: options.project,
+          targetBranch: options.targetBranch,
+          authToken: options.authToken
+        }),
+        null,
+        2
+      )
+    );
+  });
+
+github
+  .command("refresh")
+  .option("--workspace <id>", "Workspace id. Defaults to active workspace")
+  .option("--auth-token <token>", "Short-lived app-layer token used for this fetch only")
+  .description("Refresh a clean GitHub-backed workspace from its source branch.")
+  .action(async (options: { workspace?: string; authToken?: string }) => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.refreshGithubWorkspace({ workspaceId: options.workspace, authToken: options.authToken }), null, 2));
+  });
+
 const secrets = program.command("secrets").description("Manage workspace-scoped secrets.");
 
 secrets

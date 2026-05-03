@@ -24,6 +24,7 @@ This repo is at a reasonable local MVP boundary.
 - Short and long-running exec tools.
 - Dependency detection/install/add wrappers.
 - Git status/diff/branch/checkout/commit/restore.
+- GitHub repo sources that prepare credential-free, remote-free local workspaces on a single `devruntime/work/*` branch.
 - Internal GitHub PR draft proposals with normalized `devruntime/*` branch names and stored diffs for dashboard review.
 - Approval records for destructive or high-risk actions.
 - Service/log/preview tools for the dev container and template sidecars.
@@ -39,6 +40,7 @@ This repo is at a reasonable local MVP boundary.
 
 - No host exec tool.
 - No Docker socket exposed to workspace containers.
+- No GitHub tokens or Git remotes are exposed to agent workspaces prepared from GitHub repo sources.
 - Workspace containers run as non-root with dropped capabilities.
 - Paths are workspace-relative and symlink escapes are blocked.
 - Process listing defaults to the active workspace; cross-workspace listing is explicit.

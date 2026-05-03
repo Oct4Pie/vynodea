@@ -2,6 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type {
   Approval,
+  GitHubRepoSource,
+  GitWorkspaceSource,
   ManagedProcess,
   Preview,
   Project,
@@ -21,6 +23,8 @@ const emptyState: RuntimeState = {
   approvals: [],
   processes: [],
   previews: [],
+  githubRepoSources: [],
+  gitWorkspaceSources: [],
   pullRequestDrafts: []
 };
 
@@ -40,6 +44,8 @@ export class StateStore {
       approvals: db.prepare("select * from approvals order by created_at").all().map(approvalFromRow),
       processes: db.prepare("select * from processes order by started_at").all().map(processFromRow),
       previews: db.prepare("select * from previews order by created_at").all().map(previewFromRow),
+      githubRepoSources: db.prepare("select * from github_repo_sources order by created_at").all().map(githubRepoSourceFromRow),
+      gitWorkspaceSources: db.prepare("select * from git_workspace_sources order by prepared_at").all().map(gitWorkspaceSourceFromRow),
       pullRequestDrafts: db.prepare("select * from pull_request_drafts order by created_at").all().map(pullRequestDraftFromRow),
       currentWorkspaceId: getSetting(db, "current_workspace_id")
     };
@@ -55,6 +61,8 @@ export class StateStore {
       db.exec("delete from approvals");
       db.exec("delete from processes");
       db.exec("delete from previews");
+      db.exec("delete from github_repo_sources");
+      db.exec("delete from git_workspace_sources");
       db.exec("delete from pull_request_drafts");
       db.exec("delete from runtime_settings where key = 'current_workspace_id'");
 
@@ -150,6 +158,54 @@ export class StateStore {
         );
       }
 
+      const insertGithubRepoSource = db.prepare(
+        `insert into github_repo_sources (
+          id, provider, owner, repo, full_name, clone_url, html_url, default_branch,
+          target_branch, installation_id, visibility, status, created_at, updated_at,
+          last_fetched_at, last_error
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const source of state.githubRepoSources) {
+        insertGithubRepoSource.run(
+          source.id,
+          source.provider,
+          source.owner,
+          source.repo,
+          source.fullName,
+          source.cloneUrl,
+          source.htmlUrl,
+          source.defaultBranch,
+          source.targetBranch,
+          source.installationId ?? null,
+          source.visibility ?? null,
+          source.status,
+          source.createdAt,
+          source.updatedAt,
+          source.lastFetchedAt ?? null,
+          source.lastError ?? null
+        );
+      }
+
+      const insertGitWorkspaceSource = db.prepare(
+        `insert into git_workspace_sources (
+          workspace_id, repo_source_id, target_branch, work_branch, base_sha,
+          source_head_sha, mirror_path, prepared_at, last_fetched_at
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const source of state.gitWorkspaceSources) {
+        insertGitWorkspaceSource.run(
+          source.workspaceId,
+          source.repoSourceId,
+          source.targetBranch,
+          source.workBranch,
+          source.baseSha,
+          source.sourceHeadSha,
+          source.mirrorPath,
+          source.preparedAt,
+          source.lastFetchedAt ?? null
+        );
+      }
+
       const insertPullRequestDraft = db.prepare(
         `insert into pull_request_drafts (
           id, workspace_id, title, description, branch_name, target_branch, base_sha,
@@ -239,6 +295,8 @@ function normalizeState(state: Partial<RuntimeState>): RuntimeState {
     approvals: state.approvals ?? emptyState.approvals,
     processes: state.processes ?? emptyState.processes,
     previews: state.previews ?? emptyState.previews,
+    githubRepoSources: state.githubRepoSources ?? emptyState.githubRepoSources,
+    gitWorkspaceSources: state.gitWorkspaceSources ?? emptyState.gitWorkspaceSources,
     pullRequestDrafts: state.pullRequestDrafts ?? emptyState.pullRequestDrafts,
     currentWorkspaceId: state.currentWorkspaceId
   };
@@ -324,6 +382,43 @@ function previewFromRow(row: unknown): Preview {
     status: stringValue(record.status) as Preview["status"],
     createdAt: stringValue(record.created_at),
     closedAt: nullableString(record.closed_at)
+  };
+}
+
+function githubRepoSourceFromRow(row: unknown): GitHubRepoSource {
+  const record = row as Record<string, string | null>;
+  return {
+    id: stringValue(record.id),
+    provider: "github",
+    owner: stringValue(record.owner),
+    repo: stringValue(record.repo),
+    fullName: stringValue(record.full_name),
+    cloneUrl: stringValue(record.clone_url),
+    htmlUrl: stringValue(record.html_url),
+    defaultBranch: stringValue(record.default_branch),
+    targetBranch: stringValue(record.target_branch),
+    installationId: nullableString(record.installation_id),
+    visibility: (nullableString(record.visibility) ?? "unknown") as GitHubRepoSource["visibility"],
+    status: stringValue(record.status) as GitHubRepoSource["status"],
+    createdAt: stringValue(record.created_at),
+    updatedAt: stringValue(record.updated_at),
+    lastFetchedAt: nullableString(record.last_fetched_at),
+    lastError: nullableString(record.last_error)
+  };
+}
+
+function gitWorkspaceSourceFromRow(row: unknown): GitWorkspaceSource {
+  const record = row as Record<string, string | null>;
+  return {
+    workspaceId: stringValue(record.workspace_id),
+    repoSourceId: stringValue(record.repo_source_id),
+    targetBranch: stringValue(record.target_branch),
+    workBranch: stringValue(record.work_branch),
+    baseSha: stringValue(record.base_sha),
+    sourceHeadSha: stringValue(record.source_head_sha),
+    mirrorPath: stringValue(record.mirror_path),
+    preparedAt: stringValue(record.prepared_at),
+    lastFetchedAt: nullableString(record.last_fetched_at)
   };
 }
 
