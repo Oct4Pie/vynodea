@@ -8,27 +8,27 @@ export class ControlPlaneService {
     private readonly repository: RuntimeRepository
   ) {}
 
-  async summary(): Promise<ControlPlaneSummary> {
+  async summary(userId: string): Promise<ControlPlaneSummary> {
     return {
       cloudflareMode: this.config.cloudflare.mode,
       rootDomain: this.config.rootDomain,
       publicBaseUrl: this.config.publicBaseUrl,
       runtimeLocalService: this.config.runtimeLocalService,
-      runtimes: await this.repository.listRuntimes()
+      runtimes: await this.repository.listRuntimesForUser(userId)
     };
   }
 
-  async listRuntimes(): Promise<RuntimeRegistration[]> {
-    return this.repository.listRuntimes();
+  async listRuntimes(userId: string): Promise<RuntimeRegistration[]> {
+    return this.repository.listRuntimesForUser(userId);
   }
 
-  async getRuntime(runtimeIdOrSlug: string): Promise<RuntimeRegistration> {
-    const runtime = await this.repository.findRuntime(runtimeIdOrSlug);
+  async getRuntime(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration> {
+    const runtime = await this.repository.findRuntimeForUser(userId, runtimeIdOrSlug);
     if (!runtime) throw notFound("Runtime not found.");
     return runtime;
   }
 
-  async createRuntime(input: { slug: string; userId?: string; localService?: string }): Promise<RuntimeRegistration> {
+  async createRuntime(input: { slug: string; userId: string; localService?: string }): Promise<RuntimeRegistration> {
     const slug = normalizeSlug(input.slug);
     const existing = await this.repository.findActiveRuntimeBySlug(slug);
     if (existing) throw conflict(`Slug is already reserved: ${slug}`);
@@ -38,7 +38,7 @@ export class ControlPlaneService {
     const provisioned = await this.tunnels.provision({ slug, hostname, localService });
     const runtime: RuntimeRegistration = {
       id: id("rt"),
-      userId: input.userId ?? this.config.defaultUserId ?? "local-dev-user",
+      userId: input.userId,
       slug,
       hostname,
       publicUrl: `https://${hostname}`,
@@ -56,8 +56,8 @@ export class ControlPlaneService {
     return runtime;
   }
 
-  async rotateTunnelToken(runtimeIdOrSlug: string): Promise<RuntimeRegistration> {
-    const runtime = await this.getRuntime(runtimeIdOrSlug);
+  async rotateTunnelToken(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration> {
+    const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
     const token = await this.tunnels.rotateToken({ tunnelId: runtime.tunnelId, tunnelName: runtime.tunnelName });
     const now = new Date().toISOString();
     const next: RuntimeRegistration = {
@@ -70,8 +70,8 @@ export class ControlPlaneService {
     return next;
   }
 
-  async connectionBundle(runtimeIdOrSlug: string): Promise<ConnectionBundle> {
-    const runtime = await this.getRuntime(runtimeIdOrSlug);
+  async connectionBundle(userId: string, runtimeIdOrSlug: string): Promise<ConnectionBundle> {
+    const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
     return {
       runtimeId: runtime.id,
       publicUrl: runtime.publicUrl,

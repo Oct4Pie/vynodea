@@ -10,4 +10,7 @@ export interface ControlPlaneConfig extends ControlPlaneRuntimeConfig {
 
 export interface ControlPlaneState {
   runtimes: import("../shared/types.js").RuntimeRegistration[];
+  users: import("../shared/types.js").ControlPlaneUser[];
+  sessions: import("../shared/types.js").ControlPlaneSession[];
+  oauthStates: import("../shared/types.js").OAuthState[];
 }

@@ -1,12 +1,16 @@
 import { Hono } from "hono";
 import { z } from "zod/v4";
 import { zValidator } from "@hono/zod-validator";
+import type { Context } from "hono";
+import type { ControlPlaneAuthService } from "./auth.js";
 import { createRuntimeRequestSchema } from "./validation.js";
 import { HttpError, redactedRuntime, redactedRuntimes, type ControlPlaneService } from "./controlPlane.js";
-import type { RuntimeRegistration } from "./types.js";
+import type { AuthenticatedUser, RuntimeRegistration } from "./types.js";
 
 interface ControlPlaneApiDeps {
   service: ControlPlaneService;
+  auth?: ControlPlaneAuthService;
+  anonymousUserId?: string;
   afterRuntimeProvisioned?(runtime: RuntimeRegistration): void | Promise<void>;
   afterTunnelTokenRotated?(runtime: RuntimeRegistration): void | Promise<void>;
 }
@@ -21,20 +25,59 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
 
   const routes = app
     .get("/health", (c) => c.json({ ok: true }))
+    .get("/api/auth/me", async (c) => {
+      if (!deps.auth) {
+        return c.json({
+          authenticated: true,
+          authMode: "disabled" as const,
+          user: anonymousUser(deps)
+        });
+      }
+      return c.json(await deps.auth.status(c.req.raw));
+    })
+    .get("/api/auth/github/start", async (c) => {
+      if (!deps.auth) throw new HttpError(404, "GitHub login is not enabled.");
+      return deps.auth.startGitHubLogin(new URL(c.req.url).origin, c.req.query("returnTo") ?? "/");
+    })
+    .get("/api/auth/github/callback", async (c) => {
+      if (!deps.auth) throw new HttpError(404, "GitHub login is not enabled.");
+      const code = c.req.query("code");
+      const state = c.req.query("state");
+      if (!code || !state) throw new HttpError(400, "OAuth callback requires code and state.");
+      return deps.auth.completeGitHubLogin(new URL(c.req.url).origin, code, state);
+    })
+    .post("/api/auth/mock-login", async (c) => {
+      if (!deps.auth) throw new HttpError(404, "Mock login is not enabled.");
+      const body = (await c.req.json().catch(() => ({}))) as { name?: string };
+      return deps.auth.mockLogin(body.name ?? "Mock User");
+    })
+    .post("/api/auth/logout", async (c) => (deps.auth ? deps.auth.logout(c.req.raw) : c.json({ ok: true })))
     .get("/api/summary", async (c) => {
-      const summary = await deps.service.summary();
+      const user = await requireUser(c, deps);
+      const summary = await deps.service.summary(user.id);
       return c.json({ ...summary, runtimes: redactedRuntimes(summary.runtimes) });
     })
-    .get("/api/runtimes", async (c) => c.json(redactedRuntimes(await deps.service.listRuntimes())))
+    .get("/api/runtimes", async (c) => {
+      const user = await requireUser(c, deps);
+      return c.json(redactedRuntimes(await deps.service.listRuntimes(user.id)));
+    })
     .post("/api/runtimes", zValidator("json", createRuntimeRequestSchema), async (c) => {
-      const runtime = await deps.service.createRuntime(c.req.valid("json"));
+      const user = await requireUser(c, deps);
+      const runtime = await deps.service.createRuntime({ ...c.req.valid("json"), userId: user.id });
       await deps.afterRuntimeProvisioned?.(runtime);
       return c.json(redactedRuntime(runtime), 201);
     })
-    .get("/api/runtimes/:id", async (c) => c.json(redactedRuntime(await deps.service.getRuntime(c.req.param("id")))))
-    .get("/api/runtimes/:id/connection-bundle", async (c) => c.json(await deps.service.connectionBundle(c.req.param("id"))))
+    .get("/api/runtimes/:id", async (c) => {
+      const user = await requireUser(c, deps);
+      return c.json(redactedRuntime(await deps.service.getRuntime(user.id, c.req.param("id"))));
+    })
+    .get("/api/runtimes/:id/connection-bundle", async (c) => {
+      const user = await requireUser(c, deps);
+      return c.json(await deps.service.connectionBundle(user.id, c.req.param("id")));
+    })
     .post("/api/runtimes/:id/rotate-token", async (c) => {
-      const runtime = await deps.service.rotateTunnelToken(c.req.param("id"));
+      const user = await requireUser(c, deps);
+      const runtime = await deps.service.rotateTunnelToken(user.id, c.req.param("id"));
       await deps.afterTunnelTokenRotated?.(runtime);
       return c.json(redactedRuntime(runtime));
     });
@@ -43,3 +86,15 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
 }
 
 export type ControlPlaneApi = ReturnType<typeof createControlPlaneApi>;
+
+async function requireUser(c: Context, deps: ControlPlaneApiDeps): Promise<AuthenticatedUser> {
+  if (!deps.auth) return anonymousUser(deps);
+  return deps.auth.requireUser(c.req.raw);
+}
+
+function anonymousUser(deps: ControlPlaneApiDeps): AuthenticatedUser {
+  return {
+    id: deps.anonymousUserId ?? "local-dev-user",
+    name: "Local Dev User"
+  };
+}

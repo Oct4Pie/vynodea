@@ -10,27 +10,29 @@ import { ControlPlaneService } from "../apps/control-plane/dist/server/controlPl
 import { startControlPlaneServer } from "../apps/control-plane/dist/server/index.js";
 import { JsonRuntimeRepository } from "../apps/control-plane/dist/server/stateStore.js";
 import { runtimeRegistrationActiveSlugIndexName } from "../apps/control-plane/dist/shared/schema.js";
-import { runtimeRegistrationMigrationSignature } from "../apps/control-plane/dist/shared/schemaIntrospection.js";
+import { controlPlaneMigrationSignatures } from "../apps/control-plane/dist/shared/schemaIntrospection.js";
 import worker from "../apps/control-plane/dist/worker/worker.js";
 
 test("control plane D1 migration is generated from the Drizzle schema shape", async () => {
   const migrationSql = await readControlPlaneMigrationSql();
-  const tableMatch = migrationSql.match(/CREATE TABLE [`"]runtime_registrations[`"]\s*\(([\s\S]*?)\);/i);
-  assert.ok(tableMatch, "runtime_registrations migration table is missing");
-  const migratedColumns = tableMatch[1]
-    .split("\n")
-    .map((line) => line.trim().replace(/,$/, ""))
-    .filter(Boolean)
-    .map((line) => {
-      const match = line.match(/^[`"]?([a-z0-9_]+)[`"]?\s+text\b/i);
-      assert.ok(match, `unsupported migration column line: ${line}`);
-      return {
-        name: match[1],
-        notNull: /\bNOT NULL\b/i.test(line),
-        primary: /\bPRIMARY KEY\b/i.test(line)
-      };
-    });
-  assert.deepEqual(migratedColumns, runtimeRegistrationMigrationSignature());
+  for (const [tableName, expectedSignature] of Object.entries(controlPlaneMigrationSignatures())) {
+    const tableMatch = migrationSql.match(new RegExp(`CREATE TABLE [\`"]${tableName}[\`"]\\s*\\(([\\s\\S]*?)\\);`, "i"));
+    assert.ok(tableMatch, `${tableName} migration table is missing`);
+    const migratedColumns = tableMatch[1]
+      .split("\n")
+      .map((line) => line.trim().replace(/,$/, ""))
+      .filter(Boolean)
+      .map((line) => {
+        const match = line.match(/^[`"]?([a-z0-9_]+)[`"]?\s+text\b/i);
+        assert.ok(match, `unsupported migration column line: ${line}`);
+        return {
+          name: match[1],
+          notNull: /\bNOT NULL\b/i.test(line),
+          primary: /\bPRIMARY KEY\b/i.test(line)
+        };
+      });
+    assert.deepEqual(migratedColumns, expectedSignature);
+  }
   assert.match(migrationSql, new RegExp(`${runtimeRegistrationActiveSlugIndexName}[\\s\\S]*WHERE[\\s\\S]*status[\\s\\S]*revoked`));
 });
 
@@ -140,10 +142,14 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true });
 
+  const cookie = await mockLogin(env, ctx, "Worker User");
+  const unauthenticated = await worker.fetch(new Request("https://devruntime.dev/api/runtimes"), env, ctx);
+  assert.equal(unauthenticated.status, 401);
+
   const created = await worker.fetch(
     new Request("https://devruntime.dev/api/runtimes", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", cookie },
       body: JSON.stringify({ slug: "Worker User", localService: "http://127.0.0.1:3939" })
     }),
     env,
@@ -156,17 +162,25 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   assert.equal(runtime.tunnelToken, "<redacted>");
   assert.match(runtime.tunnelTarget, /\.cfargotunnel\.com$/);
 
-  const summary = await worker.fetch(new Request("https://devruntime.dev/api/summary"), env, ctx).then((response) => response.json());
+  const summary = await worker.fetch(new Request("https://devruntime.dev/api/summary", { headers: { cookie } }), env, ctx).then((response) => response.json());
   assert.equal(summary.cloudflareMode, "mock");
   assert.equal(summary.runtimes.length, 1);
 
-  const bundle = await worker.fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/connection-bundle`), env, ctx).then((response) => response.json());
+  const otherCookie = await mockLogin(env, ctx, "Other User");
+  const forbiddenBundle = await worker.fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie: otherCookie } }), env, ctx);
+  assert.equal(forbiddenBundle.status, 404);
+
+  const bundle = await worker
+    .fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
+    .then((response) => response.json());
   assert.equal(bundle.mcpUrl, "https://worker-user.devruntime.dev/mcp");
   assert.match(bundle.tunnelToken, /^mock-token-worker-user-/);
 
-  const rotated = await worker.fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/rotate-token`, { method: "POST" }), env, ctx);
+  const rotated = await worker.fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/rotate-token`, { method: "POST", headers: { cookie } }), env, ctx);
   assert.equal(rotated.status, 200);
-  const rotatedBundle = await worker.fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/connection-bundle`), env, ctx).then((response) => response.json());
+  const rotatedBundle = await worker
+    .fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
+    .then((response) => response.json());
   assert.notEqual(rotatedBundle.tunnelToken, bundle.tunnelToken);
 
   await Promise.all(ctx.promises);
@@ -187,6 +201,22 @@ function configFor(dataDir, port) {
       apiBaseUrl: "https://api.cloudflare.com/client/v4"
     }
   };
+}
+
+async function mockLogin(env, ctx, name) {
+  const response = await worker.fetch(
+    new Request("https://devruntime.dev/api/auth/mock-login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name })
+    }),
+    env,
+    ctx
+  );
+  assert.equal(response.status, 200);
+  const cookie = response.headers.get("set-cookie");
+  assert.ok(cookie);
+  return cookie;
 }
 
 function startFakeCloudflareApi() {
@@ -276,6 +306,7 @@ function createWorkerEnv() {
     ROOT_DOMAIN: "devruntime.dev",
     RUNTIME_LOCAL_SERVICE: "http://127.0.0.1:3939",
     CONTROL_PLANE_MODE: "mock",
+    CONTROL_PLANE_AUTH_MODE: "mock",
     DB: new FakeD1(),
     ARTIFACTS: {
       objects: [],
@@ -293,33 +324,56 @@ function createWorkerEnv() {
 }
 
 class FakeD1 {
-  rows = [];
+  runtimeRows = [];
+  userRows = [];
+  sessionRows = [];
+  oauthStateRows = [];
 
   prepare(sql) {
     const db = this;
     let params = [];
     const selectRows = () => {
       if (sql.includes('from "runtime_registrations"') && sql.includes("order by")) {
-        return [...db.rows].sort((a, b) => b.created_at.localeCompare(a.created_at));
+        return [...db.runtimeRows].filter((row) => !sql.includes('"user_id" = ?') || row.user_id === params[0]).sort((a, b) => b.created_at.localeCompare(a.created_at));
       }
       if (sql.includes('from "runtime_registrations"') && sql.includes('"slug" = ?') && sql.includes('"status" <> ?')) {
-        const row = db.rows.find((row) => row.slug === params[0] && row.status !== params[1]);
+        const row = db.runtimeRows.find((row) => row.slug === params[0] && row.status !== params[1]);
         return row ? [row] : [];
       }
       if (sql.includes('from "runtime_registrations"') && sql.includes('"id" = ?') && sql.includes('"slug" = ?')) {
-        const row = db.rows.find((row) => row.id === params[0] || row.slug === params[1]);
+        const userId = sql.includes('"user_id" = ?') ? params[0] : undefined;
+        const idOrSlugOffset = userId ? 1 : 0;
+        const row = db.runtimeRows.find(
+          (row) => (!userId || row.user_id === userId) && (row.id === params[idOrSlugOffset] || row.slug === params[idOrSlugOffset + 1])
+        );
         return row ? [row] : [];
       }
       if (sql.startsWith("select * from runtime_registrations order by created_at")) {
-        return [...db.rows].sort((a, b) => b.created_at.localeCompare(a.created_at));
+        return [...db.runtimeRows].sort((a, b) => b.created_at.localeCompare(a.created_at));
       }
       if (sql.startsWith("select * from runtime_registrations where id = ? or slug = ?")) {
-        const row = db.rows.find((row) => row.id === params[0] || row.slug === params[1]);
+        const row = db.runtimeRows.find((row) => row.id === params[0] || row.slug === params[1]);
         return row ? [row] : [];
       }
       if (sql.startsWith("select id from runtime_registrations where slug = ?")) {
-        const row = db.rows.find((row) => row.slug === params[0] && row.status !== "revoked");
+        const row = db.runtimeRows.find((row) => row.slug === params[0] && row.status !== "revoked");
         return row ? [{ id: row.id }] : [];
+      }
+      if (sql.includes('from "users"') && sql.includes('"provider" = ?') && sql.includes('"provider_user_id" = ?')) {
+        const row = db.userRows.find((row) => row.provider === params[0] && row.provider_user_id === params[1]);
+        return row ? [row] : [];
+      }
+      if (sql.includes('from "users"') && sql.includes('"id" = ?')) {
+        const row = db.userRows.find((row) => row.id === params[0]);
+        return row ? [row] : [];
+      }
+      if (sql.includes('from "sessions"') && sql.includes('"token_hash" = ?') && sql.includes('"expires_at" > ?')) {
+        const row = db.sessionRows.find((row) => row.token_hash === params[0] && row.expires_at > params[1]);
+        return row ? [row] : [];
+      }
+      if (sql.includes('from "oauth_states"') && sql.includes('"state" = ?') && sql.includes('"provider" = ?')) {
+        const row = db.oauthStateRows.find((row) => row.state === params[0] && row.provider === params[1] && row.expires_at > params[2]);
+        return row ? [row] : [];
       }
       throw new Error(`Unsupported D1 select query: ${sql}`);
     };
@@ -332,14 +386,14 @@ class FakeD1 {
         return { results: selectRows(), success: true, meta: {} };
       },
       async raw() {
-        return selectRows().map(rowToRuntimeRegistrationValues);
+        return selectRows().map((row) => rowToValues(sql, row));
       },
       async first() {
         return selectRows()[0] ?? null;
       },
       async run() {
         if (sql.startsWith('insert into "runtime_registrations"') || sql.startsWith("insert into runtime_registrations")) {
-          db.rows.push({
+          db.runtimeRows.push({
             id: params[0],
             user_id: params[1],
             slug: params[2],
@@ -360,7 +414,7 @@ class FakeD1 {
           return { success: true, meta: {} };
         }
         if (sql.startsWith('update "runtime_registrations"') || sql.startsWith("update runtime_registrations set tunnel_token = ?")) {
-          const row = db.rows.find((item) => item.id === params[params.length - 1]);
+          const row = db.runtimeRows.find((item) => item.id === params[params.length - 1]);
           if (row) {
             row.id = params[0];
             row.user_id = params[1];
@@ -381,10 +435,78 @@ class FakeD1 {
           }
           return { success: true, meta: {} };
         }
+        if (sql.startsWith('insert into "users"')) {
+          db.userRows.push({
+            id: params[0],
+            provider: params[1],
+            provider_user_id: params[2],
+            email: params[3],
+            name: params[4],
+            avatar_url: params[5],
+            created_at: params[6],
+            updated_at: params[7]
+          });
+          return { success: true, meta: {} };
+        }
+        if (sql.startsWith('update "users"')) {
+          const row = db.userRows.find((item) => item.id === params[params.length - 1]);
+          if (row) {
+            row.id = params[0];
+            row.provider = params[1];
+            row.provider_user_id = params[2];
+            row.email = params[3];
+            row.name = params[4];
+            row.avatar_url = params[5];
+            row.created_at = params[6];
+            row.updated_at = params[7];
+          }
+          return { success: true, meta: {} };
+        }
+        if (sql.startsWith('insert into "sessions"')) {
+          db.sessionRows.push({
+            id: params[0],
+            user_id: params[1],
+            token_hash: params[2],
+            created_at: params[3],
+            expires_at: params[4],
+            last_seen_at: params[5]
+          });
+          return { success: true, meta: {} };
+        }
+        if (sql.startsWith('update "sessions"')) {
+          const row = db.sessionRows.find((item) => item.id === params[1]);
+          if (row) row.last_seen_at = params[0];
+          return { success: true, meta: {} };
+        }
+        if (sql.startsWith('delete from "sessions"')) {
+          db.sessionRows = db.sessionRows.filter((row) => row.token_hash !== params[0]);
+          return { success: true, meta: {} };
+        }
+        if (sql.startsWith('insert into "oauth_states"')) {
+          db.oauthStateRows.push({
+            state: params[0],
+            provider: params[1],
+            return_to: params[2],
+            created_at: params[3],
+            expires_at: params[4]
+          });
+          return { success: true, meta: {} };
+        }
+        if (sql.startsWith('delete from "oauth_states"')) {
+          db.oauthStateRows = db.oauthStateRows.filter((row) => row.state !== params[0]);
+          return { success: true, meta: {} };
+        }
         throw new Error(`Unsupported D1 run query: ${sql}`);
       }
     };
   }
+}
+
+function rowToValues(sql, row) {
+  if (sql.includes('from "users"')) return rowToUserValues(row);
+  if (sql.includes('from "sessions"')) return rowToSessionValues(row);
+  if (sql.includes('from "oauth_states"')) return rowToOAuthStateValues(row);
+  return rowToRuntimeRegistrationValues(row);
 }
 
 function rowToRuntimeRegistrationValues(row) {
@@ -406,4 +528,16 @@ function rowToRuntimeRegistrationValues(row) {
     row.last_token_rotated_at,
     row.last_error
   ];
+}
+
+function rowToUserValues(row) {
+  return [row.id, row.provider, row.provider_user_id, row.email, row.name, row.avatar_url, row.created_at, row.updated_at];
+}
+
+function rowToSessionValues(row) {
+  return [row.id, row.user_id, row.token_hash, row.created_at, row.expires_at, row.last_seen_at];
+}
+
+function rowToOAuthStateValues(row) {
+  return [row.state, row.provider, row.return_to, row.created_at, row.expires_at];
 }

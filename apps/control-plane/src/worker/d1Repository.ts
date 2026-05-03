@@ -1,27 +1,28 @@
-import { and, desc, eq, ne, or } from "drizzle-orm";
+import { and, desc, eq, gt, ne, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import type { RuntimeRepository } from "../shared/repository.js";
-import { runtimeRegistrations } from "../shared/schema.js";
+import type { AuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
+import { oauthStates, runtimeRegistrations, sessions, users } from "../shared/schema.js";
 import { runtimeFromRecord, runtimeToRecord } from "../shared/runtimeMapper.js";
-import type { RuntimeRegistration } from "../shared/types.js";
+import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, OAuthState, RuntimeRegistration } from "../shared/types.js";
+import { publicUser } from "../shared/auth.js";
 
-export class D1RuntimeRepository implements RuntimeRepository {
+export class D1RuntimeRepository implements RuntimeRepository, AuthRepository {
   private readonly db;
 
   constructor(database: D1Database) {
     this.db = drizzle(database);
   }
 
-  async listRuntimes(): Promise<RuntimeRegistration[]> {
-    const rows = await this.db.select().from(runtimeRegistrations).orderBy(desc(runtimeRegistrations.createdAt));
+  async listRuntimesForUser(userId: string): Promise<RuntimeRegistration[]> {
+    const rows = await this.db.select().from(runtimeRegistrations).where(eq(runtimeRegistrations.userId, userId)).orderBy(desc(runtimeRegistrations.createdAt));
     return rows.map(runtimeFromRecord);
   }
 
-  async findRuntime(runtimeIdOrSlug: string): Promise<RuntimeRegistration | undefined> {
+  async findRuntimeForUser(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration | undefined> {
     const [row] = await this.db
       .select()
       .from(runtimeRegistrations)
-      .where(or(eq(runtimeRegistrations.id, runtimeIdOrSlug), eq(runtimeRegistrations.slug, runtimeIdOrSlug)))
+      .where(and(eq(runtimeRegistrations.userId, userId), or(eq(runtimeRegistrations.id, runtimeIdOrSlug), eq(runtimeRegistrations.slug, runtimeIdOrSlug))))
       .limit(1);
     return row ? runtimeFromRecord(row) : undefined;
   }
@@ -42,4 +43,74 @@ export class D1RuntimeRepository implements RuntimeRepository {
   async updateRuntime(runtime: RuntimeRegistration): Promise<void> {
     await this.db.update(runtimeRegistrations).set(runtimeToRecord(runtime)).where(eq(runtimeRegistrations.id, runtime.id));
   }
+
+  async upsertOAuthUser(input: OAuthUserInput): Promise<ControlPlaneUser> {
+    const now = new Date().toISOString();
+    const [existing] = await this.db
+      .select()
+      .from(users)
+      .where(and(eq(users.provider, input.provider), eq(users.providerUserId, input.providerUserId)))
+      .limit(1);
+    if (existing) {
+      const next = {
+        ...existing,
+        email: input.email ?? null,
+        name: input.name,
+        avatarUrl: input.avatarUrl ?? null,
+        updatedAt: now
+      };
+      await this.db.update(users).set(next).where(eq(users.id, existing.id));
+      return userFromRecord(next);
+    }
+    const user = {
+      id: `user_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`,
+      provider: input.provider,
+      providerUserId: input.providerUserId,
+      email: input.email ?? null,
+      name: input.name,
+      avatarUrl: input.avatarUrl ?? null,
+      createdAt: now,
+      updatedAt: now
+    };
+    await this.db.insert(users).values(user);
+    return userFromRecord(user);
+  }
+
+  async createSession(input: ControlPlaneSession): Promise<void> {
+    await this.db.insert(sessions).values(input);
+  }
+
+  async findSessionByTokenHash(tokenHash: string, now: string): Promise<AuthenticatedSession | undefined> {
+    const [session] = await this.db.select().from(sessions).where(and(eq(sessions.tokenHash, tokenHash), gt(sessions.expiresAt, now))).limit(1);
+    if (!session) return undefined;
+    const [user] = await this.db.select().from(users).where(eq(users.id, session.userId)).limit(1);
+    if (!user) return undefined;
+    await this.db.update(sessions).set({ lastSeenAt: now }).where(eq(sessions.id, session.id));
+    return {
+      session: { ...session, lastSeenAt: now },
+      user: publicUser(userFromRecord(user))
+    };
+  }
+
+  async deleteSessionByTokenHash(tokenHash: string): Promise<void> {
+    await this.db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
+  }
+
+  async createOAuthState(input: OAuthState): Promise<void> {
+    await this.db.insert(oauthStates).values(input);
+  }
+
+  async consumeOAuthState(state: string, provider: string, now: string): Promise<OAuthState | undefined> {
+    const [row] = await this.db.select().from(oauthStates).where(and(eq(oauthStates.state, state), eq(oauthStates.provider, provider), gt(oauthStates.expiresAt, now))).limit(1);
+    await this.db.delete(oauthStates).where(eq(oauthStates.state, state));
+    return row;
+  }
+}
+
+function userFromRecord(user: typeof users.$inferSelect): ControlPlaneUser {
+  return {
+    ...user,
+    email: user.email ?? undefined,
+    avatarUrl: user.avatarUrl ?? undefined
+  };
 }

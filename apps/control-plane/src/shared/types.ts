@@ -1,10 +1,17 @@
-import type { RuntimeRegistrationRecord } from "./schema.js";
+import type { OAuthStateRecord, RuntimeRegistrationRecord, SessionRecord, UserRecord } from "./schema.js";
 
 export interface ControlPlaneRuntimeConfig {
   publicBaseUrl: string;
   rootDomain: string;
   runtimeLocalService: string;
   defaultUserId?: string;
+  auth: {
+    mode: "disabled" | "github" | "mock";
+    githubClientId?: string;
+    githubClientSecret?: string;
+    sessionCookieName: string;
+    sessionTtlSeconds: number;
+  };
   cloudflare: {
     mode: "live" | "mock";
     apiBaseUrl: string;
@@ -21,6 +28,24 @@ export type RuntimeRegistration = Omit<RuntimeRegistrationRecord, "dnsRecordId" 
   lastTokenRotatedAt?: string;
   lastError?: string;
 };
+export type ControlPlaneUser = Omit<UserRecord, "email" | "avatarUrl"> & {
+  email?: string;
+  avatarUrl?: string;
+};
+export type ControlPlaneSession = SessionRecord;
+export type OAuthState = OAuthStateRecord;
+
+export interface AuthenticatedUser {
+  id: string;
+  email?: string;
+  name: string;
+  avatarUrl?: string;
+}
+
+export interface AuthenticatedSession {
+  user: AuthenticatedUser;
+  session: ControlPlaneSession;
+}
 
 export interface ControlPlaneSummary {
   cloudflareMode: "live" | "mock";
@@ -28,6 +53,12 @@ export interface ControlPlaneSummary {
   publicBaseUrl: string;
   runtimeLocalService: string;
   runtimes: RuntimeRegistration[];
+}
+
+export interface AuthStatus {
+  authenticated: boolean;
+  authMode: ControlPlaneRuntimeConfig["auth"]["mode"];
+  user?: AuthenticatedUser;
 }
 
 export interface ConnectionBundle {

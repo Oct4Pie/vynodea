@@ -1,4 +1,5 @@
 import { createControlPlaneApi } from "./shared/api.js";
+import { ControlPlaneAuthService } from "./shared/auth.js";
 import { redactedRuntime } from "./shared/controlPlane.js";
 import { ControlPlaneService } from "./shared/controlPlane.js";
 import { createTunnelProvider } from "./shared/cloudflareTunnel.js";
@@ -16,6 +17,11 @@ interface Env {
   CLOUDFLARE_API_TOKEN?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
   CLOUDFLARE_ZONE_ID?: string;
+  CONTROL_PLANE_AUTH_MODE?: "github" | "mock" | "disabled";
+  GITHUB_OAUTH_CLIENT_ID?: string;
+  GITHUB_OAUTH_CLIENT_SECRET?: string;
+  SESSION_COOKIE_NAME?: string;
+  SESSION_TTL_SECONDS?: string;
 }
 
 export default {
@@ -23,8 +29,11 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/health" || url.pathname.startsWith("/api/")) {
       const config = controlPlaneConfig(env, url.origin);
-      const service = new ControlPlaneService(config, createTunnelProvider(config), new D1RuntimeRepository(env.DB));
+      const repository = new D1RuntimeRepository(env.DB);
+      const service = new ControlPlaneService(config, createTunnelProvider(config), repository);
+      const auth = new ControlPlaneAuthService(config, repository);
       const api = createControlPlaneApi({
+        auth,
         service,
         afterRuntimeProvisioned(runtime) {
           ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/provisioned.json`, redactedRuntime(runtime)));
@@ -45,6 +54,13 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     rootDomain: rootDomain(env),
     runtimeLocalService: runtimeLocalService(env),
     defaultUserId: "cloud-user",
+    auth: {
+      mode: env.CONTROL_PLANE_AUTH_MODE ?? "github",
+      githubClientId: env.GITHUB_OAUTH_CLIENT_ID,
+      githubClientSecret: env.GITHUB_OAUTH_CLIENT_SECRET,
+      sessionCookieName: env.SESSION_COOKIE_NAME ?? "devruntime_session",
+      sessionTtlSeconds: Number(env.SESSION_TTL_SECONDS ?? 60 * 60 * 24 * 30)
+    },
     cloudflare: {
       mode: cloudflareMode(env),
       apiBaseUrl: env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4",

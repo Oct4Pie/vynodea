@@ -52,7 +52,7 @@ It declares:
 
 ```txt
 ASSETS     Workers static assets for the React frontend
-DB         Cloudflare D1 database for runtime registrations
+DB         Cloudflare D1 database for users, sessions, OAuth state, and runtime registrations
 ARTIFACTS  Cloudflare R2 bucket for redacted provisioning receipts
 ```
 
@@ -85,6 +85,48 @@ Cloudflare Tunnel: Edit
 DNS: Edit
 ```
 
+## Control Plane Auth
+
+Production control-plane APIs require a session. The Worker supports GitHub OAuth for real deployments and mock auth only for tests/local development.
+
+Create a GitHub OAuth app with:
+
+```txt
+Homepage URL:
+  https://devruntime.dev
+
+Authorization callback URL:
+  https://devruntime.dev/api/auth/github/callback
+```
+
+Set the public client id in `apps/control-plane/wrangler.jsonc`:
+
+```jsonc
+{
+  "vars": {
+    "CONTROL_PLANE_AUTH_MODE": "github",
+    "GITHUB_OAUTH_CLIENT_ID": "..."
+  }
+}
+```
+
+Set the client secret as a Worker secret:
+
+```bash
+pnpm --filter @mcp-dev-runtime/control-plane exec wrangler secret put GITHUB_OAUTH_CLIENT_SECRET
+```
+
+Auth data is stored in D1:
+
+```txt
+users
+sessions
+oauth_states
+runtime_registrations.user_id
+```
+
+Runtime list/get/connection-bundle/token-rotation calls are scoped to the authenticated user. A user cannot see or rotate another user's runtime.
+
 Set these Worker vars in `wrangler.jsonc`:
 
 ```jsonc
@@ -95,7 +137,9 @@ Set these Worker vars in `wrangler.jsonc`:
     "CLOUDFLARE_ACCOUNT_ID": "...",
     "CLOUDFLARE_ZONE_ID": "...",
     "CLOUDFLARE_API_BASE_URL": "https://api.cloudflare.com/client/v4",
-    "CONTROL_PLANE_MODE": "live"
+    "CONTROL_PLANE_MODE": "live",
+    "CONTROL_PLANE_AUTH_MODE": "github",
+    "GITHUB_OAUTH_CLIENT_ID": "..."
   }
 }
 ```
@@ -131,6 +175,11 @@ Without those variables, both the Node API and Worker use deterministic mock pro
 ## API
 
 ```txt
+GET  /api/auth/me
+GET  /api/auth/github/start
+GET  /api/auth/github/callback
+POST /api/auth/logout
+
 GET  /api/summary
 GET  /api/runtimes
 POST /api/runtimes

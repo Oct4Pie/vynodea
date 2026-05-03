@@ -3,11 +3,13 @@ import { hc, type InferResponseType } from "hono/client";
 import type { ControlPlaneApi } from "../shared/api";
 
 const api = hc<ControlPlaneApi>("/");
+type AuthStatus = InferResponseType<typeof api.api.auth.me.$get>;
 type Summary = InferResponseType<typeof api.api.summary.$get>;
 type RuntimeRegistration = InferResponseType<typeof api.api.runtimes.$post>;
 type ConnectionBundle = InferResponseType<typeof api.api.runtimes[":id"]["connection-bundle"]["$get"]>;
 
 export function App() {
+  const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [slug, setSlug] = useState("");
   const [localService, setLocalService] = useState("");
@@ -16,8 +18,19 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    void loadSummary();
+    void loadInitialState();
   }, []);
+
+  async function loadInitialState() {
+    setError(null);
+    const nextAuth = await readResponse<AuthStatus>(await api.api.auth.me.$get());
+    setAuth(nextAuth);
+    if (nextAuth.authenticated) await loadSummary();
+    else {
+      setSummary(null);
+      setStatus("Sign in to manage runtime tunnels.");
+    }
+  }
 
   async function loadSummary() {
     setError(null);
@@ -58,6 +71,19 @@ export function App() {
     setStatus("Tunnel token rotated.");
   }
 
+  async function mockLogin() {
+    setError(null);
+    await readResponse(await api.api.auth["mock-login"].$post({ json: { name: "Local Dev User" } }));
+    await loadInitialState();
+  }
+
+  async function logout() {
+    setError(null);
+    await readResponse(await api.api.auth.logout.$post());
+    setSelectedBundle(null);
+    await loadInitialState();
+  }
+
   const suggestedSlug = useMemo(() => {
     const suffix = Math.random().toString(36).slice(2, 8);
     return `user-${suffix}`;
@@ -72,99 +98,141 @@ export function App() {
           <p id="status">{status}</p>
           {error ? <p className="error">{error}</p> : null}
         </div>
-        <button type="button" onClick={loadSummary}>
-          Refresh
-        </button>
-      </header>
-
-      <section className="band">
-        <div className="panel hero-panel">
-          <div>
-            <h2>Reserve a user runtime URL</h2>
-            <p>
-              Create a managed Cloudflare Tunnel and map a runtime slug like <code>{suggestedSlug}.{summary?.rootDomain ?? "devruntime.dev"}</code> to a
-              local MCP runtime.
-            </p>
-          </div>
-          <form className="provision-form" onSubmit={createRuntime}>
-            <label>
-              Slug
-              <input value={slug} onChange={(event) => setSlug(event.currentTarget.value)} placeholder={suggestedSlug} required />
-            </label>
-            <label>
-              Local service
-              <input
-                value={localService}
-                onChange={(event) => setLocalService(event.currentTarget.value)}
-                placeholder={summary?.runtimeLocalService ?? "http://127.0.0.1:3939"}
-              />
-            </label>
-            <button type="submit">Provision</button>
-          </form>
-        </div>
-      </section>
-
-      <section className="grid">
-        <div className="panel">
-          <div className="panel-header">
-            <h2>Runtimes</h2>
-            <span className="badge">{summary?.runtimes.length ?? 0}</span>
-          </div>
-          <div className="list">
-            {(summary?.runtimes ?? []).map((runtime) => (
-              <article className="item" key={runtime.id}>
-                <div className="row">
-                  <strong>{runtime.slug}</strong>
-                  <span className="badge">{runtime.status}</span>
-                </div>
-                <a href={runtime.publicUrl} target="_blank" rel="noreferrer">
-                  {runtime.publicUrl}
-                </a>
-                <code>{runtime.tunnelTarget}</code>
-                <span className="meta">{runtime.localService}</span>
-                <div className="button-row">
-                  <button type="button" onClick={() => loadBundle(runtime.id)}>
-                    Connection Bundle
-                  </button>
-                  <button type="button" onClick={() => rotateToken(runtime.id)}>
-                    Rotate Token
-                  </button>
-                </div>
-              </article>
-            ))}
-            {!summary?.runtimes.length ? <p className="empty">No runtimes provisioned yet.</p> : null}
-          </div>
-        </div>
-
-        <div className="panel">
-          <div className="panel-header">
-            <h2>Connection Bundle</h2>
-            <span className="badge">{selectedBundle ? selectedBundle.tunnelName : "none"}</span>
-          </div>
-          {selectedBundle ? (
-            <div className="bundle">
-              <label>
-                MCP URL
-                <input readOnly value={selectedBundle.mcpUrl} />
-              </label>
-              <label>
-                cloudflared command
-                <textarea readOnly value={selectedBundle.cloudflaredCommand.map(shellQuote).join(" ")} />
-              </label>
-              <label>
-                Runtime env
-                <textarea readOnly value={Object.entries(selectedBundle.env).map(([key, value]) => `${key}=${value}`).join("\n")} />
-              </label>
-              <label>
-                Tunnel token
-                <textarea readOnly value={selectedBundle.tunnelToken} />
-              </label>
-            </div>
+        <div className="topbar-actions">
+          {auth?.authenticated ? (
+            <>
+              <span className="meta">{auth.user?.name}</span>
+              <button type="button" onClick={loadSummary}>
+                Refresh
+              </button>
+              <button type="button" onClick={logout}>
+                Logout
+              </button>
+            </>
+          ) : auth?.authMode === "mock" ? (
+            <button type="button" onClick={mockLogin}>
+              Mock Login
+            </button>
           ) : (
-            <p className="empty">Select a runtime to view the CLI connection bundle.</p>
+            <a className="button-link" href="/api/auth/github/start">
+              GitHub Login
+            </a>
           )}
         </div>
-      </section>
+      </header>
+
+      {auth?.authenticated ? (
+        <>
+          <section className="band">
+            <div className="panel hero-panel">
+              <div>
+                <h2>Reserve a user runtime URL</h2>
+                <p>
+                  Create a managed Cloudflare Tunnel and map a runtime slug like <code>{suggestedSlug}.{summary?.rootDomain ?? "devruntime.dev"}</code> to a
+                  local MCP runtime.
+                </p>
+              </div>
+              <form className="provision-form" onSubmit={createRuntime}>
+                <label>
+                  Slug
+                  <input value={slug} onChange={(event) => setSlug(event.currentTarget.value)} placeholder={suggestedSlug} required />
+                </label>
+                <label>
+                  Local service
+                  <input
+                    value={localService}
+                    onChange={(event) => setLocalService(event.currentTarget.value)}
+                    placeholder={summary?.runtimeLocalService ?? "http://127.0.0.1:3939"}
+                  />
+                </label>
+                <button type="submit">Provision</button>
+              </form>
+            </div>
+          </section>
+
+          <section className="grid">
+            <div className="panel">
+              <div className="panel-header">
+                <h2>Runtimes</h2>
+                <span className="badge">{summary?.runtimes.length ?? 0}</span>
+              </div>
+              <div className="list">
+                {(summary?.runtimes ?? []).map((runtime) => (
+                  <article className="item" key={runtime.id}>
+                    <div className="row">
+                      <strong>{runtime.slug}</strong>
+                      <span className="badge">{runtime.status}</span>
+                    </div>
+                    <a href={runtime.publicUrl} target="_blank" rel="noreferrer">
+                      {runtime.publicUrl}
+                    </a>
+                    <code>{runtime.tunnelTarget}</code>
+                    <span className="meta">{runtime.localService}</span>
+                    <div className="button-row">
+                      <button type="button" onClick={() => loadBundle(runtime.id)}>
+                        Connection Bundle
+                      </button>
+                      <button type="button" onClick={() => rotateToken(runtime.id)}>
+                        Rotate Token
+                      </button>
+                    </div>
+                  </article>
+                ))}
+                {!summary?.runtimes.length ? <p className="empty">No runtimes provisioned yet.</p> : null}
+              </div>
+            </div>
+
+            <div className="panel">
+              <div className="panel-header">
+                <h2>Connection Bundle</h2>
+                <span className="badge">{selectedBundle ? selectedBundle.tunnelName : "none"}</span>
+              </div>
+              {selectedBundle ? (
+                <div className="bundle">
+                  <label>
+                    MCP URL
+                    <input readOnly value={selectedBundle.mcpUrl} />
+                  </label>
+                  <label>
+                    cloudflared command
+                    <textarea readOnly value={selectedBundle.cloudflaredCommand.map(shellQuote).join(" ")} />
+                  </label>
+                  <label>
+                    Runtime env
+                    <textarea readOnly value={Object.entries(selectedBundle.env).map(([key, value]) => `${key}=${value}`).join("\n")} />
+                  </label>
+                  <label>
+                    Tunnel token
+                    <textarea readOnly value={selectedBundle.tunnelToken} />
+                  </label>
+                </div>
+              ) : (
+                <p className="empty">Select a runtime to view the CLI connection bundle.</p>
+              )}
+            </div>
+          </section>
+        </>
+      ) : (
+        <section className="band">
+          <div className="panel hero-panel">
+            <div>
+              <h2>Sign in required</h2>
+              <p>Runtime tunnels, connection bundles, and token rotation are scoped to your account.</p>
+            </div>
+            <div className="provision-form">
+              {auth?.authMode === "mock" ? (
+                <button type="button" onClick={mockLogin}>
+                  Mock Login
+                </button>
+              ) : (
+                <a className="button-link" href="/api/auth/github/start">
+                  Continue with GitHub
+                </a>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
     </main>
   );
 }

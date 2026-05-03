@@ -17,7 +17,7 @@ export interface ControlPlaneServerHandle {
 export async function startControlPlaneServer(input: { config?: ControlPlaneConfig; service?: ControlPlaneService } = {}): Promise<ControlPlaneServerHandle> {
   const config = input.config ?? loadControlPlaneConfig();
   const service = input.service ?? new ControlPlaneService(config, createTunnelProvider(config), new JsonRuntimeRepository(config.statePath));
-  const api = createControlPlaneApi({ service });
+  const api = createControlPlaneApi({ service, anonymousUserId: config.defaultUserId ?? "local-dev-user" });
   const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client");
 
   const server = http.createServer(async (req, res) => {

@@ -11,6 +11,7 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID ?? process.env.DEVRUNTIME_CLOUDFLARE_ACCOUNT_ID;
   const zoneId = process.env.CLOUDFLARE_ZONE_ID ?? process.env.DEVRUNTIME_CLOUDFLARE_ZONE_ID;
   const liveCloudflare = Boolean(apiToken && accountId && zoneId);
+  const authMode = (process.env.DEVRUNTIME_CONTROL_PLANE_AUTH_MODE ?? process.env.CONTROL_PLANE_AUTH_MODE ?? "disabled") as "disabled" | "github" | "mock";
   return {
     host,
     port,
@@ -19,6 +20,13 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
     statePath: path.join(dataDir, "state.json"),
     rootDomain,
     runtimeLocalService: process.env.DEVRUNTIME_CONTROL_PLANE_RUNTIME_SERVICE ?? "http://127.0.0.1:3939",
+    auth: {
+      mode: authMode,
+      githubClientId: process.env.GITHUB_OAUTH_CLIENT_ID,
+      githubClientSecret: process.env.GITHUB_OAUTH_CLIENT_SECRET,
+      sessionCookieName: process.env.DEVRUNTIME_CONTROL_PLANE_SESSION_COOKIE ?? "devruntime_session",
+      sessionTtlSeconds: Number(process.env.DEVRUNTIME_CONTROL_PLANE_SESSION_TTL_SECONDS ?? 60 * 60 * 24 * 30)
+    },
     cloudflare: {
       mode: liveCloudflare ? "live" : "mock",
       apiBaseUrl: (process.env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4").replace(/\/$/, ""),

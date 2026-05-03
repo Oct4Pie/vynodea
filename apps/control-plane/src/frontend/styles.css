@@ -19,16 +19,22 @@ textarea {
   font: inherit;
 }
 
-button {
+button,
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 1px solid #aeb9c7;
   border-radius: 6px;
   background: #ffffff;
   color: #17202a;
   padding: 0.6rem 0.8rem;
   cursor: pointer;
+  text-decoration: none;
 }
 
-button:hover {
+button:hover,
+.button-link:hover {
   background: #edf2f7;
 }
 
@@ -89,6 +95,14 @@ main {
   border-bottom: 1px solid #d8dee7;
   background: #ffffff;
   padding: 1.25rem 1.5rem;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.6rem;
 }
 
 .eyebrow,
