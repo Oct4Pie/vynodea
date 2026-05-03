@@ -2,9 +2,11 @@ import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createControlPlaneApi } from "../shared/api.js";
 import { createTunnelProvider } from "./cloudflare.js";
-import { ControlPlaneService, HttpError, redactedRuntime, redactedRuntimes } from "./controlPlane.js";
+import { ControlPlaneService, HttpError } from "./controlPlane.js";
 import { loadControlPlaneConfig } from "./config.js";
+import { JsonRuntimeRepository } from "./stateStore.js";
 import type { ControlPlaneConfig } from "./types.js";
 
 export interface ControlPlaneServerHandle {
@@ -14,7 +16,8 @@ export interface ControlPlaneServerHandle {
 
 export async function startControlPlaneServer(input: { config?: ControlPlaneConfig; service?: ControlPlaneService } = {}): Promise<ControlPlaneServerHandle> {
   const config = input.config ?? loadControlPlaneConfig();
-  const service = input.service ?? new ControlPlaneService(config, createTunnelProvider(config));
+  const service = input.service ?? new ControlPlaneService(config, createTunnelProvider(config), new JsonRuntimeRepository(config.statePath));
+  const api = createControlPlaneApi({ service });
   const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client");
 
   const server = http.createServer(async (req, res) => {
@@ -25,11 +28,11 @@ export async function startControlPlaneServer(input: { config?: ControlPlaneConf
       }
       const url = new URL(req.url, `http://${req.headers.host ?? `${config.host}:${config.port}`}`);
       if (url.pathname === "/health") {
-        sendJson(res, 200, { ok: true });
+        await sendFetchResponse(res, await api.fetch(await nodeRequest(req, url)));
         return;
       }
       if (url.pathname.startsWith("/api/")) {
-        await handleApi({ req, res, url, service });
+        await sendFetchResponse(res, await api.fetch(await nodeRequest(req, url)));
         return;
       }
       await serveStatic({ res, url, staticRoot });
@@ -48,55 +51,6 @@ export async function startControlPlaneServer(input: { config?: ControlPlaneConf
     url: `http://${config.host}:${config.port}`,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())))
   };
-}
-
-async function handleApi(input: { req: IncomingMessage; res: ServerResponse; url: URL; service: ControlPlaneService }): Promise<void> {
-  if (input.req.method === "GET" && input.url.pathname === "/api/summary") {
-    const summary = await input.service.summary();
-    sendJson(input.res, 200, { ...summary, runtimes: redactedRuntimes(summary.runtimes) });
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/api/runtimes") {
-    sendJson(input.res, 200, redactedRuntimes(await input.service.listRuntimes()));
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/api/runtimes") {
-    const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      201,
-      redactedRuntime(
-        await input.service.createRuntime({
-          slug: requiredString(body.slug, "slug"),
-          localService: optionalString(body.localService),
-          userId: optionalString(body.userId)
-        })
-      )
-    );
-    return;
-  }
-
-  const runtimeMatch = input.url.pathname.match(/^\/api\/runtimes\/([^/]+)$/);
-  if (input.req.method === "GET" && runtimeMatch) {
-    sendJson(input.res, 200, redactedRuntime(await input.service.getRuntime(decodeURIComponent(runtimeMatch[1]))));
-    return;
-  }
-
-  const bundleMatch = input.url.pathname.match(/^\/api\/runtimes\/([^/]+)\/connection-bundle$/);
-  if (input.req.method === "GET" && bundleMatch) {
-    sendJson(input.res, 200, await input.service.connectionBundle(decodeURIComponent(bundleMatch[1])));
-    return;
-  }
-
-  const rotateMatch = input.url.pathname.match(/^\/api\/runtimes\/([^/]+)\/rotate-token$/);
-  if (input.req.method === "POST" && rotateMatch) {
-    sendJson(input.res, 200, redactedRuntime(await input.service.rotateTunnelToken(decodeURIComponent(rotateMatch[1]))));
-    return;
-  }
-
-  sendJson(input.res, 404, { error: "not_found" });
 }
 
 async function serveStatic(input: { res: ServerResponse; url: URL; staticRoot: string }): Promise<void> {
@@ -122,7 +76,16 @@ async function serveStatic(input: { res: ServerResponse; url: URL; staticRoot: s
   sendBuffer(input.res, 200, await fs.readFile(resolved), contentType(resolved));
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function nodeRequest(req: IncomingMessage, url: URL): Promise<Request> {
+  const body = req.method && !["GET", "HEAD"].includes(req.method) ? await readRawBody(req) : undefined;
+  return new Request(url, {
+    method: req.method,
+    headers: requestHeaders(req),
+    body: body ? new Uint8Array(body) : undefined
+  });
+}
+
+async function readRawBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
@@ -131,17 +94,25 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
     if (size > 100_000) throw new HttpError(413, "Request body too large.");
     chunks.push(buffer);
   }
-  const text = Buffer.concat(chunks).toString("utf8");
-  return text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  return Buffer.concat(chunks);
 }
 
-function requiredString(input: unknown, name: string): string {
-  if (typeof input !== "string" || !input.trim()) throw new HttpError(400, `${name} is required.`);
-  return input;
+function requestHeaders(req: IncomingMessage): Headers {
+  const headers = new Headers();
+  for (const [key, value] of Object.entries(req.headers)) {
+    if (Array.isArray(value)) {
+      for (const item of value) headers.append(key, item);
+    } else if (value !== undefined) {
+      headers.set(key, value);
+    }
+  }
+  return headers;
 }
 
-function optionalString(input: unknown): string | undefined {
-  return typeof input === "string" && input.trim() ? input : undefined;
+async function sendFetchResponse(res: ServerResponse, response: Response): Promise<void> {
+  res.writeHead(response.status, Object.fromEntries(response.headers.entries()));
+  const buffer = Buffer.from(await response.arrayBuffer());
+  res.end(buffer);
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

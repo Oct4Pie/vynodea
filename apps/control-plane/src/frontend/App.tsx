@@ -1,4 +1,6 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import { hc } from "hono/client";
+import type { ControlPlaneApi } from "../shared/api";
 
 interface RuntimeRegistration {
   id: string;
@@ -35,6 +37,8 @@ interface ConnectionBundle {
   env: Record<string, string>;
 }
 
+const api = hc<ControlPlaneApi>("/");
+
 export function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [slug, setSlug] = useState("");
@@ -49,7 +53,7 @@ export function App() {
 
   async function loadSummary() {
     setError(null);
-    const next = await fetchJson<Summary>("/api/summary");
+    const next = await readResponse<Summary>(await api.api.summary.$get());
     setSummary(next);
     setStatus(`${next.runtimes.length} runtime${next.runtimes.length === 1 ? "" : "s"} · Cloudflare ${next.cloudflareMode}`);
   }
@@ -59,10 +63,7 @@ export function App() {
     setError(null);
     setStatus("Provisioning runtime tunnel...");
     try {
-      const runtime = await postJson<RuntimeRegistration>("/api/runtimes", {
-        slug,
-        localService: localService || undefined
-      });
+      const runtime = await readResponse<RuntimeRegistration>(await api.api.runtimes.$post({ json: { slug, localService: localService || undefined } }));
       setSlug("");
       setLocalService("");
       await loadSummary();
@@ -76,14 +77,14 @@ export function App() {
 
   async function loadBundle(runtimeId: string) {
     setError(null);
-    const bundle = await fetchJson<ConnectionBundle>(`/api/runtimes/${encodeURIComponent(runtimeId)}/connection-bundle`);
+    const bundle = await readResponse<ConnectionBundle>(await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } }));
     setSelectedBundle(bundle);
   }
 
   async function rotateToken(runtimeId: string) {
     setError(null);
     setStatus("Rotating tunnel token...");
-    await postJson(`/api/runtimes/${encodeURIComponent(runtimeId)}/rotate-token`, {});
+    await readResponse<RuntimeRegistration>(await api.api.runtimes[":id"]["rotate-token"].$post({ param: { id: runtimeId } }));
     await loadSummary();
     await loadBundle(runtimeId);
     setStatus("Tunnel token rotated.");
@@ -200,18 +201,7 @@ export function App() {
   );
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
-  return response.json() as Promise<T>;
-}
-
-async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body)
-  });
+async function readResponse<T>(response: Response): Promise<T> {
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
   return response.json() as Promise<T>;
 }

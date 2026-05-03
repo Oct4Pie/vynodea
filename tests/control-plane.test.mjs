@@ -8,26 +8,31 @@ import test from "node:test";
 import { CloudflareTunnelProvider } from "../apps/control-plane/dist/server/cloudflare.js";
 import { ControlPlaneService } from "../apps/control-plane/dist/server/controlPlane.js";
 import { startControlPlaneServer } from "../apps/control-plane/dist/server/index.js";
+import { JsonRuntimeRepository } from "../apps/control-plane/dist/server/stateStore.js";
 import worker from "../apps/control-plane/dist/worker/worker.js";
 
 test("control plane API provisions runtime slugs and returns connection bundles", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-control-plane-"));
   const port = await freePort();
   const config = configFor(dataDir, port);
-  const service = new ControlPlaneService(config, {
-    async provision(input) {
-      return {
-        tunnelId: "11111111-2222-3333-4444-555555555555",
-        tunnelName: `devruntime-${input.slug}`,
-        tunnelTarget: "11111111-2222-3333-4444-555555555555.cfargotunnel.com",
-        tunnelToken: "secret-tunnel-token",
-        dnsRecordId: "dns_123"
-      };
+  const service = new ControlPlaneService(
+    config,
+    {
+      async provision(input) {
+        return {
+          tunnelId: "11111111-2222-3333-4444-555555555555",
+          tunnelName: `devruntime-${input.slug}`,
+          tunnelTarget: "11111111-2222-3333-4444-555555555555.cfargotunnel.com",
+          tunnelToken: "secret-tunnel-token",
+          dnsRecordId: "dns_123"
+        };
+      },
+      async rotateToken() {
+        return "rotated-tunnel-token";
+      }
     },
-    async rotateToken() {
-      return "rotated-tunnel-token";
-    }
-  });
+    new JsonRuntimeRepository(config.statePath)
+  );
   const handle = await startControlPlaneServer({ config, service });
   try {
     const html = await fetch(`${handle.url}/`).then((response) => response.text());
@@ -263,29 +268,47 @@ class FakeD1 {
   prepare(sql) {
     const db = this;
     let params = [];
+    const selectRows = () => {
+      if (sql.includes('from "runtime_registrations"') && sql.includes("order by")) {
+        return [...db.rows].sort((a, b) => b.created_at.localeCompare(a.created_at));
+      }
+      if (sql.includes('from "runtime_registrations"') && sql.includes('"slug" = ?') && sql.includes('"status" <> ?')) {
+        const row = db.rows.find((row) => row.slug === params[0] && row.status !== params[1]);
+        return row ? [row] : [];
+      }
+      if (sql.includes('from "runtime_registrations"') && sql.includes('"id" = ?') && sql.includes('"slug" = ?')) {
+        const row = db.rows.find((row) => row.id === params[0] || row.slug === params[1]);
+        return row ? [row] : [];
+      }
+      if (sql.startsWith("select * from runtime_registrations order by created_at")) {
+        return [...db.rows].sort((a, b) => b.created_at.localeCompare(a.created_at));
+      }
+      if (sql.startsWith("select * from runtime_registrations where id = ? or slug = ?")) {
+        const row = db.rows.find((row) => row.id === params[0] || row.slug === params[1]);
+        return row ? [row] : [];
+      }
+      if (sql.startsWith("select id from runtime_registrations where slug = ?")) {
+        const row = db.rows.find((row) => row.slug === params[0] && row.status !== "revoked");
+        return row ? [{ id: row.id }] : [];
+      }
+      throw new Error(`Unsupported D1 select query: ${sql}`);
+    };
     return {
       bind(...input) {
         params = input;
         return this;
       },
       async all() {
-        if (sql.startsWith("select * from runtime_registrations order by created_at")) {
-          return { results: [...db.rows].sort((a, b) => b.created_at.localeCompare(a.created_at)), success: true, meta: {} };
-        }
-        throw new Error(`Unsupported D1 all query: ${sql}`);
+        return { results: selectRows(), success: true, meta: {} };
+      },
+      async raw() {
+        return selectRows().map(rowToRuntimeRegistrationValues);
       },
       async first() {
-        if (sql.startsWith("select * from runtime_registrations where id = ? or slug = ?")) {
-          return db.rows.find((row) => row.id === params[0] || row.slug === params[1]) ?? null;
-        }
-        if (sql.startsWith("select id from runtime_registrations where slug = ?")) {
-          const row = db.rows.find((row) => row.slug === params[0] && row.status !== "revoked");
-          return row ? { id: row.id } : null;
-        }
-        throw new Error(`Unsupported D1 first query: ${sql}`);
+        return selectRows()[0] ?? null;
       },
       async run() {
-        if (sql.startsWith("insert into runtime_registrations")) {
+        if (sql.startsWith('insert into "runtime_registrations"') || sql.startsWith("insert into runtime_registrations")) {
           db.rows.push({
             id: params[0],
             user_id: params[1],
@@ -306,12 +329,25 @@ class FakeD1 {
           });
           return { success: true, meta: {} };
         }
-        if (sql.startsWith("update runtime_registrations set tunnel_token = ?")) {
-          const row = db.rows.find((item) => item.id === params[3]);
+        if (sql.startsWith('update "runtime_registrations"') || sql.startsWith("update runtime_registrations set tunnel_token = ?")) {
+          const row = db.rows.find((item) => item.id === params[params.length - 1]);
           if (row) {
-            row.tunnel_token = params[0];
-            row.last_token_rotated_at = params[1];
-            row.updated_at = params[2];
+            row.id = params[0];
+            row.user_id = params[1];
+            row.slug = params[2];
+            row.hostname = params[3];
+            row.public_url = params[4];
+            row.tunnel_id = params[5];
+            row.tunnel_name = params[6];
+            row.tunnel_target = params[7];
+            row.tunnel_token = params[8];
+            row.dns_record_id = params[9];
+            row.local_service = params[10];
+            row.status = params[11];
+            row.created_at = params[12];
+            row.updated_at = params[13];
+            row.last_token_rotated_at = params[14];
+            row.last_error = params[15];
           }
           return { success: true, meta: {} };
         }
@@ -319,4 +355,25 @@ class FakeD1 {
       }
     };
   }
+}
+
+function rowToRuntimeRegistrationValues(row) {
+  return [
+    row.id,
+    row.user_id,
+    row.slug,
+    row.hostname,
+    row.public_url,
+    row.tunnel_id,
+    row.tunnel_name,
+    row.tunnel_target,
+    row.tunnel_token,
+    row.dns_record_id,
+    row.local_service,
+    row.status,
+    row.created_at,
+    row.updated_at,
+    row.last_token_rotated_at,
+    row.last_error
+  ];
 }
