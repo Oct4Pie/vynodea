@@ -655,6 +655,38 @@ test("git diff can be scoped to a workspace-relative path", async () => {
   });
 });
 
+test("pull request drafts capture normalized branch metadata and workspace diff", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "pr-draft" });
+    await controller.writeFile({ path: "src/feature.txt", content: "new feature\n" });
+    await controller.writeFile({ path: "src/ignore.txt", content: "not in scoped draft\n" });
+
+    const draft = await controller.draftPullRequest({
+      title: "Add Feature",
+      description: "Implements the feature for review.",
+      branchName: "add feature",
+      targetBranch: "develop",
+      sourceRepo: "acme/app",
+      paths: ["src/feature.txt"]
+    });
+
+    assert.equal(draft.workspaceId, workspace.id);
+    assert.equal(draft.branchName, "devruntime/add-feature");
+    assert.equal(draft.targetBranch, "develop");
+    assert.equal(draft.sourceRepo, "acme/app");
+    assert.match(draft.diff, /src\/feature\.txt/);
+    assert.doesNotMatch(draft.diff, /src\/ignore\.txt/);
+
+    const listed = await controller.listPullRequestDrafts();
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].id, draft.id);
+
+    const detail = await controller.getPullRequestDraft({ draftId: draft.id });
+    assert.match(detail.diff, /new feature/);
+    await assert.rejects(() => controller.draftPullRequest({ title: "Bad", description: "", paths: ["../outside"] }), /Path traversal/);
+  });
+});
+
 test("git branch checkout commit and restore approval flow", async () => {
   await withController(
     async (controller) => {

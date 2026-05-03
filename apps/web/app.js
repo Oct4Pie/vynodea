@@ -13,8 +13,9 @@ async function loadSummary() {
   state.summary = summary;
   renderWorkspaces(summary.workspaces ?? []);
   renderApprovals(summary.approvals ?? []);
+  renderPrDrafts(summary.prDrafts ?? []);
   renderAudit(summary.audit ?? []);
-  setStatus(`${summary.workspaces?.length ?? 0} workspace(s), ${summary.pendingApprovals ?? 0} pending approval(s)`);
+  setStatus(`${summary.workspaces?.length ?? 0} workspace(s), ${summary.pendingApprovals ?? 0} pending approval(s), ${summary.prDrafts?.length ?? 0} PR draft(s)`);
 }
 
 async function loadDiff() {
@@ -54,6 +55,34 @@ function renderApprovals(approvals) {
     )
   );
   if (!approvals.length) container.append(empty("No approval requests."));
+}
+
+function renderPrDrafts(drafts) {
+  document.getElementById("pr-draft-count").textContent = String(drafts.length);
+  const container = document.getElementById("pr-drafts");
+  container.replaceChildren(
+    ...drafts.map((draft) =>
+      item([
+        row([strong(draft.title), row([badge(draft.status), actionButton("View Diff", () => loadPrDraftDiff(draft.id))])]),
+        meta(`${draft.sourceRepo ?? "unlinked repo"} · ${draft.targetBranch} ← ${draft.branchName}`),
+        meta(`${draft.id} · workspace ${draft.workspaceId}`),
+        draft.description ? meta(draft.description.slice(0, 220)) : meta("No description provided.")
+      ])
+    )
+  );
+  if (!drafts.length) container.append(empty("No PR drafts yet."));
+}
+
+async function loadPrDraftDiff(draftId) {
+  const target = document.getElementById("diff");
+  target.textContent = "Loading PR draft diff...";
+  const response = await fetch(`/admin/pr-drafts/${encodeURIComponent(draftId)}`);
+  if (!response.ok) {
+    target.textContent = `Failed to load PR draft diff: HTTP ${response.status}`;
+    return;
+  }
+  const draft = await response.json();
+  target.textContent = draft.diff || "No diff captured for this draft.";
 }
 
 function renderAudit(entries) {
@@ -118,6 +147,14 @@ function badge(text) {
   const node = document.createElement("span");
   node.className = "badge";
   node.textContent = text ?? "";
+  return node;
+}
+
+function actionButton(text, onClick) {
+  const node = document.createElement("button");
+  node.type = "button";
+  node.textContent = text;
+  node.addEventListener("click", onClick);
   return node;
 }
 

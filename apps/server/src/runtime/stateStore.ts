@@ -5,6 +5,7 @@ import type {
   ManagedProcess,
   Preview,
   Project,
+  PullRequestDraft,
   RuntimeProviderName,
   RuntimeState,
   Workspace,
@@ -19,7 +20,8 @@ const emptyState: RuntimeState = {
   workspaces: [],
   approvals: [],
   processes: [],
-  previews: []
+  previews: [],
+  pullRequestDrafts: []
 };
 
 export class StateStore {
@@ -38,6 +40,7 @@ export class StateStore {
       approvals: db.prepare("select * from approvals order by created_at").all().map(approvalFromRow),
       processes: db.prepare("select * from processes order by started_at").all().map(processFromRow),
       previews: db.prepare("select * from previews order by created_at").all().map(previewFromRow),
+      pullRequestDrafts: db.prepare("select * from pull_request_drafts order by created_at").all().map(pullRequestDraftFromRow),
       currentWorkspaceId: getSetting(db, "current_workspace_id")
     };
     return state;
@@ -52,6 +55,7 @@ export class StateStore {
       db.exec("delete from approvals");
       db.exec("delete from processes");
       db.exec("delete from previews");
+      db.exec("delete from pull_request_drafts");
       db.exec("delete from runtime_settings where key = 'current_workspace_id'");
 
       const insertProject = db.prepare(
@@ -146,6 +150,34 @@ export class StateStore {
         );
       }
 
+      const insertPullRequestDraft = db.prepare(
+        `insert into pull_request_drafts (
+          id, workspace_id, title, description, branch_name, target_branch, base_sha,
+          work_ref, source_repo, diff_path, paths_json, status, created_by,
+          created_at, updated_at, published_at
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const draft of state.pullRequestDrafts) {
+        insertPullRequestDraft.run(
+          draft.id,
+          draft.workspaceId,
+          draft.title,
+          draft.description,
+          draft.branchName,
+          draft.targetBranch,
+          draft.baseSha,
+          draft.workRef ?? null,
+          draft.sourceRepo ?? null,
+          draft.diffPath,
+          JSON.stringify(draft.paths ?? []),
+          draft.status,
+          draft.createdBy,
+          draft.createdAt,
+          draft.updatedAt,
+          draft.publishedAt ?? null
+        );
+      }
+
       if (state.currentWorkspaceId) {
         db.prepare("insert into runtime_settings (key, value) values ('current_workspace_id', ?)").run(state.currentWorkspaceId);
       }
@@ -207,6 +239,7 @@ function normalizeState(state: Partial<RuntimeState>): RuntimeState {
     approvals: state.approvals ?? emptyState.approvals,
     processes: state.processes ?? emptyState.processes,
     previews: state.previews ?? emptyState.previews,
+    pullRequestDrafts: state.pullRequestDrafts ?? emptyState.pullRequestDrafts,
     currentWorkspaceId: state.currentWorkspaceId
   };
 }
@@ -291,6 +324,28 @@ function previewFromRow(row: unknown): Preview {
     status: stringValue(record.status) as Preview["status"],
     createdAt: stringValue(record.created_at),
     closedAt: nullableString(record.closed_at)
+  };
+}
+
+function pullRequestDraftFromRow(row: unknown): PullRequestDraft {
+  const record = row as Record<string, string | null>;
+  return {
+    id: stringValue(record.id),
+    workspaceId: stringValue(record.workspace_id),
+    title: stringValue(record.title),
+    description: stringValue(record.description),
+    branchName: stringValue(record.branch_name),
+    targetBranch: stringValue(record.target_branch),
+    baseSha: stringValue(record.base_sha),
+    workRef: nullableString(record.work_ref),
+    sourceRepo: nullableString(record.source_repo),
+    diffPath: stringValue(record.diff_path),
+    paths: JSON.parse(stringValue(record.paths_json) || "[]") as string[],
+    status: stringValue(record.status) as PullRequestDraft["status"],
+    createdBy: stringValue(record.created_by) as PullRequestDraft["createdBy"],
+    createdAt: stringValue(record.created_at),
+    updatedAt: stringValue(record.updated_at),
+    publishedAt: nullableString(record.published_at)
   };
 }
 

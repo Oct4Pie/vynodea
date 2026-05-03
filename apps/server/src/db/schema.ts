@@ -81,6 +81,25 @@ create table if not exists previews (
   closed_at text
 );
 
+create table if not exists pull_request_drafts (
+  id text primary key,
+  workspace_id text not null,
+  title text not null,
+  description text not null,
+  branch_name text not null,
+  target_branch text not null,
+  base_sha text not null,
+  work_ref text,
+  source_repo text,
+  diff_path text not null,
+  paths_json text not null,
+  status text not null,
+  created_by text not null,
+  created_at text not null,
+  updated_at text not null,
+  published_at text
+);
+
 create table if not exists audit_logs (
   id text primary key,
   timestamp text not null,

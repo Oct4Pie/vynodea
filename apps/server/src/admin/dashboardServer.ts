@@ -115,14 +115,16 @@ async function handleAdminRequest(input: {
   audit: AuditLogger;
 }): Promise<void> {
   if (input.req.method === "GET" && input.url.pathname === "/admin/summary") {
-    const [workspaces, approvals, auditEntries] = await Promise.all([
+    const [workspaces, approvals, auditEntries, prDrafts] = await Promise.all([
       input.controller.listWorkspaces(),
       input.controller.listApprovals(),
-      input.audit.list({ limit: 25 })
+      input.audit.list({ limit: 25 }),
+      input.controller.listPullRequestDrafts({ all: true })
     ]);
     sendJson(input.res, 200, {
       workspaces,
       approvals,
+      prDrafts,
       audit: auditEntries,
       pendingApprovals: approvals.filter((approval) => approval.status === "pending").length
     });
@@ -147,6 +149,17 @@ async function handleAdminRequest(input: {
 
   if (input.req.method === "GET" && input.url.pathname === "/admin/approvals") {
     sendJson(input.res, 200, await input.controller.listApprovals());
+    return;
+  }
+
+  if (input.req.method === "GET" && input.url.pathname === "/admin/pr-drafts") {
+    sendJson(input.res, 200, await input.controller.listPullRequestDrafts({ all: true }));
+    return;
+  }
+
+  const prDraftMatch = input.url.pathname.match(/^\/admin\/pr-drafts\/([^/]+)$/);
+  if (input.req.method === "GET" && prDraftMatch) {
+    sendJson(input.res, 200, await input.controller.getPullRequestDraft({ draftId: decodeURIComponent(prDraftMatch[1]) }));
     return;
   }
 

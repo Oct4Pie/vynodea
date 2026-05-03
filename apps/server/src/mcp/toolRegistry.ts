@@ -1188,6 +1188,50 @@ function registerCompactTools(
   registerTool(
     server,
     audit,
+    "github.manage",
+    "Prepare GitHub pull request drafts without giving the agent GitHub credentials or creating a remote PR. Use draft_pr when work is ready for human review; the runtime stores title, description, normalized devruntime/* branch name, and the current workspace diff for the dashboard.",
+    {
+      action: z.enum(["status", "draft_pr", "list_pr_drafts", "get_pr_draft"]).describe("GitHub integration operation to perform."),
+      title: z.string().min(1).max(200).optional(),
+      description: z.string().max(20_000).optional(),
+      branchName: z.string().max(160).optional().describe("Suggested PR branch name. The runtime normalizes it to devruntime/*."),
+      targetBranch: z.string().max(160).optional().describe("Target branch for the future PR, usually main or develop."),
+      sourceRepo: z.string().max(300).optional().describe("Optional GitHub repo label such as owner/repo until source metadata is connected."),
+      paths: z.array(z.string()).max(100).optional().describe("Optional workspace-relative paths to include in the draft diff."),
+      draftId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
+        case "status":
+          requireScope("github:read");
+          return json({ enabled: true, mode: "draft_only", createsRemotePr: false, branchPrefix: "devruntime/" });
+        case "draft_pr":
+          requireScope("github:pr_draft");
+          return json(
+            await controller.draftPullRequest({
+              title: required(args.title, "title"),
+              description: args.description ?? "",
+              branchName: args.branchName,
+              targetBranch: args.targetBranch,
+              sourceRepo: args.sourceRepo,
+              paths: args.paths
+            })
+          );
+        case "list_pr_drafts":
+          requireScope("github:read");
+          return json(await controller.listPullRequestDrafts());
+        case "get_pr_draft":
+          requireScope("github:read");
+          return json(await controller.getPullRequestDraft({ draftId: required(args.draftId, "draftId") }));
+      }
+      throw new PolicyDeniedError(`Unsupported github.manage action: ${args.action}`);
+    },
+    (args) => (args.action === "draft_pr" ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
     "secrets.manage",
     "List, set, or use workspace secrets without exposing raw secret values to the model. Use list to discover secret names and use to inject one secret into a command environment. Raw secret reads are intentionally unavailable; setting secrets may require approval.",
     {
@@ -1423,6 +1467,10 @@ function annotationsForTool(name: string): ToolAnnotations {
     return { title, readOnlyHint: false, destructiveHint: name === "git.restore", idempotentHint: false, openWorldHint: false };
   }
 
+  if (name === "github.manage") {
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
+  }
+
   if (name.startsWith("fs.delete") || name.startsWith("workspace.delete") || name.startsWith("workspace.restore") || name.startsWith("git.restore")) {
     return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
   }
@@ -1515,7 +1563,7 @@ function outputSchemaForTool(name: string): z.ZodObject<any> | undefined {
   if (name === "workspace.manage" || name.startsWith("workspace.") || name === "template.list") return workspaceOutput;
   if (name === "preview.manage" || name.startsWith("preview.") || name === "port.status" || name === "service.manage" || name.startsWith("service.") || name === "devserver.detect") return previewOutput;
   if (name === "browser.manage" || name.startsWith("browser.") || name === "fs.attach") return browserOutput;
-  if (name === "fs.manage" || name.startsWith("fs.") || name === "git.manage" || name.startsWith("git.") || name === "approval.manage" || name.startsWith("approval.") || name === "network.manage" || name.startsWith("network.") || name === "secrets.manage" || name.startsWith("secrets.") || name === "audit.list" || name === "runtime.status") return textOutput;
+  if (name === "fs.manage" || name.startsWith("fs.") || name === "git.manage" || name.startsWith("git.") || name === "github.manage" || name === "approval.manage" || name.startsWith("approval.") || name === "network.manage" || name.startsWith("network.") || name === "secrets.manage" || name.startsWith("secrets.") || name === "audit.list" || name === "runtime.status") return textOutput;
   return undefined;
 }
 

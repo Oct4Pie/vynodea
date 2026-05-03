@@ -43,6 +43,7 @@ test("dashboard serves static app and local admin endpoints", async () => {
   const workspace = await controller.createWorkspace({ name: "dashboard-test", template: "blank-node" });
   await controller.writeFile({ path: "DASHBOARD.md", content: "dashboard smoke\n" });
   const approval = await controller.requestApproval({ action: "test.action", reason: "dashboard test", risk: "high", workspaceId: workspace.id });
+  const draft = await controller.draftPullRequest({ title: "Dashboard draft", description: "Review this change.", branchName: "dashboard draft", sourceRepo: "acme/dashboard" });
   await new AuditLogger(config.auditLogPath).record({ tool: "fs.write", args: { path: "DASHBOARD.md" }, risk: "medium", result: "success" });
 
   const handle = await startDashboardServer(controller, config, { port });
@@ -54,9 +55,14 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(summary.workspaces.length, 1);
     assert.equal(summary.pendingApprovals, 1);
     assert.equal(summary.audit.length, 1);
+    assert.equal(summary.prDrafts.length, 1);
 
     const diff = await fetch(`${handle.url}/admin/diff`).then((response) => response.text());
     assert.match(diff, /DASHBOARD.md/);
+
+    const draftDetail = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`).then((response) => response.json());
+    assert.equal(draftDetail.branchName, "devruntime/dashboard-draft");
+    assert.match(draftDetail.diff, /DASHBOARD.md/);
 
     const storage = await fetch(`${handle.url}/admin/storage`).then((response) => response.json());
     assert.equal(storage.workspaceId, workspace.id);

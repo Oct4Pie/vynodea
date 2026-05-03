@@ -13,6 +13,7 @@ import {
   type ExecInput,
   type ExecResult,
   type Project,
+  type PullRequestDraft,
   type RuntimeState,
   type SecretMetadata,
   type Service,
@@ -1133,6 +1134,68 @@ export class RuntimeController {
     return approval;
   }
 
+  async draftPullRequest(input: {
+    workspaceId?: string;
+    title: string;
+    description: string;
+    branchName?: string;
+    targetBranch?: string;
+    paths?: string[];
+    sourceRepo?: string;
+  }): Promise<PullRequestDraft & { diff: string; warnings: string[] }> {
+    const state = await this.store.read();
+    const workspace = input.workspaceId ? this.findWorkspace(state, input.workspaceId) : await this.currentWorkspace();
+    const title = input.title.trim();
+    if (!title) throw new PolicyDeniedError("PR draft title cannot be empty.");
+    const branchName = normalizePrBranchName(input.branchName || title, workspace.id);
+    const targetBranch = normalizeTargetBranch(input.targetBranch ?? "main");
+    const paths = input.paths?.length ? input.paths.map(normalizeWorkspaceRelativePath) : undefined;
+    const baseSha = await this.gitHeadSha(workspace);
+    const workRef = await this.gitCurrentBranch(workspace);
+    const diff = await this.diffForDraft(workspace, paths);
+    const draftId = id("prdraft");
+    const diffPath = path.join(workspace.rootPath, ".runtime", "pr-drafts", `${draftId}.diff`);
+    await fs.mkdir(path.dirname(diffPath), { recursive: true });
+    await fs.writeFile(diffPath, diff, "utf8");
+    const now = new Date().toISOString();
+    const draft: PullRequestDraft = {
+      id: draftId,
+      workspaceId: workspace.id,
+      title,
+      description: input.description.trim(),
+      branchName,
+      targetBranch,
+      baseSha,
+      workRef,
+      sourceRepo: input.sourceRepo,
+      diffPath,
+      paths,
+      status: "draft",
+      createdBy: "agent",
+      createdAt: now,
+      updatedAt: now
+    };
+    state.pullRequestDrafts.push(draft);
+    await this.store.write(state);
+    this.logger.info("Pull request draft created", { draftId, workspaceId: workspace.id, branchName, targetBranch });
+    return { ...draft, diff, warnings: diff.trim() ? [] : ["No diff was captured for this draft."] };
+  }
+
+  async listPullRequestDrafts(input: { workspaceId?: string; all?: boolean } = {}): Promise<PullRequestDraft[]> {
+    const state = await this.store.read();
+    if (input.all) return state.pullRequestDrafts;
+    const workspaceId = input.workspaceId ?? state.currentWorkspaceId;
+    return state.pullRequestDrafts.filter((draft) => !workspaceId || draft.workspaceId === workspaceId);
+  }
+
+  async getPullRequestDraft(input: { draftId: string }): Promise<PullRequestDraft & { diff: string }> {
+    const state = await this.store.read();
+    const draft = state.pullRequestDrafts.find((item) => item.id === input.draftId);
+    if (!draft) throw new NotFoundError(`PR draft not found: ${input.draftId}`);
+    const diff = await fs.readFile(draft.diffPath, "utf8").catch(() => "");
+    return { ...draft, diff };
+  }
+
   async gitStatus(): Promise<string> {
     const workspace = await this.currentWorkspace();
     const result = await execa("git", ["status", "--short"], { cwd: workspace.repoPath, reject: false });
@@ -1220,6 +1283,25 @@ export class RuntimeController {
         .join("\n")}`);
     }
     return fileDiffs.join("\n");
+  }
+
+  private async gitHeadSha(workspace: Workspace): Promise<string> {
+    const result = await execa("git", ["rev-parse", "HEAD"], { cwd: workspace.repoPath, reject: false });
+    return result.exitCode === 0 ? result.stdout.trim() : "";
+  }
+
+  private async gitCurrentBranch(workspace: Workspace): Promise<string | undefined> {
+    const result = await execa("git", ["branch", "--show-current"], { cwd: workspace.repoPath, reject: false });
+    return result.stdout.trim() || undefined;
+  }
+
+  private async diffForDraft(workspace: Workspace, paths?: string[]): Promise<string> {
+    if (!paths?.length) return this.gitDiff(workspace);
+    const chunks: string[] = [];
+    for (const filePath of paths) {
+      chunks.push(await this.gitDiff(workspace, { path: filePath }));
+    }
+    return chunks.filter(Boolean).join("\n");
   }
 
   private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
@@ -1355,6 +1437,28 @@ function slugify(value: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 80);
+}
+
+function normalizePrBranchName(input: string, workspaceId: string): string {
+  const raw = input.trim().replace(/^refs\/heads\//, "");
+  const withoutPrefix = raw.startsWith("devruntime/") ? raw.slice("devruntime/".length) : raw;
+  const slug = withoutPrefix
+    .toLowerCase()
+    .replace(/[^a-z0-9._/-]+/g, "-")
+    .replace(/\/+/g, "/")
+    .replace(/(^[./-]+|[./-]+$)/g, "")
+    .replace(/\.\./g, ".")
+    .slice(0, 120);
+  const suffix = slug || `pr-${workspaceId.replace(/^ws_/, "")}`;
+  const branch = `devruntime/${suffix}`;
+  assertSafeGitRef(branch);
+  return branch;
+}
+
+function normalizeTargetBranch(input: string): string {
+  const branch = input.trim().replace(/^refs\/heads\//, "");
+  assertSafeGitRef(branch);
+  return branch;
 }
 
 const DEFAULT_IGNORED_NAMES = new Set([".git", "node_modules", ".npm-cache", ".runtime", "dist", "coverage", ".next", ".cache"]);

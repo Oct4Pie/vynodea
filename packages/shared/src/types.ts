@@ -40,6 +40,7 @@ export interface RuntimeState {
   approvals: Approval[];
   processes: ManagedProcess[];
   previews: Preview[];
+  pullRequestDrafts: PullRequestDraft[];
   currentWorkspaceId?: string;
 }
 
@@ -111,6 +112,25 @@ export interface Preview {
   status: "open" | "closed";
   createdAt: string;
   closedAt?: string;
+}
+
+export interface PullRequestDraft {
+  id: string;
+  workspaceId: string;
+  title: string;
+  description: string;
+  branchName: string;
+  targetBranch: string;
+  baseSha: string;
+  workRef?: string;
+  sourceRepo?: string;
+  diffPath: string;
+  paths?: string[];
+  status: "draft" | "rejected" | "published";
+  createdBy: "agent" | "user";
+  createdAt: string;
+  updatedAt: string;
+  publishedAt?: string;
 }
 
 export interface WorkspaceSnapshot {
