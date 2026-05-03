@@ -1,8 +1,8 @@
 import { createControlPlaneApi } from "./shared/api.js";
 import { redactedRuntime } from "./shared/controlPlane.js";
 import { ControlPlaneService } from "./shared/controlPlane.js";
+import { createTunnelProvider } from "./shared/cloudflareTunnel.js";
 import type { ControlPlaneRuntimeConfig, RuntimeRegistration } from "./shared/types.js";
-import { WorkerCloudflareTunnelProvider } from "./worker/cloudflare.js";
 import { D1RuntimeRepository } from "./worker/d1Repository.js";
 
 interface Env {
@@ -23,7 +23,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/health" || url.pathname.startsWith("/api/")) {
       const config = controlPlaneConfig(env, url.origin);
-      const service = new ControlPlaneService(config, new WorkerCloudflareTunnelProvider(config), new D1RuntimeRepository(env.DB));
+      const service = new ControlPlaneService(config, createTunnelProvider(config), new D1RuntimeRepository(env.DB));
       const api = createControlPlaneApi({
         service,
         afterRuntimeProvisioned(runtime) {

@@ -13,6 +13,7 @@
     "deploy": "pnpm build && wrangler deploy",
     "d1:migrate:local": "wrangler d1 migrations apply devruntime-control-plane --local",
     "d1:migrate:remote": "wrangler d1 migrations apply devruntime-control-plane --remote",
+    "db:generate": "drizzle-kit generate",
     "wrangler:types": "wrangler types",
     "serve": "node dist/server/index.js",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.app.json --noEmit"
@@ -31,6 +32,7 @@
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.0",
+    "drizzle-kit": "^0.31.10",
     "vite": "^7.3.0",
     "wrangler": "^4.50.0"
   }

@@ -1,5 +1,5 @@
-import { HttpError } from "../shared/controlPlane.js";
-import type { ControlPlaneRuntimeConfig, TunnelProvider, TunnelProvisionInput, TunnelProvisionResult } from "../shared/types.js";
+import { HttpError } from "./controlPlane.js";
+import type { ControlPlaneRuntimeConfig, TunnelProvider, TunnelProvisionInput, TunnelProvisionResult } from "./types.js";
 
 interface CloudflareResponse<T> {
   success: boolean;
@@ -17,12 +17,10 @@ interface CloudflareDnsResult {
   id: string;
 }
 
-export class WorkerCloudflareTunnelProvider implements TunnelProvider {
+export class CloudflareTunnelProvider implements TunnelProvider {
   constructor(private readonly config: ControlPlaneRuntimeConfig) {}
 
   async provision(input: TunnelProvisionInput): Promise<TunnelProvisionResult> {
-    if (this.config.cloudflare.mode === "mock") return mockProvision(input);
-
     const accountId = required(this.config.cloudflare.accountId, "CLOUDFLARE_ACCOUNT_ID");
     const zoneId = required(this.config.cloudflare.zoneId, "CLOUDFLARE_ZONE_ID");
     const tunnelName = `devruntime-${input.slug}`;
@@ -69,9 +67,10 @@ export class WorkerCloudflareTunnelProvider implements TunnelProvider {
   }
 
   async rotateToken(input: { tunnelId: string; tunnelName: string }): Promise<string> {
-    if (this.config.cloudflare.mode === "mock") return `mock-token-${input.tunnelName}-${input.tunnelId.slice(0, 8)}-${Date.now()}`;
     const accountId = required(this.config.cloudflare.accountId, "CLOUDFLARE_ACCOUNT_ID");
-    const token = await this.cloudflare<string>(`/accounts/${accountId}/cfd_tunnel/${input.tunnelId}/token`, { method: "GET" });
+    const token = await this.cloudflare<string>(`/accounts/${accountId}/cfd_tunnel/${input.tunnelId}/token`, {
+      method: "GET"
+    });
     if (!token) throw new HttpError(502, "Cloudflare did not return a tunnel token.");
     return token;
   }
@@ -96,15 +95,25 @@ export class WorkerCloudflareTunnelProvider implements TunnelProvider {
   }
 }
 
-function mockProvision(input: TunnelProvisionInput): TunnelProvisionResult {
-  const tunnelId = deterministicUuid(input.hostname);
-  return {
-    tunnelId,
-    tunnelName: `devruntime-${input.slug}`,
-    tunnelTarget: `${tunnelId}.cfargotunnel.com`,
-    tunnelToken: `mock-token-${input.slug}-${tunnelId.slice(0, 8)}`,
-    dnsRecordId: `dns_${hash(input.hostname).slice(0, 16)}`
-  };
+export class MockTunnelProvider implements TunnelProvider {
+  async provision(input: TunnelProvisionInput): Promise<TunnelProvisionResult> {
+    const tunnelId = deterministicUuid(input.hostname);
+    return {
+      tunnelId,
+      tunnelName: `devruntime-${input.slug}`,
+      tunnelTarget: `${tunnelId}.cfargotunnel.com`,
+      tunnelToken: `mock-token-${input.slug}-${tunnelId.slice(0, 8)}`,
+      dnsRecordId: `dns_${hash(input.hostname).slice(0, 16)}`
+    };
+  }
+
+  async rotateToken(input: { tunnelId: string; tunnelName: string }): Promise<string> {
+    return `mock-token-${input.tunnelName}-${input.tunnelId.slice(0, 8)}-${Date.now()}`;
+  }
+}
+
+export function createTunnelProvider(config: ControlPlaneRuntimeConfig): TunnelProvider {
+  return config.cloudflare.mode === "live" ? new CloudflareTunnelProvider(config) : new MockTunnelProvider();
 }
 
 function required(value: string | undefined, name: string): string {

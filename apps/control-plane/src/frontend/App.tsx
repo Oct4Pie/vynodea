@@ -1,43 +1,11 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { hc } from "hono/client";
+import { hc, type InferResponseType } from "hono/client";
 import type { ControlPlaneApi } from "../shared/api";
 
-interface RuntimeRegistration {
-  id: string;
-  slug: string;
-  hostname: string;
-  publicUrl: string;
-  tunnelId: string;
-  tunnelName: string;
-  tunnelTarget: string;
-  tunnelToken: string;
-  localService: string;
-  status: "provisioned" | "error" | "revoked";
-  createdAt: string;
-  updatedAt: string;
-  lastError?: string;
-}
-
-interface Summary {
-  cloudflareMode: "live" | "mock";
-  rootDomain: string;
-  publicBaseUrl: string;
-  runtimeLocalService: string;
-  runtimes: RuntimeRegistration[];
-}
-
-interface ConnectionBundle {
-  runtimeId: string;
-  publicUrl: string;
-  mcpUrl: string;
-  tunnelId: string;
-  tunnelName: string;
-  tunnelToken: string;
-  cloudflaredCommand: string[];
-  env: Record<string, string>;
-}
-
 const api = hc<ControlPlaneApi>("/");
+type Summary = InferResponseType<typeof api.api.summary.$get>;
+type RuntimeRegistration = InferResponseType<typeof api.api.runtimes.$post>;
+type ConnectionBundle = InferResponseType<typeof api.api.runtimes[":id"]["connection-bundle"]["$get"]>;
 
 export function App() {
   const [summary, setSummary] = useState<Summary | null>(null);

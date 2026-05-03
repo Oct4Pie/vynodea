@@ -9,7 +9,30 @@ import { CloudflareTunnelProvider } from "../apps/control-plane/dist/server/clou
 import { ControlPlaneService } from "../apps/control-plane/dist/server/controlPlane.js";
 import { startControlPlaneServer } from "../apps/control-plane/dist/server/index.js";
 import { JsonRuntimeRepository } from "../apps/control-plane/dist/server/stateStore.js";
+import { runtimeRegistrationActiveSlugIndexName } from "../apps/control-plane/dist/shared/schema.js";
+import { runtimeRegistrationMigrationSignature } from "../apps/control-plane/dist/shared/schemaIntrospection.js";
 import worker from "../apps/control-plane/dist/worker/worker.js";
+
+test("control plane D1 migration is generated from the Drizzle schema shape", async () => {
+  const migrationSql = await readControlPlaneMigrationSql();
+  const tableMatch = migrationSql.match(/CREATE TABLE [`"]runtime_registrations[`"]\s*\(([\s\S]*?)\);/i);
+  assert.ok(tableMatch, "runtime_registrations migration table is missing");
+  const migratedColumns = tableMatch[1]
+    .split("\n")
+    .map((line) => line.trim().replace(/,$/, ""))
+    .filter(Boolean)
+    .map((line) => {
+      const match = line.match(/^[`"]?([a-z0-9_]+)[`"]?\s+text\b/i);
+      assert.ok(match, `unsupported migration column line: ${line}`);
+      return {
+        name: match[1],
+        notNull: /\bNOT NULL\b/i.test(line),
+        primary: /\bPRIMARY KEY\b/i.test(line)
+      };
+    });
+  assert.deepEqual(migratedColumns, runtimeRegistrationMigrationSignature());
+  assert.match(migrationSql, new RegExp(`${runtimeRegistrationActiveSlugIndexName}[\\s\\S]*WHERE[\\s\\S]*status[\\s\\S]*revoked`));
+});
 
 test("control plane API provisions runtime slugs and returns connection bundles", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-control-plane-"));
@@ -215,6 +238,13 @@ async function readJson(req) {
 function sendCloudflare(res, result) {
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({ success: true, errors: [], messages: [], result }));
+}
+
+async function readControlPlaneMigrationSql() {
+  const migrationDir = path.resolve("apps/control-plane/migrations");
+  const files = (await fs.readdir(migrationDir)).filter((file) => file.endsWith(".sql")).sort();
+  assert.ok(files.length > 0, "expected at least one D1 migration SQL file");
+  return (await Promise.all(files.map((file) => fs.readFile(path.join(migrationDir, file), "utf8")))).join("\n");
 }
 
 function freePort() {

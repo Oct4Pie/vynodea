@@ -1,3 +1,5 @@
+import type { RuntimeRegistrationRecord } from "./schema.js";
+
 export interface ControlPlaneRuntimeConfig {
   publicBaseUrl: string;
   rootDomain: string;
@@ -12,26 +14,13 @@ export interface ControlPlaneRuntimeConfig {
   };
 }
 
-export type RuntimeStatus = "provisioned" | "error" | "revoked";
+export type RuntimeStatus = RuntimeRegistrationRecord["status"];
 
-export interface RuntimeRegistration {
-  id: string;
-  userId: string;
-  slug: string;
-  hostname: string;
-  publicUrl: string;
-  tunnelId: string;
-  tunnelName: string;
-  tunnelTarget: string;
-  tunnelToken: string;
+export type RuntimeRegistration = Omit<RuntimeRegistrationRecord, "dnsRecordId" | "lastTokenRotatedAt" | "lastError"> & {
   dnsRecordId?: string;
-  localService: string;
-  status: RuntimeStatus;
-  createdAt: string;
-  updatedAt: string;
   lastTokenRotatedAt?: string;
   lastError?: string;
-}
+};
 
 export interface ControlPlaneSummary {
   cloudflareMode: "live" | "mock";
