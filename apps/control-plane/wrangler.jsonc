@@ -1,0 +1,41 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "devruntime-control-plane",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-05-03",
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./dist/client",
+    "not_found_handling": "single-page-application"
+  },
+  "routes": [
+    {
+      "pattern": "devruntime.dev/*",
+      "zone_name": "devruntime.dev"
+    }
+  ],
+  "vars": {
+    "ROOT_DOMAIN": "devruntime.dev",
+    "RUNTIME_LOCAL_SERVICE": "http://127.0.0.1:3939",
+    "CLOUDFLARE_API_BASE_URL": "https://api.cloudflare.com/client/v4",
+    "CLOUDFLARE_ACCOUNT_ID": "REPLACE_WITH_ACCOUNT_ID",
+    "CLOUDFLARE_ZONE_ID": "REPLACE_WITH_ZONE_ID",
+    "CONTROL_PLANE_MODE": "live"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "devruntime-control-plane",
+      "database_id": "REPLACE_WITH_D1_DATABASE_ID"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ARTIFACTS",
+      "bucket_name": "devruntime-control-plane-artifacts"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}

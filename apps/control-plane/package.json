@@ -4,10 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.server.json && vite build",
+    "build": "pnpm build:server && pnpm build:worker && pnpm build:client",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build:worker": "tsc -p tsconfig.worker.json",
     "dev": "vite --host 127.0.0.1 --port 5175",
+    "worker:dev": "pnpm build:client && wrangler dev",
+    "deploy": "pnpm build && wrangler deploy",
+    "d1:migrate:local": "wrangler d1 migrations apply devruntime-control-plane --local",
+    "d1:migrate:remote": "wrangler d1 migrations apply devruntime-control-plane --remote",
+    "wrangler:types": "wrangler types",
     "serve": "node dist/server/index.js",
-    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.app.json --noEmit"
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.app.json --noEmit"
   },
   "dependencies": {
     "react": "^19.2.1",
@@ -15,8 +23,10 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.1.0",
+    "@cloudflare/workers-types": "^4.20260503.0",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
-    "vite": "^7.3.0"
+    "vite": "^7.3.0",
+    "wrangler": "^4.50.0"
   }
 }

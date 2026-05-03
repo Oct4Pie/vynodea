@@ -8,6 +8,7 @@ import test from "node:test";
 import { CloudflareTunnelProvider } from "../apps/control-plane/dist/server/cloudflare.js";
 import { ControlPlaneService } from "../apps/control-plane/dist/server/controlPlane.js";
 import { startControlPlaneServer } from "../apps/control-plane/dist/server/index.js";
+import worker from "../apps/control-plane/dist/worker/worker.js";
 
 test("control plane API provisions runtime slugs and returns connection bundles", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-control-plane-"));
@@ -103,6 +104,47 @@ test("Cloudflare tunnel provider creates remote tunnel config and DNS CNAME", as
   }
 });
 
+test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindings", async () => {
+  const env = createWorkerEnv();
+  const ctx = createExecutionContext();
+
+  const health = await worker.fetch(new Request("https://devruntime.dev/health"), env, ctx);
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { ok: true });
+
+  const created = await worker.fetch(
+    new Request("https://devruntime.dev/api/runtimes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ slug: "Worker User", localService: "http://127.0.0.1:3939" })
+    }),
+    env,
+    ctx
+  );
+  assert.equal(created.status, 201);
+  const runtime = await created.json();
+  assert.equal(runtime.slug, "worker-user");
+  assert.equal(runtime.publicUrl, "https://worker-user.devruntime.dev");
+  assert.equal(runtime.tunnelToken, "<redacted>");
+  assert.match(runtime.tunnelTarget, /\.cfargotunnel\.com$/);
+
+  const summary = await worker.fetch(new Request("https://devruntime.dev/api/summary"), env, ctx).then((response) => response.json());
+  assert.equal(summary.cloudflareMode, "mock");
+  assert.equal(summary.runtimes.length, 1);
+
+  const bundle = await worker.fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/connection-bundle`), env, ctx).then((response) => response.json());
+  assert.equal(bundle.mcpUrl, "https://worker-user.devruntime.dev/mcp");
+  assert.match(bundle.tunnelToken, /^mock-token-worker-user-/);
+
+  const rotated = await worker.fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/rotate-token`, { method: "POST" }), env, ctx);
+  assert.equal(rotated.status, 200);
+  const rotatedBundle = await worker.fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/connection-bundle`), env, ctx).then((response) => response.json());
+  assert.notEqual(rotatedBundle.tunnelToken, bundle.tunnelToken);
+
+  await Promise.all(ctx.promises);
+  assert.ok(env.ARTIFACTS.objects.some((item) => item.key.endsWith("/provisioned.json")));
+});
+
 function configFor(dataDir, port) {
   return {
     host: "127.0.0.1",
@@ -182,4 +224,99 @@ function freePort() {
       });
     });
   });
+}
+
+function createExecutionContext() {
+  return {
+    promises: [],
+    waitUntil(promise) {
+      this.promises.push(promise);
+    },
+    passThroughOnException() {}
+  };
+}
+
+function createWorkerEnv() {
+  return {
+    ROOT_DOMAIN: "devruntime.dev",
+    RUNTIME_LOCAL_SERVICE: "http://127.0.0.1:3939",
+    CONTROL_PLANE_MODE: "mock",
+    DB: new FakeD1(),
+    ARTIFACTS: {
+      objects: [],
+      async put(key, body, options) {
+        this.objects.push({ key, body, options });
+        return null;
+      }
+    },
+    ASSETS: {
+      async fetch() {
+        return new Response("<!doctype html><title>asset</title>", { headers: { "content-type": "text/html" } });
+      }
+    }
+  };
+}
+
+class FakeD1 {
+  rows = [];
+
+  prepare(sql) {
+    const db = this;
+    let params = [];
+    return {
+      bind(...input) {
+        params = input;
+        return this;
+      },
+      async all() {
+        if (sql.startsWith("select * from runtime_registrations order by created_at")) {
+          return { results: [...db.rows].sort((a, b) => b.created_at.localeCompare(a.created_at)), success: true, meta: {} };
+        }
+        throw new Error(`Unsupported D1 all query: ${sql}`);
+      },
+      async first() {
+        if (sql.startsWith("select * from runtime_registrations where id = ? or slug = ?")) {
+          return db.rows.find((row) => row.id === params[0] || row.slug === params[1]) ?? null;
+        }
+        if (sql.startsWith("select id from runtime_registrations where slug = ?")) {
+          const row = db.rows.find((row) => row.slug === params[0] && row.status !== "revoked");
+          return row ? { id: row.id } : null;
+        }
+        throw new Error(`Unsupported D1 first query: ${sql}`);
+      },
+      async run() {
+        if (sql.startsWith("insert into runtime_registrations")) {
+          db.rows.push({
+            id: params[0],
+            user_id: params[1],
+            slug: params[2],
+            hostname: params[3],
+            public_url: params[4],
+            tunnel_id: params[5],
+            tunnel_name: params[6],
+            tunnel_target: params[7],
+            tunnel_token: params[8],
+            dns_record_id: params[9],
+            local_service: params[10],
+            status: params[11],
+            created_at: params[12],
+            updated_at: params[13],
+            last_token_rotated_at: null,
+            last_error: null
+          });
+          return { success: true, meta: {} };
+        }
+        if (sql.startsWith("update runtime_registrations set tunnel_token = ?")) {
+          const row = db.rows.find((item) => item.id === params[3]);
+          if (row) {
+            row.tunnel_token = params[0];
+            row.last_token_rotated_at = params[1];
+            row.updated_at = params[2];
+          }
+          return { success: true, meta: {} };
+        }
+        throw new Error(`Unsupported D1 run query: ${sql}`);
+      }
+    };
+  }
 }

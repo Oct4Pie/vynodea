@@ -17,7 +17,9 @@
     "doctor": "node apps/cli/dist/index.js doctor",
     "control:build": "pnpm --filter @mcp-dev-runtime/control-plane build",
     "control:dev": "pnpm --filter @mcp-dev-runtime/control-plane dev",
-    "control:serve": "pnpm --filter @mcp-dev-runtime/control-plane serve"
+    "control:serve": "pnpm --filter @mcp-dev-runtime/control-plane serve",
+    "control:worker:dev": "pnpm --filter @mcp-dev-runtime/control-plane worker:dev",
+    "control:worker:deploy": "pnpm --filter @mcp-dev-runtime/control-plane deploy"
   },
   "devDependencies": {
     "@types/node": "^22.15.3",

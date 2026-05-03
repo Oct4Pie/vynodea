@@ -14,14 +14,25 @@ user machine / VPS
   -> runs cloudflared with the tunnel token
 ```
 
-## Package
+## Packages
 
 ```bash
 pnpm --filter @mcp-dev-runtime/control-plane build
 pnpm --filter @mcp-dev-runtime/control-plane serve
 ```
 
-The app stores local control-plane state in:
+`serve` runs the local Node control-plane API and static frontend. It is useful for development and local demos.
+
+The production target is a Cloudflare Worker:
+
+```bash
+pnpm --filter @mcp-dev-runtime/control-plane worker:dev
+pnpm --filter @mcp-dev-runtime/control-plane deploy
+```
+
+The Worker serves the React build from the Workers assets binding and handles `/api/*` from the same deployment.
+
+The Node dev server stores local control-plane state in:
 
 ```txt
 ~/.devruntime-control-plane/state.json
@@ -29,9 +40,77 @@ The app stores local control-plane state in:
 
 Use `DEVRUNTIME_CONTROL_PLANE_HOME` to override that path.
 
-## Cloudflare
+## Cloudflare Worker
 
-If these variables are present, the API uses live Cloudflare:
+The Worker config lives at:
+
+```txt
+apps/control-plane/wrangler.jsonc
+```
+
+It declares:
+
+```txt
+ASSETS     Workers static assets for the React frontend
+DB         Cloudflare D1 database for runtime registrations
+ARTIFACTS  Cloudflare R2 bucket for redacted provisioning receipts
+```
+
+Create the resources:
+
+```bash
+pnpm --filter @mcp-dev-runtime/control-plane exec wrangler d1 create devruntime-control-plane
+pnpm --filter @mcp-dev-runtime/control-plane exec wrangler r2 bucket create devruntime-control-plane-artifacts
+```
+
+Put the returned D1 `database_id` into `apps/control-plane/wrangler.jsonc`.
+
+Apply D1 migrations:
+
+```bash
+pnpm --filter @mcp-dev-runtime/control-plane d1:migrate:local
+pnpm --filter @mcp-dev-runtime/control-plane d1:migrate:remote
+```
+
+Set the Cloudflare API token as a Worker secret:
+
+```bash
+pnpm --filter @mcp-dev-runtime/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
+```
+
+The Worker secret needs:
+
+```txt
+Cloudflare Tunnel: Edit
+DNS: Edit
+```
+
+Set these Worker vars in `wrangler.jsonc`:
+
+```jsonc
+{
+  "vars": {
+    "ROOT_DOMAIN": "devruntime.dev",
+    "RUNTIME_LOCAL_SERVICE": "http://127.0.0.1:3939",
+    "CLOUDFLARE_ACCOUNT_ID": "...",
+    "CLOUDFLARE_ZONE_ID": "...",
+    "CLOUDFLARE_API_BASE_URL": "https://api.cloudflare.com/client/v4",
+    "CONTROL_PLANE_MODE": "live"
+  }
+}
+```
+
+Then deploy:
+
+```bash
+pnpm control:worker:deploy
+```
+
+Do not attach a Worker route to `*.devruntime.dev/*` unless you intentionally want the Worker to intercept runtime subdomains. Runtime slugs should be DNS CNAMEs to each tunnel target. The control plane itself should run at `devruntime.dev/*` and, later, auth can run at `auth.devruntime.dev/*`.
+
+## Local Node Cloudflare Mode
+
+If these variables are present, the local Node API uses live Cloudflare:
 
 ```bash
 export DEVRUNTIME_CONTROL_PLANE_DOMAIN=devruntime.dev
@@ -47,7 +126,7 @@ Cloudflare Tunnel: Edit
 DNS: Edit
 ```
 
-Without those variables, the control plane uses a deterministic mock provider so the React frontend and API can be developed locally.
+Without those variables, both the Node API and Worker use deterministic mock provisioning so the React frontend and API can be developed locally.
 
 ## API
 

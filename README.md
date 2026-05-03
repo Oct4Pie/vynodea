@@ -250,7 +250,7 @@ Workspace repo storage is capped by `DEVRUNTIME_WORKSPACE_QUOTA_BYTES` and older
 
 ## Hosted control plane
 
-The hosted-mode prototype lives in `apps/control-plane`. It is a React TSX frontend plus a Node API server that provisions user runtime slugs such as `user2738.devruntime.dev`.
+The hosted-mode prototype lives in `apps/control-plane`. It is a React TSX frontend plus API surfaces for provisioning user runtime slugs such as `user2738.devruntime.dev`.
 
 Local mock mode, no Cloudflare credentials:
 
@@ -259,7 +259,19 @@ pnpm control:build
 pnpm control:serve
 ```
 
-Live Cloudflare mode:
+Production Cloudflare Worker mode:
+
+```bash
+pnpm --filter @mcp-dev-runtime/control-plane exec wrangler d1 create devruntime-control-plane
+pnpm --filter @mcp-dev-runtime/control-plane exec wrangler r2 bucket create devruntime-control-plane-artifacts
+pnpm --filter @mcp-dev-runtime/control-plane d1:migrate:remote
+pnpm --filter @mcp-dev-runtime/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
+pnpm control:worker:deploy
+```
+
+The Worker serves the React assets, handles `/api/*`, stores runtime registrations in D1, writes redacted provisioning receipts to R2, and calls Cloudflare’s API to create tunnels and DNS records. See [docs/control-plane.md](docs/control-plane.md).
+
+Live Node mode:
 
 ```bash
 export DEVRUNTIME_CONTROL_PLANE_DOMAIN=devruntime.dev
