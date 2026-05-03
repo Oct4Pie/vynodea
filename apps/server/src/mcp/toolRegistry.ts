@@ -564,11 +564,13 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     server,
     audit,
     "browser.screenshot",
-    "Capture a PNG screenshot of the current browser page and optionally attach it as MCP image content.",
+    "Capture a PNG screenshot of the current browser page and optionally attach it as MCP image content. Set saveToRepo to also copy it into the repo so fs.attach/read/stat and git tools can access it.",
     {
       fullPage: z.boolean().default(false),
       attach: z.boolean().default(true),
-      maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000)
+      maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000),
+      saveToRepo: z.boolean().default(false),
+      path: z.string().optional()
     },
     async (args) => screenshotResult(await controller.browserScreenshot(args), args.attach ?? true)
   );
@@ -1057,7 +1059,7 @@ function registerCompactTools(
     server,
     audit,
     "browser.manage",
-    "Inspect and interact with a runtime-managed Playwright browser for local workspace previews. Use open with a preview URL or port, then snapshot/console/network/screenshot to verify UI state. Navigation is restricted to local preview URLs; click and type mutate only the browser/app session and are audited.",
+    "Inspect and interact with a runtime-managed Playwright browser for local workspace previews. Use open with a preview URL or port, then snapshot/console/network/screenshot to verify UI state. Set saveToRepo on screenshot when the image should also be accessible through fs.manage attach. Navigation is restricted to local preview URLs; click and type mutate only the browser/app session and are audited.",
     {
       action: z.enum(["open", "navigate", "snapshot", "screenshot", "console", "network", "click", "type", "close"]).describe("Browser operation to perform."),
       url: z.string().url().optional().describe("Local preview URL to open or navigate to."),
@@ -1069,6 +1071,8 @@ function registerCompactTools(
       fullPage: z.boolean().default(false),
       attach: z.boolean().default(true),
       maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000),
+      saveToRepo: z.boolean().default(false),
+      path: z.string().optional().describe("Optional workspace-relative PNG path when saving a screenshot into the repo."),
       level: z.enum(["log", "debug", "info", "warning", "error"]).optional(),
       maxEntries: z.number().int().min(1).max(500).default(100),
       failedOnly: z.boolean().default(false),

@@ -26,7 +26,7 @@ This repo is at a reasonable local MVP boundary.
 - Git status/diff/branch/checkout/commit/restore.
 - Approval records for destructive or high-risk actions.
 - Service/log/preview tools for the dev container and template sidecars.
-- Runtime-managed browser tools for local previews: open, navigate, inspect visible text/controls, capture screenshots as MCP images, read console/network activity, click, type, and close.
+- Runtime-managed browser tools for local previews: open, navigate, inspect visible text/controls, capture screenshots as MCP images or repo artifacts, read console/network activity, click, type, and close.
 - Workspace-scoped secret list/set/use with command injection but no raw secret reads.
 - CLI doctor, template listing, and workspace commands.
 - Shared cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go inside the dev container.

@@ -131,26 +131,34 @@ export class BrowserSessionManager {
     };
   }
 
-  async screenshot(workspace: Workspace, input: { fullPage?: boolean; includeData?: boolean; maxBytes?: number } = {}): Promise<Record<string, unknown>> {
+  async screenshot(workspace: Workspace, input: { fullPage?: boolean; includeData?: boolean; maxBytes?: number; repoPath?: string; repoRelativePath?: string } = {}): Promise<Record<string, unknown>> {
     const page = this.requirePage();
     const browserDir = path.join(workspace.rootPath, ".runtime", "browser");
     await fs.mkdir(browserDir, { recursive: true });
     const filename = `screenshot-${Date.now()}-${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}.png`;
     const absolutePath = path.join(browserDir, filename);
     await page.screenshot({ path: absolutePath, fullPage: input.fullPage ?? false });
-    const stat = await fs.stat(absolutePath);
+    if (input.repoPath) {
+      await fs.mkdir(path.dirname(input.repoPath), { recursive: true });
+      await fs.copyFile(absolutePath, input.repoPath);
+    }
+    const stat = await fs.stat(input.repoPath ?? absolutePath);
     const result: Record<string, unknown> = {
       url: page.url(),
       runtimePath: `.runtime/browser/${filename}`,
       bytes: stat.size,
       mimeType: "image/png"
     };
+    if (input.repoPath) {
+      result.path = input.repoRelativePath ?? path.relative(workspace.repoPath, input.repoPath).replaceAll(path.sep, "/");
+      result.uri = `workspace://${workspace.id}/repo/${result.path}`;
+    }
     if (input.includeData ?? false) {
       const maxBytes = input.maxBytes ?? 5_000_000;
       if (stat.size > maxBytes) {
         throw new PolicyDeniedError(`Screenshot exceeds maxBytes (${maxBytes}).`);
       }
-      result.data = await fs.readFile(absolutePath, "base64");
+      result.data = await fs.readFile(input.repoPath ?? absolutePath, "base64");
     }
     return result;
   }

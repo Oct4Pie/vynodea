@@ -592,6 +592,13 @@ test("browser tools inspect and interact with the current local preview", async 
       assert.ok(screenshot.bytes > 0);
       assert.match(screenshot.data, /^[A-Za-z0-9+/]+=*$/);
 
+      const repoScreenshot = await controller.browserScreenshot({ saveToRepo: true, path: "artifacts/browser/test.png", attach: false });
+      assert.equal(repoScreenshot.path, "artifacts/browser/test.png");
+      const attached = await controller.attachFile({ path: "artifacts/browser/test.png" });
+      assert.equal(attached.kind, "image");
+      assert.equal(attached.mimeType, "image/png");
+      assert.match(String(attached.data), /^[A-Za-z0-9+/]+=*$/);
+
       assert.deepEqual(await controller.browserClose(), { closed: true });
     });
   } finally {

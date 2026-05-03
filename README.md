@@ -192,7 +192,7 @@ Tools include MCP annotations such as `readOnlyHint`, `destructiveHint`, `idempo
 
 Compact tools also publish MCP `outputSchema` metadata and return `structuredContent` alongside the text fallback, so clients can validate and consume JSON results without scraping text.
 
-`fs.attach` returns images/audio as native MCP media content blocks when supported, and falls back to embedded resources for other files. `browser.screenshot` returns screenshot metadata plus an attached MCP image by default.
+`fs.attach` returns images/audio as native MCP media content blocks when supported, and falls back to embedded resources for other files. `browser.screenshot` returns screenshot metadata plus an attached MCP image by default. Use `{"action":"screenshot","saveToRepo":true,"path":"artifacts/browser/page.png"}` when the screenshot should also be available through `fs.manage attach`, `fs.manage stat`, and git diff/status.
 
 `git.manage` supports both repo-wide diffs and path-scoped diffs with `{"action":"diff","path":"src/file.ts"}`. Agents should prefer path-scoped diffs after locating the relevant files because they are easier to review and less likely to flood context.
 

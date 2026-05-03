@@ -930,12 +930,16 @@ export class RuntimeController {
     return this.browser.snapshot(input);
   }
 
-  async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number } = {}): Promise<Record<string, unknown>> {
+  async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number; saveToRepo?: boolean; path?: string } = {}): Promise<Record<string, unknown>> {
     const workspace = await this.currentWorkspace();
+    const repoRelativePath = input.saveToRepo ? normalizeWorkspaceRelativePath(input.path ?? `artifacts/browser/screenshot-${Date.now()}.png`) : undefined;
+    const repoPath = repoRelativePath ? await resolveWorkspacePath(workspace.repoPath, repoRelativePath) : undefined;
     return this.browser.screenshot(workspace, {
       fullPage: input.fullPage,
       includeData: input.attach ?? true,
-      maxBytes: input.maxBytes
+      maxBytes: input.maxBytes,
+      repoPath,
+      repoRelativePath
     });
   }
 
