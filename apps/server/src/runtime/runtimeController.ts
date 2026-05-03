@@ -24,7 +24,7 @@ import { createNoopLogger, type Logger } from "../logging/logger.js";
 import { assertCommandAllowed } from "../policy/commandPolicy.js";
 import { assertDependencyAllowedByNetworkPolicy, assertExecAllowedByNetworkPolicy, assertPreviewAllowedByNetworkPolicy, assertServiceAllowedByNetworkPolicy } from "../policy/networkPolicy.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
-import { resolveWorkspacePath } from "../policy/pathPolicy.js";
+import { normalizeWorkspaceRelativePath, resolveWorkspacePath } from "../policy/pathPolicy.js";
 import { StateStore } from "./stateStore.js";
 import { SecretsStore } from "./secretsStore.js";
 import { appendWorkspaceSnapshot, listWorkspaceSnapshots, pruneWorkspaceSnapshots, snapshotDirectory, snapshotRepoPath, snapshotTemplateMetadataPath } from "./snapshots.js";
@@ -1201,10 +1201,11 @@ export class RuntimeController {
     return diffDelta(before, after);
   }
 
-  async gitDiff(workspace = undefined as Workspace | undefined): Promise<string> {
+  async gitDiff(workspace = undefined as Workspace | undefined, input: { path?: string } = {}): Promise<string> {
     const current = workspace ?? (await this.currentWorkspace());
-    const result = await execa("git", ["diff", "--", "."], { cwd: current.repoPath, reject: false });
-    const untracked = await execa("git", ["ls-files", "--others", "--exclude-standard"], { cwd: current.repoPath, reject: false });
+    const pathspec = input.path ? normalizeWorkspaceRelativePath(input.path) : ".";
+    const result = await execa("git", ["diff", "--", pathspec], { cwd: current.repoPath, reject: false });
+    const untracked = await execa("git", ["ls-files", "--others", "--exclude-standard", "--", pathspec], { cwd: current.repoPath, reject: false });
     if (!untracked.stdout.trim()) return result.stdout;
     const fileDiffs: string[] = [result.stdout].filter(Boolean);
     for (const file of untracked.stdout.split("\n").filter((file) => file && !isDefaultIgnoredPath(file)).slice(0, 50)) {

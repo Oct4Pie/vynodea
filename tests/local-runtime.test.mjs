@@ -631,6 +631,23 @@ test("nested new-file writes return useful diffs even when cache directories exi
   });
 });
 
+test("git diff can be scoped to a workspace-relative path", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "git-diff-scope" });
+    await controller.writeFile({ path: "src/a.txt", content: "a\n" });
+    await controller.writeFile({ path: "src/b.txt", content: "b\n" });
+    await controller.gitCommit({ message: "initial" });
+
+    await controller.writeFile({ path: "src/a.txt", content: "changed a\n" });
+    await controller.writeFile({ path: "src/b.txt", content: "changed b\n" });
+
+    const scoped = await controller.gitDiff(undefined, { path: "src/a.txt" });
+    assert.match(scoped, /src\/a\.txt/);
+    assert.doesNotMatch(scoped, /src\/b\.txt/);
+    await assert.rejects(() => controller.gitDiff(undefined, { path: "../outside.txt" }), /Path traversal/);
+  });
+});
+
 test("git branch checkout commit and restore approval flow", async () => {
   await withController(
     async (controller) => {

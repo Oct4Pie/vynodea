@@ -194,6 +194,8 @@ Compact tools also publish MCP `outputSchema` metadata and return `structuredCon
 
 `fs.attach` returns images/audio as native MCP media content blocks when supported, and falls back to embedded resources for other files. `browser.screenshot` returns screenshot metadata plus an attached MCP image by default.
 
+`git.manage` supports both repo-wide diffs and path-scoped diffs with `{"action":"diff","path":"src/file.ts"}`. Agents should prefer path-scoped diffs after locating the relevant files because they are easier to review and less likely to flood context.
+
 Browser tools use Playwright Chromium on the runtime host and are restricted to local workspace preview URLs. If Chromium is not installed yet:
 
 ```bash

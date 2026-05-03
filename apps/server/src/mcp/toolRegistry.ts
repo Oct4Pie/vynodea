@@ -705,7 +705,16 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   );
 
   registerTool(server, audit, "git.status", "Return git status for the active workspace.", {}, async () => text(await controller.gitStatus()));
-  registerTool(server, audit, "git.diff", "Return git diff for the active workspace.", {}, async () => text(await controller.gitDiff()));
+  registerTool(
+    server,
+    audit,
+    "git.diff",
+    "Return git diff for the active workspace. Optional path limits the diff to one workspace-relative file or directory.",
+    {
+      path: z.string().optional()
+    },
+    async (args) => text(await controller.gitDiff(undefined, { path: args.path }))
+  );
   registerTool(server, audit, "git.branch", "Return the current branch and local branch list.", {}, async () => json(await controller.gitBranch()));
 
   registerTool(
@@ -1142,7 +1151,7 @@ function registerCompactTools(
       create: z.boolean().default(false),
       message: z.string().optional(),
       paths: z.array(z.string()).max(100).optional(),
-      path: z.string().optional(),
+      path: z.string().optional().describe("Optional workspace-relative path for diff or required path for restore."),
       staged: z.boolean().default(false),
       approvalId: z.string().optional()
     },
@@ -1153,7 +1162,7 @@ function registerCompactTools(
           return text(await controller.gitStatus());
         case "diff":
           requireScope("git:read");
-          return text(await controller.gitDiff());
+          return text(await controller.gitDiff(undefined, { path: args.path }));
         case "branch":
           requireScope("git:read");
           return json(await controller.gitBranch());
