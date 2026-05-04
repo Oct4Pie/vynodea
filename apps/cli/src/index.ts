@@ -142,7 +142,10 @@ expose
   .command("cloudflare")
   .description("Start the local OAuth MCP HTTP runtime and attach a Cloudflare Tunnel replica.")
   .option("--hostname <hostname>", "Public Cloudflare hostname, for example runtime.example.com")
-  .requiredOption("--bootstrap-secret <secret>", "OAuth setup secret required on the runtime authorize page")
+  .option("--bootstrap-secret <secret>", "Setup secret required for local OAuth mode")
+  .option("--auth <mode>", "OAuth mode: central or local. Defaults to central for managed-token mode and local otherwise")
+  .option("--central-issuer <url>", "Central OAuth issuer URL", "https://devruntime.dev")
+  .option("--central-jwks-uri <url>", "Central OAuth JWKS URL. Defaults to <issuer>/oauth/jwks")
   .option("--quick", "Use a random trycloudflare.com quick tunnel for temporary trials")
   .option("--token <token>", "DevRuntime-managed or dashboard-managed Cloudflare Tunnel token (recommended hosted mode)")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
@@ -161,7 +164,10 @@ expose
   .action(
     async (options: {
       hostname?: string;
-      bootstrapSecret: string;
+      bootstrapSecret?: string;
+      auth?: "central" | "local";
+      centralIssuer?: string;
+      centralJwksUri?: string;
       quick?: boolean;
       token?: string;
       tunnel?: string;
@@ -190,6 +196,9 @@ expose
             hostname: options.hostname!,
             publicUrl: options.publicUrl,
             bootstrapSecret: options.bootstrapSecret,
+            authMode: options.auth,
+            centralIssuer: options.centralIssuer,
+            centralJwksUri: options.centralJwksUri,
             localHost: options.localHost,
             localPort: Number(options.localPort),
             cloudflaredBin: options.cloudflaredBin,
@@ -205,6 +214,9 @@ expose
             localHost: options.localHost,
             localPort: Number(options.localPort),
             bootstrapSecret: options.bootstrapSecret,
+            authMode: options.auth,
+            centralIssuer: options.centralIssuer,
+            centralJwksUri: options.centralJwksUri,
             cloudflaredBin: options.cloudflaredBin,
             logLevel: options.logLevel,
             noAutoupdate: !options.autoupdate,
@@ -222,7 +234,7 @@ expose
         console.log(`Cloudflare Tunnel mode: quick tunnel`);
         console.log(`This URL is ephemeral and intended for short-lived trials.`);
       } else if (options.token) {
-        console.log(`Cloudflare Tunnel mode: dashboard-managed token`);
+        console.log(`Cloudflare Tunnel mode: DevRuntime-managed or dashboard-managed token`);
         console.log(`Dashboard route should point ${options.hostname} to ${handle.localUrl}`);
       } else if (options.projectLocal) {
         console.log(`Cloudflare Tunnel mode: project-local bootstrap`);
@@ -234,6 +246,7 @@ expose
         console.log(`Cloudflare Tunnel mode: generated local config`);
         if (handle.tunnel.configPath) console.log(`Generated config: ${handle.tunnel.configPath}`);
       }
+      console.log(`OAuth mode: ${options.auth ?? (options.token ? "central" : "local")}`);
       const stop = async (exitCode = 0) => {
         process.exitCode = exitCode;
         process.off("SIGINT", onSigint);
@@ -556,12 +569,14 @@ program
   .option("--port <port>", "Bind port")
   .option("--token <token>", "Bearer token for HTTP requests")
   .option("--oauth", "Enable OAuth 2.1-compatible remote auth")
+  .option("--auth <mode>", "OAuth mode: local or central", "local")
   .option("--public-url <url>", "Public base URL used in OAuth metadata")
   .option("--issuer <url>", "OAuth issuer URL. Defaults to --public-url")
+  .option("--jwks-uri <url>", "OAuth JWKS URL for central mode. Defaults to <issuer>/oauth/jwks")
   .option("--resource <url>", "OAuth protected resource/audience. Defaults to <public-url>/mcp")
   .option("--bootstrap-secret <secret>", "Setup secret required on the OAuth interaction page")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
-  .action(async (options: { http?: boolean; host?: string; port?: string; token?: string; oauth?: boolean; publicUrl?: string; issuer?: string; resource?: string; bootstrapSecret?: string; runtimeLogLevel?: string }) => {
+  .action(async (options: { http?: boolean; host?: string; port?: string; token?: string; oauth?: boolean; auth?: string; publicUrl?: string; issuer?: string; jwksUri?: string; resource?: string; bootstrapSecret?: string; runtimeLogLevel?: string }) => {
     if (!options.http) {
       throw new Error("Use --http to start the Streamable HTTP transport.");
     }
@@ -569,8 +584,10 @@ program
     if (options.port) process.env.DEVRUNTIME_HTTP_PORT = options.port;
     if (options.token) process.env.DEVRUNTIME_HTTP_TOKEN = options.token;
     if (options.oauth) process.env.DEVRUNTIME_OAUTH_ENABLED = "true";
+    if (options.auth) process.env.DEVRUNTIME_OAUTH_MODE = options.auth;
     if (options.publicUrl) process.env.DEVRUNTIME_PUBLIC_URL = options.publicUrl;
     if (options.issuer) process.env.DEVRUNTIME_OAUTH_ISSUER = options.issuer;
+    if (options.jwksUri) process.env.DEVRUNTIME_OAUTH_JWKS_URI = options.jwksUri;
     if (options.resource) process.env.DEVRUNTIME_MCP_RESOURCE = options.resource;
     if (options.bootstrapSecret) process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET = options.bootstrapSecret;
     if (options.runtimeLogLevel) process.env.DEVRUNTIME_LOG_LEVEL = options.runtimeLogLevel;

@@ -5,6 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { createLocalJWKSet, jwtVerify } from "../apps/control-plane/node_modules/jose/dist/webapi/index.js";
 import { CloudflareTunnelProvider } from "../apps/control-plane/dist/server/cloudflare.js";
 import { ControlPlaneService } from "../apps/control-plane/dist/server/controlPlane.js";
 import { startControlPlaneServer } from "../apps/control-plane/dist/server/index.js";
@@ -86,12 +87,131 @@ test("control plane API provisions runtime slugs and returns connection bundles"
     const bundle = await fetch(`${handle.url}/api/runtimes/${created.id}/connection-bundle`).then((response) => response.json());
     assert.equal(bundle.tunnelToken, "secret-tunnel-token");
     assert.equal(bundle.mcpUrl, "https://user-2738.devruntime.dev/mcp");
+    assert.equal(bundle.env.DEVRUNTIME_OAUTH_MODE, "central");
+    assert.equal(bundle.env.DEVRUNTIME_OAUTH_ISSUER, config.mcpOAuth.issuer);
+    assert.equal(bundle.env.DEVRUNTIME_MCP_RESOURCE, "https://user-2738.devruntime.dev/mcp");
     assert.deepEqual(bundle.cloudflaredCommand.slice(0, 5), ["cloudflared", "tunnel", "--no-autoupdate", "run", "--token"]);
 
     const rotated = await fetch(`${handle.url}/api/runtimes/${created.id}/rotate-token`, { method: "POST" }).then((response) => response.json());
     assert.equal(rotated.tunnelToken, "<redacted>");
     const rotatedBundle = await fetch(`${handle.url}/api/runtimes/${created.id}/connection-bundle`).then((response) => response.json());
     assert.equal(rotatedBundle.tunnelToken, "rotated-tunnel-token");
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("central MCP OAuth supports DCR, PKCE authorization code exchange, refresh, and signed JWTs", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-control-plane-oauth-"));
+  const port = await freePort();
+  const config = {
+    ...configFor(dataDir, port),
+    auth: {
+      ...configFor(dataDir, port).auth,
+      mode: "mock"
+    }
+  };
+  const handle = await startControlPlaneServer({ config });
+  try {
+    const metadata = await fetch(`${handle.url}/.well-known/oauth-authorization-server`).then((response) => response.json());
+    assert.equal(metadata.issuer, config.mcpOAuth.issuer);
+    assert.equal(metadata.registration_endpoint, `${config.mcpOAuth.issuer}/oauth/register`);
+    assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
+
+    const cookie = await fetch(`${handle.url}/api/auth/mock-login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "OAuth User" })
+    }).then((response) => {
+      assert.equal(response.status, 200);
+      const setCookie = response.headers.get("set-cookie");
+      assert.ok(setCookie);
+      return setCookie;
+    });
+
+    const runtime = await fetch(`${handle.url}/api/runtimes`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ slug: "OAuth Runtime", localService: "http://127.0.0.1:3939" })
+    }).then(async (response) => {
+      if (response.status !== 201) assert.fail(await response.text());
+      return response.json();
+    });
+    const resource = `${runtime.publicUrl}/mcp`;
+
+    const registered = await fetch(`${handle.url}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        client_name: "OAuth test client",
+        redirect_uris: ["http://127.0.0.1:7777/callback"]
+      })
+    }).then(async (response) => {
+      if (response.status !== 201) assert.fail(await response.text());
+      return response.json();
+    });
+    assert.match(registered.client_id, /^client_/);
+
+    const codeVerifier = "this-is-a-long-enough-test-code-verifier";
+    const authorizationUrl = new URL(`${handle.url}/oauth/authorize`);
+    authorizationUrl.searchParams.set("response_type", "code");
+    authorizationUrl.searchParams.set("client_id", registered.client_id);
+    authorizationUrl.searchParams.set("redirect_uri", "http://127.0.0.1:7777/callback");
+    authorizationUrl.searchParams.set("resource", resource);
+    authorizationUrl.searchParams.set("scope", "workspace:read fs:read");
+    authorizationUrl.searchParams.set("code_challenge", await pkceChallenge(codeVerifier));
+    authorizationUrl.searchParams.set("code_challenge_method", "S256");
+    authorizationUrl.searchParams.set("state", "oauth-test-state");
+
+    const authorization = await fetch(authorizationUrl, { headers: { cookie }, redirect: "manual" });
+    assert.equal(authorization.status, 302);
+    const redirect = new URL(authorization.headers.get("location"));
+    assert.equal(redirect.origin + redirect.pathname, "http://127.0.0.1:7777/callback");
+    assert.equal(redirect.searchParams.get("state"), "oauth-test-state");
+    const code = redirect.searchParams.get("code");
+    assert.ok(code);
+
+    const token = await fetch(`${handle.url}/oauth/token`, {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: registered.client_id,
+        redirect_uri: "http://127.0.0.1:7777/callback",
+        code,
+        code_verifier: codeVerifier
+      })
+    }).then(async (response) => {
+      if (response.status !== 200) assert.fail(await response.text());
+      return response.json();
+    });
+    assert.equal(token.token_type, "Bearer");
+    assert.equal(token.scope, "workspace:read fs:read");
+    assert.ok(token.access_token);
+    assert.ok(token.refresh_token);
+
+    const jwks = await fetch(`${handle.url}/oauth/jwks`).then((response) => response.json());
+    const verified = await jwtVerify(token.access_token, createLocalJWKSet(jwks), {
+      issuer: config.mcpOAuth.issuer,
+      audience: resource
+    });
+    assert.equal(verified.payload.client_id, registered.client_id);
+    assert.equal(verified.payload.resource, resource);
+    assert.equal(verified.payload.scope, "workspace:read fs:read");
+
+    const refreshed = await fetch(`${handle.url}/oauth/token`, {
+      method: "POST",
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: registered.client_id,
+        refresh_token: token.refresh_token
+      })
+    }).then(async (response) => {
+      if (response.status !== 200) assert.fail(await response.text());
+      return response.json();
+    });
+    assert.ok(refreshed.access_token);
+    assert.notEqual(refreshed.refresh_token, token.refresh_token);
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
@@ -253,11 +373,26 @@ function configFor(dataDir, port) {
     rootDomain: "devruntime.dev",
     runtimeLocalService: "http://127.0.0.1:3939",
     managedTunnelLimit: 1000,
+    mcpOAuth: {
+      issuer: `http://127.0.0.1:${port}`,
+      accessTokenTtlSeconds: 3600,
+      refreshTokenTtlSeconds: 2592000
+    },
+    auth: {
+      mode: "disabled",
+      sessionCookieName: "devruntime_session",
+      sessionTtlSeconds: 2592000
+    },
     cloudflare: {
       mode: "mock",
       apiBaseUrl: "https://api.cloudflare.com/client/v4"
     }
   };
+}
+
+async function pkceChallenge(verifier) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return Buffer.from(digest).toString("base64url");
 }
 
 async function mockLogin(env, ctx, name) {

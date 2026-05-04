@@ -100,7 +100,10 @@ export class ControlPlaneService {
       cloudflaredCommand: ["cloudflared", "tunnel", "--no-autoupdate", "run", "--token", runtime.tunnelToken],
       env: {
         DEVRUNTIME_PUBLIC_URL: runtime.publicUrl,
-        DEVRUNTIME_OAUTH_ISSUER: "https://auth.devruntime.dev",
+        DEVRUNTIME_OAUTH_ENABLED: "true",
+        DEVRUNTIME_OAUTH_MODE: "central",
+        DEVRUNTIME_OAUTH_ISSUER: this.config.mcpOAuth.issuer,
+        DEVRUNTIME_OAUTH_JWKS_URI: `${this.config.mcpOAuth.issuer}/oauth/jwks`,
         DEVRUNTIME_MCP_RESOURCE: `${runtime.publicUrl}/mcp`
       }
     };

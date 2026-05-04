@@ -3,6 +3,7 @@ import { ControlPlaneAuthService } from "./shared/auth.js";
 import { redactedRuntime } from "./shared/controlPlane.js";
 import { ControlPlaneService } from "./shared/controlPlane.js";
 import { createTunnelProvider } from "./shared/cloudflareTunnel.js";
+import { ControlPlaneMcpOAuthService } from "./shared/mcpOAuth.js";
 import type { ControlPlaneRuntimeConfig, RuntimeRegistration } from "./shared/types.js";
 import { D1RuntimeRepository } from "./worker/d1Repository.js";
 
@@ -23,18 +24,24 @@ interface Env {
   SESSION_COOKIE_NAME?: string;
   SESSION_TTL_SECONDS?: string;
   MANAGED_TUNNEL_LIMIT?: string;
+  CENTRAL_OAUTH_ISSUER?: string;
+  CENTRAL_OAUTH_PRIVATE_JWK?: string;
+  CENTRAL_OAUTH_ACCESS_TOKEN_TTL_SECONDS?: string;
+  CENTRAL_OAUTH_REFRESH_TOKEN_TTL_SECONDS?: string;
 }
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/health" || url.pathname.startsWith("/api/")) {
+    if (url.pathname === "/health" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/oauth/") || url.pathname === "/.well-known/oauth-authorization-server" || url.pathname === "/.well-known/openid-configuration") {
       const config = controlPlaneConfig(env, url.origin);
       const repository = new D1RuntimeRepository(env.DB);
       const service = new ControlPlaneService(config, createTunnelProvider(config), repository);
       const auth = new ControlPlaneAuthService(config, repository);
+      const mcpOAuth = new ControlPlaneMcpOAuthService(config, auth, repository);
       const api = createControlPlaneApi({
         auth,
+        mcpOAuth,
         service,
         afterRuntimeProvisioned(runtime) {
           ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/provisioned.json`, redactedRuntime(runtime)));
@@ -56,6 +63,12 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     runtimeLocalService: runtimeLocalService(env),
     defaultUserId: "cloud-user",
     managedTunnelLimit: Number(env.MANAGED_TUNNEL_LIMIT ?? 1000),
+    mcpOAuth: {
+      issuer: (env.CENTRAL_OAUTH_ISSUER ?? publicBaseUrl).replace(/\/$/, ""),
+      privateJwk: env.CENTRAL_OAUTH_PRIVATE_JWK,
+      accessTokenTtlSeconds: Number(env.CENTRAL_OAUTH_ACCESS_TOKEN_TTL_SECONDS ?? 60 * 60),
+      refreshTokenTtlSeconds: Number(env.CENTRAL_OAUTH_REFRESH_TOKEN_TTL_SECONDS ?? 60 * 60 * 24 * 30)
+    },
     auth: {
       mode: env.CONTROL_PLANE_AUTH_MODE ?? "github",
       githubClientId: env.GITHUB_OAUTH_CLIENT_ID,

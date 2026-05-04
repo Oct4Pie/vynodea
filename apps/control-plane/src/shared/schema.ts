@@ -7,6 +7,9 @@ export const runtimeStatusSchema = z.enum(["provisioned", "error", "revoked"]);
 export const runtimeRegistrationActiveSlugIndexName = "runtime_registrations_slug_active_idx";
 export const usersProviderIndexName = "users_provider_user_idx";
 export const sessionsTokenIndexName = "sessions_token_hash_idx";
+export const mcpOAuthClientsClientIndexName = "mcp_oauth_clients_client_idx";
+export const mcpOAuthCodesClientIndexName = "mcp_oauth_codes_client_idx";
+export const mcpOAuthRefreshTokensClientIndexName = "mcp_oauth_refresh_tokens_client_idx";
 
 export const runtimeRegistrations = sqliteTable(
   "runtime_registrations",
@@ -67,6 +70,52 @@ export const oauthStates = sqliteTable("oauth_states", {
   expiresAt: text("expires_at").notNull()
 });
 
+export const mcpOAuthClients = sqliteTable(
+  "mcp_oauth_clients",
+  {
+    id: text("id").primaryKey(),
+    clientId: text("client_id").notNull(),
+    clientName: text("client_name").notNull(),
+    redirectUrisJson: text("redirect_uris_json").notNull(),
+    createdAt: text("created_at").notNull()
+  },
+  (table) => [uniqueIndex(mcpOAuthClientsClientIndexName).on(table.clientId)]
+);
+
+export const mcpOAuthAuthorizationCodes = sqliteTable(
+  "mcp_oauth_authorization_codes",
+  {
+    codeHash: text("code_hash").primaryKey(),
+    clientId: text("client_id").notNull(),
+    userId: text("user_id").notNull(),
+    runtimeId: text("runtime_id").notNull(),
+    resource: text("resource").notNull(),
+    redirectUri: text("redirect_uri").notNull(),
+    scope: text("scope").notNull(),
+    codeChallenge: text("code_challenge").notNull(),
+    codeChallengeMethod: text("code_challenge_method").notNull(),
+    createdAt: text("created_at").notNull(),
+    expiresAt: text("expires_at").notNull()
+  },
+  (table) => [uniqueIndex(mcpOAuthCodesClientIndexName).on(table.clientId, table.codeHash)]
+);
+
+export const mcpOAuthRefreshTokens = sqliteTable(
+  "mcp_oauth_refresh_tokens",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    clientId: text("client_id").notNull(),
+    userId: text("user_id").notNull(),
+    runtimeId: text("runtime_id").notNull(),
+    resource: text("resource").notNull(),
+    scope: text("scope").notNull(),
+    createdAt: text("created_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    revokedAt: text("revoked_at")
+  },
+  (table) => [uniqueIndex(mcpOAuthRefreshTokensClientIndexName).on(table.clientId, table.tokenHash)]
+);
+
 export const runtimeRegistrationRecordSchema = createSelectSchema(runtimeRegistrations, {
   status: runtimeStatusSchema
 });
@@ -83,3 +132,9 @@ export type SessionRecord = typeof sessions.$inferSelect;
 export type NewSessionRecord = typeof sessions.$inferInsert;
 export type OAuthStateRecord = typeof oauthStates.$inferSelect;
 export type NewOAuthStateRecord = typeof oauthStates.$inferInsert;
+export type McpOAuthClientRecord = typeof mcpOAuthClients.$inferSelect;
+export type NewMcpOAuthClientRecord = typeof mcpOAuthClients.$inferInsert;
+export type McpOAuthAuthorizationCodeRecord = typeof mcpOAuthAuthorizationCodes.$inferSelect;
+export type NewMcpOAuthAuthorizationCodeRecord = typeof mcpOAuthAuthorizationCodes.$inferInsert;
+export type McpOAuthRefreshTokenRecord = typeof mcpOAuthRefreshTokens.$inferSelect;
+export type NewMcpOAuthRefreshTokenRecord = typeof mcpOAuthRefreshTokens.$inferInsert;

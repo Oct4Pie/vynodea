@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createLocalJWKSet, exportJWK, generateKeyPair, jwtVerify } from "jose";
+import { createLocalJWKSet, createRemoteJWKSet, exportJWK, generateKeyPair, jwtVerify } from "jose";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RuntimeConfig } from "../config.js";
 import { DEFAULT_AI_SCOPES } from "../policy/scopes.js";
@@ -16,6 +16,61 @@ export interface OAuthRuntime {
 }
 
 export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRuntime> {
+  if (config.oauthMode === "central") {
+    return createCentralOAuthRuntime(config);
+  }
+  return createLocalOAuthRuntime(config);
+}
+
+async function createCentralOAuthRuntime(config: RuntimeConfig): Promise<OAuthRuntime> {
+  const jwks = createRemoteJWKSet(new URL(config.oauthJwksUri));
+  return {
+    async handle(req, res) {
+      const url = new URL(req.url ?? "/", config.publicUrl);
+      const target = new URL(url.pathname + url.search, config.oauthIssuer);
+      res.writeHead(307, { location: target.href });
+      res.end();
+    },
+    protectedResourceMetadata() {
+      return {
+        resource: config.mcpResource,
+        authorization_servers: [config.oauthIssuer],
+        scopes_supported: DEFAULT_AI_SCOPES,
+        bearer_methods_supported: ["header"],
+        resource_name: "DevRuntime"
+      };
+    },
+    authorizationServerMetadata() {
+      return {
+        issuer: config.oauthIssuer,
+        authorization_endpoint: `${config.oauthIssuer}/oauth/authorize`,
+        token_endpoint: `${config.oauthIssuer}/oauth/token`,
+        registration_endpoint: `${config.oauthIssuer}/oauth/register`,
+        jwks_uri: config.oauthJwksUri,
+        revocation_endpoint: `${config.oauthIssuer}/oauth/revoke`,
+        code_challenge_methods_supported: ["S256"],
+        grant_types_supported: ["authorization_code", "refresh_token"],
+        response_types_supported: ["code"],
+        scopes_supported: ["openid", "offline_access", ...DEFAULT_AI_SCOPES, "profile"],
+        token_endpoint_auth_methods_supported: ["none"]
+      };
+    },
+    async verifyBearer(token: string) {
+      const { payload } = await jwtVerify(token, jwks, {
+        issuer: config.oauthIssuer,
+        audience: config.mcpResource
+      });
+      const scope = typeof payload.scope === "string" ? payload.scope : "";
+      return {
+        clientId: typeof payload.client_id === "string" ? payload.client_id : undefined,
+        scopes: scope.split(" ").filter(Boolean),
+        subject: typeof payload.sub === "string" ? payload.sub : undefined
+      };
+    }
+  };
+}
+
+async function createLocalOAuthRuntime(config: RuntimeConfig): Promise<OAuthRuntime> {
   const { default: Provider } = (await import("oidc-provider")) as { default: any };
   const { DatabaseSync } = await import("node:sqlite");
   const jwks = await loadOrCreateJwks(config.dataDir);

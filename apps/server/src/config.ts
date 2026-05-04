@@ -20,7 +20,9 @@ export interface RuntimeConfig {
   allowedOrigins: string[];
   publicUrl: string;
   oauthEnabled: boolean;
+  oauthMode: "local" | "central";
   oauthIssuer: string;
+  oauthJwksUri: string;
   mcpResource: string;
   oauthBootstrapSecret?: string;
   workspaceQuotaBytes: number;
@@ -64,7 +66,9 @@ export function loadConfig(): RuntimeConfig {
       .filter(Boolean),
     publicUrl,
     oauthEnabled: process.env.DEVRUNTIME_OAUTH_ENABLED === "true",
+    oauthMode: (process.env.DEVRUNTIME_OAUTH_MODE === "central" ? "central" : "local"),
     oauthIssuer: process.env.DEVRUNTIME_OAUTH_ISSUER ?? publicUrl,
+    oauthJwksUri: process.env.DEVRUNTIME_OAUTH_JWKS_URI ?? `${process.env.DEVRUNTIME_OAUTH_ISSUER ?? publicUrl}/oauth/jwks`,
     mcpResource: process.env.DEVRUNTIME_MCP_RESOURCE ?? `${publicUrl}/mcp`,
     oauthBootstrapSecret: process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET,
     workspaceQuotaBytes: Number(process.env.DEVRUNTIME_WORKSPACE_QUOTA_BYTES ?? "2147483648"),

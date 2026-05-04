@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
 import type { ControlPlaneAuthService } from "./auth.js";
+import { RedirectError, type ControlPlaneMcpOAuthService } from "./mcpOAuth.js";
 import { createRuntimeRequestSchema } from "./validation.js";
 import { HttpError, redactedRuntime, redactedRuntimes, type ControlPlaneService } from "./controlPlane.js";
 import type { AuthenticatedUser, RuntimeRegistration } from "./types.js";
@@ -10,6 +11,7 @@ import type { AuthenticatedUser, RuntimeRegistration } from "./types.js";
 interface ControlPlaneApiDeps {
   service: ControlPlaneService;
   auth?: ControlPlaneAuthService;
+  mcpOAuth?: ControlPlaneMcpOAuthService;
   anonymousUserId?: string;
   afterRuntimeProvisioned?(runtime: RuntimeRegistration): void | Promise<void>;
   afterTunnelTokenRotated?(runtime: RuntimeRegistration): void | Promise<void>;
@@ -19,12 +21,41 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
   const app = new Hono();
 
   app.onError((error, c) => {
+    if (error instanceof RedirectError) return c.redirect(error.location, 302);
     const status = error instanceof HttpError ? error.status : error instanceof z.ZodError ? 400 : 500;
     return c.json({ error: error instanceof Error ? error.message : String(error) }, status as 400 | 404 | 409 | 413 | 429 | 500);
   });
 
   const routes = app
     .get("/health", (c) => c.json({ ok: true }))
+    .get("/.well-known/oauth-authorization-server", (c) => {
+      if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      return c.json(deps.mcpOAuth.authorizationServerMetadata());
+    })
+    .get("/.well-known/openid-configuration", (c) => {
+      if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      return c.json(deps.mcpOAuth.authorizationServerMetadata());
+    })
+    .get("/oauth/jwks", async (c) => {
+      if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      return c.json(await deps.mcpOAuth.jwks());
+    })
+    .post("/oauth/register", async (c) => {
+      if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      return deps.mcpOAuth.register(c.req.raw);
+    })
+    .get("/oauth/authorize", async (c) => {
+      if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      return deps.mcpOAuth.authorize(c.req.raw);
+    })
+    .post("/oauth/token", async (c) => {
+      if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      return deps.mcpOAuth.token(c.req.raw);
+    })
+    .post("/oauth/revoke", async (c) => {
+      if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      return deps.mcpOAuth.revoke(c.req.raw);
+    })
     .get("/api/auth/me", async (c) => {
       if (!deps.auth) {
         return c.json({

@@ -29,6 +29,9 @@ importers:
 
   apps/control-plane:
     dependencies:
+      '@devruntime/shared':
+        specifier: workspace:^
+        version: link:../../packages/shared
       '@hono/zod-validator':
         specifier: ^0.7.6
         version: 0.7.6(hono@4.12.16)(zod@4.4.2)
@@ -41,6 +44,9 @@ importers:
       hono:
         specifier: ^4.12.16
         version: 4.12.16
+      jose:
+        specifier: ^6.2.3
+        version: 6.2.3
       react:
         specifier: ^19.2.1
         version: 19.2.5

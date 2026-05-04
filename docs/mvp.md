@@ -90,10 +90,16 @@ http://127.0.0.1:3939/mcp
 
 Set `DEVRUNTIME_HTTP_TOKEN` to require `Authorization: Bearer <token>`. Non-localhost HTTP binds require a token.
 
-OAuth local/remote endpoint:
+OAuth local endpoint:
 
 ```bash
-node apps/cli/dist/index.js serve --http --oauth --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
+node apps/cli/dist/index.js serve --http --oauth --auth local --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
+```
+
+Central OAuth validation endpoint:
+
+```bash
+node apps/cli/dist/index.js serve --http --oauth --auth central --port 3939 --public-url https://runtime.example.com --issuer https://devruntime.dev
 ```
 
 Local proxy to a remote OAuth runtime:

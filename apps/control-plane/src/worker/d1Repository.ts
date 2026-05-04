@@ -1,12 +1,12 @@
 import { and, desc, eq, gt, ne, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import type { AuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
-import { oauthStates, runtimeRegistrations, sessions, users } from "../shared/schema.js";
+import type { AuthRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
+import { mcpOAuthAuthorizationCodes, mcpOAuthClients, mcpOAuthRefreshTokens, oauthStates, runtimeRegistrations, sessions, users } from "../shared/schema.js";
 import { runtimeFromRecord, runtimeToRecord } from "../shared/runtimeMapper.js";
-import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, OAuthState, RuntimeRegistration } from "../shared/types.js";
+import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, RuntimeRegistration } from "../shared/types.js";
 import { publicUser } from "../shared/auth.js";
 
-export class D1RuntimeRepository implements RuntimeRepository, AuthRepository {
+export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository {
   private readonly db;
 
   constructor(database: D1Database) {
@@ -28,6 +28,16 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository {
       .select()
       .from(runtimeRegistrations)
       .where(and(eq(runtimeRegistrations.userId, userId), or(eq(runtimeRegistrations.id, runtimeIdOrSlug), eq(runtimeRegistrations.slug, runtimeIdOrSlug))))
+      .limit(1);
+    return row ? runtimeFromRecord(row) : undefined;
+  }
+
+  async findRuntimeByResourceForUser(userId: string, resource: string): Promise<RuntimeRegistration | undefined> {
+    const publicUrl = resource.replace(/\/mcp$/, "");
+    const [row] = await this.db
+      .select()
+      .from(runtimeRegistrations)
+      .where(and(eq(runtimeRegistrations.userId, userId), eq(runtimeRegistrations.publicUrl, publicUrl), ne(runtimeRegistrations.status, "revoked")))
       .limit(1);
     return row ? runtimeFromRecord(row) : undefined;
   }
@@ -109,6 +119,42 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository {
     const [row] = await this.db.select().from(oauthStates).where(and(eq(oauthStates.state, state), eq(oauthStates.provider, provider), gt(oauthStates.expiresAt, now))).limit(1);
     await this.db.delete(oauthStates).where(eq(oauthStates.state, state));
     return row;
+  }
+
+  async createMcpOAuthClient(input: McpOAuthClient): Promise<void> {
+    await this.db.insert(mcpOAuthClients).values(input);
+  }
+
+  async findMcpOAuthClient(clientId: string): Promise<McpOAuthClient | undefined> {
+    const [row] = await this.db.select().from(mcpOAuthClients).where(eq(mcpOAuthClients.clientId, clientId)).limit(1);
+    return row;
+  }
+
+  async createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void> {
+    await this.db.insert(mcpOAuthAuthorizationCodes).values(input);
+  }
+
+  async consumeMcpOAuthAuthorizationCode(codeHash: string, now: string): Promise<McpOAuthAuthorizationCode | undefined> {
+    const [row] = await this.db.select().from(mcpOAuthAuthorizationCodes).where(and(eq(mcpOAuthAuthorizationCodes.codeHash, codeHash), gt(mcpOAuthAuthorizationCodes.expiresAt, now))).limit(1);
+    await this.db.delete(mcpOAuthAuthorizationCodes).where(eq(mcpOAuthAuthorizationCodes.codeHash, codeHash));
+    return row;
+  }
+
+  async createMcpOAuthRefreshToken(input: McpOAuthRefreshToken): Promise<void> {
+    await this.db.insert(mcpOAuthRefreshTokens).values(input);
+  }
+
+  async findMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<McpOAuthRefreshToken | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(mcpOAuthRefreshTokens)
+      .where(and(eq(mcpOAuthRefreshTokens.tokenHash, tokenHash), gt(mcpOAuthRefreshTokens.expiresAt, now)))
+      .limit(1);
+    return row && !row.revokedAt ? row : undefined;
+  }
+
+  async revokeMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<void> {
+    await this.db.update(mcpOAuthRefreshTokens).set({ revokedAt: now }).where(eq(mcpOAuthRefreshTokens.tokenHash, tokenHash));
   }
 }
 

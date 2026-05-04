@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { Client } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js";
 import { StreamableHTTPClientTransport } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/streamableHttp.js";
+import { exportJWK, generateKeyPair, SignJWT } from "../apps/server/node_modules/jose/dist/webapi/index.js";
 import { startHttpServer } from "../apps/server/dist/mcp/httpServer.js";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
 
@@ -242,6 +244,78 @@ test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer 
   );
 });
 
+test("central OAuth mode delegates authorization endpoints and accepts central JWT bearer tokens", async () => {
+  await withJwksServer(async (jwks) => {
+    await withHttpServer(
+      async ({ url, config }) => {
+        const metadataBaseUrl = url.replace(/\/mcp$/, "");
+        const resourceMetadata = await fetch(`${metadataBaseUrl}/.well-known/oauth-protected-resource`).then((response) => response.json());
+        assert.equal(resourceMetadata.resource, config.mcpResource);
+        assert.deepEqual(resourceMetadata.authorization_servers, [config.oauthIssuer]);
+
+        const authMetadata = await fetch(`${metadataBaseUrl}/.well-known/oauth-authorization-server`).then((response) => response.json());
+        assert.equal(authMetadata.issuer, config.oauthIssuer);
+        assert.equal(authMetadata.registration_endpoint, `${config.oauthIssuer}/oauth/register`);
+        assert.equal(authMetadata.jwks_uri, jwks.url);
+
+        const localRegister = await fetch(`${metadataBaseUrl}/oauth/register`, { method: "POST", redirect: "manual" });
+        assert.equal(localRegister.status, 307);
+        assert.equal(localRegister.headers.get("location"), `${config.oauthIssuer}/oauth/register`);
+
+        const missingToken = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}"
+        });
+        assert.equal(missingToken.status, 401);
+
+        const invalidToken = await fetch(url, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer invalid-token",
+            "content-type": "application/json"
+          },
+          body: "{}"
+        });
+        assert.equal(invalidToken.status, 401);
+
+        const accessToken = await new SignJWT({
+          client_id: "client_central_test",
+          scope: "workspace:read fs:read"
+        })
+          .setProtectedHeader({ alg: "RS256", kid: jwks.kid })
+          .setIssuer(config.oauthIssuer)
+          .setSubject("user_test")
+          .setAudience(config.mcpResource)
+          .setIssuedAt()
+          .setExpirationTime("1h")
+          .sign(jwks.privateKey);
+
+        const client = new Client({ name: "http-central-oauth-test", version: "0.0.0" });
+        const transport = new StreamableHTTPClientTransport(new URL(url), {
+          requestInit: { headers: { Authorization: `Bearer ${accessToken}` } }
+        });
+        await client.connect(transport);
+        const tools = await client.listTools();
+        assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
+        assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));
+        const writeResult = await client.callTool({ name: "fs.manage", arguments: { action: "write", path: "blocked.txt", content: "nope" } });
+        assert.equal(writeResult.isError, true);
+        assert.match(writeResult.content[0].text, /fs:write/);
+        await transport.close();
+      },
+      {
+        oauthEnabled: true,
+        oauthMode: "central",
+        publicUrl: "https://runtime.example.test",
+        oauthIssuer: "https://devruntime.dev",
+        oauthJwksUri: jwks.url,
+        mcpResource: "https://runtime.example.test/mcp"
+      }
+    );
+  });
+});
+
 async function completeAuthorization(authorizationUrl, bootstrapSecret) {
   const jar = [];
   let response = await fetch(authorizationUrl, { redirect: "manual" });
@@ -325,7 +399,9 @@ async function withHttpServer(fn, configOverrides = {}) {
     allowedOrigins: [],
     publicUrl: `http://127.0.0.1:${port}`,
     oauthEnabled: false,
+    oauthMode: "local",
     oauthIssuer: `http://127.0.0.1:${port}`,
+    oauthJwksUri: `http://127.0.0.1:${port}/oauth/jwks`,
     mcpResource: `http://127.0.0.1:${port}/mcp`,
     ...resolvedOverrides
   };
@@ -336,6 +412,36 @@ async function withHttpServer(fn, configOverrides = {}) {
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
+  }
+}
+
+async function withJwksServer(fn) {
+  const { privateKey, publicKey } = await generateKeyPair("RS256", { extractable: true });
+  const kid = "central-test-key";
+  const publicJwk = await exportJWK(publicKey);
+  publicJwk.kid = kid;
+  publicJwk.alg = "RS256";
+  publicJwk.use = "sig";
+
+  const httpServer = http.createServer((req, res) => {
+    if (req.url === "/oauth/jwks") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ keys: [publicJwk] }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve, reject) => {
+    httpServer.once("error", reject);
+    httpServer.listen(0, "127.0.0.1", resolve);
+  });
+  const address = httpServer.address();
+  assert.ok(address && typeof address === "object");
+  try {
+    await fn({ url: `http://127.0.0.1:${address.port}/oauth/jwks`, privateKey, kid });
+  } finally {
+    await new Promise((resolve, reject) => httpServer.close((error) => (error ? reject(error) : resolve())));
   }
 }
 

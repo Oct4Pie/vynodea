@@ -3,6 +3,8 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createControlPlaneApi } from "../shared/api.js";
+import { ControlPlaneAuthService } from "../shared/auth.js";
+import { ControlPlaneMcpOAuthService } from "../shared/mcpOAuth.js";
 import { createTunnelProvider } from "./cloudflare.js";
 import { ControlPlaneService, HttpError } from "./controlPlane.js";
 import { loadControlPlaneConfig } from "./config.js";
@@ -16,8 +18,11 @@ export interface ControlPlaneServerHandle {
 
 export async function startControlPlaneServer(input: { config?: ControlPlaneConfig; service?: ControlPlaneService } = {}): Promise<ControlPlaneServerHandle> {
   const config = input.config ?? loadControlPlaneConfig();
-  const service = input.service ?? new ControlPlaneService(config, createTunnelProvider(config), new JsonRuntimeRepository(config.statePath));
-  const api = createControlPlaneApi({ service, anonymousUserId: config.defaultUserId ?? "local-dev-user" });
+  const repository = new JsonRuntimeRepository(config.statePath);
+  const service = input.service ?? new ControlPlaneService(config, createTunnelProvider(config), repository);
+  const auth = config.auth.mode === "disabled" ? undefined : new ControlPlaneAuthService(config, repository);
+  const mcpOAuth = auth ? new ControlPlaneMcpOAuthService(config, auth, repository) : undefined;
+  const api = createControlPlaneApi({ service, auth, mcpOAuth, anonymousUserId: config.defaultUserId ?? "local-dev-user" });
   const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client");
 
   const server = http.createServer(async (req, res) => {
@@ -27,7 +32,7 @@ export async function startControlPlaneServer(input: { config?: ControlPlaneConf
         return;
       }
       const url = new URL(req.url, `http://${req.headers.host ?? `${config.host}:${config.port}`}`);
-      if (url.pathname === "/health") {
+      if (url.pathname === "/health" || url.pathname.startsWith("/oauth/") || url.pathname === "/.well-known/oauth-authorization-server" || url.pathname === "/.well-known/openid-configuration") {
         await sendFetchResponse(res, await api.fetch(await nodeRequest(req, url)));
         return;
       }

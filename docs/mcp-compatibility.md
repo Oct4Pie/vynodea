@@ -47,25 +47,59 @@ Authorization: Bearer change-me
 
 ## OAuth Remote Mode
 
-OAuth mode uses `oidc-provider` for the authorization server and `jose` for JWT verification. It supports:
+DevRuntime has two OAuth modes:
+
+```txt
+central:
+  Default for hosted DevRuntime Cloud runtimes.
+  devruntime.dev handles DCR, user consent, PKCE, refresh tokens, and JWT signing.
+  The runtime validates central JWTs against the central JWKS endpoint.
+
+local:
+  Default for quick tunnels, self-hosted runtimes, and user-owned local OAuth.
+  The runtime hosts its own DCR, consent, token, and JWKS endpoints.
+```
+
+Both modes support:
 
 - OAuth protected resource metadata.
 - Authorization server metadata.
 - Dynamic client registration.
 - Authorization-code flow with required PKCE S256.
-- Local bootstrap-secret interaction page.
-- Persisted JWKS signing keys.
 - Issuer, audience, expiration, and bearer-token validation on `/mcp`.
 - Per-tool scope filtering and enforcement. `tools/list` only shows tools allowed by the token, and direct calls to disabled tools return MCP tool errors.
 - `network.status` is available to default OAuth clients. `network.set_policy` requires the elevated `network:write` scope.
 
-Start it locally:
+Start local OAuth:
 
 ```bash
-node apps/cli/dist/index.js serve --http --oauth --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
+node apps/cli/dist/index.js serve --http --oauth --auth local --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
 ```
 
-Endpoints:
+Start central OAuth validation:
+
+```bash
+node apps/cli/dist/index.js serve --http --oauth --auth central --port 3939 --public-url https://runtime.example.com --issuer https://devruntime.dev
+```
+
+Central runtime endpoints:
+
+```txt
+https://runtime.example.com/mcp
+https://runtime.example.com/.well-known/oauth-protected-resource
+```
+
+The protected-resource metadata points clients to:
+
+```txt
+https://devruntime.dev/.well-known/oauth-authorization-server
+https://devruntime.dev/oauth/authorize
+https://devruntime.dev/oauth/token
+https://devruntime.dev/oauth/register
+https://devruntime.dev/oauth/jwks
+```
+
+Local OAuth endpoints:
 
 ```txt
 http://127.0.0.1:3939/mcp

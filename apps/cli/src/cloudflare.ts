@@ -11,6 +11,9 @@ export interface CloudflareExposeOptions {
   localHost?: string;
   localPort?: number;
   bootstrapSecret?: string;
+  authMode?: "central" | "local";
+  centralIssuer?: string;
+  centralJwksUri?: string;
   cloudflaredBin?: string;
   logLevel?: string;
   noAutoupdate?: boolean;
@@ -29,6 +32,9 @@ export interface ResolvedCloudflareExposeOptions {
   localPort: number;
   localUrl: string;
   bootstrapSecret?: string;
+  authMode: "central" | "local";
+  centralIssuer?: string;
+  centralJwksUri?: string;
   cloudflaredBin: string;
   logLevel?: string;
   noAutoupdate: boolean;
@@ -60,6 +66,9 @@ export interface ProjectCloudflareBootstrapOptions {
   hostname: string;
   publicUrl?: string;
   bootstrapSecret?: string;
+  authMode?: "central" | "local";
+  centralIssuer?: string;
+  centralJwksUri?: string;
   localHost?: string;
   localPort?: number;
   cloudflaredBin?: string;
@@ -98,6 +107,13 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
     throw new Error("Cloudflare quick mode (--quick) cannot be combined with hostname, token, tunnel, credentials, or config options.");
   }
   if (quick) {
+    const authMode = input.authMode ?? "local";
+    if (authMode === "central") {
+      throw new Error("Cloudflare quick mode uses random hostnames and only supports local OAuth.");
+    }
+    if (authMode === "local" && !input.bootstrapSecret) {
+      throw new Error("Local OAuth mode requires --bootstrap-secret.");
+    }
     return {
       quick,
       hostname,
@@ -106,11 +122,18 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
       localPort,
       localUrl,
       bootstrapSecret: input.bootstrapSecret,
+      authMode,
+      centralIssuer: input.centralIssuer,
+      centralJwksUri: input.centralJwksUri,
       cloudflaredBin: input.cloudflaredBin ?? "cloudflared",
       logLevel: input.logLevel,
       noAutoupdate: input.noAutoupdate !== false,
       mode: "quick"
     };
+  }
+  const authMode = input.authMode ?? (token ? "central" : "local");
+  if (authMode === "local" && !input.bootstrapSecret) {
+    throw new Error("Local OAuth mode requires --bootstrap-secret.");
   }
   if (token && (tunnel || credentialsFile || configPath)) {
     throw new Error("Choose either dashboard-managed Cloudflare Tunnel (--token) or a locally-managed tunnel configuration.");
@@ -133,6 +156,9 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
     localPort,
     localUrl,
     bootstrapSecret: input.bootstrapSecret,
+    authMode,
+    centralIssuer: input.centralIssuer,
+    centralJwksUri: input.centralJwksUri,
     cloudflaredBin: input.cloudflaredBin ?? "cloudflared",
     logLevel: input.logLevel,
     noAutoupdate: input.noAutoupdate !== false,
@@ -438,8 +464,19 @@ async function startRuntimeForCloudflare(input: ResolvedCloudflareExposeOptions)
   process.env.DEVRUNTIME_HTTP_HOST = input.localHost;
   process.env.DEVRUNTIME_HTTP_PORT = String(input.localPort);
   process.env.DEVRUNTIME_OAUTH_ENABLED = "true";
+  process.env.DEVRUNTIME_OAUTH_MODE = input.authMode;
   process.env.DEVRUNTIME_PUBLIC_URL = input.publicUrl;
-  if (input.bootstrapSecret) process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET = input.bootstrapSecret;
+  process.env.DEVRUNTIME_MCP_RESOURCE = `${input.publicUrl}/mcp`;
+  if (input.authMode === "central") {
+    const issuer = (input.centralIssuer ?? process.env.DEVRUNTIME_CENTRAL_OAUTH_ISSUER ?? "https://devruntime.dev").replace(/\/$/, "");
+    process.env.DEVRUNTIME_OAUTH_ISSUER = issuer;
+    process.env.DEVRUNTIME_OAUTH_JWKS_URI = input.centralJwksUri ?? `${issuer}/oauth/jwks`;
+    delete process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET;
+  } else if (input.bootstrapSecret) {
+    process.env.DEVRUNTIME_OAUTH_ISSUER = input.publicUrl;
+    process.env.DEVRUNTIME_OAUTH_JWKS_URI = `${input.publicUrl}/oauth/jwks`;
+    process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET = input.bootstrapSecret;
+  }
   return runHttpMcpServer();
 }
 

@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { publicUser } from "../shared/auth.js";
-import type { AuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
-import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, OAuthState, RuntimeRegistration } from "../shared/types.js";
+import type { AuthRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
+import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, RuntimeRegistration } from "../shared/types.js";
 import type { ControlPlaneState } from "./types.js";
 
 function freshEmptyState(): ControlPlaneState {
@@ -10,7 +10,10 @@ function freshEmptyState(): ControlPlaneState {
     runtimes: [],
     users: [],
     sessions: [],
-    oauthStates: []
+    oauthStates: [],
+    mcpOAuthClients: [],
+    mcpOAuthAuthorizationCodes: [],
+    mcpOAuthRefreshTokens: []
   };
 }
 
@@ -25,7 +28,10 @@ export class ControlPlaneStateStore {
         runtimes: parsed.runtimes ?? [],
         users: parsed.users ?? [],
         sessions: parsed.sessions ?? [],
-        oauthStates: parsed.oauthStates ?? []
+        oauthStates: parsed.oauthStates ?? [],
+        mcpOAuthClients: parsed.mcpOAuthClients ?? [],
+        mcpOAuthAuthorizationCodes: parsed.mcpOAuthAuthorizationCodes ?? [],
+        mcpOAuthRefreshTokens: parsed.mcpOAuthRefreshTokens ?? []
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return freshEmptyState();
@@ -41,7 +47,7 @@ export class ControlPlaneStateStore {
   }
 }
 
-export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository {
+export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository {
   private readonly store: ControlPlaneStateStore;
 
   constructor(statePath: string) {
@@ -58,6 +64,10 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository 
 
   async findRuntimeForUser(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration | undefined> {
     return (await this.store.read()).runtimes.find((runtime) => runtime.userId === userId && (runtime.id === runtimeIdOrSlug || runtime.slug === runtimeIdOrSlug));
+  }
+
+  async findRuntimeByResourceForUser(userId: string, resource: string): Promise<RuntimeRegistration | undefined> {
+    return (await this.store.read()).runtimes.find((runtime) => runtime.userId === userId && runtime.status !== "revoked" && `${runtime.publicUrl}/mcp` === resource);
   }
 
   async findActiveRuntimeBySlug(slug: string): Promise<RuntimeRegistration | undefined> {
@@ -146,5 +156,47 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository 
     const [oauthState] = state.oauthStates.splice(index, 1);
     await this.store.write(state);
     return oauthState;
+  }
+
+  async createMcpOAuthClient(input: McpOAuthClient): Promise<void> {
+    const state = await this.store.read();
+    state.mcpOAuthClients.push(input);
+    await this.store.write(state);
+  }
+
+  async findMcpOAuthClient(clientId: string): Promise<McpOAuthClient | undefined> {
+    return (await this.store.read()).mcpOAuthClients.find((client) => client.clientId === clientId);
+  }
+
+  async createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void> {
+    const state = await this.store.read();
+    state.mcpOAuthAuthorizationCodes.push(input);
+    await this.store.write(state);
+  }
+
+  async consumeMcpOAuthAuthorizationCode(codeHash: string, now: string): Promise<McpOAuthAuthorizationCode | undefined> {
+    const state = await this.store.read();
+    const index = state.mcpOAuthAuthorizationCodes.findIndex((code) => code.codeHash === codeHash && code.expiresAt > now);
+    if (index === -1) return undefined;
+    const [code] = state.mcpOAuthAuthorizationCodes.splice(index, 1);
+    await this.store.write(state);
+    return code;
+  }
+
+  async createMcpOAuthRefreshToken(input: McpOAuthRefreshToken): Promise<void> {
+    const state = await this.store.read();
+    state.mcpOAuthRefreshTokens.push(input);
+    await this.store.write(state);
+  }
+
+  async findMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<McpOAuthRefreshToken | undefined> {
+    return (await this.store.read()).mcpOAuthRefreshTokens.find((token) => token.tokenHash === tokenHash && !token.revokedAt && token.expiresAt > now);
+  }
+
+  async revokeMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<void> {
+    const state = await this.store.read();
+    const token = state.mcpOAuthRefreshTokens.find((item) => item.tokenHash === tokenHash);
+    if (token) token.revokedAt = now;
+    await this.store.write(state);
   }
 }

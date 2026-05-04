@@ -1,4 +1,4 @@
-import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, OAuthState, RuntimeRegistration } from "./types.js";
+import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, RuntimeRegistration } from "./types.js";
 
 export interface OAuthUserInput {
   provider: "github" | "mock";
@@ -12,6 +12,7 @@ export interface RuntimeRepository {
   listRuntimesForUser(userId: string): Promise<RuntimeRegistration[]>;
   countActiveRuntimes(): Promise<number>;
   findRuntimeForUser(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration | undefined>;
+  findRuntimeByResourceForUser(userId: string, resource: string): Promise<RuntimeRegistration | undefined>;
   findActiveRuntimeBySlug(slug: string): Promise<RuntimeRegistration | undefined>;
   createRuntime(runtime: RuntimeRegistration): Promise<void>;
   updateRuntime(runtime: RuntimeRegistration): Promise<void>;
@@ -24,4 +25,14 @@ export interface AuthRepository {
   deleteSessionByTokenHash(tokenHash: string): Promise<void>;
   createOAuthState(input: OAuthState): Promise<void>;
   consumeOAuthState(state: string, provider: string, now: string): Promise<OAuthState | undefined>;
+}
+
+export interface McpOAuthRepository {
+  createMcpOAuthClient(input: McpOAuthClient): Promise<void>;
+  findMcpOAuthClient(clientId: string): Promise<McpOAuthClient | undefined>;
+  createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void>;
+  consumeMcpOAuthAuthorizationCode(codeHash: string, now: string): Promise<McpOAuthAuthorizationCode | undefined>;
+  createMcpOAuthRefreshToken(input: McpOAuthRefreshToken): Promise<void>;
+  findMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<McpOAuthRefreshToken | undefined>;
+  revokeMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<void>;
 }

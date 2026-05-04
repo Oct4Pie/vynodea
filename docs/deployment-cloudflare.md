@@ -10,10 +10,12 @@ DevRuntime supports two durable Cloudflare Tunnel ownership models:
 Default hosted mode:
   DevRuntime control plane creates the tunnel and DNS route.
   The local runtime runs cloudflared with the returned tunnel token.
+  The runtime uses central DevRuntime OAuth.
 
 User-owned mode:
   The user creates or owns the Cloudflare tunnel/config.
   DevRuntime only starts the local MCP runtime and cloudflared replica.
+  The runtime defaults to local OAuth unless central auth is requested explicitly.
 ```
 
 The hosted/control-plane path is the default product mode because it gives users the least setup work: sign in, reserve a slug, get a connection bundle, and run the local runtime with the bundled token. The user-owned path remains fully supported for self-hosters and users who want all tunnel resources in their own Cloudflare account.
@@ -27,17 +29,17 @@ When the hosted control plane returns a connection bundle, it includes a `cloudf
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
   --hostname runtime.example.com \
-  --token <cloudflare-tunnel-token> \
-  --bootstrap-secret change-me
+  --token <cloudflare-tunnel-token>
 ```
 
-Create the public hostname through the DevRuntime control plane or Cloudflare dashboard and point it to `http://127.0.0.1:3939`.
+Create the public hostname through the DevRuntime control plane and run the returned connection bundle locally.
 
 That command:
 
 - binds the MCP runtime to `127.0.0.1:3939`
-- enables OAuth
+- enables OAuth in central mode
 - sets the runtime public origin to `https://runtime.example.com`
+- advertises the DevRuntime control plane as the authorization server
 - starts `cloudflared` with the managed tunnel token
 - does not require local tunnel credentials or a Cloudflare origin cert
 
@@ -46,10 +48,16 @@ Public endpoints then live at:
 ```txt
 https://runtime.example.com/mcp
 https://runtime.example.com/.well-known/oauth-protected-resource
-https://runtime.example.com/.well-known/oauth-authorization-server
-https://runtime.example.com/oauth/authorize
-https://runtime.example.com/oauth/token
-https://runtime.example.com/oauth/register
+```
+
+The protected resource metadata points clients to central OAuth endpoints on `https://devruntime.dev`:
+
+```txt
+https://devruntime.dev/.well-known/oauth-authorization-server
+https://devruntime.dev/oauth/authorize
+https://devruntime.dev/oauth/token
+https://devruntime.dev/oauth/register
+https://devruntime.dev/oauth/jwks
 ```
 
 ## User-owned: project-local bootstrap
@@ -66,10 +74,12 @@ node apps/cli/dist/index.js expose cloudflare \
 That command:
 
 - binds the MCP runtime to `127.0.0.1:3939`
-- enables OAuth
+- enables local OAuth
 - sets the runtime public origin to `https://runtime.example.com`
 - stores Cloudflare files in `$PWD/.cloudflared/`
 - starts `cloudflared`
+
+Use `--auth central --central-issuer https://devruntime.dev` only when that runtime hostname is also registered in the hosted control plane. Otherwise local OAuth is the correct self-owned default.
 
 ## Prerequisites
 
@@ -98,6 +108,7 @@ Notes:
 - this URL changes every run
 - it is best for trials, not long-lived ChatGPT connector setups
 - it does not require local `cloudflared` config, tunnel credentials, or a hostname
+- it uses local OAuth because the random hostname is not pre-registered in the hosted control plane
 - Cloudflare documents quick tunnels as random `trycloudflare.com` URLs for experimentation
 
 ## Local config mode
@@ -143,6 +154,7 @@ In this mode:
 - `devruntime` does not rewrite the config file
 - credentials stay wherever the user already keeps them
 - the runtime still sets OAuth metadata from `--hostname` or `--public-url`
+- pass `--auth local --bootstrap-secret ...` for standalone local OAuth, or `--auth central` only for a hostname registered in the hosted control plane
 
 You still need to create the tunnel and DNS route first:
 
@@ -171,4 +183,5 @@ pnpm smoke
 - Use a stable hostname. OAuth metadata and client registration depend on it.
 - Keep the runtime itself bound to loopback. Let Cloudflare handle public ingress.
 - Treat the tunnel token as sensitive.
-- `--bootstrap-secret` protects the OAuth setup page and should not be omitted for public exposure.
+- `--bootstrap-secret` protects the local OAuth setup page and should not be omitted for public local-OAuth exposure.
+- Managed token mode intentionally does not use a local bootstrap secret; user consent and token issuance happen at `devruntime.dev`.

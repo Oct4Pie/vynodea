@@ -21,6 +21,12 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
     rootDomain,
     runtimeLocalService: process.env.DEVRUNTIME_CONTROL_PLANE_RUNTIME_SERVICE ?? "http://127.0.0.1:3939",
     managedTunnelLimit: Number(process.env.DEVRUNTIME_MANAGED_TUNNEL_LIMIT ?? process.env.MANAGED_TUNNEL_LIMIT ?? 1000),
+    mcpOAuth: {
+      issuer: (process.env.DEVRUNTIME_CENTRAL_OAUTH_ISSUER ?? process.env.CENTRAL_OAUTH_ISSUER ?? (process.env.DEVRUNTIME_CONTROL_PLANE_PUBLIC_URL ?? `http://${host}:${port}`)).replace(/\/$/, ""),
+      privateJwk: process.env.DEVRUNTIME_CENTRAL_OAUTH_PRIVATE_JWK ?? process.env.CENTRAL_OAUTH_PRIVATE_JWK,
+      accessTokenTtlSeconds: Number(process.env.DEVRUNTIME_CENTRAL_OAUTH_ACCESS_TOKEN_TTL_SECONDS ?? process.env.CENTRAL_OAUTH_ACCESS_TOKEN_TTL_SECONDS ?? 60 * 60),
+      refreshTokenTtlSeconds: Number(process.env.DEVRUNTIME_CENTRAL_OAUTH_REFRESH_TOKEN_TTL_SECONDS ?? process.env.CENTRAL_OAUTH_REFRESH_TOKEN_TTL_SECONDS ?? 60 * 60 * 24 * 30)
+    },
     auth: {
       mode: authMode,
       githubClientId: process.env.GITHUB_OAUTH_CLIENT_ID,

@@ -1,0 +1,311 @@
+import { exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
+import { DEFAULT_AI_SCOPES } from "@devruntime/shared";
+import { HttpError, badRequest } from "./controlPlane.js";
+import type { ControlPlaneAuthService } from "./auth.js";
+import type { McpOAuthRepository, RuntimeRepository } from "./repository.js";
+import type { AuthenticatedUser, ControlPlaneRuntimeConfig, McpOAuthAuthorizationCode, McpOAuthRefreshToken, RuntimeRegistration } from "./types.js";
+
+interface SigningMaterial {
+  privateKey: CryptoKey;
+  publicJwk: JWK;
+  kid: string;
+}
+
+export class ControlPlaneMcpOAuthService {
+  private signingMaterial?: Promise<SigningMaterial>;
+
+  constructor(
+    private readonly config: ControlPlaneRuntimeConfig,
+    private readonly auth: ControlPlaneAuthService,
+    private readonly repository: RuntimeRepository & McpOAuthRepository
+  ) {}
+
+  authorizationServerMetadata() {
+    return {
+      issuer: this.config.mcpOAuth.issuer,
+      authorization_endpoint: `${this.config.mcpOAuth.issuer}/oauth/authorize`,
+      token_endpoint: `${this.config.mcpOAuth.issuer}/oauth/token`,
+      registration_endpoint: `${this.config.mcpOAuth.issuer}/oauth/register`,
+      jwks_uri: `${this.config.mcpOAuth.issuer}/oauth/jwks`,
+      revocation_endpoint: `${this.config.mcpOAuth.issuer}/oauth/revoke`,
+      code_challenge_methods_supported: ["S256"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
+      response_types_supported: ["code"],
+      scopes_supported: ["openid", "offline_access", "profile", ...DEFAULT_AI_SCOPES],
+      token_endpoint_auth_methods_supported: ["none"],
+      subject_types_supported: ["public"],
+      id_token_signing_alg_values_supported: ["RS256"]
+    };
+  }
+
+  async jwks() {
+    const material = await this.signing();
+    return { keys: [material.publicJwk] };
+  }
+
+  async register(request: Request): Promise<Response> {
+    const body = (await request.json().catch(() => undefined)) as Record<string, unknown> | undefined;
+    if (!body) throw badRequest("Dynamic client registration requires a JSON body.");
+    const redirectUris = arrayOfStrings(body.redirect_uris);
+    if (!redirectUris.length) throw badRequest("redirect_uris is required.");
+    for (const uri of redirectUris) validateRedirectUri(uri);
+    const now = Math.floor(Date.now() / 1000);
+    const clientId = randomId("client");
+    await this.repository.createMcpOAuthClient({
+      id: randomId("mcp_client"),
+      clientId,
+      clientName: typeof body.client_name === "string" && body.client_name.trim() ? body.client_name.trim().slice(0, 120) : "MCP client",
+      redirectUrisJson: JSON.stringify(redirectUris),
+      createdAt: new Date(now * 1000).toISOString()
+    });
+    return json(
+      {
+        client_id: clientId,
+        client_id_issued_at: now,
+        client_name: body.client_name ?? "MCP client",
+        redirect_uris: redirectUris,
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none"
+      },
+      201
+    );
+  }
+
+  async authorize(request: Request): Promise<Response> {
+    const user = await this.requireInteractiveUser(request);
+    const url = new URL(request.url);
+    const params = url.searchParams;
+    const clientId = requiredParam(params, "client_id");
+    const redirectUri = requiredParam(params, "redirect_uri");
+    const responseType = requiredParam(params, "response_type");
+    const resource = requiredParam(params, "resource");
+    const codeChallenge = requiredParam(params, "code_challenge");
+    const codeChallengeMethod = params.get("code_challenge_method") ?? "plain";
+    if (responseType !== "code") throw badRequest("Only response_type=code is supported.");
+    if (codeChallengeMethod !== "S256") throw badRequest("PKCE S256 is required.");
+    const client = await this.repository.findMcpOAuthClient(clientId);
+    if (!client) throw badRequest("Unknown OAuth client.");
+    const redirectUris = JSON.parse(client.redirectUrisJson) as string[];
+    if (!redirectUris.includes(redirectUri)) throw badRequest("redirect_uri is not registered for this client.");
+    const runtime = await this.authorizedRuntime(user, resource);
+    const scope = normalizeScope(params.get("scope"));
+    const code = randomToken();
+    const now = new Date();
+    const authCode: McpOAuthAuthorizationCode = {
+      codeHash: await sha256(code),
+      clientId,
+      userId: user.id,
+      runtimeId: runtime.id,
+      resource,
+      redirectUri,
+      scope,
+      codeChallenge,
+      codeChallengeMethod,
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + 10 * 60_000).toISOString()
+    };
+    await this.repository.createMcpOAuthAuthorizationCode(authCode);
+    const redirect = new URL(redirectUri);
+    redirect.searchParams.set("code", code);
+    const state = params.get("state");
+    if (state) redirect.searchParams.set("state", state);
+    return Response.redirect(redirect.href, 302);
+  }
+
+  async token(request: Request): Promise<Response> {
+    const form = await request.formData();
+    const grantType = stringForm(form, "grant_type");
+    if (grantType === "authorization_code") return this.exchangeAuthorizationCode(form);
+    if (grantType === "refresh_token") return this.exchangeRefreshToken(form);
+    throw badRequest("Unsupported grant_type.");
+  }
+
+  async revoke(request: Request): Promise<Response> {
+    const form = await request.formData();
+    const token = stringForm(form, "token");
+    if (token) await this.repository.revokeMcpOAuthRefreshToken(await sha256(token), new Date().toISOString());
+    return json({ ok: true });
+  }
+
+  private async exchangeAuthorizationCode(form: FormData): Promise<Response> {
+    const clientId = requiredForm(form, "client_id");
+    const code = requiredForm(form, "code");
+    const redirectUri = requiredForm(form, "redirect_uri");
+    const verifier = requiredForm(form, "code_verifier");
+    const authCode = await this.repository.consumeMcpOAuthAuthorizationCode(await sha256(code), new Date().toISOString());
+    if (!authCode || authCode.clientId !== clientId || authCode.redirectUri !== redirectUri) throw badRequest("Authorization code is invalid or expired.");
+    if ((await pkceChallenge(verifier)) !== authCode.codeChallenge) throw badRequest("PKCE verification failed.");
+    return this.issueTokenResponse(authCode);
+  }
+
+  private async exchangeRefreshToken(form: FormData): Promise<Response> {
+    const clientId = requiredForm(form, "client_id");
+    const refreshToken = requiredForm(form, "refresh_token");
+    const token = await this.repository.findMcpOAuthRefreshToken(await sha256(refreshToken), new Date().toISOString());
+    if (!token || token.clientId !== clientId) throw badRequest("Refresh token is invalid or expired.");
+    await this.repository.revokeMcpOAuthRefreshToken(token.tokenHash, new Date().toISOString());
+    return this.issueTokenResponse(token);
+  }
+
+  private async issueTokenResponse(input: Pick<McpOAuthAuthorizationCode | McpOAuthRefreshToken, "clientId" | "userId" | "runtimeId" | "resource" | "scope">): Promise<Response> {
+    const refreshToken = randomToken();
+    const now = new Date();
+    const refreshRecord: McpOAuthRefreshToken = {
+      tokenHash: await sha256(refreshToken),
+      clientId: input.clientId,
+      userId: input.userId,
+      runtimeId: input.runtimeId,
+      resource: input.resource,
+      scope: input.scope,
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + this.config.mcpOAuth.refreshTokenTtlSeconds * 1000).toISOString(),
+      revokedAt: null
+    };
+    await this.repository.createMcpOAuthRefreshToken(refreshRecord);
+    return json({
+      access_token: await this.signAccessToken(input),
+      token_type: "Bearer",
+      expires_in: this.config.mcpOAuth.accessTokenTtlSeconds,
+      refresh_token: refreshToken,
+      scope: input.scope
+    });
+  }
+
+  private async signAccessToken(input: Pick<McpOAuthAuthorizationCode | McpOAuthRefreshToken, "clientId" | "userId" | "runtimeId" | "resource" | "scope">): Promise<string> {
+    const material = await this.signing();
+    return new SignJWT({
+      client_id: input.clientId,
+      runtime_id: input.runtimeId,
+      resource: input.resource,
+      scope: input.scope
+    })
+      .setProtectedHeader({ alg: "RS256", kid: material.kid })
+      .setIssuer(this.config.mcpOAuth.issuer)
+      .setSubject(input.userId)
+      .setAudience(input.resource)
+      .setIssuedAt()
+      .setExpirationTime(`${this.config.mcpOAuth.accessTokenTtlSeconds}s`)
+      .sign(material.privateKey);
+  }
+
+  private async authorizedRuntime(user: AuthenticatedUser, resource: string): Promise<RuntimeRegistration> {
+    const runtime = await this.repository.findRuntimeByResourceForUser(user.id, resource);
+    if (!runtime) throw new HttpError(403, "You do not have access to this MCP runtime resource.");
+    return runtime;
+  }
+
+  private async requireInteractiveUser(request: Request): Promise<AuthenticatedUser> {
+    const session = await this.auth.authenticate(request);
+    if (session) return session.user;
+    const returnTo = new URL(request.url).pathname + new URL(request.url).search;
+    if (this.config.auth.mode === "github") {
+      throw new RedirectError(`/api/auth/github/start?returnTo=${encodeURIComponent(returnTo)}`);
+    }
+    throw new HttpError(401, "Sign in to DevRuntime before authorizing this MCP client.");
+  }
+
+  private signing(): Promise<SigningMaterial> {
+    this.signingMaterial ??= loadSigningMaterial(this.config);
+    return this.signingMaterial;
+  }
+}
+
+export class RedirectError extends Error {
+  constructor(readonly location: string) {
+    super(`Redirect to ${location}`);
+  }
+}
+
+async function loadSigningMaterial(config: ControlPlaneRuntimeConfig): Promise<SigningMaterial> {
+  if (!config.mcpOAuth.privateJwk && config.cloudflare.mode === "live") {
+    throw new HttpError(500, "CENTRAL_OAUTH_PRIVATE_JWK is required for central OAuth signing.");
+  }
+  const jwk = config.mcpOAuth.privateJwk ? (JSON.parse(config.mcpOAuth.privateJwk) as JWK) : await generatedPrivateJwk();
+  jwk.kid ??= randomId("jwk");
+  jwk.alg ??= "RS256";
+  jwk.use ??= "sig";
+  return {
+    privateKey: (await importJWK(jwk, "RS256")) as CryptoKey,
+    publicJwk: publicJwk(jwk),
+    kid: String(jwk.kid)
+  };
+}
+
+async function generatedPrivateJwk(): Promise<JWK> {
+  const { privateKey } = await generateKeyPair("RS256", { extractable: true });
+  return exportJWK(privateKey);
+}
+
+function publicJwk(jwk: JWK): JWK {
+  const out = { ...jwk };
+  for (const key of ["d", "p", "q", "dp", "dq", "qi", "oth"]) delete out[key as keyof JWK];
+  return out;
+}
+
+function normalizeScope(input: string | null): string {
+  const allowed = new Set(["openid", "offline_access", "profile", ...DEFAULT_AI_SCOPES]);
+  const requested = (input ? input.split(/\s+/) : DEFAULT_AI_SCOPES).filter(Boolean);
+  const denied = requested.find((scope) => !allowed.has(scope));
+  if (denied) throw badRequest(`Unsupported scope: ${denied}`);
+  return requested.join(" ");
+}
+
+function validateRedirectUri(input: string): void {
+  const url = new URL(input);
+  if (!["http:", "https:"].includes(url.protocol)) throw badRequest("redirect_uris must be http or https URLs.");
+}
+
+function arrayOfStrings(input: unknown): string[] {
+  return Array.isArray(input) ? input.filter((item): item is string => typeof item === "string") : [];
+}
+
+function requiredParam(params: URLSearchParams, name: string): string {
+  const value = params.get(name);
+  if (!value) throw badRequest(`${name} is required.`);
+  return value;
+}
+
+function requiredForm(form: FormData, name: string): string {
+  const value = stringForm(form, name);
+  if (!value) throw badRequest(`${name} is required.`);
+  return value;
+}
+
+function stringForm(form: FormData, name: string): string | undefined {
+  const value = form.get(name);
+  return typeof value === "string" && value ? value : undefined;
+}
+
+async function pkceChallenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return base64url(new Uint8Array(digest));
+}
+
+async function sha256(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function randomId(prefix: string): string {
+  return `${prefix}_${randomToken(16)}`;
+}
+
+function randomToken(bytes = 32): string {
+  const data = new Uint8Array(bytes);
+  crypto.getRandomValues(data);
+  return base64url(data);
+}
+
+function base64url(data: Uint8Array): string {
+  let binary = "";
+  for (const byte of data) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" }
+  });
+}

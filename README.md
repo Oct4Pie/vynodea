@@ -65,10 +65,16 @@ DEVRUNTIME_HTTP_TOKEN=change-me node apps/cli/dist/index.js serve --http --host 
 
 For non-localhost binds, `DEVRUNTIME_HTTP_TOKEN` is required.
 
-Streamable HTTP with OAuth metadata, DCR, authorization-code PKCE, and JWT bearer validation:
+Streamable HTTP with local OAuth metadata, DCR, authorization-code PKCE, and JWT bearer validation:
 
 ```bash
-node apps/cli/dist/index.js serve --http --oauth --host 127.0.0.1 --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
+node apps/cli/dist/index.js serve --http --oauth --auth local --host 127.0.0.1 --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
+```
+
+Streamable HTTP with central DevRuntime OAuth:
+
+```bash
+node apps/cli/dist/index.js serve --http --oauth --auth central --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com --issuer https://devruntime.dev
 ```
 
 OAuth mode exposes:
@@ -89,9 +95,10 @@ Default hosted mode uses a DevRuntime-managed Cloudflare Tunnel token from the c
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
   --hostname runtime.example.com \
-  --token <cloudflare-tunnel-token> \
-  --bootstrap-secret change-me
+  --token <cloudflare-tunnel-token>
 ```
+
+Managed token mode uses central DevRuntime OAuth by default. The public runtime advertises `https://devruntime.dev` as its authorization server, and access tokens are audience-bound to that runtime's `/mcp` resource.
 
 User-owned Cloudflare setups are also supported for self-hosters and teams that want the tunnel and DNS route in their own Cloudflare account.
 
@@ -105,7 +112,7 @@ node apps/cli/dist/index.js expose cloudflare \
   --bootstrap-secret change-me
 ```
 
-This starts a Cloudflare Quick Tunnel, prints the random public URL, and uses it as the runtime OAuth origin for the current run. It is intentionally ephemeral.
+This starts a Cloudflare Quick Tunnel, prints the random public URL, and uses local OAuth for the current run. It is intentionally ephemeral.
 
 For a project-local reusable user-owned setup:
 
@@ -116,7 +123,7 @@ node apps/cli/dist/index.js expose cloudflare \
   --bootstrap-secret change-me
 ```
 
-This creates and reuses a project-local `.cloudflared/` directory, logs into Cloudflare when needed, creates a tunnel when needed, writes `config.yml` locally, provisions the DNS route, keeps the runtime on loopback, and attaches a `cloudflared` replica for `https://runtime.example.com`.
+This creates and reuses a project-local `.cloudflared/` directory, logs into Cloudflare when needed, creates a tunnel when needed, writes `config.yml` locally, provisions the DNS route, keeps the runtime on loopback, and attaches a `cloudflared` replica for `https://runtime.example.com`. Project-local and custom-config modes default to local OAuth unless `--auth central` is passed.
 
 If a user already manages `cloudflared` with a custom config file and credentials, point `devruntime` at that config:
 
@@ -236,7 +243,9 @@ By default, local state is stored in `~/.devruntime/runtime.sqlite`, with audit 
 
 Set `DEVRUNTIME_APPROVAL_SECRET` to enable `approval.respond`. High-risk commands create pending approval records and must be rerun with an approved `approvalId`.
 
-OAuth signing keys are generated once and stored under `~/.devruntime/auth/oauth-jwks.json`. Set `DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET`, or pass `--bootstrap-secret`, before exposing OAuth mode so browser authorization requires the local setup secret.
+Local OAuth signing keys are generated once and stored under `~/.devruntime/auth/oauth-jwks.json`. Set `DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET`, or pass `--bootstrap-secret`, before exposing local OAuth mode so browser authorization requires the local setup secret.
+
+Central OAuth mode does not use the local bootstrap page. The runtime validates RS256 JWTs from `DEVRUNTIME_OAUTH_ISSUER` using `DEVRUNTIME_OAUTH_JWKS_URI`, and the control plane only issues tokens for runtime resources owned by the signed-in user.
 
 Remote proxy connection profiles are stored in `~/.devruntime/connections.json`. This file contains OAuth tokens and should be treated as sensitive local state.
 
@@ -272,10 +281,11 @@ pnpm --filter @devruntime/control-plane exec wrangler d1 create devruntime-contr
 pnpm --filter @devruntime/control-plane exec wrangler r2 bucket create devruntime-control-plane-artifacts
 pnpm --filter @devruntime/control-plane d1:migrate:remote
 pnpm --filter @devruntime/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
+pnpm --filter @devruntime/control-plane exec wrangler secret put CENTRAL_OAUTH_PRIVATE_JWK
 pnpm control:worker:deploy
 ```
 
-The Worker serves the React assets, handles `/api/*`, stores runtime registrations in D1, writes redacted provisioning receipts to R2, and calls Cloudflare’s API to create tunnels and DNS records. See [docs/control-plane.md](docs/control-plane.md).
+The Worker serves the React assets, handles `/api/*` and `/oauth/*`, stores runtime registrations, OAuth clients/codes/refresh tokens in D1, writes redacted provisioning receipts to R2, and calls Cloudflare’s API to create tunnels and DNS records. See [docs/control-plane.md](docs/control-plane.md).
 
 Live Node mode:
 

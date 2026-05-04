@@ -23,7 +23,8 @@
     "CONTROL_PLANE_MODE": "live",
     "CONTROL_PLANE_AUTH_MODE": "github",
     "GITHUB_OAUTH_CLIENT_ID": "REPLACE_WITH_GITHUB_CLIENT_ID",
-    "MANAGED_TUNNEL_LIMIT": "1000"
+    "MANAGED_TUNNEL_LIMIT": "1000",
+    "CENTRAL_OAUTH_ISSUER": "https://devruntime.dev"
   },
   "d1_databases": [
     {

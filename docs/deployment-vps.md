@@ -12,13 +12,20 @@ pnpm build
 pnpm run doctor
 ```
 
-Start the runtime:
+Start the runtime with local OAuth:
 
 ```bash
 DEVRUNTIME_HOME=/var/lib/devruntime \
 DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET=change-me \
 DEVRUNTIME_OAUTH_COOKIE_KEY="$(openssl rand -hex 32)" \
-node apps/cli/dist/index.js serve --http --oauth --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com
+node apps/cli/dist/index.js serve --http --oauth --auth local --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com
+```
+
+If the VPS runtime is registered in DevRuntime Cloud, it can instead validate central OAuth tokens:
+
+```bash
+DEVRUNTIME_HOME=/var/lib/devruntime \
+node apps/cli/dist/index.js serve --http --oauth --auth central --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com --issuer https://devruntime.dev
 ```
 
 Verify locally:
@@ -63,6 +70,11 @@ server {
 ```txt
 /mcp
 /.well-known/oauth-protected-resource
+```
+
+For local OAuth, also expose:
+
+```txt
 /.well-known/oauth-authorization-server
 /oauth/authorize
 /oauth/token
@@ -75,6 +87,7 @@ server {
 
 - Do not expose the Docker socket to workspace containers.
 - Keep `DEVRUNTIME_HOME` on persistent storage.
-- Treat `auth/oauth-jwks.json` and `connections.json` as sensitive.
+- In local OAuth mode, treat `auth/oauth-jwks.json` and `connections.json` as sensitive.
 - Use HTTPS for remote OAuth clients.
+- Central OAuth does not store local signing keys, but the runtime must reach the central JWKS URL.
 - Start with a single-user VPS. Multi-user auth and tenant isolation are separate hardening work.

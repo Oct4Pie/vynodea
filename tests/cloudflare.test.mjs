@@ -30,10 +30,10 @@ test("Cloudflare quick mode builds a trycloudflare command", () => {
 test("Cloudflare expose defaults to dashboard-managed token mode", () => {
   const resolved = resolveCloudflareExposeOptions({
     hostname: "runtime.example.com",
-    token: "token-123",
-    bootstrapSecret: "secret-123"
+    token: "token-123"
   });
   assert.equal(resolved.mode, "token");
+  assert.equal(resolved.authMode, "central");
   assert.equal(resolved.publicUrl, "https://runtime.example.com");
   assert.equal(resolved.localUrl, "http://127.0.0.1:3939");
   assert.equal(resolved.noAutoupdate, true);
@@ -108,6 +108,21 @@ test("Cloudflare quick mode extracts the random trycloudflare URL from logs", ()
 });
 
 test("Cloudflare expose rejects incomplete or conflicting options", () => {
+  assert.throws(
+    () =>
+      resolveCloudflareExposeOptions({
+        quick: true
+      }),
+    /Local OAuth mode requires/
+  );
+  assert.throws(
+    () =>
+      resolveCloudflareExposeOptions({
+        quick: true,
+        authMode: "central"
+      }),
+    /only supports local OAuth/
+  );
   assert.throws(
     () =>
       resolveCloudflareExposeOptions({

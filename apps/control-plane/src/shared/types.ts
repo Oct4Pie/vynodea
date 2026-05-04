@@ -1,4 +1,4 @@
-import type { OAuthStateRecord, RuntimeRegistrationRecord, SessionRecord, UserRecord } from "./schema.js";
+import type { McpOAuthAuthorizationCodeRecord, McpOAuthClientRecord, McpOAuthRefreshTokenRecord, OAuthStateRecord, RuntimeRegistrationRecord, SessionRecord, UserRecord } from "./schema.js";
 
 export interface ControlPlaneRuntimeConfig {
   publicBaseUrl: string;
@@ -6,6 +6,12 @@ export interface ControlPlaneRuntimeConfig {
   runtimeLocalService: string;
   defaultUserId?: string;
   managedTunnelLimit: number;
+  mcpOAuth: {
+    issuer: string;
+    privateJwk?: string;
+    accessTokenTtlSeconds: number;
+    refreshTokenTtlSeconds: number;
+  };
   auth: {
     mode: "disabled" | "github" | "mock";
     githubClientId?: string;
@@ -35,6 +41,9 @@ export type ControlPlaneUser = Omit<UserRecord, "email" | "avatarUrl"> & {
 };
 export type ControlPlaneSession = SessionRecord;
 export type OAuthState = OAuthStateRecord;
+export type McpOAuthClient = McpOAuthClientRecord;
+export type McpOAuthAuthorizationCode = McpOAuthAuthorizationCodeRecord;
+export type McpOAuthRefreshToken = McpOAuthRefreshTokenRecord;
 
 export interface AuthenticatedUser {
   id: string;
