@@ -1,8 +1,6 @@
 import { createControlPlaneApi } from "./shared/api.js";
 import { ControlPlaneAuthService } from "./shared/auth.js";
-import { redactedRuntime } from "./shared/controlPlane.js";
-import { ControlPlaneService } from "./shared/controlPlane.js";
-import { createTunnelProvider } from "./shared/cloudflareTunnel.js";
+import { ControlPlaneService, redactedRuntime, runtimeDomain } from "./shared/controlPlane.js";
 import { ControlPlaneMcpOAuthService } from "./shared/mcpOAuth.js";
 import type { ControlPlaneRuntimeConfig, RuntimeRegistration } from "./shared/types.js";
 import { D1RuntimeRepository } from "./worker/d1Repository.js";
@@ -13,17 +11,11 @@ interface Env {
   ASSETS?: Fetcher;
   ROOT_DOMAIN: string;
   RUNTIME_LOCAL_SERVICE: string;
-  CONTROL_PLANE_MODE?: "live" | "mock";
-  CLOUDFLARE_API_BASE_URL?: string;
-  CLOUDFLARE_API_TOKEN?: string;
-  CLOUDFLARE_ACCOUNT_ID?: string;
-  CLOUDFLARE_ZONE_ID?: string;
   CONTROL_PLANE_AUTH_MODE?: "github" | "mock" | "disabled";
   GITHUB_OAUTH_CLIENT_ID?: string;
   GITHUB_OAUTH_CLIENT_SECRET?: string;
   SESSION_COOKIE_NAME?: string;
   SESSION_TTL_SECONDS?: string;
-  MANAGED_TUNNEL_LIMIT?: string;
   CENTRAL_OAUTH_ISSUER?: string;
   CENTRAL_OAUTH_PRIVATE_JWK?: string;
   CENTRAL_OAUTH_ACCESS_TOKEN_TTL_SECONDS?: string;
@@ -33,21 +25,26 @@ interface Env {
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/health" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/oauth/") || url.pathname === "/.well-known/oauth-authorization-server" || url.pathname === "/.well-known/openid-configuration") {
-      const config = controlPlaneConfig(env, url.origin);
-      const repository = new D1RuntimeRepository(env.DB);
-      const service = new ControlPlaneService(config, createTunnelProvider(config), repository);
+    const config = controlPlaneConfig(env, `https://${rootDomain(env)}`);
+    const repository = new D1RuntimeRepository(env.DB);
+
+    if (isRuntimeHost(url.hostname, config.rootDomain)) {
+      return proxyRuntimeRequest(request, repository);
+    }
+
+    if (isControlPlaneApiPath(url.pathname)) {
+      const service = new ControlPlaneService(config, repository);
       const auth = new ControlPlaneAuthService(config, repository);
       const mcpOAuth = new ControlPlaneMcpOAuthService(config, auth, repository);
       const api = createControlPlaneApi({
         auth,
         mcpOAuth,
         service,
-        afterRuntimeProvisioned(runtime) {
-          ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/provisioned.json`, redactedRuntime(runtime)));
+        afterRuntimeReserved(runtime) {
+          ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/reserved.json`, redactedRuntime(runtime)));
         },
-        afterTunnelTokenRotated(runtime) {
-          ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/rotated-${Date.now()}.json`, redactedRuntime(runtime)));
+        afterConnectorTargetUpdated(runtime) {
+          ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/connected-${Date.now()}.json`, redactedRuntime(runtime)));
         }
       });
       return api.fetch(request);
@@ -62,7 +59,6 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     rootDomain: rootDomain(env),
     runtimeLocalService: runtimeLocalService(env),
     defaultUserId: "cloud-user",
-    managedTunnelLimit: Number(env.MANAGED_TUNNEL_LIMIT ?? 1000),
     mcpOAuth: {
       issuer: (env.CENTRAL_OAUTH_ISSUER ?? publicBaseUrl).replace(/\/$/, ""),
       privateJwk: env.CENTRAL_OAUTH_PRIVATE_JWK,
@@ -77,16 +73,42 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
       sessionTtlSeconds: Number(env.SESSION_TTL_SECONDS ?? 60 * 60 * 24 * 30)
     },
     cloudflare: {
-      mode: cloudflareMode(env),
-      apiBaseUrl: env.CLOUDFLARE_API_BASE_URL ?? "https://api.cloudflare.com/client/v4",
-      apiToken: env.CLOUDFLARE_API_TOKEN,
-      accountId: env.CLOUDFLARE_ACCOUNT_ID,
-      zoneId: env.CLOUDFLARE_ZONE_ID
+      mode: "mock",
+      apiBaseUrl: "https://api.cloudflare.com/client/v4"
     }
   };
 }
 
-async function writeArtifact(env: Env, key: string, body: RuntimeRegistration | (RuntimeRegistration & { tunnelToken: string })): Promise<void> {
+async function proxyRuntimeRequest(request: Request, repository: D1RuntimeRepository): Promise<Response> {
+  const requestUrl = new URL(request.url);
+  const runtime = await repository.findRuntimeByPublicHostname(requestUrl.hostname);
+  if (!runtime) return Response.json({ error: "runtime_not_found" }, { status: 404 });
+  if (runtime.status !== "connected" || !runtime.targetUrl) {
+    return Response.json({ error: "runtime_not_connected", publicUrl: runtime.publicUrl }, { status: 503 });
+  }
+
+  const upstream = new URL(runtime.targetUrl);
+  const target = new URL(request.url);
+  target.protocol = upstream.protocol;
+  target.hostname = upstream.hostname;
+  target.port = upstream.port;
+
+  const headers = new Headers(request.headers);
+  headers.delete("host");
+  headers.set("x-vynodea-runtime-slug", runtime.slug);
+  headers.set("x-vynodea-public-url", runtime.publicUrl);
+
+  return fetch(
+    new Request(target, {
+      method: request.method,
+      headers,
+      body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body,
+      redirect: "manual"
+    })
+  );
+}
+
+async function writeArtifact(env: Env, key: string, body: RuntimeRegistration | (RuntimeRegistration & { connectorTokenHash: string })): Promise<void> {
   if (!env.ARTIFACTS) return;
   await env.ARTIFACTS.put(key, JSON.stringify(body, null, 2), {
     httpMetadata: {
@@ -95,15 +117,28 @@ async function writeArtifact(env: Env, key: string, body: RuntimeRegistration | 
   });
 }
 
+function isControlPlaneApiPath(pathname: string): boolean {
+  return (
+    pathname === "/health" ||
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/oauth/") ||
+    pathname === "/.well-known/oauth-authorization-server" ||
+    pathname === "/.well-known/openid-configuration"
+  );
+}
+
+function isRuntimeHost(hostname: string, rootDomainValue: string): boolean {
+  const suffix = `.${runtimeDomain(rootDomainValue)}`;
+  const normalized = hostname.toLowerCase();
+  if (!normalized.endsWith(suffix)) return false;
+  const slug = normalized.slice(0, -suffix.length);
+  return Boolean(slug) && !slug.includes(".");
+}
+
 function rootDomain(env: Env): string {
   return (env.ROOT_DOMAIN || "vynodea.dev").replace(/^\*\./, "").replace(/\.$/, "");
 }
 
 function runtimeLocalService(env: Env): string {
   return env.RUNTIME_LOCAL_SERVICE || "http://127.0.0.1:3939";
-}
-
-function cloudflareMode(env: Env): "live" | "mock" {
-  if (env.CONTROL_PLANE_MODE === "mock") return "mock";
-  return env.CLOUDFLARE_API_TOKEN && env.CLOUDFLARE_ACCOUNT_ID && env.CLOUDFLARE_ZONE_ID ? "live" : "mock";
 }

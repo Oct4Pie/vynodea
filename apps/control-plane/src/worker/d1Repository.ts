@@ -51,6 +51,15 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
     return row ? runtimeFromRecord(row) : undefined;
   }
 
+  async findRuntimeByPublicHostname(hostname: string): Promise<RuntimeRegistration | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(runtimeRegistrations)
+      .where(and(eq(runtimeRegistrations.hostname, hostname.toLowerCase()), ne(runtimeRegistrations.status, "revoked")))
+      .limit(1);
+    return row ? runtimeFromRecord(row) : undefined;
+  }
+
   async createRuntime(runtime: RuntimeRegistration): Promise<void> {
     await this.db.insert(runtimeRegistrations).values(runtimeToRecord(runtime));
   }

@@ -27,7 +27,7 @@ test("Cloudflare quick mode builds a trycloudflare command", () => {
   });
 });
 
-test("Cloudflare expose defaults to dashboard-managed token mode", () => {
+test("Cloudflare expose still supports BYO token tunnel mode", () => {
   const resolved = resolveCloudflareExposeOptions({
     hostname: "runtime.example.com",
     token: "token-123"
@@ -43,6 +43,20 @@ test("Cloudflare expose defaults to dashboard-managed token mode", () => {
     bin: "cloudflared",
     args: ["tunnel", "--no-autoupdate", "run", "--token", "token-123"]
   });
+});
+
+test("Cloudflare quick mode supports hosted connector registration", () => {
+  const resolved = resolveCloudflareExposeOptions({
+    quick: true,
+    publicUrl: "https://alice.rt.vynodea.dev",
+    registerUrl: "https://vynodea.dev/",
+    connectorToken: "vyn_rt_secret"
+  });
+  assert.equal(resolved.mode, "quick");
+  assert.equal(resolved.authMode, "central");
+  assert.equal(resolved.publicUrl, "https://alice.rt.vynodea.dev");
+  assert.equal(resolved.registerUrl, "https://vynodea.dev");
+  assert.equal(resolved.connectorToken, "vyn_rt_secret");
 });
 
 test("Cloudflare expose builds a local tunnel config when credentials are provided", () => {
@@ -121,7 +135,16 @@ test("Cloudflare expose rejects incomplete or conflicting options", () => {
         quick: true,
         authMode: "central"
       }),
-    /only supports local OAuth/
+    /requires --public-url/
+  );
+  assert.throws(
+    () =>
+      resolveCloudflareExposeOptions({
+        quick: true,
+        authMode: "central",
+        publicUrl: "https://alice.rt.vynodea.dev"
+      }),
+    /requires --register and --connector-token/
   );
   assert.throws(
     () =>
@@ -141,7 +164,7 @@ test("Cloudflare expose rejects incomplete or conflicting options", () => {
         credentialsFile: "/tmp/creds.json",
         bootstrapSecret: "secret-123"
       }),
-    /Choose either dashboard-managed/
+    /Choose either Cloudflare Tunnel token mode/
   );
   assert.throws(
     () =>

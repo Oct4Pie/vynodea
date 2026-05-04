@@ -1,37 +1,30 @@
 # Hosted Control Plane
 
-The hosted control plane is the managed `vynodea.dev` layer for users who want a zero-config public MCP runtime URL.
+The hosted control plane is the managed `vynodea.dev` layer for users who want a stable public MCP runtime URL without creating Cloudflare DNS records or named tunnels per runtime.
 
-This is the default Vynodea Cloudflare mode:
-
-```txt
-Mode B: Vynodea-managed tunnel
-  Vynodea creates the Cloudflare Tunnel, DNS route, and tunnel token.
-  The user runs a local cloudflared replica with that token.
-  Vynodea Cloud is also the OAuth authorization server for MCP clients.
-  This is the default hosted UX.
-
-Mode A: user-owned tunnel
-  Still supported through project-local, generated-config, or existing-config CLI modes.
-  Tunnel credentials and DNS live in the user's Cloudflare account.
-  This is the fallback when managed tunnel capacity is exhausted.
-```
-
-The managed tunnel limit is intentionally explicit. The default is `1000`, matching the practical Cloudflare Tunnel account-limit shape for one tunnel per runtime. If the hosted control plane reaches that limit, runtime creation returns a capacity error telling the user to use the user-owned Cloudflare mode instead. Set `MANAGED_TUNNEL_LIMIT` on the Worker or `VYNODEA_MANAGED_TUNNEL_LIMIT` in local Node mode to lower or raise the product cap.
+Default hosted shape:
 
 ```txt
-vynodea.dev / control plane
-  -> user signs in
-  -> reserves <slug>.vynodea.dev
-  -> creates Cloudflare Tunnel + DNS CNAME
-  -> returns a runtime connection bundle
-  -> authorizes MCP clients with PKCE and audience-bound JWTs
+vynodea.dev
+  dashboard, API, central MCP OAuth
+
+*.rt.vynodea.dev
+  one wildcard Worker route
+  Worker dispatches by slug to the current registered connector target
 
 user machine / VPS
-  -> runs local MCP runtime on 127.0.0.1:3939
-  -> runs cloudflared with the tunnel token
-  -> validates central OAuth JWTs against vynodea.dev/oauth/jwks
+  local MCP runtime on 127.0.0.1:3939
+  cloudflared quick tunnel to that local runtime
+  CLI registers https://...trycloudflare.com as the current target
 ```
+
+This is intentionally not a per-user DNS or per-runtime named-tunnel system. The only hosted DNS/routing requirement is the single runtime wildcard namespace:
+
+```txt
+*.rt.vynodea.dev/*
+```
+
+User-owned Cloudflare tunnels are still supported through CLI project-local, generated-config, and existing-config modes. Those modes are for custom domains or teams that want tunnel credentials and DNS in their own Cloudflare account.
 
 ## Packages
 
@@ -49,7 +42,7 @@ pnpm --filter @vynodea/control-plane worker:dev
 pnpm --filter @vynodea/control-plane deploy
 ```
 
-The Worker serves the React build from the Workers assets binding and handles `/api/*` from the same deployment.
+The Worker serves the React build from the Workers assets binding, handles `/api/*` and `/oauth/*`, and proxies `*.rt.vynodea.dev/*` to registered runtime connector targets.
 
 The Node dev server stores local control-plane state in:
 
@@ -72,7 +65,14 @@ It declares:
 ```txt
 ASSETS     Workers static assets for the React frontend
 DB         Cloudflare D1 database for users, sessions, OAuth state, MCP OAuth state, and runtime registrations
-ARTIFACTS  Cloudflare R2 bucket for redacted provisioning receipts
+ARTIFACTS  Cloudflare R2 bucket for redacted runtime connector receipts
+```
+
+Routes:
+
+```txt
+vynodea.dev/*
+*.rt.vynodea.dev/*
 ```
 
 Create the resources:
@@ -82,31 +82,24 @@ pnpm --filter @vynodea/control-plane exec wrangler d1 create vynodea-control-pla
 pnpm --filter @vynodea/control-plane exec wrangler r2 bucket create vynodea-control-plane-artifacts
 ```
 
-Put the returned D1 `database_id` into `apps/control-plane/wrangler.jsonc`.
-
-Apply D1 migrations:
+Put the returned D1 `database_id` into `apps/control-plane/wrangler.jsonc`, then apply D1 migrations:
 
 ```bash
 pnpm --filter @vynodea/control-plane d1:migrate:local
 pnpm --filter @vynodea/control-plane d1:migrate:remote
 ```
 
-Set the Cloudflare API token as a Worker secret:
+Set the central OAuth signing key as a Worker secret:
 
 ```bash
-pnpm --filter @vynodea/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
+pnpm --filter @vynodea/control-plane exec wrangler secret put CENTRAL_OAUTH_PRIVATE_JWK
 ```
 
-The Worker secret needs:
-
-```txt
-Cloudflare Tunnel: Edit
-DNS: Edit
-```
+No Cloudflare API token is required for hosted runtime creation because the control plane does not create per-runtime DNS records or named tunnels.
 
 ## Central MCP OAuth
 
-The hosted control plane is the default authorization server for managed runtimes. Runtime protected-resource metadata points MCP clients to:
+The hosted control plane is the authorization server for hosted runtimes. Runtime protected-resource metadata points MCP clients to:
 
 ```txt
 https://vynodea.dev/.well-known/oauth-authorization-server
@@ -120,11 +113,11 @@ https://vynodea.dev/oauth/revoke
 The central OAuth service supports Dynamic Client Registration, authorization-code PKCE with `S256`, refresh tokens, and RS256 access JWTs. Access tokens are audience-bound to the concrete runtime resource, for example:
 
 ```txt
-aud = https://alice.vynodea.dev/mcp
+aud = https://alice.rt.vynodea.dev/mcp
 iss = https://vynodea.dev
 ```
 
-Authorization only succeeds when the signed-in user owns the runtime resource being requested. The runtime itself never receives a GitHub or Cloudflare credential; it only validates the central JWT against the JWKS endpoint.
+Authorization only succeeds when the signed-in user owns the runtime resource being requested. The runtime itself never receives GitHub, Cloudflare, or control-plane credentials; it only validates central JWTs against the JWKS endpoint.
 
 Generate an RS256 private JWK for production:
 
@@ -138,15 +131,7 @@ Store it as a Worker secret:
 pnpm --filter @vynodea/control-plane exec wrangler secret put CENTRAL_OAUTH_PRIVATE_JWK
 ```
 
-In local mock mode, the control plane generates an ephemeral signing key automatically. In live mode, `CENTRAL_OAUTH_PRIVATE_JWK` is required so tokens remain verifiable across deploys and isolates.
-
-Central OAuth data is stored in D1:
-
-```txt
-mcp_oauth_clients
-mcp_oauth_authorization_codes
-mcp_oauth_refresh_tokens
-```
+In local mock mode, the control plane generates an ephemeral signing key automatically. In production, `CENTRAL_OAUTH_PRIVATE_JWK` is required so tokens remain verifiable across deploys and isolates.
 
 ## Control Plane Auth
 
@@ -179,66 +164,33 @@ Set the client secret as a Worker secret:
 pnpm --filter @vynodea/control-plane exec wrangler secret put GITHUB_OAUTH_CLIENT_SECRET
 ```
 
-Auth data is stored in D1:
+Runtime list/get/connection-bundle calls are scoped to the authenticated user. A user cannot see another user's connector token.
 
-```txt
-users
-sessions
-oauth_states
-runtime_registrations.user_id
-mcp_oauth_clients
-mcp_oauth_authorization_codes
-mcp_oauth_refresh_tokens
-```
+## Runtime Connector Flow
 
-Runtime list/get/connection-bundle/token-rotation calls are scoped to the authenticated user. A user cannot see or rotate another user's runtime.
-
-Set these Worker vars in `wrangler.jsonc`:
-
-```jsonc
-{
-  "vars": {
-    "ROOT_DOMAIN": "vynodea.dev",
-    "RUNTIME_LOCAL_SERVICE": "http://127.0.0.1:3939",
-    "CLOUDFLARE_ACCOUNT_ID": "...",
-    "CLOUDFLARE_ZONE_ID": "...",
-    "CLOUDFLARE_API_BASE_URL": "https://api.cloudflare.com/client/v4",
-    "CONTROL_PLANE_MODE": "live",
-    "CONTROL_PLANE_AUTH_MODE": "github",
-    "GITHUB_OAUTH_CLIENT_ID": "...",
-    "CENTRAL_OAUTH_ISSUER": "https://vynodea.dev",
-    "MANAGED_TUNNEL_LIMIT": "1000"
-  }
-}
-```
-
-Then deploy:
+1. User signs in at `https://vynodea.dev`.
+2. User reserves a slug, for example `alice`.
+3. Control plane creates a runtime registration for `https://alice.rt.vynodea.dev`.
+4. User opens the connection bundle.
+5. Bundle returns a one-time connector token and a CLI command:
 
 ```bash
-pnpm control:worker:deploy
+vynodea expose cloudflare \
+  --quick \
+  --auth central \
+  --public-url https://alice.rt.vynodea.dev \
+  --register https://vynodea.dev \
+  --connector-token <connector-token>
 ```
 
-Do not attach a Worker route to `*.vynodea.dev/*` unless you intentionally want the Worker to intercept runtime subdomains. Runtime slugs should be DNS CNAMEs to each tunnel target. The control plane and central OAuth endpoints run at `vynodea.dev/*`.
-
-## Local Node Cloudflare Mode
-
-If these variables are present, the local Node API uses live Cloudflare:
-
-```bash
-export VYNODEA_CONTROL_PLANE_DOMAIN=vynodea.dev
-export CLOUDFLARE_ACCOUNT_ID=...
-export CLOUDFLARE_ZONE_ID=...
-export CLOUDFLARE_API_TOKEN=...
-```
-
-The Cloudflare token needs:
+The CLI starts the local HTTP MCP runtime on loopback, starts a Cloudflare Quick Tunnel, extracts the random `https://...trycloudflare.com` URL, and registers it with:
 
 ```txt
-Cloudflare Tunnel: Edit
-DNS: Edit
+POST /api/connectors/:slug/target
+Authorization: Bearer <connector-token>
 ```
 
-Without those variables, both the Node API and Worker use deterministic mock provisioning so the React frontend and API can be developed locally.
+After registration, requests to `https://alice.rt.vynodea.dev/mcp` are proxied by the Worker to the current quick-tunnel target.
 
 ## API
 
@@ -253,7 +205,8 @@ GET  /api/runtimes
 POST /api/runtimes
 GET  /api/runtimes/:id
 GET  /api/runtimes/:id/connection-bundle
-POST /api/runtimes/:id/rotate-token
+POST /api/runtimes/:id/rotate-connector-token
+POST /api/connectors/:slug/target
 
 GET  /.well-known/oauth-authorization-server
 GET  /.well-known/openid-configuration
@@ -264,13 +217,4 @@ POST /oauth/token
 POST /oauth/revoke
 ```
 
-`POST /api/runtimes`:
-
-```json
-{
-  "slug": "user2738",
-  "localService": "http://127.0.0.1:3939"
-}
-```
-
-The returned runtime metadata redacts the tunnel token. The connection bundle endpoint intentionally returns the token so the local CLI can start `cloudflared`.
+The connector target endpoint accepts only HTTPS Cloudflare Quick Tunnel origins ending in `.trycloudflare.com` in hosted mode. BYO/custom-domain tunnel support remains in the CLI, but it is not the default hosted control-plane path.

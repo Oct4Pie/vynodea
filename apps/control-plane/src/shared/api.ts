@@ -13,8 +13,8 @@ interface ControlPlaneApiDeps {
   auth?: ControlPlaneAuthService;
   mcpOAuth?: ControlPlaneMcpOAuthService;
   anonymousUserId?: string;
-  afterRuntimeProvisioned?(runtime: RuntimeRegistration): void | Promise<void>;
-  afterTunnelTokenRotated?(runtime: RuntimeRegistration): void | Promise<void>;
+  afterRuntimeReserved?(runtime: RuntimeRegistration): void | Promise<void>;
+  afterConnectorTargetUpdated?(runtime: RuntimeRegistration): void | Promise<void>;
 }
 
 export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
@@ -95,7 +95,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     .post("/api/runtimes", zValidator("json", createRuntimeRequestSchema), async (c) => {
       const user = await requireUser(c, deps);
       const runtime = await deps.service.createRuntime({ ...c.req.valid("json"), userId: user.id });
-      await deps.afterRuntimeProvisioned?.(runtime);
+      await deps.afterRuntimeReserved?.(runtime);
       return c.json(redactedRuntime(runtime), 201);
     })
     .get("/api/runtimes/:id", async (c) => {
@@ -106,11 +106,23 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const user = await requireUser(c, deps);
       return c.json(await deps.service.connectionBundle(user.id, c.req.param("id")));
     })
-    .post("/api/runtimes/:id/rotate-token", async (c) => {
+    .post("/api/runtimes/:id/rotate-connector-token", async (c) => {
       const user = await requireUser(c, deps);
-      const runtime = await deps.service.rotateTunnelToken(user.id, c.req.param("id"));
-      await deps.afterTunnelTokenRotated?.(runtime);
-      return c.json(redactedRuntime(runtime));
+      return c.json(await deps.service.rotateConnectorToken(user.id, c.req.param("id")));
+    })
+    .post("/api/connectors/:slug/target", async (c) => {
+      const auth = c.req.header("authorization") ?? "";
+      const token = auth.match(/^Bearer\s+(.+)$/iu)?.[1];
+      if (!token) throw new HttpError(401, "Connector target registration requires a Bearer connector token.");
+      const body = (await c.req.json().catch(() => ({}))) as { targetUrl?: string };
+      if (!body.targetUrl) throw new HttpError(400, "Connector target registration requires targetUrl.");
+      const update = await deps.service.updateConnectorTarget({
+        slug: c.req.param("slug"),
+        connectorToken: token,
+        targetUrl: body.targetUrl
+      });
+      await deps.afterConnectorTargetUpdated?.(update.runtime);
+      return c.json({ ok: true, runtime: redactedRuntime(update.runtime), targetUrl: update.targetUrl });
     });
 
   return routes;

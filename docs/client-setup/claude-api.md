@@ -5,15 +5,18 @@ Claude's API-side MCP connector expects a public HTTP MCP server and can receive
 Server requirements:
 
 - Public HTTPS URL.
-- Streamable HTTP endpoint, for example `https://runtime.example.com/mcp`.
+- Streamable HTTP endpoint, for example `https://alice.rt.vynodea.dev/mcp`.
 - OAuth metadata and authorization flow if the server requires auth. Hosted Vynodea Cloud uses central OAuth at `https://vynodea.dev`; self-hosted runtime mode can host local OAuth itself.
 
 Hosted/control-plane command from a connection bundle:
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
-  --hostname runtime.example.com \
-  --token <cloudflare-tunnel-token>
+  --quick \
+  --auth central \
+  --public-url https://alice.rt.vynodea.dev \
+  --register https://vynodea.dev \
+  --connector-token <connector-token>
 ```
 
 Self-hosted local-OAuth command:
@@ -26,8 +29,8 @@ node apps/cli/dist/index.js serve --http --oauth --auth local --host 127.0.0.1 -
 Use your reverse proxy to expose:
 
 ```txt
-https://runtime.example.com/mcp
-https://runtime.example.com/.well-known/oauth-protected-resource
+https://alice.rt.vynodea.dev/mcp
+https://alice.rt.vynodea.dev/.well-known/oauth-protected-resource
 https://vynodea.dev/.well-known/oauth-authorization-server
 https://vynodea.dev/oauth/*
 ```

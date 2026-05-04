@@ -6,8 +6,11 @@ Hosted/control-plane command from a connection bundle:
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
-  --hostname runtime.example.com \
-  --token <cloudflare-tunnel-token>
+  --quick \
+  --auth central \
+  --public-url https://alice.rt.vynodea.dev \
+  --register https://vynodea.dev \
+  --connector-token <connector-token>
 ```
 
 Self-hosted local-OAuth command behind HTTPS:
@@ -20,14 +23,14 @@ node apps/cli/dist/index.js serve --http --oauth --auth local --host 127.0.0.1 -
 Remote MCP URL:
 
 ```txt
-https://runtime.example.com/mcp
+https://alice.rt.vynodea.dev/mcp
 ```
 
 Required public runtime endpoints:
 
 ```txt
-https://runtime.example.com/mcp
-https://runtime.example.com/.well-known/oauth-protected-resource
+https://alice.rt.vynodea.dev/mcp
+https://alice.rt.vynodea.dev/.well-known/oauth-protected-resource
 ```
 
 In central mode, the runtime metadata points ChatGPT to:
@@ -53,7 +56,7 @@ https://runtime.example.com/oauth/jwks
 Before configuring ChatGPT, verify the remote endpoint:
 
 ```bash
-node apps/cli/dist/index.js doctor --remote https://runtime.example.com/mcp
+node apps/cli/dist/index.js doctor --remote https://alice.rt.vynodea.dev/mcp
 ```
 
 Current runtime behavior:

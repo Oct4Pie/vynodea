@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { z } from "zod/v4";
 
-export const runtimeStatusSchema = z.enum(["provisioned", "error", "revoked"]);
+export const runtimeStatusSchema = z.enum(["reserved", "connected", "error", "revoked"]);
 export const runtimeRegistrationActiveSlugIndexName = "runtime_registrations_slug_active_idx";
 export const usersProviderIndexName = "users_provider_user_idx";
 export const sessionsTokenIndexName = "sessions_token_hash_idx";
@@ -19,16 +19,13 @@ export const runtimeRegistrations = sqliteTable(
     slug: text("slug").notNull(),
     hostname: text("hostname").notNull(),
     publicUrl: text("public_url").notNull(),
-    tunnelId: text("tunnel_id").notNull(),
-    tunnelName: text("tunnel_name").notNull(),
-    tunnelTarget: text("tunnel_target").notNull(),
-    tunnelToken: text("tunnel_token").notNull(),
-    dnsRecordId: text("dns_record_id"),
+    connectorTokenHash: text("connector_token_hash").notNull(),
+    targetUrl: text("target_url"),
+    targetUpdatedAt: text("target_updated_at"),
     localService: text("local_service").notNull(),
     status: text("status").$type<z.infer<typeof runtimeStatusSchema>>().notNull(),
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
-    lastTokenRotatedAt: text("last_token_rotated_at"),
     lastError: text("last_error")
   },
   (table) => [uniqueIndex(runtimeRegistrationActiveSlugIndexName).on(table.slug).where(sql`${table.status} != 'revoked'`)]

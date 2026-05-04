@@ -74,6 +74,11 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     return (await this.store.read()).runtimes.find((runtime) => runtime.slug === slug && runtime.status !== "revoked");
   }
 
+  async findRuntimeByPublicHostname(hostname: string): Promise<RuntimeRegistration | undefined> {
+    const normalized = hostname.toLowerCase();
+    return (await this.store.read()).runtimes.find((runtime) => runtime.hostname.toLowerCase() === normalized && runtime.status !== "revoked");
+  }
+
   async createRuntime(runtime: RuntimeRegistration): Promise<void> {
     const state = await this.store.read();
     state.runtimes.push(runtime);

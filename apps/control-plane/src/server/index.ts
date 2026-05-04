@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 import { createControlPlaneApi } from "../shared/api.js";
 import { ControlPlaneAuthService } from "../shared/auth.js";
 import { ControlPlaneMcpOAuthService } from "../shared/mcpOAuth.js";
-import { createTunnelProvider } from "./cloudflare.js";
 import { ControlPlaneService, HttpError } from "./controlPlane.js";
 import { loadControlPlaneConfig } from "./config.js";
 import { JsonRuntimeRepository } from "./stateStore.js";
@@ -19,7 +18,7 @@ export interface ControlPlaneServerHandle {
 export async function startControlPlaneServer(input: { config?: ControlPlaneConfig; service?: ControlPlaneService } = {}): Promise<ControlPlaneServerHandle> {
   const config = input.config ?? loadControlPlaneConfig();
   const repository = new JsonRuntimeRepository(config.statePath);
-  const service = input.service ?? new ControlPlaneService(config, createTunnelProvider(config), repository);
+  const service = input.service ?? new ControlPlaneService(config, repository);
   const auth = config.auth.mode === "disabled" ? undefined : new ControlPlaneAuthService(config, repository);
   const mcpOAuth = auth ? new ControlPlaneMcpOAuthService(config, auth, repository) : undefined;
   const api = createControlPlaneApi({ service, auth, mcpOAuth, anonymousUserId: config.defaultUserId ?? "local-dev-user" });

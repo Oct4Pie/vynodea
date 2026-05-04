@@ -16,7 +16,30 @@ import worker from "../apps/control-plane/dist/worker/worker.js";
 
 test("control plane D1 migration is generated from the Drizzle schema shape", async () => {
   const migrationSql = await readControlPlaneMigrationSql();
-  for (const [tableName, expectedSignature] of Object.entries(controlPlaneMigrationSignatures())) {
+  const signatures = controlPlaneMigrationSignatures();
+  assert.deepEqual(
+    signatures.runtime_registrations.map((column) => column.name),
+    [
+      "id",
+      "user_id",
+      "slug",
+      "hostname",
+      "public_url",
+      "connector_token_hash",
+      "target_url",
+      "target_updated_at",
+      "local_service",
+      "status",
+      "created_at",
+      "updated_at",
+      "last_error"
+    ]
+  );
+  assert.match(migrationSql, /ADD `connector_token_hash` text NOT NULL DEFAULT ''/);
+  assert.match(migrationSql, /DROP COLUMN `tunnel_token`/);
+  assert.match(migrationSql, /DROP COLUMN `dns_record_id`/);
+
+  for (const [tableName, expectedSignature] of Object.entries(signatures).filter(([tableName]) => tableName !== "runtime_registrations")) {
     const tableMatch = migrationSql.match(new RegExp(`CREATE TABLE [\`"]${tableName}[\`"]\\s*\\(([\\s\\S]*?)\\);`, "i"));
     assert.ok(tableMatch, `${tableName} migration table is missing`);
     const migratedColumns = tableMatch[1]
@@ -41,24 +64,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-"));
   const port = await freePort();
   const config = configFor(dataDir, port);
-  const service = new ControlPlaneService(
-    config,
-    {
-      async provision(input) {
-        return {
-          tunnelId: "11111111-2222-3333-4444-555555555555",
-          tunnelName: `vynodea-${input.slug}`,
-          tunnelTarget: "11111111-2222-3333-4444-555555555555.cfargotunnel.com",
-          tunnelToken: "secret-tunnel-token",
-          dnsRecordId: "dns_123"
-        };
-      },
-      async rotateToken() {
-        return "rotated-tunnel-token";
-      }
-    },
-    new JsonRuntimeRepository(config.statePath)
-  );
+  const service = new ControlPlaneService(config, new JsonRuntimeRepository(config.statePath));
   const handle = await startControlPlaneServer({ config, service });
   try {
     const html = await fetch(`${handle.url}/`).then((response) => response.text());
@@ -70,32 +76,47 @@ test("control plane API provisions runtime slugs and returns connection bundles"
       body: JSON.stringify({ slug: "User 2738", localService: "http://127.0.0.1:3939" })
     }).then((response) => response.json());
     assert.equal(created.slug, "user-2738");
-    assert.equal(created.publicUrl, "https://user-2738.vynodea.dev");
-    assert.equal(created.tunnelToken, "<redacted>");
+    assert.equal(created.publicUrl, "https://user-2738.rt.vynodea.dev");
+    assert.equal(created.connectorTokenHash, "<redacted>");
+    assert.equal(created.status, "reserved");
 
     const summary = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
     assert.equal(summary.runtimes.length, 1);
-    assert.equal(summary.cloudflareMode, "mock");
-    assert.deepEqual(summary.managedTunnelCapacity, {
-      defaultMode: "managed",
-      limit: 1000,
-      used: 1,
-      available: 999,
-      fallback: "user-owned-cloudflare"
+    assert.deepEqual(summary.routing, {
+      defaultMode: "worker-dispatch",
+      runtimeWildcard: "*.rt.vynodea.dev",
+      runtimeRoute: "*.rt.vynodea.dev/*",
+      connectorTarget: "quick-trycloudflare",
+      byoCloudflareMode: "optional"
     });
 
     const bundle = await fetch(`${handle.url}/api/runtimes/${created.id}/connection-bundle`).then((response) => response.json());
-    assert.equal(bundle.tunnelToken, "secret-tunnel-token");
-    assert.equal(bundle.mcpUrl, "https://user-2738.vynodea.dev/mcp");
+    assert.match(bundle.connectorToken, /^vyn_rt_user-2738_/);
+    assert.equal(bundle.mcpUrl, "https://user-2738.rt.vynodea.dev/mcp");
     assert.equal(bundle.env.VYNODEA_OAUTH_MODE, "central");
     assert.equal(bundle.env.VYNODEA_OAUTH_ISSUER, config.mcpOAuth.issuer);
-    assert.equal(bundle.env.VYNODEA_MCP_RESOURCE, "https://user-2738.vynodea.dev/mcp");
-    assert.deepEqual(bundle.cloudflaredCommand.slice(0, 5), ["cloudflared", "tunnel", "--no-autoupdate", "run", "--token"]);
+    assert.equal(bundle.env.VYNODEA_MCP_RESOURCE, "https://user-2738.rt.vynodea.dev/mcp");
+    assert.deepEqual(bundle.vynodeaCommand.slice(0, 5), ["vynodea", "expose", "cloudflare", "--quick", "--auth"]);
 
-    const rotated = await fetch(`${handle.url}/api/runtimes/${created.id}/rotate-token`, { method: "POST" }).then((response) => response.json());
-    assert.equal(rotated.tunnelToken, "<redacted>");
-    const rotatedBundle = await fetch(`${handle.url}/api/runtimes/${created.id}/connection-bundle`).then((response) => response.json());
-    assert.equal(rotatedBundle.tunnelToken, "rotated-tunnel-token");
+    const rejected = await fetch(`${handle.url}/api/connectors/${created.slug}/target`, {
+      method: "POST",
+      headers: { authorization: "Bearer wrong-token", "content-type": "application/json" },
+      body: JSON.stringify({ targetUrl: "https://bold-hall-example.trycloudflare.com" })
+    });
+    assert.equal(rejected.status, 401);
+
+    const connected = await fetch(`${handle.url}/api/connectors/${created.slug}/target`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bundle.connectorToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ targetUrl: "https://bold-hall-example.trycloudflare.com" })
+    }).then((response) => response.json());
+    assert.equal(connected.ok, true);
+    assert.equal(connected.runtime.status, "connected");
+    assert.equal(connected.runtime.targetUrl, "https://bold-hall-example.trycloudflare.com");
+
+    const rotatedBundle = await fetch(`${handle.url}/api/runtimes/${created.id}/rotate-connector-token`, { method: "POST" }).then((response) => response.json());
+    assert.match(rotatedBundle.connectorToken, /^vyn_rt_user-2738_/);
+    assert.notEqual(rotatedBundle.connectorToken, bundle.connectorToken);
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
@@ -218,30 +239,11 @@ test("central MCP OAuth supports DCR, PKCE authorization code exchange, refresh,
   }
 });
 
-test("control plane rejects managed runtime creation at tunnel capacity", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-cap-"));
+test("control plane reserves multiple hosted slugs without allocating per-runtime Cloudflare tunnels", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-slugs-"));
   const port = await freePort();
-  const config = { ...configFor(dataDir, port), managedTunnelLimit: 1 };
-  let provisionCount = 0;
-  const service = new ControlPlaneService(
-    config,
-    {
-      async provision(input) {
-        provisionCount += 1;
-        return {
-          tunnelId: `tun_${input.slug}`,
-          tunnelName: `vynodea-${input.slug}`,
-          tunnelTarget: `tun_${input.slug}.cfargotunnel.com`,
-          tunnelToken: `token-${input.slug}`,
-          dnsRecordId: `dns_${input.slug}`
-        };
-      },
-      async rotateToken() {
-        return "rotated-tunnel-token";
-      }
-    },
-    new JsonRuntimeRepository(config.statePath)
-  );
+  const config = configFor(dataDir, port);
+  const service = new ControlPlaneService(config, new JsonRuntimeRepository(config.statePath));
   const handle = await startControlPlaneServer({ config, service });
   try {
     const first = await fetch(`${handle.url}/api/runtimes`, {
@@ -256,18 +258,19 @@ test("control plane rejects managed runtime creation at tunnel capacity", async 
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ slug: "second-runtime", localService: "http://127.0.0.1:3939" })
     });
-    assert.equal(second.status, 429);
-    const error = await second.json();
-    assert.match(error.error, /Managed Cloudflare tunnel capacity is full/);
-    assert.match(error.error, /user-owned Cloudflare tunnel mode/);
-    assert.equal(provisionCount, 1);
+    assert.equal(second.status, 201);
+    const summary = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
+    assert.deepEqual(
+      summary.runtimes.map((runtime) => runtime.publicUrl).sort(),
+      ["https://first-runtime.rt.vynodea.dev", "https://second-runtime.rt.vynodea.dev"]
+    );
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
   }
 });
 
-test("Cloudflare tunnel provider creates remote tunnel config and DNS CNAME", async () => {
+test("BYO Cloudflare tunnel provider creates remote tunnel config and DNS CNAME", async () => {
   const api = await startFakeCloudflareApi();
   try {
     const provider = new CloudflareTunnelProvider({
@@ -282,7 +285,7 @@ test("Cloudflare tunnel provider creates remote tunnel config and DNS CNAME", as
     });
     const provisioned = await provider.provision({
       slug: "alice",
-      hostname: "alice.vynodea.dev",
+      hostname: "alice.custom.example.com",
       localService: "http://127.0.0.1:3939"
     });
     assert.equal(provisioned.tunnelId, "tun_123");
@@ -298,11 +301,11 @@ test("Cloudflare tunnel provider creates remote tunnel config and DNS CNAME", as
     assert.equal(api.requests[0].body.name, "vynodea-alice");
     assert.equal(api.requests[0].body.config_src, "cloudflare");
     assert.deepEqual(api.requests[1].body.config.ingress, [
-      { hostname: "alice.vynodea.dev", service: "http://127.0.0.1:3939" },
+      { hostname: "alice.custom.example.com", service: "http://127.0.0.1:3939" },
       { service: "http_status:404" }
     ]);
     assert.equal(api.requests[2].body.type, "CNAME");
-    assert.equal(api.requests[2].body.name, "alice.vynodea.dev");
+    assert.equal(api.requests[2].body.name, "alice.custom.example.com");
     assert.equal(api.requests[2].body.content, "tun_123.cfargotunnel.com");
     assert.equal(api.requests[2].body.proxied, true);
   } finally {
@@ -334,12 +337,12 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   assert.equal(created.status, 201);
   const runtime = await created.json();
   assert.equal(runtime.slug, "worker-user");
-  assert.equal(runtime.publicUrl, "https://worker-user.vynodea.dev");
-  assert.equal(runtime.tunnelToken, "<redacted>");
-  assert.match(runtime.tunnelTarget, /\.cfargotunnel\.com$/);
+  assert.equal(runtime.publicUrl, "https://worker-user.rt.vynodea.dev");
+  assert.equal(runtime.connectorTokenHash, "<redacted>");
+  assert.equal(runtime.status, "reserved");
 
   const summary = await worker.fetch(new Request("https://vynodea.dev/api/summary", { headers: { cookie } }), env, ctx).then((response) => response.json());
-  assert.equal(summary.cloudflareMode, "mock");
+  assert.equal(summary.routing.runtimeRoute, "*.rt.vynodea.dev/*");
   assert.equal(summary.runtimes.length, 1);
 
   const otherCookie = await mockLogin(env, ctx, "Other User");
@@ -349,18 +352,47 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   const bundle = await worker
     .fetch(new Request(`https://vynodea.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
     .then((response) => response.json());
-  assert.equal(bundle.mcpUrl, "https://worker-user.vynodea.dev/mcp");
-  assert.match(bundle.tunnelToken, /^mock-token-worker-user-/);
+  assert.equal(bundle.mcpUrl, "https://worker-user.rt.vynodea.dev/mcp");
+  assert.match(bundle.connectorToken, /^vyn_rt_worker-user_/);
 
-  const rotated = await worker.fetch(new Request(`https://vynodea.dev/api/runtimes/${runtime.id}/rotate-token`, { method: "POST", headers: { cookie } }), env, ctx);
-  assert.equal(rotated.status, 200);
-  const rotatedBundle = await worker
-    .fetch(new Request(`https://vynodea.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
-    .then((response) => response.json());
-  assert.notEqual(rotatedBundle.tunnelToken, bundle.tunnelToken);
+  const connected = await worker.fetch(
+    new Request(`https://vynodea.dev/api/connectors/${runtime.slug}/target`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bundle.connectorToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ targetUrl: "https://worker-target.trycloudflare.com" })
+    }),
+    env,
+    ctx
+  );
+  assert.equal(connected.status, 200);
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (request, init) => {
+    const upstream = new URL(request instanceof Request ? request.url : request);
+    if (upstream.hostname === "worker-target.trycloudflare.com") {
+      return Response.json({
+        proxied: true,
+        path: upstream.pathname,
+        publicUrl: request instanceof Request ? request.headers.get("x-vynodea-public-url") : null
+      });
+    }
+    return originalFetch(request, init);
+  };
+  try {
+    const proxied = await worker.fetch(new Request("https://worker-user.rt.vynodea.dev/mcp"), env, ctx);
+    assert.equal(proxied.status, 200);
+    assert.deepEqual(await proxied.json(), {
+      proxied: true,
+      path: "/mcp",
+      publicUrl: "https://worker-user.rt.vynodea.dev"
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 
   await Promise.all(ctx.promises);
-  assert.ok(env.ARTIFACTS.objects.some((item) => item.key.endsWith("/provisioned.json")));
+  assert.ok(env.ARTIFACTS.objects.some((item) => item.key.endsWith("/reserved.json")));
+  assert.ok(env.ARTIFACTS.objects.some((item) => item.key.includes("/connected-")));
 });
 
 function configFor(dataDir, port) {
@@ -372,7 +404,6 @@ function configFor(dataDir, port) {
     statePath: path.join(dataDir, "state.json"),
     rootDomain: "vynodea.dev",
     runtimeLocalService: "http://127.0.0.1:3939",
-    managedTunnelLimit: 1000,
     mcpOAuth: {
       issuer: `http://127.0.0.1:${port}`,
       accessTokenTtlSeconds: 3600,
@@ -499,7 +530,6 @@ function createWorkerEnv() {
     RUNTIME_LOCAL_SERVICE: "http://127.0.0.1:3939",
     CONTROL_PLANE_MODE: "mock",
     CONTROL_PLANE_AUTH_MODE: "mock",
-    MANAGED_TUNNEL_LIMIT: "1000",
     DB: new FakeD1(),
     ARTIFACTS: {
       objects: [],
@@ -531,6 +561,10 @@ class FakeD1 {
       }
       if (sql.includes('from "runtime_registrations"') && sql.includes('"slug" = ?') && sql.includes('"status" <> ?')) {
         const row = db.runtimeRows.find((row) => row.slug === params[0] && row.status !== params[1]);
+        return row ? [row] : [];
+      }
+      if (sql.includes('from "runtime_registrations"') && sql.includes('"hostname" = ?') && sql.includes('"status" <> ?')) {
+        const row = db.runtimeRows.find((row) => row.hostname === params[0] && row.status !== params[1]);
         return row ? [row] : [];
       }
       if (sql.includes('from "runtime_registrations"') && sql.includes('"status" <> ?')) {
@@ -595,16 +629,13 @@ class FakeD1 {
             slug: params[2],
             hostname: params[3],
             public_url: params[4],
-            tunnel_id: params[5],
-            tunnel_name: params[6],
-            tunnel_target: params[7],
-            tunnel_token: params[8],
-            dns_record_id: params[9],
-            local_service: params[10],
-            status: params[11],
-            created_at: params[12],
-            updated_at: params[13],
-            last_token_rotated_at: null,
+            connector_token_hash: params[5],
+            target_url: params[6],
+            target_updated_at: params[7],
+            local_service: params[8],
+            status: params[9],
+            created_at: params[10],
+            updated_at: params[11],
             last_error: null
           });
           return { success: true, meta: {} };
@@ -617,17 +648,14 @@ class FakeD1 {
             row.slug = params[2];
             row.hostname = params[3];
             row.public_url = params[4];
-            row.tunnel_id = params[5];
-            row.tunnel_name = params[6];
-            row.tunnel_target = params[7];
-            row.tunnel_token = params[8];
-            row.dns_record_id = params[9];
-            row.local_service = params[10];
-            row.status = params[11];
-            row.created_at = params[12];
-            row.updated_at = params[13];
-            row.last_token_rotated_at = params[14];
-            row.last_error = params[15];
+            row.connector_token_hash = params[5];
+            row.target_url = params[6];
+            row.target_updated_at = params[7];
+            row.local_service = params[8];
+            row.status = params[9];
+            row.created_at = params[10];
+            row.updated_at = params[11];
+            row.last_error = params[12];
           }
           return { success: true, meta: {} };
         }
@@ -712,16 +740,13 @@ function rowToRuntimeRegistrationValues(row) {
     row.slug,
     row.hostname,
     row.public_url,
-    row.tunnel_id,
-    row.tunnel_name,
-    row.tunnel_target,
-    row.tunnel_token,
-    row.dns_record_id,
+    row.connector_token_hash,
+    row.target_url,
+    row.target_updated_at,
     row.local_service,
     row.status,
     row.created_at,
     row.updated_at,
-    row.last_token_rotated_at,
     row.last_error
   ];
 }

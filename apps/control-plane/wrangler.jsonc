@@ -12,18 +12,17 @@
     {
       "pattern": "vynodea.dev/*",
       "zone_name": "vynodea.dev"
+    },
+    {
+      "pattern": "*.rt.vynodea.dev/*",
+      "zone_name": "vynodea.dev"
     }
   ],
   "vars": {
     "ROOT_DOMAIN": "vynodea.dev",
     "RUNTIME_LOCAL_SERVICE": "http://127.0.0.1:3939",
-    "CLOUDFLARE_API_BASE_URL": "https://api.cloudflare.com/client/v4",
-    "CLOUDFLARE_ACCOUNT_ID": "REPLACE_WITH_ACCOUNT_ID",
-    "CLOUDFLARE_ZONE_ID": "REPLACE_WITH_ZONE_ID",
-    "CONTROL_PLANE_MODE": "live",
     "CONTROL_PLANE_AUTH_MODE": "github",
     "GITHUB_OAUTH_CLIENT_ID": "REPLACE_WITH_GITHUB_CLIENT_ID",
-    "MANAGED_TUNNEL_LIMIT": "1000",
     "CENTRAL_OAUTH_ISSUER": "https://vynodea.dev"
   },
   "d1_databases": [

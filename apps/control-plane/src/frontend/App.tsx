@@ -28,7 +28,7 @@ export function App() {
     if (nextAuth.authenticated) await loadSummary();
     else {
       setSummary(null);
-      setStatus("Sign in to manage runtime tunnels.");
+      setStatus("Sign in to manage runtime connectors.");
     }
   }
 
@@ -36,20 +36,20 @@ export function App() {
     setError(null);
     const next = await readResponse<Summary>(await api.api.summary.$get());
     setSummary(next);
-    setStatus(`${next.runtimes.length} runtime${next.runtimes.length === 1 ? "" : "s"} · Cloudflare ${next.cloudflareMode}`);
+    setStatus(`${next.runtimes.length} runtime${next.runtimes.length === 1 ? "" : "s"} · ${next.routing.defaultMode}`);
   }
 
   async function createRuntime(event: FormEvent) {
     event.preventDefault();
     setError(null);
-    setStatus("Provisioning runtime tunnel...");
+    setStatus("Reserving runtime URL...");
     try {
       const runtime = await readResponse<RuntimeRegistration>(await api.api.runtimes.$post({ json: { slug, localService: localService || undefined } }));
       setSlug("");
       setLocalService("");
       await loadSummary();
       await loadBundle(runtime.id);
-      setStatus(`Provisioned ${runtime.publicUrl}`);
+      setStatus(`Reserved ${runtime.publicUrl}`);
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
       setStatus("Provisioning failed.");
@@ -62,13 +62,12 @@ export function App() {
     setSelectedBundle(bundle);
   }
 
-  async function rotateToken(runtimeId: string) {
+  async function rotateConnectorToken(runtimeId: string) {
     setError(null);
-    setStatus("Rotating tunnel token...");
-    await readResponse<RuntimeRegistration>(await api.api.runtimes[":id"]["rotate-token"].$post({ param: { id: runtimeId } }));
-    await loadSummary();
+    setStatus("Issuing connector token...");
     await loadBundle(runtimeId);
-    setStatus("Tunnel token rotated.");
+    await loadSummary();
+    setStatus("Connector token issued.");
   }
 
   async function mockLogin() {
@@ -128,12 +127,12 @@ export function App() {
               <div>
                 <h2>Reserve a user runtime URL</h2>
                 <p>
-                  Create a managed Cloudflare Tunnel and map a runtime slug like <code>{suggestedSlug}.{summary?.rootDomain ?? "vynodea.dev"}</code> to a
-                  local MCP runtime.
+                  Reserve a hosted runtime slug like <code>{suggestedSlug}.{summary?.runtimeDomain ?? "rt.vynodea.dev"}</code>. The Worker dispatches that
+                  URL to your currently registered quick-tunnel target.
                 </p>
                 {summary ? (
                   <p className="meta">
-                    Managed tunnel capacity: {summary.managedTunnelCapacity.used}/{summary.managedTunnelCapacity.limit}. If full, use user-owned Cloudflare mode.
+                    Runtime route: {summary.routing.runtimeRoute}. BYO Cloudflare tunnel mode remains optional for custom domains.
                   </p>
                 ) : null}
               </div>
@@ -171,14 +170,14 @@ export function App() {
                     <a href={runtime.publicUrl} target="_blank" rel="noreferrer">
                       {runtime.publicUrl}
                     </a>
-                    <code>{runtime.tunnelTarget}</code>
+                    <code>{runtime.targetUrl ?? "not connected"}</code>
                     <span className="meta">{runtime.localService}</span>
                     <div className="button-row">
                       <button type="button" onClick={() => loadBundle(runtime.id)}>
                         Connection Bundle
                       </button>
-                      <button type="button" onClick={() => rotateToken(runtime.id)}>
-                        Rotate Token
+                      <button type="button" onClick={() => rotateConnectorToken(runtime.id)}>
+                        New Connector Token
                       </button>
                     </div>
                   </article>
@@ -190,7 +189,7 @@ export function App() {
             <div className="panel">
               <div className="panel-header">
                 <h2>Connection Bundle</h2>
-                <span className="badge">{selectedBundle ? selectedBundle.tunnelName : "none"}</span>
+                <span className="badge">{selectedBundle ? selectedBundle.slug : "none"}</span>
               </div>
               {selectedBundle ? (
                 <div className="bundle">
@@ -199,16 +198,16 @@ export function App() {
                     <input readOnly value={selectedBundle.mcpUrl} />
                   </label>
                   <label>
-                    cloudflared command
-                    <textarea readOnly value={selectedBundle.cloudflaredCommand.map(shellQuote).join(" ")} />
+                    vynodea command
+                    <textarea readOnly value={selectedBundle.vynodeaCommand.map(shellQuote).join(" ")} />
                   </label>
                   <label>
                     Runtime env
                     <textarea readOnly value={Object.entries(selectedBundle.env).map(([key, value]) => `${key}=${value}`).join("\n")} />
                   </label>
                   <label>
-                    Tunnel token
-                    <textarea readOnly value={selectedBundle.tunnelToken} />
+                    Connector token
+                    <textarea readOnly value={selectedBundle.connectorToken} />
                   </label>
                 </div>
               ) : (
@@ -222,7 +221,7 @@ export function App() {
           <div className="panel hero-panel">
             <div>
               <h2>Sign in required</h2>
-              <p>Runtime tunnels, connection bundles, and token rotation are scoped to your account.</p>
+              <p>Runtime URLs, connection bundles, and connector tokens are scoped to your account.</p>
             </div>
             <div className="provision-form">
               {auth?.authMode === "mock" ? (

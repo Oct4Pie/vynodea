@@ -5,7 +5,6 @@ export interface ControlPlaneRuntimeConfig {
   rootDomain: string;
   runtimeLocalService: string;
   defaultUserId?: string;
-  managedTunnelLimit: number;
   mcpOAuth: {
     issuer: string;
     privateJwk?: string;
@@ -30,9 +29,9 @@ export interface ControlPlaneRuntimeConfig {
 
 export type RuntimeStatus = RuntimeRegistrationRecord["status"];
 
-export type RuntimeRegistration = Omit<RuntimeRegistrationRecord, "dnsRecordId" | "lastTokenRotatedAt" | "lastError"> & {
-  dnsRecordId?: string;
-  lastTokenRotatedAt?: string;
+export type RuntimeRegistration = Omit<RuntimeRegistrationRecord, "targetUrl" | "targetUpdatedAt" | "lastError"> & {
+  targetUrl?: string;
+  targetUpdatedAt?: string;
   lastError?: string;
 };
 export type ControlPlaneUser = Omit<UserRecord, "email" | "avatarUrl"> & {
@@ -58,16 +57,16 @@ export interface AuthenticatedSession {
 }
 
 export interface ControlPlaneSummary {
-  cloudflareMode: "live" | "mock";
   rootDomain: string;
+  runtimeDomain: string;
   publicBaseUrl: string;
   runtimeLocalService: string;
-  managedTunnelCapacity: {
-    defaultMode: "managed";
-    limit: number;
-    used: number;
-    available: number;
-    fallback: "user-owned-cloudflare";
+  routing: {
+    defaultMode: "worker-dispatch";
+    runtimeWildcard: string;
+    runtimeRoute: string;
+    connectorTarget: "quick-trycloudflare";
+    byoCloudflareMode: "optional";
   };
   runtimes: RuntimeRegistration[];
 }
@@ -80,13 +79,18 @@ export interface AuthStatus {
 
 export interface ConnectionBundle {
   runtimeId: string;
+  slug: string;
   publicUrl: string;
   mcpUrl: string;
-  tunnelId: string;
-  tunnelName: string;
-  tunnelToken: string;
-  cloudflaredCommand: string[];
+  connectorToken: string;
+  connectorRegistrationEndpoint: string;
+  vynodeaCommand: string[];
   env: Record<string, string>;
+}
+
+export interface ConnectorTargetUpdate {
+  runtime: RuntimeRegistration;
+  targetUrl: string;
 }
 
 export interface TunnelProvisionInput {

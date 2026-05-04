@@ -143,11 +143,13 @@ expose
   .description("Start the local OAuth MCP HTTP runtime and attach a Cloudflare Tunnel replica.")
   .option("--hostname <hostname>", "Public Cloudflare hostname, for example runtime.example.com")
   .option("--bootstrap-secret <secret>", "Setup secret required for local OAuth mode")
-  .option("--auth <mode>", "OAuth mode: central or local. Defaults to central for managed-token mode and local otherwise")
+  .option("--auth <mode>", "OAuth mode: central or local. Defaults to central for hosted connector/BYO token mode and local otherwise")
   .option("--central-issuer <url>", "Central OAuth issuer URL", "https://vynodea.dev")
   .option("--central-jwks-uri <url>", "Central OAuth JWKS URL. Defaults to <issuer>/oauth/jwks")
   .option("--quick", "Use a random trycloudflare.com quick tunnel for temporary trials")
-  .option("--token <token>", "Vynodea-managed or dashboard-managed Cloudflare Tunnel token (recommended hosted mode)")
+  .option("--register <url>", "Vynodea control-plane origin used to register a quick tunnel target")
+  .option("--connector-token <token>", "Vynodea runtime connector token from the connection bundle")
+  .option("--token <token>", "Cloudflare Tunnel token for BYO tunnel mode")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
   .option("--tunnel <nameOrUuid>", "Locally-managed Cloudflare Tunnel name or UUID")
   .option("--project-local", "Create and reuse a project-local .cloudflared/ setup under the current working directory")
@@ -169,6 +171,8 @@ expose
       centralIssuer?: string;
       centralJwksUri?: string;
       quick?: boolean;
+      register?: string;
+      connectorToken?: string;
       token?: string;
       tunnel?: string;
       projectLocal?: boolean;
@@ -217,6 +221,8 @@ expose
             authMode: options.auth,
             centralIssuer: options.centralIssuer,
             centralJwksUri: options.centralJwksUri,
+            registerUrl: options.register,
+            connectorToken: options.connectorToken,
             cloudflaredBin: options.cloudflaredBin,
             logLevel: options.logLevel,
             noAutoupdate: !options.autoupdate,
@@ -232,10 +238,10 @@ expose
       console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
       if (options.quick) {
         console.log(`Cloudflare Tunnel mode: quick tunnel`);
-        console.log(`This URL is ephemeral and intended for short-lived trials.`);
+        if (options.register) console.log(`Registered quick tunnel target with ${options.register}`);
+        else console.log(`This URL is ephemeral and intended for short-lived trials.`);
       } else if (options.token) {
-        console.log(`Cloudflare Tunnel mode: Vynodea-managed or dashboard-managed token`);
-        console.log(`Dashboard route should point ${options.hostname} to ${handle.localUrl}`);
+        console.log(`Cloudflare Tunnel mode: BYO token`);
       } else if (options.projectLocal) {
         console.log(`Cloudflare Tunnel mode: project-local bootstrap`);
         if (handle.tunnel.configPath) console.log(`Project config: ${handle.tunnel.configPath}`);
@@ -246,7 +252,7 @@ expose
         console.log(`Cloudflare Tunnel mode: generated local config`);
         if (handle.tunnel.configPath) console.log(`Generated config: ${handle.tunnel.configPath}`);
       }
-      console.log(`OAuth mode: ${options.auth ?? (options.token ? "central" : "local")}`);
+      console.log(`OAuth mode: ${options.auth ?? (options.register ? "central" : options.token ? "central" : "local")}`);
       const stop = async (exitCode = 0) => {
         process.exitCode = exitCode;
         process.off("SIGINT", onSigint);

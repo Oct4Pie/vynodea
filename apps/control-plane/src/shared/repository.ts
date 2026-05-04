@@ -14,6 +14,7 @@ export interface RuntimeRepository {
   findRuntimeForUser(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration | undefined>;
   findRuntimeByResourceForUser(userId: string, resource: string): Promise<RuntimeRegistration | undefined>;
   findActiveRuntimeBySlug(slug: string): Promise<RuntimeRegistration | undefined>;
+  findRuntimeByPublicHostname(hostname: string): Promise<RuntimeRegistration | undefined>;
   createRuntime(runtime: RuntimeRegistration): Promise<void>;
   updateRuntime(runtime: RuntimeRegistration): Promise<void>;
 }

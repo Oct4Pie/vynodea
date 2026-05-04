@@ -90,19 +90,20 @@ http://127.0.0.1:3939/oauth/register
 
 Native Cloudflare Tunnel exposure for hosted MCP clients:
 
-Default hosted mode uses a Vynodea-managed Cloudflare Tunnel token from the control plane connection bundle. The user only needs to run the local runtime and attach the returned `cloudflared` replica:
+Default hosted mode uses one Vynodea Worker route for `*.rt.vynodea.dev/*`. The control plane reserves a URL such as `https://alice.rt.vynodea.dev`, returns a connector token, and the local CLI opens a Cloudflare Quick Tunnel then registers the current `trycloudflare.com` target with Vynodea:
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
-  --hostname runtime.example.com \
-  --token <cloudflare-tunnel-token>
+  --quick \
+  --auth central \
+  --public-url https://alice.rt.vynodea.dev \
+  --register https://vynodea.dev \
+  --connector-token <connector-token>
 ```
 
-Managed token mode uses central Vynodea OAuth by default. The public runtime advertises `https://vynodea.dev` as its authorization server, and access tokens are audience-bound to that runtime's `/mcp` resource.
+Hosted mode uses central Vynodea OAuth. The public runtime advertises `https://vynodea.dev` as its authorization server, and access tokens are audience-bound to that runtime's `/mcp` resource.
 
-User-owned Cloudflare setups are also supported for self-hosters and teams that want the tunnel and DNS route in their own Cloudflare account.
-
-The hosted control plane has an explicit managed-tunnel cap, defaulting to `1000`. If managed capacity is full, Vynodea tells the user to use user-owned Cloudflare mode instead of failing obscurely at Cloudflare provisioning time.
+This default does not create per-runtime DNS records or per-runtime named tunnels in Vynodea's Cloudflare account. User-owned Cloudflare setups are still supported for self-hosters and teams that want custom hostnames, named tunnels, and DNS routes in their own Cloudflare account.
 
 For a quick temporary trial with a random `trycloudflare.com` URL:
 
@@ -265,7 +266,7 @@ Workspace repo storage is capped by `VYNODEA_WORKSPACE_QUOTA_BYTES` and older sn
 
 ## Hosted control plane
 
-The hosted-mode prototype lives in `apps/control-plane`. It is a React TSX frontend plus API surfaces for provisioning user runtime slugs such as `user2738.vynodea.dev`.
+The hosted-mode prototype lives in `apps/control-plane`. It is a React TSX frontend plus API surfaces for reserving user runtime slugs such as `user2738.rt.vynodea.dev`.
 
 Local mock mode, no Cloudflare credentials:
 
@@ -280,25 +281,21 @@ Production Cloudflare Worker mode:
 pnpm --filter @vynodea/control-plane exec wrangler d1 create vynodea-control-plane
 pnpm --filter @vynodea/control-plane exec wrangler r2 bucket create vynodea-control-plane-artifacts
 pnpm --filter @vynodea/control-plane d1:migrate:remote
-pnpm --filter @vynodea/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
 pnpm --filter @vynodea/control-plane exec wrangler secret put CENTRAL_OAUTH_PRIVATE_JWK
 pnpm control:worker:deploy
 ```
 
-The Worker serves the React assets, handles `/api/*` and `/oauth/*`, stores runtime registrations, OAuth clients/codes/refresh tokens in D1, writes redacted provisioning receipts to R2, and calls Cloudflare’s API to create tunnels and DNS records. See [docs/control-plane.md](docs/control-plane.md).
+The Worker serves the React assets, handles `/api/*` and `/oauth/*`, stores runtime registrations, OAuth clients/codes/refresh tokens in D1, writes redacted connector receipts to R2, and proxies `*.rt.vynodea.dev/*` to each runtime's currently registered quick-tunnel target. See [docs/control-plane.md](docs/control-plane.md).
 
 Live Node mode:
 
 ```bash
 export VYNODEA_CONTROL_PLANE_DOMAIN=vynodea.dev
-export CLOUDFLARE_ACCOUNT_ID=...
-export CLOUDFLARE_ZONE_ID=...
-export CLOUDFLARE_API_TOKEN=...
 pnpm control:build
 pnpm control:serve
 ```
 
-The control plane API creates a remotely-managed Cloudflare Tunnel, writes ingress for `https://<slug>.vynodea.dev` to the user runtime's loopback MCP server, creates the CNAME to `<tunnel-id>.cfargotunnel.com`, and returns a connection bundle containing the tunnel token and runtime MCP URL.
+The control plane API reserves `https://<slug>.rt.vynodea.dev`, returns a connector bundle, and accepts connector target registrations from the local CLI. The hosted Worker dispatches runtime traffic by slug.
 
 `deps` network policy now moves the dev container onto a separate install bridge and stops non-dev sidecars, so dependency installs still work but workspace services and previews stay unavailable until the policy returns to `dev` or `open`.
 

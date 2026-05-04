@@ -20,7 +20,6 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
     statePath: path.join(dataDir, "state.json"),
     rootDomain,
     runtimeLocalService: process.env.VYNODEA_CONTROL_PLANE_RUNTIME_SERVICE ?? "http://127.0.0.1:3939",
-    managedTunnelLimit: Number(process.env.VYNODEA_MANAGED_TUNNEL_LIMIT ?? process.env.MANAGED_TUNNEL_LIMIT ?? 1000),
     mcpOAuth: {
       issuer: (process.env.VYNODEA_CENTRAL_OAUTH_ISSUER ?? process.env.CENTRAL_OAUTH_ISSUER ?? (process.env.VYNODEA_CONTROL_PLANE_PUBLIC_URL ?? `http://${host}:${port}`)).replace(/\/$/, ""),
       privateJwk: process.env.VYNODEA_CENTRAL_OAUTH_PRIVATE_JWK ?? process.env.CENTRAL_OAUTH_PRIVATE_JWK,

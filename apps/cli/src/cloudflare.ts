@@ -14,6 +14,8 @@ export interface CloudflareExposeOptions {
   authMode?: "central" | "local";
   centralIssuer?: string;
   centralJwksUri?: string;
+  registerUrl?: string;
+  connectorToken?: string;
   cloudflaredBin?: string;
   logLevel?: string;
   noAutoupdate?: boolean;
@@ -35,6 +37,8 @@ export interface ResolvedCloudflareExposeOptions {
   authMode: "central" | "local";
   centralIssuer?: string;
   centralJwksUri?: string;
+  registerUrl?: string;
+  connectorToken?: string;
   cloudflaredBin: string;
   logLevel?: string;
   noAutoupdate: boolean;
@@ -103,13 +107,20 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
   const tunnel = input.tunnel?.trim();
   const credentialsFile = input.credentialsFile?.trim();
   const configPath = input.configPath?.trim();
+  const registerUrl = input.registerUrl ? normalizeOrigin(input.registerUrl) : undefined;
+  const connectorToken = input.connectorToken?.trim();
   if (quick && (token || tunnel || credentialsFile || configPath || input.hostname)) {
     throw new Error("Cloudflare quick mode (--quick) cannot be combined with hostname, token, tunnel, credentials, or config options.");
   }
   if (quick) {
-    const authMode = input.authMode ?? "local";
+    const authMode = input.authMode ?? (registerUrl && connectorToken ? "central" : "local");
     if (authMode === "central") {
-      throw new Error("Cloudflare quick mode uses random hostnames and only supports local OAuth.");
+      if (publicUrl === "https://pending.trycloudflare.invalid") {
+        throw new Error("Central quick mode requires --public-url, usually https://<slug>.rt.vynodea.dev from the Vynodea connection bundle.");
+      }
+      if (!registerUrl || !connectorToken) {
+        throw new Error("Central quick mode requires --register and --connector-token so the quick tunnel target can be registered.");
+      }
     }
     if (authMode === "local" && !input.bootstrapSecret) {
       throw new Error("Local OAuth mode requires --bootstrap-secret.");
@@ -125,6 +136,8 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
       authMode,
       centralIssuer: input.centralIssuer,
       centralJwksUri: input.centralJwksUri,
+      registerUrl,
+      connectorToken,
       cloudflaredBin: input.cloudflaredBin ?? "cloudflared",
       logLevel: input.logLevel,
       noAutoupdate: input.noAutoupdate !== false,
@@ -136,7 +149,7 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
     throw new Error("Local OAuth mode requires --bootstrap-secret.");
   }
   if (token && (tunnel || credentialsFile || configPath)) {
-    throw new Error("Choose either dashboard-managed Cloudflare Tunnel (--token) or a locally-managed tunnel configuration.");
+    throw new Error("Choose either Cloudflare Tunnel token mode (--token) or a locally-managed tunnel configuration.");
   }
   if (configPath) {
     if (!tunnel) {
@@ -159,6 +172,8 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
     authMode,
     centralIssuer: input.centralIssuer,
     centralJwksUri: input.centralJwksUri,
+    registerUrl,
+    connectorToken,
     cloudflaredBin: input.cloudflaredBin ?? "cloudflared",
     logLevel: input.logLevel,
     noAutoupdate: input.noAutoupdate !== false,
@@ -251,6 +266,31 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
   const resolved = resolveCloudflareExposeOptions(input);
   await assertCloudflaredInstalled(resolved.cloudflaredBin);
   if (resolved.mode === "quick") {
+    if (resolved.authMode === "central") {
+      const runtime = await startRuntimeForCloudflare(resolved);
+      try {
+        const tunnel = await startCloudflareQuickTunnel(resolved);
+        try {
+          await registerConnectorTarget(resolved, tunnel.publicUrl ?? resolved.publicUrl);
+          return {
+            publicUrl: resolved.publicUrl,
+            localUrl: resolved.localUrl,
+            runtime,
+            tunnel,
+            close: async () => {
+              await tunnel.close();
+              await runtime.close();
+            }
+          };
+        } catch (error) {
+          await tunnel.close();
+          throw error;
+        }
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
+    }
     const tunnel = await startCloudflareQuickTunnel(resolved);
     try {
       const runtime = await startRuntimeForCloudflare({ ...resolved, publicUrl: tunnel.publicUrl ?? resolved.publicUrl });
@@ -285,6 +325,22 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
   } catch (error) {
     await runtime.close();
     throw error;
+  }
+}
+
+export async function registerConnectorTarget(input: ResolvedCloudflareExposeOptions, targetUrl: string): Promise<void> {
+  if (!input.registerUrl || !input.connectorToken) return;
+  const slug = runtimeSlugFromPublicUrl(input.publicUrl);
+  const response = await fetch(`${input.registerUrl}/api/connectors/${encodeURIComponent(slug)}/target`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${input.connectorToken}`,
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({ targetUrl })
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to register connector target with Vynodea (${response.status}): ${await response.text()}`);
   }
 }
 
@@ -564,4 +620,20 @@ function normalizeQuickPublicUrl(value?: string): string {
   if (url.protocol !== "https:") throw new Error("Cloudflare quick public URL must use https.");
   url.pathname = "";
   return url.href.replace(/\/$/, "");
+}
+
+function normalizeOrigin(value: string): string {
+  const url = new URL(value);
+  if (!["http:", "https:"].includes(url.protocol)) throw new Error("Registration URL must be http or https.");
+  url.pathname = "";
+  url.search = "";
+  url.hash = "";
+  return url.href.replace(/\/$/, "");
+}
+
+function runtimeSlugFromPublicUrl(publicUrl: string): string {
+  const hostname = new URL(publicUrl).hostname;
+  const match = hostname.match(/^([a-z0-9-]+)\.rt\./iu);
+  if (!match) throw new Error("Public URL must use the hosted runtime shape https://<slug>.rt.<domain> for connector registration.");
+  return match[1].toLowerCase();
 }

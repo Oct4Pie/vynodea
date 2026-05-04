@@ -54,7 +54,7 @@ export class CloudflareTunnelProvider implements TunnelProvider {
         name: input.hostname,
         content: `${tunnel.id}.cfargotunnel.com`,
         proxied: true,
-        comment: `Vynodea managed tunnel for ${input.slug}`
+        comment: `Vynodea BYO tunnel route for ${input.slug}`
       }
     });
     return {
