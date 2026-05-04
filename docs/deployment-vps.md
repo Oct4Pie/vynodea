@@ -15,17 +15,17 @@ pnpm run doctor
 Start the runtime with local OAuth:
 
 ```bash
-DEVRUNTIME_HOME=/var/lib/devruntime \
-DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET=change-me \
-DEVRUNTIME_OAUTH_COOKIE_KEY="$(openssl rand -hex 32)" \
+VYNODEA_HOME=/var/lib/vynodea \
+VYNODEA_OAUTH_BOOTSTRAP_SECRET=change-me \
+VYNODEA_OAUTH_COOKIE_KEY="$(openssl rand -hex 32)" \
 node apps/cli/dist/index.js serve --http --oauth --auth local --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com
 ```
 
-If the VPS runtime is registered in DevRuntime Cloud, it can instead validate central OAuth tokens:
+If the VPS runtime is registered in Vynodea Cloud, it can instead validate central OAuth tokens:
 
 ```bash
-DEVRUNTIME_HOME=/var/lib/devruntime \
-node apps/cli/dist/index.js serve --http --oauth --auth central --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com --issuer https://devruntime.dev
+VYNODEA_HOME=/var/lib/vynodea \
+node apps/cli/dist/index.js serve --http --oauth --auth central --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com --issuer https://vynodea.dev
 ```
 
 Verify locally:
@@ -86,7 +86,7 @@ For local OAuth, also expose:
 ## Notes
 
 - Do not expose the Docker socket to workspace containers.
-- Keep `DEVRUNTIME_HOME` on persistent storage.
+- Keep `VYNODEA_HOME` on persistent storage.
 - In local OAuth mode, treat `auth/oauth-jwks.json` and `connections.json` as sensitive.
 - Use HTTPS for remote OAuth clients.
 - Central OAuth does not store local signing keys, but the runtime must reach the central JWKS URL.

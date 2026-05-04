@@ -40,11 +40,11 @@ export interface RuntimeConfig {
 }
 
 export function loadConfig(): RuntimeConfig {
-  const dataDir = process.env.DEVRUNTIME_HOME ?? path.join(os.homedir(), ".devruntime");
+  const dataDir = process.env.VYNODEA_HOME ?? path.join(os.homedir(), ".vynodea");
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-  const httpHost = process.env.DEVRUNTIME_HTTP_HOST ?? "127.0.0.1";
-  const httpPort = Number(process.env.DEVRUNTIME_HTTP_PORT ?? "3939");
-  const publicUrl = (process.env.DEVRUNTIME_PUBLIC_URL ?? `http://${httpHost}:${httpPort}`).replace(/\/$/, "");
+  const httpHost = process.env.VYNODEA_HTTP_HOST ?? "127.0.0.1";
+  const httpPort = Number(process.env.VYNODEA_HTTP_PORT ?? "3939");
+  const publicUrl = (process.env.VYNODEA_PUBLIC_URL ?? `http://${httpHost}:${httpPort}`).replace(/\/$/, "");
   return {
     dataDir,
     statePath: path.join(dataDir, "state.json"),
@@ -53,36 +53,36 @@ export function loadConfig(): RuntimeConfig {
     runtimeLogPath: path.join(dataDir, "runtime.log"),
     secretsPath: path.join(dataDir, "secrets.json"),
     workspaceRoot: path.join(dataDir, "workspaces"),
-    templatesDir: process.env.DEVRUNTIME_TEMPLATES_DIR ?? path.join(repoRoot, "templates"),
-    defaultImage: process.env.DEVRUNTIME_IMAGE ?? "node:22-bookworm",
-    approvalSecret: process.env.DEVRUNTIME_APPROVAL_SECRET,
-    dashboardToken: process.env.DEVRUNTIME_DASHBOARD_TOKEN,
+    templatesDir: process.env.VYNODEA_TEMPLATES_DIR ?? path.join(repoRoot, "templates"),
+    defaultImage: process.env.VYNODEA_IMAGE ?? "node:22-bookworm",
+    approvalSecret: process.env.VYNODEA_APPROVAL_SECRET,
+    dashboardToken: process.env.VYNODEA_DASHBOARD_TOKEN,
     httpHost,
     httpPort,
-    httpBearerToken: process.env.DEVRUNTIME_HTTP_TOKEN,
-    allowedOrigins: (process.env.DEVRUNTIME_ALLOWED_ORIGINS ?? "")
+    httpBearerToken: process.env.VYNODEA_HTTP_TOKEN,
+    allowedOrigins: (process.env.VYNODEA_ALLOWED_ORIGINS ?? "")
       .split(",")
       .map((origin) => origin.trim())
       .filter(Boolean),
     publicUrl,
-    oauthEnabled: process.env.DEVRUNTIME_OAUTH_ENABLED === "true",
-    oauthMode: (process.env.DEVRUNTIME_OAUTH_MODE === "central" ? "central" : "local"),
-    oauthIssuer: process.env.DEVRUNTIME_OAUTH_ISSUER ?? publicUrl,
-    oauthJwksUri: process.env.DEVRUNTIME_OAUTH_JWKS_URI ?? `${process.env.DEVRUNTIME_OAUTH_ISSUER ?? publicUrl}/oauth/jwks`,
-    mcpResource: process.env.DEVRUNTIME_MCP_RESOURCE ?? `${publicUrl}/mcp`,
-    oauthBootstrapSecret: process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET,
-    workspaceQuotaBytes: Number(process.env.DEVRUNTIME_WORKSPACE_QUOTA_BYTES ?? "2147483648"),
-    snapshotRetentionCount: Number(process.env.DEVRUNTIME_SNAPSHOT_RETENTION ?? "5"),
-    strictContainers: process.env.DEVRUNTIME_STRICT_CONTAINERS !== "false",
-    requireRootlessDocker: process.env.DEVRUNTIME_REQUIRE_ROOTLESS_DOCKER === "true",
-    logLevel: process.env.DEVRUNTIME_LOG_LEVEL ?? "info",
-    githubAppId: process.env.DEVRUNTIME_GITHUB_APP_ID,
-    githubAppSlug: process.env.DEVRUNTIME_GITHUB_APP_SLUG,
-    githubAppPrivateKey: normalizePrivateKey(process.env.DEVRUNTIME_GITHUB_APP_PRIVATE_KEY),
-    githubAppPrivateKeyPath: process.env.DEVRUNTIME_GITHUB_APP_PRIVATE_KEY_PATH,
-    githubApiBaseUrl: (process.env.DEVRUNTIME_GITHUB_API_BASE_URL ?? "https://api.github.com").replace(/\/$/, ""),
-    githubWebBaseUrl: (process.env.DEVRUNTIME_GITHUB_WEB_BASE_URL ?? "https://github.com").replace(/\/$/, ""),
-    githubInstallationToken: process.env.DEVRUNTIME_GITHUB_INSTALLATION_TOKEN
+    oauthEnabled: process.env.VYNODEA_OAUTH_ENABLED === "true",
+    oauthMode: (process.env.VYNODEA_OAUTH_MODE === "central" ? "central" : "local"),
+    oauthIssuer: process.env.VYNODEA_OAUTH_ISSUER ?? publicUrl,
+    oauthJwksUri: process.env.VYNODEA_OAUTH_JWKS_URI ?? `${process.env.VYNODEA_OAUTH_ISSUER ?? publicUrl}/oauth/jwks`,
+    mcpResource: process.env.VYNODEA_MCP_RESOURCE ?? `${publicUrl}/mcp`,
+    oauthBootstrapSecret: process.env.VYNODEA_OAUTH_BOOTSTRAP_SECRET,
+    workspaceQuotaBytes: Number(process.env.VYNODEA_WORKSPACE_QUOTA_BYTES ?? "2147483648"),
+    snapshotRetentionCount: Number(process.env.VYNODEA_SNAPSHOT_RETENTION ?? "5"),
+    strictContainers: process.env.VYNODEA_STRICT_CONTAINERS !== "false",
+    requireRootlessDocker: process.env.VYNODEA_REQUIRE_ROOTLESS_DOCKER === "true",
+    logLevel: process.env.VYNODEA_LOG_LEVEL ?? "info",
+    githubAppId: process.env.VYNODEA_GITHUB_APP_ID,
+    githubAppSlug: process.env.VYNODEA_GITHUB_APP_SLUG,
+    githubAppPrivateKey: normalizePrivateKey(process.env.VYNODEA_GITHUB_APP_PRIVATE_KEY),
+    githubAppPrivateKeyPath: process.env.VYNODEA_GITHUB_APP_PRIVATE_KEY_PATH,
+    githubApiBaseUrl: (process.env.VYNODEA_GITHUB_API_BASE_URL ?? "https://api.github.com").replace(/\/$/, ""),
+    githubWebBaseUrl: (process.env.VYNODEA_GITHUB_WEB_BASE_URL ?? "https://github.com").replace(/\/$/, ""),
+    githubInstallationToken: process.env.VYNODEA_GITHUB_INSTALLATION_TOKEN
   };
 }
 

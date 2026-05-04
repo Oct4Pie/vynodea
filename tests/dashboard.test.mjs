@@ -36,7 +36,7 @@ class FakeProvider {
 }
 
 test("dashboard serves static app and local admin endpoints", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-dashboard-test-"));
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-test-"));
   const port = await freePort();
   const config = configFor(dataDir, port);
   const controller = new RuntimeController(config, new FakeProvider());
@@ -49,7 +49,7 @@ test("dashboard serves static app and local admin endpoints", async () => {
   const handle = await startDashboardServer(controller, config, { port });
   try {
     const html = await fetch(`${handle.url}/`).then((response) => response.text());
-    assert.match(html, /DevRuntime/);
+    assert.match(html, /Vynodea/);
 
     const summary = await fetch(`${handle.url}/admin/summary`).then((response) => response.json());
     assert.equal(summary.workspaces.length, 1);
@@ -73,7 +73,7 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.match(diff, /DASHBOARD.md/);
 
     const draftDetail = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`).then((response) => response.json());
-    assert.equal(draftDetail.branchName, "devruntime/dashboard-draft");
+    assert.equal(draftDetail.branchName, "vynodea/dashboard-draft");
     assert.match(draftDetail.diff, /DASHBOARD.md/);
 
     const storage = await fetch(`${handle.url}/admin/storage`).then((response) => response.json());
@@ -93,7 +93,7 @@ test("dashboard serves static app and local admin endpoints", async () => {
 });
 
 test("dashboard rejects non-loopback bind hosts", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-dashboard-host-test-"));
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-host-test-"));
   const port = await freePort();
   const config = configFor(dataDir, port);
   const controller = new RuntimeController(config, new FakeProvider());
@@ -105,7 +105,7 @@ test("dashboard rejects non-loopback bind hosts", async () => {
 });
 
 test("dashboard supports token-authenticated remote mode", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-dashboard-auth-test-"));
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-auth-test-"));
   const port = await freePort();
   const config = configFor(dataDir, port);
   config.dashboardToken = "dashboard-secret";
@@ -132,7 +132,7 @@ test("dashboard supports token-authenticated remote mode", async () => {
     });
     assert.equal(login.status, 303);
     const setCookie = login.headers.get("set-cookie");
-    assert.match(setCookie ?? "", /devruntime_dashboard_session=/);
+    assert.match(setCookie ?? "", /vynodea_dashboard_session=/);
     const cookie = setCookie?.split(";")[0];
 
     const summary = await fetch(`${handle.url}/admin/summary`, {
@@ -151,7 +151,7 @@ test("dashboard supports token-authenticated remote mode", async () => {
 });
 
 test("dashboard allows non-loopback bind when token is configured", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-dashboard-remote-host-test-"));
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-remote-host-test-"));
   const port = await freePort();
   const config = configFor(dataDir, port);
   config.dashboardToken = "dashboard-secret";

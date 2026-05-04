@@ -17,7 +17,7 @@ export function buildDevContainerHardeningArgs(options: DockerHardeningOptions):
     "--cpus",
     "2.0",
     "-e",
-    "HOME=/home/devruntime",
+    "HOME=/home/vynodea",
     "-e",
     "TMPDIR=/tmp"
   ];
@@ -27,7 +27,7 @@ export function buildDevContainerHardeningArgs(options: DockerHardeningOptions):
       "--tmpfs",
       "/tmp:rw,nosuid,nodev,noexec,size=64m",
       "--tmpfs",
-      "/home/devruntime:rw,nosuid,nodev,size=64m"
+      "/home/vynodea:rw,nosuid,nodev,size=64m"
     );
   }
   return args;
@@ -40,7 +40,7 @@ export function describeContainerHardening(options: DockerHardeningOptions): Rec
     noNewPrivileges: true,
     capDropAll: true,
     readOnlyRootfs: options.strictContainers,
-    tmpfs: options.strictContainers ? ["/tmp", "/home/devruntime"] : [],
+    tmpfs: options.strictContainers ? ["/tmp", "/home/vynodea"] : [],
     seccomp: "docker-default"
   };
 }

@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { PolicyDeniedError, type RiskLevel } from "@devruntime/shared";
+import { PolicyDeniedError, type RiskLevel } from "@vynodea/shared";
 import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
@@ -36,13 +36,13 @@ export interface McpAuthContext {
 export function createMcpServer(controller: RuntimeController, auth: McpAuthContext = { scopes: [...ALL_SCOPES] }, logger?: Logger): McpServer {
   const config = loadConfig();
   const server = new McpServer({
-    name: "devruntime",
+    name: "vynodea",
     version: "0.1.0"
   });
   (server as unknown as { authContext: McpAuthContext }).authContext = auth;
   (server as unknown as { logger?: Logger }).logger = logger;
   const audit = new AuditLogger(config.auditLogPath);
-  const toolProfile = (process.env.DEVRUNTIME_TOOL_PROFILE ?? "compact").toLowerCase();
+  const toolProfile = (process.env.VYNODEA_TOOL_PROFILE ?? "compact").toLowerCase();
   const requireScope = (scope: RuntimeScope): void => {
     if (!hasScope(auth.scopes, scope)) {
       throw new PolicyDeniedError(`Tool action requires scope: ${scope}`);
@@ -788,7 +788,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       return json({
         enabled: true,
         respondRequiresSecret: true,
-        message: "approval.respond requires DEVRUNTIME_APPROVAL_SECRET. High-risk actions must be rerun with an approved approvalId."
+        message: "approval.respond requires VYNODEA_APPROVAL_SECRET. High-risk actions must be rerun with an approved approvalId."
       });
     }
   );
@@ -1203,7 +1203,7 @@ function registerCompactTools(
       projectName: z.string().max(100).optional(),
       title: z.string().min(1).max(200).optional(),
       description: z.string().max(20_000).optional(),
-      branchName: z.string().max(160).optional().describe("Suggested PR branch name. The runtime normalizes it to devruntime/*."),
+      branchName: z.string().max(160).optional().describe("Suggested PR branch name. The runtime normalizes it to vynodea/*."),
       targetBranch: z.string().max(160).optional().describe("Target branch for the future PR, usually main or develop."),
       sourceRepo: z.string().max(300).optional().describe("Optional GitHub repo label such as owner/repo until source metadata is connected."),
       paths: z.array(z.string()).max(100).optional().describe("Optional workspace-relative paths to include in the draft diff."),
@@ -1699,7 +1699,7 @@ function runtimeStatus(config: ReturnType<typeof loadConfig>): ToolResult {
     secrets: "enabled",
     storage: "enabled",
     persistence: "sqlite",
-    toolProfile: process.env.DEVRUNTIME_TOOL_PROFILE ?? "compact",
+    toolProfile: process.env.VYNODEA_TOOL_PROFILE ?? "compact",
     containerHardening: describeContainerHardening({ strictContainers: config.strictContainers }),
     rootlessDockerRequired: config.requireRootlessDocker
   });

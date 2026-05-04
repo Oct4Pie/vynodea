@@ -52,7 +52,7 @@ export default {
       });
       return api.fetch(request);
     }
-    return env.ASSETS?.fetch(request) ?? new Response("DevRuntime control plane assets are not configured.", { status: 404 });
+    return env.ASSETS?.fetch(request) ?? new Response("Vynodea control plane assets are not configured.", { status: 404 });
   }
 } satisfies ExportedHandler<Env>;
 
@@ -73,7 +73,7 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
       mode: env.CONTROL_PLANE_AUTH_MODE ?? "github",
       githubClientId: env.GITHUB_OAUTH_CLIENT_ID,
       githubClientSecret: env.GITHUB_OAUTH_CLIENT_SECRET,
-      sessionCookieName: env.SESSION_COOKIE_NAME ?? "devruntime_session",
+      sessionCookieName: env.SESSION_COOKIE_NAME ?? "vynodea_session",
       sessionTtlSeconds: Number(env.SESSION_TTL_SECONDS ?? 60 * 60 * 24 * 30)
     },
     cloudflare: {
@@ -96,7 +96,7 @@ async function writeArtifact(env: Env, key: string, body: RuntimeRegistration | 
 }
 
 function rootDomain(env: Env): string {
-  return (env.ROOT_DOMAIN || "devruntime.dev").replace(/^\*\./, "").replace(/\.$/, "");
+  return (env.ROOT_DOMAIN || "vynodea.dev").replace(/^\*\./, "").replace(/\.$/, "");
 }
 
 function runtimeLocalService(env: Env): string {

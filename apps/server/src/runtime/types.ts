@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@devruntime/shared";
+import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@vynodea/shared";
 
 export interface RuntimeProvider {
   createWorkspace(workspace: Workspace): Promise<void>;

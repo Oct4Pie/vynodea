@@ -6,13 +6,13 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
-import { createRuntimeController, loadConfig, runDashboardServer, runHttpMcpServer, runStdioMcpServer } from "@devruntime/server";
+import { createRuntimeController, loadConfig, runDashboardServer, runHttpMcpServer, runStdioMcpServer } from "@vynodea/server";
 import { bootstrapProjectCloudflare, startCloudflareExposure } from "./cloudflare.js";
 import { connectRemote, loadConnectionProfile, startProxy } from "./proxy.js";
 
 const program = new Command();
 
-program.name("devruntime").description("Integrated MCP server for safe coding-agent workspaces").version("0.1.0");
+program.name("vynodea").description("Integrated MCP server for safe coding-agent workspaces").version("0.1.0");
 
 program
   .command("mcp")
@@ -23,7 +23,7 @@ program
     if (!options.stdio) {
       throw new Error("Only --stdio is implemented in this MVP.");
     }
-    if (options.runtimeLogLevel) process.env.DEVRUNTIME_LOG_LEVEL = options.runtimeLogLevel;
+    if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
     await runStdioMcpServer();
   });
 
@@ -82,7 +82,7 @@ program
   .command("start")
   .description("Print the local MVP start command.")
   .action(() => {
-    console.log("Run `devruntime mcp --stdio` from an MCP client, or `pnpm dev:mcp` in this repo.");
+    console.log("Run `vynodea mcp --stdio` from an MCP client, or `pnpm dev:mcp` in this repo.");
   });
 
 program
@@ -144,10 +144,10 @@ expose
   .option("--hostname <hostname>", "Public Cloudflare hostname, for example runtime.example.com")
   .option("--bootstrap-secret <secret>", "Setup secret required for local OAuth mode")
   .option("--auth <mode>", "OAuth mode: central or local. Defaults to central for managed-token mode and local otherwise")
-  .option("--central-issuer <url>", "Central OAuth issuer URL", "https://devruntime.dev")
+  .option("--central-issuer <url>", "Central OAuth issuer URL", "https://vynodea.dev")
   .option("--central-jwks-uri <url>", "Central OAuth JWKS URL. Defaults to <issuer>/oauth/jwks")
   .option("--quick", "Use a random trycloudflare.com quick tunnel for temporary trials")
-  .option("--token <token>", "DevRuntime-managed or dashboard-managed Cloudflare Tunnel token (recommended hosted mode)")
+  .option("--token <token>", "Vynodea-managed or dashboard-managed Cloudflare Tunnel token (recommended hosted mode)")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
   .option("--tunnel <nameOrUuid>", "Locally-managed Cloudflare Tunnel name or UUID")
   .option("--project-local", "Create and reuse a project-local .cloudflared/ setup under the current working directory")
@@ -184,7 +184,7 @@ expose
       runtimeLogLevel?: string;
       autoupdate?: boolean;
     }) => {
-      if (options.runtimeLogLevel) process.env.DEVRUNTIME_LOG_LEVEL = options.runtimeLogLevel;
+      if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
       if (options.quick && options.projectLocal) {
         throw new Error("Choose either --quick or --project-local, not both.");
       }
@@ -234,7 +234,7 @@ expose
         console.log(`Cloudflare Tunnel mode: quick tunnel`);
         console.log(`This URL is ephemeral and intended for short-lived trials.`);
       } else if (options.token) {
-        console.log(`Cloudflare Tunnel mode: DevRuntime-managed or dashboard-managed token`);
+        console.log(`Cloudflare Tunnel mode: Vynodea-managed or dashboard-managed token`);
         console.log(`Dashboard route should point ${options.hostname} to ${handle.localUrl}`);
       } else if (options.projectLocal) {
         console.log(`Cloudflare Tunnel mode: project-local bootstrap`);
@@ -277,8 +277,8 @@ program
   .option("--token <token>", "Dashboard access token required for remote/non-loopback access")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
   .action(async (options: { host: string; port: string; token?: string; runtimeLogLevel?: string }) => {
-    if (options.token) process.env.DEVRUNTIME_DASHBOARD_TOKEN = options.token;
-    if (options.runtimeLogLevel) process.env.DEVRUNTIME_LOG_LEVEL = options.runtimeLogLevel;
+    if (options.token) process.env.VYNODEA_DASHBOARD_TOKEN = options.token;
+    if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
     const handle = await runDashboardServer({ host: options.host, port: Number(options.port) });
     console.log(`Dashboard listening at ${handle.url}`);
     console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
@@ -407,7 +407,7 @@ workspace
     if (current.status !== "running") {
       await controller.startWorkspace(current.id);
     }
-    await execa("docker", ["exec", "-it", current.containerName ?? `devruntime_${current.id}_dev`, "bash"], { stdio: "inherit" });
+    await execa("docker", ["exec", "-it", current.containerName ?? `vynodea_${current.id}_dev`, "bash"], { stdio: "inherit" });
   });
 
 const github = program.command("github").description("Manage GitHub-backed repo sources without exposing remotes to agents.");
@@ -580,22 +580,22 @@ program
     if (!options.http) {
       throw new Error("Use --http to start the Streamable HTTP transport.");
     }
-    if (options.host) process.env.DEVRUNTIME_HTTP_HOST = options.host;
-    if (options.port) process.env.DEVRUNTIME_HTTP_PORT = options.port;
-    if (options.token) process.env.DEVRUNTIME_HTTP_TOKEN = options.token;
-    if (options.oauth) process.env.DEVRUNTIME_OAUTH_ENABLED = "true";
-    if (options.auth) process.env.DEVRUNTIME_OAUTH_MODE = options.auth;
-    if (options.publicUrl) process.env.DEVRUNTIME_PUBLIC_URL = options.publicUrl;
-    if (options.issuer) process.env.DEVRUNTIME_OAUTH_ISSUER = options.issuer;
-    if (options.jwksUri) process.env.DEVRUNTIME_OAUTH_JWKS_URI = options.jwksUri;
-    if (options.resource) process.env.DEVRUNTIME_MCP_RESOURCE = options.resource;
-    if (options.bootstrapSecret) process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET = options.bootstrapSecret;
-    if (options.runtimeLogLevel) process.env.DEVRUNTIME_LOG_LEVEL = options.runtimeLogLevel;
+    if (options.host) process.env.VYNODEA_HTTP_HOST = options.host;
+    if (options.port) process.env.VYNODEA_HTTP_PORT = options.port;
+    if (options.token) process.env.VYNODEA_HTTP_TOKEN = options.token;
+    if (options.oauth) process.env.VYNODEA_OAUTH_ENABLED = "true";
+    if (options.auth) process.env.VYNODEA_OAUTH_MODE = options.auth;
+    if (options.publicUrl) process.env.VYNODEA_PUBLIC_URL = options.publicUrl;
+    if (options.issuer) process.env.VYNODEA_OAUTH_ISSUER = options.issuer;
+    if (options.jwksUri) process.env.VYNODEA_OAUTH_JWKS_URI = options.jwksUri;
+    if (options.resource) process.env.VYNODEA_MCP_RESOURCE = options.resource;
+    if (options.bootstrapSecret) process.env.VYNODEA_OAUTH_BOOTSTRAP_SECRET = options.bootstrapSecret;
+    if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
     const handle = await runHttpMcpServer();
     console.log(`MCP Streamable HTTP listening at ${handle.url}`);
     console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
     if (options.oauth) {
-      const publicUrl = (process.env.DEVRUNTIME_PUBLIC_URL ?? handle.url.replace(/\/mcp$/, "")).replace(/\/$/, "");
+      const publicUrl = (process.env.VYNODEA_PUBLIC_URL ?? handle.url.replace(/\/mcp$/, "")).replace(/\/$/, "");
       console.log(`OAuth metadata: ${publicUrl}/.well-known/oauth-protected-resource`);
       console.log(`OAuth DCR endpoint: ${publicUrl}/oauth/register`);
     }
@@ -736,7 +736,7 @@ async function checkPlaywrightChromium(): Promise<{ level: "ok" | "warn" | "fail
   return {
     level: "warn",
     label: "Playwright Chromium",
-    detail: "browser tools need: pnpm --filter @devruntime/server exec playwright install chromium"
+    detail: "browser tools need: pnpm --filter @vynodea/server exec playwright install chromium"
   };
 }
 

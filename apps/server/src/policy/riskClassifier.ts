@@ -1,4 +1,4 @@
-import type { RiskLevel } from "@devruntime/shared";
+import type { RiskLevel } from "@vynodea/shared";
 
 const blockedPatterns = [
   /\bdocker\b/,

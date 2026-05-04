@@ -30,7 +30,7 @@ export function normalizeLogLevel(value?: string): LogLevel {
 
 export function createLogger(input: { level?: string; logPath?: string; label?: string } = {}): Logger {
   const level = normalizeLogLevel(input.level);
-  const label = input.label ?? "devruntime";
+  const label = input.label ?? "vynodea";
   const logPath = input.logPath;
 
   const write = (messageLevel: LogLevel, message: string, meta?: unknown) => {

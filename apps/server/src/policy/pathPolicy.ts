@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { PolicyDeniedError } from "@devruntime/shared";
+import { PolicyDeniedError } from "@vynodea/shared";
 
 const deniedSegments = new Set([".git/objects", ".runtime/secrets"]);
 

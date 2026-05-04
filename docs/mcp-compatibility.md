@@ -28,7 +28,7 @@ http://127.0.0.1:3939/mcp
 For token-protected local HTTP:
 
 ```bash
-DEVRUNTIME_HTTP_TOKEN=change-me node apps/cli/dist/index.js serve --http --port 3939
+VYNODEA_HTTP_TOKEN=change-me node apps/cli/dist/index.js serve --http --port 3939
 ```
 
 Clients must send:
@@ -40,19 +40,19 @@ Authorization: Bearer change-me
 ## Current HTTP Security
 
 - Localhost binds may run without auth for local client compatibility.
-- Non-localhost binds require `DEVRUNTIME_HTTP_TOKEN`.
-- Browser `Origin` headers are rejected unless they are loopback origins or appear in `DEVRUNTIME_ALLOWED_ORIGINS`.
+- Non-localhost binds require `VYNODEA_HTTP_TOKEN`.
+- Browser `Origin` headers are rejected unless they are loopback origins or appear in `VYNODEA_ALLOWED_ORIGINS`.
 - Supported endpoint methods are `GET`, `POST`, `DELETE`, and `OPTIONS` on `/mcp`.
 - `/health` returns a JSON health check.
 
 ## OAuth Remote Mode
 
-DevRuntime has two OAuth modes:
+Vynodea has two OAuth modes:
 
 ```txt
 central:
-  Default for hosted DevRuntime Cloud runtimes.
-  devruntime.dev handles DCR, user consent, PKCE, refresh tokens, and JWT signing.
+  Default for hosted Vynodea Cloud runtimes.
+  vynodea.dev handles DCR, user consent, PKCE, refresh tokens, and JWT signing.
   The runtime validates central JWTs against the central JWKS endpoint.
 
 local:
@@ -79,7 +79,7 @@ node apps/cli/dist/index.js serve --http --oauth --auth local --port 3939 --publ
 Start central OAuth validation:
 
 ```bash
-node apps/cli/dist/index.js serve --http --oauth --auth central --port 3939 --public-url https://runtime.example.com --issuer https://devruntime.dev
+node apps/cli/dist/index.js serve --http --oauth --auth central --port 3939 --public-url https://runtime.example.com --issuer https://vynodea.dev
 ```
 
 Central runtime endpoints:
@@ -92,11 +92,11 @@ https://runtime.example.com/.well-known/oauth-protected-resource
 The protected-resource metadata points clients to:
 
 ```txt
-https://devruntime.dev/.well-known/oauth-authorization-server
-https://devruntime.dev/oauth/authorize
-https://devruntime.dev/oauth/token
-https://devruntime.dev/oauth/register
-https://devruntime.dev/oauth/jwks
+https://vynodea.dev/.well-known/oauth-authorization-server
+https://vynodea.dev/oauth/authorize
+https://vynodea.dev/oauth/token
+https://vynodea.dev/oauth/register
+https://vynodea.dev/oauth/jwks
 ```
 
 Local OAuth endpoints:
@@ -131,7 +131,7 @@ The proxy:
 - Preserves MCP session and protocol headers.
 - Refreshes expired access tokens when a refresh token is available.
 
-Connection profiles are stored in `~/.devruntime/connections.json`.
+Connection profiles are stored in `~/.vynodea/connections.json`.
 
 ## Checks
 

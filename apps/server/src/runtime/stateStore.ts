@@ -12,7 +12,7 @@ import type {
   RuntimeState,
   Workspace,
   WorkspaceStatus
-} from "@devruntime/shared";
+} from "@vynodea/shared";
 import { sqliteSchema } from "../db/schema.js";
 
 type Database = import("node:sqlite").DatabaseSync;

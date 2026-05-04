@@ -1,4 +1,4 @@
-FROM devruntime-node-python:latest
+FROM vynodea-node-python:latest
 
 USER root
 

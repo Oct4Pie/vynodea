@@ -23,7 +23,7 @@ export class CloudflareTunnelProvider implements TunnelProvider {
   async provision(input: TunnelProvisionInput): Promise<TunnelProvisionResult> {
     const accountId = required(this.config.cloudflare.accountId, "CLOUDFLARE_ACCOUNT_ID");
     const zoneId = required(this.config.cloudflare.zoneId, "CLOUDFLARE_ZONE_ID");
-    const tunnelName = `devruntime-${input.slug}`;
+    const tunnelName = `vynodea-${input.slug}`;
     const tunnel = await this.cloudflare<CloudflareTunnelResult>(`/accounts/${accountId}/cfd_tunnel`, {
       method: "POST",
       body: {
@@ -54,7 +54,7 @@ export class CloudflareTunnelProvider implements TunnelProvider {
         name: input.hostname,
         content: `${tunnel.id}.cfargotunnel.com`,
         proxied: true,
-        comment: `DevRuntime managed tunnel for ${input.slug}`
+        comment: `Vynodea managed tunnel for ${input.slug}`
       }
     });
     return {
@@ -100,7 +100,7 @@ export class MockTunnelProvider implements TunnelProvider {
     const tunnelId = deterministicUuid(input.hostname);
     return {
       tunnelId,
-      tunnelName: `devruntime-${input.slug}`,
+      tunnelName: `vynodea-${input.slug}`,
       tunnelTarget: `${tunnelId}.cfargotunnel.com`,
       tunnelToken: `mock-token-${input.slug}-${tunnelId.slice(0, 8)}`,
       dnsRecordId: `dns_${hash(input.hostname).slice(0, 16)}`

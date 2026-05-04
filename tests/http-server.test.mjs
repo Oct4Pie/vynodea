@@ -88,8 +88,8 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
 });
 
 test("full tool profile also exposes legacy granular tools", async () => {
-  const previous = process.env.DEVRUNTIME_TOOL_PROFILE;
-  process.env.DEVRUNTIME_TOOL_PROFILE = "full";
+  const previous = process.env.VYNODEA_TOOL_PROFILE;
+  process.env.VYNODEA_TOOL_PROFILE = "full";
   try {
     await withHttpServer(async ({ url }) => {
       const client = new Client({ name: "http-full-tools-test", version: "0.0.0" });
@@ -102,8 +102,8 @@ test("full tool profile also exposes legacy granular tools", async () => {
       await transport.close();
     });
   } finally {
-    if (previous === undefined) delete process.env.DEVRUNTIME_TOOL_PROFILE;
-    else process.env.DEVRUNTIME_TOOL_PROFILE = previous;
+    if (previous === undefined) delete process.env.VYNODEA_TOOL_PROFILE;
+    else process.env.VYNODEA_TOOL_PROFILE = previous;
   }
 });
 
@@ -308,7 +308,7 @@ test("central OAuth mode delegates authorization endpoints and accepts central J
         oauthEnabled: true,
         oauthMode: "central",
         publicUrl: "https://runtime.example.test",
-        oauthIssuer: "https://devruntime.dev",
+        oauthIssuer: "https://vynodea.dev",
         oauthJwksUri: jwks.url,
         mcpResource: "https://runtime.example.test/mcp"
       }
@@ -380,7 +380,7 @@ function cookieHeader(jar) {
 }
 
 async function withHttpServer(fn, configOverrides = {}) {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-http-test-"));
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-http-test-"));
   const port = await freePort();
   const resolvedOverrides = typeof configOverrides === "function" ? configOverrides(port) : configOverrides;
   const config = {

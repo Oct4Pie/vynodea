@@ -140,7 +140,7 @@ function contentType(filePath: string): string {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const handle = await startControlPlaneServer();
-  console.log(`DevRuntime control plane listening at ${handle.url}`);
+  console.log(`Vynodea control plane listening at ${handle.url}`);
   await new Promise<void>((resolve) => {
     const shutdown = () => void handle.close().finally(resolve);
     process.once("SIGINT", shutdown);

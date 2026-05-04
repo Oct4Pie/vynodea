@@ -1,6 +1,6 @@
 node_modules/
 dist/
-.devruntime/
+.vynodea/
 .DS_Store
 *.log
 .env

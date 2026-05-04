@@ -94,7 +94,7 @@ class FakeProvider {
 }
 
 async function withController(fn, configOverrides = {}) {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-test-"));
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-test-"));
   const config = {
     dataDir,
     statePath: path.join(dataDir, "state.json"),
@@ -395,7 +395,7 @@ test("high-risk commands create approval requests and require approval secret", 
     const approvals = await controller.listApprovals();
     assert.equal(approvals.length, 1);
     assert.equal(approvals[0].status, "pending");
-    await assert.rejects(() => controller.respondApproval({ approvalId: approvals[0].id, decision: "approved" }), /DEVRUNTIME_APPROVAL_SECRET/);
+    await assert.rejects(() => controller.respondApproval({ approvalId: approvals[0].id, decision: "approved" }), /VYNODEA_APPROVAL_SECRET/);
   });
 });
 
@@ -658,7 +658,7 @@ test("git diff can be scoped to a workspace-relative path", async () => {
 
 test("github repo sources prepare single-branch workspaces without remotes", async () => {
   await withController(async (controller) => {
-    const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-source-repo-"));
+    const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-source-repo-"));
     try {
       git(["init"], sourceDir);
       git(["checkout", "-b", "main"], sourceDir);
@@ -681,7 +681,7 @@ test("github repo sources prepare single-branch workspaces without remotes", asy
       assert.equal(workspace.source?.kind, "github");
       assert.equal(workspace.source?.fullName, "acme/app");
       assert.equal(workspace.source?.targetBranch, "main");
-      assert.match(workspace.source?.workBranch ?? "", /^devruntime\/work\/main-/);
+      assert.match(workspace.source?.workBranch ?? "", /^vynodea\/work\/main-/);
       assert.equal(await fs.readFile(path.join(workspace.repoPath, "README.md"), "utf8"), "source v1\n");
       await assert.rejects(() => fs.readFile(path.join(workspace.repoPath, "FEATURE.md"), "utf8"), /ENOENT/);
       assert.equal(git(["remote"], workspace.repoPath), "");
@@ -718,8 +718,8 @@ test("github pr drafts publish through app-layer installation token and create a
   try {
     await withController(
       async (controller) => {
-        const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-pr-source-"));
-        const bareDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-pr-bare-"));
+        const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-pr-source-"));
+        const bareDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-pr-bare-"));
         await fs.rm(bareDir, { recursive: true, force: true });
         try {
           git(["init"], sourceDir);
@@ -747,8 +747,8 @@ test("github pr drafts publish through app-layer installation token and create a
           assert.equal(published.status, "published");
           assert.equal(published.number, 7);
           assert.equal(published.url, "https://github.test/acme/app/pull/7");
-          assert.equal(published.branchName, "devruntime/publish-feature");
-          assert.match(git(["--git-dir", bareDir, "rev-parse", "refs/heads/devruntime/publish-feature"], path.dirname(bareDir)), /^[0-9a-f]{40}$/);
+          assert.equal(published.branchName, "vynodea/publish-feature");
+          assert.match(git(["--git-dir", bareDir, "rev-parse", "refs/heads/vynodea/publish-feature"], path.dirname(bareDir)), /^[0-9a-f]{40}$/);
 
           const detail = await controller.getPullRequestDraft({ draftId: draft.id });
           assert.equal(detail.publishedUrl, "https://github.test/acme/app/pull/7");
@@ -761,7 +761,7 @@ test("github pr drafts publish through app-layer installation token and create a
           assert.equal(api.requests.tokens[0].body.permissions.pull_requests, "write");
           assert.equal(api.requests.pulls.length, 1);
           assert.equal(api.requests.pulls[0].body.title, "Add publish feature");
-          assert.equal(api.requests.pulls[0].body.head, "devruntime/publish-feature");
+          assert.equal(api.requests.pulls[0].body.head, "vynodea/publish-feature");
           assert.equal(api.requests.pulls[0].body.base, "main");
           assert.equal(api.requests.pulls[0].body.draft, true);
           assert.equal(workspace.source.fullName, "acme/app");
@@ -798,7 +798,7 @@ test("pull request drafts capture normalized branch metadata and workspace diff"
     });
 
     assert.equal(draft.workspaceId, workspace.id);
-    assert.equal(draft.branchName, "devruntime/add-feature");
+    assert.equal(draft.branchName, "vynodea/add-feature");
     assert.equal(draft.targetBranch, "develop");
     assert.equal(draft.sourceRepo, "acme/app");
     assert.match(draft.diff, /src\/feature\.txt/);
@@ -873,9 +873,9 @@ function git(args, cwd) {
     encoding: "utf8",
     env: {
       ...process.env,
-      GIT_AUTHOR_NAME: "DevRuntime Test",
+      GIT_AUTHOR_NAME: "Vynodea Test",
       GIT_AUTHOR_EMAIL: "test@example.invalid",
-      GIT_COMMITTER_NAME: "DevRuntime Test",
+      GIT_COMMITTER_NAME: "Vynodea Test",
       GIT_COMMITTER_EMAIL: "test@example.invalid"
     }
   });

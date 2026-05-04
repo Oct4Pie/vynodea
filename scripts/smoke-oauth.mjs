@@ -40,7 +40,7 @@ class FakeProvider {
   async closePort() {}
 }
 
-const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-smoke-oauth-"));
+const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-smoke-oauth-"));
 const port = await freePort();
 const publicUrl = `http://127.0.0.1:${port}`;
 const config = {

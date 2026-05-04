@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Workspace, WorkspaceSnapshot } from "@devruntime/shared";
+import type { Workspace, WorkspaceSnapshot } from "@vynodea/shared";
 
 export async function listWorkspaceSnapshots(workspace: Workspace): Promise<WorkspaceSnapshot[]> {
   try {

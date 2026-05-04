@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { execa } from "execa";
-import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@devruntime/shared";
+import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import { buildDevContainerHardeningArgs } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
@@ -231,7 +231,7 @@ export class DockerProvider implements RuntimeProvider {
   }
 
   private workspaceNetworkName(workspace: Workspace): string {
-    return workspace.networkName ?? `devruntime_${workspace.id}`;
+    return workspace.networkName ?? `vynodea_${workspace.id}`;
   }
 
   private depsNetworkName(workspace: Workspace): string {
@@ -306,7 +306,7 @@ export class DockerProvider implements RuntimeProvider {
 
   private volumeName(workspace: Workspace, service: TemplateServiceMetadata): string | undefined {
     if (!service.volumePath) return undefined;
-    return service.volumeName ?? `devruntime_${workspace.id}_${service.name}_data`;
+    return service.volumeName ?? `vynodea_${workspace.id}_${service.name}_data`;
   }
 
   private async connectToNetwork(containerName: string, networkName: string): Promise<void> {

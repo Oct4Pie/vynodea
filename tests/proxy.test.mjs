@@ -8,8 +8,8 @@ import test from "node:test";
 import { saveConnectionProfile, startProxy } from "../apps/cli/dist/proxy.js";
 
 test("local proxy forwards MCP requests with bearer token and MCP headers", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-proxy-test-"));
-  process.env.DEVRUNTIME_HOME = dataDir;
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-proxy-test-"));
+  process.env.VYNODEA_HOME = dataDir;
   const remote = await startFakeRemote(async (req, body) => {
     assert.equal(req.headers.authorization, "Bearer access-123");
     assert.equal(req.headers["mcp-session-id"], "session-123");
@@ -42,13 +42,13 @@ test("local proxy forwards MCP requests with bearer token and MCP headers", asyn
   } finally {
     await remote.close();
     await fs.rm(dataDir, { recursive: true, force: true });
-    delete process.env.DEVRUNTIME_HOME;
+    delete process.env.VYNODEA_HOME;
   }
 });
 
 test("local proxy refreshes expired access tokens before forwarding", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-proxy-refresh-test-"));
-  process.env.DEVRUNTIME_HOME = dataDir;
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-proxy-refresh-test-"));
+  process.env.VYNODEA_HOME = dataDir;
   let tokenRefreshes = 0;
   const remote = await startFakeRemote(async (req) => {
     if (req.url === "/oauth/token") {
@@ -99,7 +99,7 @@ test("local proxy refreshes expired access tokens before forwarding", async () =
   } finally {
     await remote.close();
     await fs.rm(dataDir, { recursive: true, force: true });
-    delete process.env.DEVRUNTIME_HOME;
+    delete process.env.VYNODEA_HOME;
   }
 });
 

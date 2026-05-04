@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Service, Workspace } from "@devruntime/shared";
+import type { Service, Workspace } from "@vynodea/shared";
 
 export interface TemplateServiceMetadata {
   name: string;
@@ -46,7 +46,7 @@ export function normalizeTemplateServices(metadata?: TemplateMetadata): Template
 }
 
 export function serviceContainerName(workspace: Workspace, serviceName: string): string {
-  return serviceName === "dev" ? workspace.containerName ?? `devruntime_${workspace.id}_dev` : `devruntime_${workspace.id}_${serviceName}`;
+  return serviceName === "dev" ? workspace.containerName ?? `vynodea_${workspace.id}_dev` : `vynodea_${workspace.id}_${serviceName}`;
 }
 
 function templateMetadataPath(rootPath: string): string {

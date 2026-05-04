@@ -181,7 +181,7 @@ async function githubFetch<T>(url: string, accessToken: string): Promise<T> {
     headers: {
       accept: "application/vnd.github+json",
       authorization: `Bearer ${accessToken}`,
-      "user-agent": "devruntime-control-plane"
+      "user-agent": "vynodea-control-plane"
     }
   });
   if (!response.ok) throw new HttpError(502, `GitHub API request failed: HTTP ${response.status}`);

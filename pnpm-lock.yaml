@@ -17,7 +17,7 @@ importers:
 
   apps/cli:
     dependencies:
-      '@devruntime/server':
+      '@vynodea/server':
         specifier: workspace:*
         version: link:../server
       commander:
@@ -29,7 +29,7 @@ importers:
 
   apps/control-plane:
     dependencies:
-      '@devruntime/shared':
+      '@vynodea/shared':
         specifier: workspace:^
         version: link:../../packages/shared
       '@hono/zod-validator':
@@ -81,7 +81,7 @@ importers:
 
   apps/server:
     dependencies:
-      '@devruntime/shared':
+      '@vynodea/shared':
         specifier: workspace:*
         version: link:../../packages/shared
       '@modelcontextprotocol/sdk':

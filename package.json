@@ -1,5 +1,5 @@
 {
-  "name": "devruntime",
+  "name": "vynodea",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -15,11 +15,11 @@
     "dev:mcp": "node apps/cli/dist/index.js mcp --stdio",
     "dashboard": "node apps/cli/dist/index.js dashboard",
     "doctor": "node apps/cli/dist/index.js doctor",
-    "control:build": "pnpm --filter @devruntime/control-plane build",
-    "control:dev": "pnpm --filter @devruntime/control-plane dev",
-    "control:serve": "pnpm --filter @devruntime/control-plane serve",
-    "control:worker:dev": "pnpm --filter @devruntime/control-plane worker:dev",
-    "control:worker:deploy": "pnpm --filter @devruntime/control-plane deploy"
+    "control:build": "pnpm --filter @vynodea/control-plane build",
+    "control:dev": "pnpm --filter @vynodea/control-plane dev",
+    "control:serve": "pnpm --filter @vynodea/control-plane serve",
+    "control:worker:dev": "pnpm --filter @vynodea/control-plane worker:dev",
+    "control:worker:deploy": "pnpm --filter @vynodea/control-plane deploy"
   },
   "devDependencies": {
     "@types/node": "^22.15.3",

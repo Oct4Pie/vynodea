@@ -1,6 +1,6 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  "name": "devruntime-control-plane",
+  "name": "vynodea-control-plane",
   "main": "src/worker.ts",
   "compatibility_date": "2026-05-03",
   "assets": {
@@ -10,12 +10,12 @@
   },
   "routes": [
     {
-      "pattern": "devruntime.dev/*",
-      "zone_name": "devruntime.dev"
+      "pattern": "vynodea.dev/*",
+      "zone_name": "vynodea.dev"
     }
   ],
   "vars": {
-    "ROOT_DOMAIN": "devruntime.dev",
+    "ROOT_DOMAIN": "vynodea.dev",
     "RUNTIME_LOCAL_SERVICE": "http://127.0.0.1:3939",
     "CLOUDFLARE_API_BASE_URL": "https://api.cloudflare.com/client/v4",
     "CLOUDFLARE_ACCOUNT_ID": "REPLACE_WITH_ACCOUNT_ID",
@@ -24,19 +24,19 @@
     "CONTROL_PLANE_AUTH_MODE": "github",
     "GITHUB_OAUTH_CLIENT_ID": "REPLACE_WITH_GITHUB_CLIENT_ID",
     "MANAGED_TUNNEL_LIMIT": "1000",
-    "CENTRAL_OAUTH_ISSUER": "https://devruntime.dev"
+    "CENTRAL_OAUTH_ISSUER": "https://vynodea.dev"
   },
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "devruntime-control-plane",
+      "database_name": "vynodea-control-plane",
       "database_id": "REPLACE_WITH_D1_DATABASE_ID"
     }
   ],
   "r2_buckets": [
     {
       "binding": "ARTIFACTS",
-      "bucket_name": "devruntime-control-plane-artifacts"
+      "bucket_name": "vynodea-control-plane-artifacts"
     }
   ],
   "observability": {

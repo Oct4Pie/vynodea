@@ -6,11 +6,11 @@ test("strict container hardening enables read-only rootfs and tmpfs mounts", () 
   const args = buildDevContainerHardeningArgs({ strictContainers: true });
   assert.ok(args.includes("--read-only"));
   assert.ok(args.includes("/tmp:rw,nosuid,nodev,noexec,size=64m"));
-  assert.ok(args.includes("/home/devruntime:rw,nosuid,nodev,size=64m"));
+  assert.ok(args.includes("/home/vynodea:rw,nosuid,nodev,size=64m"));
 
   const description = describeContainerHardening({ strictContainers: true });
   assert.equal(description.readOnlyRootfs, true);
-  assert.deepEqual(description.tmpfs, ["/tmp", "/home/devruntime"]);
+  assert.deepEqual(description.tmpfs, ["/tmp", "/home/vynodea"]);
 });
 
 test("relaxed container hardening keeps baseline non-root and no-new-privileges defaults", () => {

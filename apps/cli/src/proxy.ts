@@ -3,7 +3,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
-import { loadConfig } from "@devruntime/server";
+import { loadConfig } from "@vynodea/server";
 
 export interface ConnectionProfile {
   name: string;
@@ -175,7 +175,7 @@ export async function saveConnectionProfile(profile: ConnectionProfile): Promise
 export async function loadConnectionProfile(name?: string): Promise<ConnectionProfile> {
   const store = await loadConnections();
   const profileName = name ?? store.current;
-  if (!profileName) throw new Error("No connection profile found. Run `devruntime connect <remote-url>` first.");
+  if (!profileName) throw new Error("No connection profile found. Run `vynodea connect <remote-url>` first.");
   const profile = store.profiles[profileName];
   if (!profile) throw new Error(`Connection profile not found: ${profileName}`);
   return profile;
@@ -292,7 +292,7 @@ async function registerClient(authMetadata: AuthorizationServerMetadata, redirec
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      client_name: "DevRuntime Proxy",
+      client_name: "Vynodea Proxy",
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       redirect_uris: [redirectUri],

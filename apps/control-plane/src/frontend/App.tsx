@@ -93,7 +93,7 @@ export function App() {
     <main>
       <header className="topbar">
         <div>
-          <p className="eyebrow">DevRuntime Cloud</p>
+          <p className="eyebrow">Vynodea Cloud</p>
           <h1>Runtime Control Plane</h1>
           <p id="status">{status}</p>
           {error ? <p className="error">{error}</p> : null}
@@ -128,7 +128,7 @@ export function App() {
               <div>
                 <h2>Reserve a user runtime URL</h2>
                 <p>
-                  Create a managed Cloudflare Tunnel and map a runtime slug like <code>{suggestedSlug}.{summary?.rootDomain ?? "devruntime.dev"}</code> to a
+                  Create a managed Cloudflare Tunnel and map a runtime slug like <code>{suggestedSlug}.{summary?.rootDomain ?? "vynodea.dev"}</code> to a
                   local MCP runtime.
                 </p>
                 {summary ? (

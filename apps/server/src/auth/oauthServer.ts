@@ -37,7 +37,7 @@ async function createCentralOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
         authorization_servers: [config.oauthIssuer],
         scopes_supported: DEFAULT_AI_SCOPES,
         bearer_methods_supported: ["header"],
-        resource_name: "DevRuntime"
+        resource_name: "Vynodea"
       };
     },
     authorizationServerMetadata() {
@@ -143,7 +143,7 @@ async function createLocalOAuthRuntime(config: RuntimeConfig): Promise<OAuthRunt
       url: (_ctx: unknown, interaction: { uid: string }) => `/interaction/${interaction.uid}`
     },
     cookies: {
-      keys: [process.env.DEVRUNTIME_OAUTH_COOKIE_KEY ?? "devruntime-local-cookie-key-change-me"]
+      keys: [process.env.VYNODEA_OAUTH_COOKIE_KEY ?? "vynodea-local-cookie-key-change-me"]
     },
     claims: {
       openid: ["sub"],
@@ -168,7 +168,7 @@ async function createLocalOAuthRuntime(config: RuntimeConfig): Promise<OAuthRunt
         authorization_servers: [config.oauthIssuer],
         scopes_supported: DEFAULT_AI_SCOPES,
         bearer_methods_supported: ["header"],
-        resource_name: "DevRuntime"
+        resource_name: "Vynodea"
       };
     },
     authorizationServerMetadata() {

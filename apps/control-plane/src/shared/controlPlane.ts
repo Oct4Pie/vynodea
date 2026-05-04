@@ -70,7 +70,7 @@ export class ControlPlaneService {
     if (used < this.config.managedTunnelLimit) return;
     throw new HttpError(
       429,
-      `Managed Cloudflare tunnel capacity is full (${used}/${this.config.managedTunnelLimit}). DevRuntime cannot afford more managed tunnels on this control plane right now; use user-owned Cloudflare tunnel mode instead.`
+      `Managed Cloudflare tunnel capacity is full (${used}/${this.config.managedTunnelLimit}). Use user-owned Cloudflare tunnel mode for this runtime.`
     );
   }
 
@@ -99,12 +99,12 @@ export class ControlPlaneService {
       tunnelToken: runtime.tunnelToken,
       cloudflaredCommand: ["cloudflared", "tunnel", "--no-autoupdate", "run", "--token", runtime.tunnelToken],
       env: {
-        DEVRUNTIME_PUBLIC_URL: runtime.publicUrl,
-        DEVRUNTIME_OAUTH_ENABLED: "true",
-        DEVRUNTIME_OAUTH_MODE: "central",
-        DEVRUNTIME_OAUTH_ISSUER: this.config.mcpOAuth.issuer,
-        DEVRUNTIME_OAUTH_JWKS_URI: `${this.config.mcpOAuth.issuer}/oauth/jwks`,
-        DEVRUNTIME_MCP_RESOURCE: `${runtime.publicUrl}/mcp`
+        VYNODEA_PUBLIC_URL: runtime.publicUrl,
+        VYNODEA_OAUTH_ENABLED: "true",
+        VYNODEA_OAUTH_MODE: "central",
+        VYNODEA_OAUTH_ISSUER: this.config.mcpOAuth.issuer,
+        VYNODEA_OAUTH_JWKS_URI: `${this.config.mcpOAuth.issuer}/oauth/jwks`,
+        VYNODEA_MCP_RESOURCE: `${runtime.publicUrl}/mcp`
       }
     };
   }

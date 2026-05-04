@@ -1,5 +1,5 @@
 {
-  "name": "@devruntime/control-plane",
+  "name": "@vynodea/control-plane",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -11,15 +11,15 @@
     "dev": "vite --host 127.0.0.1 --port 5175",
     "worker:dev": "pnpm build:client && wrangler dev",
     "deploy": "pnpm build && wrangler deploy",
-    "d1:migrate:local": "wrangler d1 migrations apply devruntime-control-plane --local",
-    "d1:migrate:remote": "wrangler d1 migrations apply devruntime-control-plane --remote",
+    "d1:migrate:local": "wrangler d1 migrations apply vynodea-control-plane --local",
+    "d1:migrate:remote": "wrangler d1 migrations apply vynodea-control-plane --remote",
     "db:generate": "drizzle-kit generate",
     "wrangler:types": "wrangler types",
     "serve": "node dist/server/index.js",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.app.json --noEmit"
   },
   "dependencies": {
-    "@devruntime/shared": "workspace:^",
+    "@vynodea/shared": "workspace:^",
     "@hono/zod-validator": "^0.7.6",
     "drizzle-orm": "^0.45.2",
     "drizzle-zod": "^0.8.3",

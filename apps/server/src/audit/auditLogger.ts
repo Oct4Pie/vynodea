@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { AuditLogEntry, RiskLevel } from "@devruntime/shared";
+import type { AuditLogEntry, RiskLevel } from "@vynodea/shared";
 
 export class AuditLogger {
   constructor(private readonly auditLogPath: string) {}

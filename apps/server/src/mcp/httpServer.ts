@@ -21,7 +21,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
   const oauth = config.oauthEnabled ? await createOAuthRuntime(config) : undefined;
   const requireBearer = config.oauthEnabled || !isLoopbackHost(config.httpHost) || Boolean(config.httpBearerToken);
   if (requireBearer && !config.httpBearerToken) {
-    if (!config.oauthEnabled) throw new Error("DEVRUNTIME_HTTP_TOKEN is required when binding HTTP outside localhost.");
+    if (!config.oauthEnabled) throw new Error("VYNODEA_HTTP_TOKEN is required when binding HTTP outside localhost.");
   }
 
   const server = http.createServer(async (req, res) => {

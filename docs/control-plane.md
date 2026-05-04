@@ -1,14 +1,14 @@
 # Hosted Control Plane
 
-The hosted control plane is the managed `devruntime.dev` layer for users who want a zero-config public MCP runtime URL.
+The hosted control plane is the managed `vynodea.dev` layer for users who want a zero-config public MCP runtime URL.
 
-This is the default DevRuntime Cloudflare mode:
+This is the default Vynodea Cloudflare mode:
 
 ```txt
-Mode B: DevRuntime-managed tunnel
-  DevRuntime creates the Cloudflare Tunnel, DNS route, and tunnel token.
+Mode B: Vynodea-managed tunnel
+  Vynodea creates the Cloudflare Tunnel, DNS route, and tunnel token.
   The user runs a local cloudflared replica with that token.
-  DevRuntime Cloud is also the OAuth authorization server for MCP clients.
+  Vynodea Cloud is also the OAuth authorization server for MCP clients.
   This is the default hosted UX.
 
 Mode A: user-owned tunnel
@@ -17,12 +17,12 @@ Mode A: user-owned tunnel
   This is the fallback when managed tunnel capacity is exhausted.
 ```
 
-The managed tunnel limit is intentionally explicit. The default is `1000`, matching the practical Cloudflare Tunnel account-limit shape for one tunnel per runtime. If the hosted control plane reaches that limit, runtime creation returns a capacity error telling the user to use the user-owned Cloudflare mode instead. Set `MANAGED_TUNNEL_LIMIT` on the Worker or `DEVRUNTIME_MANAGED_TUNNEL_LIMIT` in local Node mode to lower or raise the product cap.
+The managed tunnel limit is intentionally explicit. The default is `1000`, matching the practical Cloudflare Tunnel account-limit shape for one tunnel per runtime. If the hosted control plane reaches that limit, runtime creation returns a capacity error telling the user to use the user-owned Cloudflare mode instead. Set `MANAGED_TUNNEL_LIMIT` on the Worker or `VYNODEA_MANAGED_TUNNEL_LIMIT` in local Node mode to lower or raise the product cap.
 
 ```txt
-devruntime.dev / control plane
+vynodea.dev / control plane
   -> user signs in
-  -> reserves <slug>.devruntime.dev
+  -> reserves <slug>.vynodea.dev
   -> creates Cloudflare Tunnel + DNS CNAME
   -> returns a runtime connection bundle
   -> authorizes MCP clients with PKCE and audience-bound JWTs
@@ -30,14 +30,14 @@ devruntime.dev / control plane
 user machine / VPS
   -> runs local MCP runtime on 127.0.0.1:3939
   -> runs cloudflared with the tunnel token
-  -> validates central OAuth JWTs against devruntime.dev/oauth/jwks
+  -> validates central OAuth JWTs against vynodea.dev/oauth/jwks
 ```
 
 ## Packages
 
 ```bash
-pnpm --filter @devruntime/control-plane build
-pnpm --filter @devruntime/control-plane serve
+pnpm --filter @vynodea/control-plane build
+pnpm --filter @vynodea/control-plane serve
 ```
 
 `serve` runs the local Node control-plane API and static frontend. It is useful for development and local demos.
@@ -45,8 +45,8 @@ pnpm --filter @devruntime/control-plane serve
 The production target is a Cloudflare Worker:
 
 ```bash
-pnpm --filter @devruntime/control-plane worker:dev
-pnpm --filter @devruntime/control-plane deploy
+pnpm --filter @vynodea/control-plane worker:dev
+pnpm --filter @vynodea/control-plane deploy
 ```
 
 The Worker serves the React build from the Workers assets binding and handles `/api/*` from the same deployment.
@@ -54,10 +54,10 @@ The Worker serves the React build from the Workers assets binding and handles `/
 The Node dev server stores local control-plane state in:
 
 ```txt
-~/.devruntime-control-plane/state.json
+~/.vynodea-control-plane/state.json
 ```
 
-Use `DEVRUNTIME_CONTROL_PLANE_HOME` to override that path.
+Use `VYNODEA_CONTROL_PLANE_HOME` to override that path.
 
 ## Cloudflare Worker
 
@@ -78,8 +78,8 @@ ARTIFACTS  Cloudflare R2 bucket for redacted provisioning receipts
 Create the resources:
 
 ```bash
-pnpm --filter @devruntime/control-plane exec wrangler d1 create devruntime-control-plane
-pnpm --filter @devruntime/control-plane exec wrangler r2 bucket create devruntime-control-plane-artifacts
+pnpm --filter @vynodea/control-plane exec wrangler d1 create vynodea-control-plane
+pnpm --filter @vynodea/control-plane exec wrangler r2 bucket create vynodea-control-plane-artifacts
 ```
 
 Put the returned D1 `database_id` into `apps/control-plane/wrangler.jsonc`.
@@ -87,14 +87,14 @@ Put the returned D1 `database_id` into `apps/control-plane/wrangler.jsonc`.
 Apply D1 migrations:
 
 ```bash
-pnpm --filter @devruntime/control-plane d1:migrate:local
-pnpm --filter @devruntime/control-plane d1:migrate:remote
+pnpm --filter @vynodea/control-plane d1:migrate:local
+pnpm --filter @vynodea/control-plane d1:migrate:remote
 ```
 
 Set the Cloudflare API token as a Worker secret:
 
 ```bash
-pnpm --filter @devruntime/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
+pnpm --filter @vynodea/control-plane exec wrangler secret put CLOUDFLARE_API_TOKEN
 ```
 
 The Worker secret needs:
@@ -109,19 +109,19 @@ DNS: Edit
 The hosted control plane is the default authorization server for managed runtimes. Runtime protected-resource metadata points MCP clients to:
 
 ```txt
-https://devruntime.dev/.well-known/oauth-authorization-server
-https://devruntime.dev/oauth/register
-https://devruntime.dev/oauth/authorize
-https://devruntime.dev/oauth/token
-https://devruntime.dev/oauth/jwks
-https://devruntime.dev/oauth/revoke
+https://vynodea.dev/.well-known/oauth-authorization-server
+https://vynodea.dev/oauth/register
+https://vynodea.dev/oauth/authorize
+https://vynodea.dev/oauth/token
+https://vynodea.dev/oauth/jwks
+https://vynodea.dev/oauth/revoke
 ```
 
 The central OAuth service supports Dynamic Client Registration, authorization-code PKCE with `S256`, refresh tokens, and RS256 access JWTs. Access tokens are audience-bound to the concrete runtime resource, for example:
 
 ```txt
-aud = https://alice.devruntime.dev/mcp
-iss = https://devruntime.dev
+aud = https://alice.vynodea.dev/mcp
+iss = https://vynodea.dev
 ```
 
 Authorization only succeeds when the signed-in user owns the runtime resource being requested. The runtime itself never receives a GitHub or Cloudflare credential; it only validates the central JWT against the JWKS endpoint.
@@ -129,13 +129,13 @@ Authorization only succeeds when the signed-in user owns the runtime resource be
 Generate an RS256 private JWK for production:
 
 ```bash
-pnpm --filter @devruntime/control-plane exec node --input-type=module -e "import { exportJWK, generateKeyPair } from 'jose'; const { privateKey } = await generateKeyPair('RS256', { extractable: true }); console.log(JSON.stringify(await exportJWK(privateKey)))"
+pnpm --filter @vynodea/control-plane exec node --input-type=module -e "import { exportJWK, generateKeyPair } from 'jose'; const { privateKey } = await generateKeyPair('RS256', { extractable: true }); console.log(JSON.stringify(await exportJWK(privateKey)))"
 ```
 
 Store it as a Worker secret:
 
 ```bash
-pnpm --filter @devruntime/control-plane exec wrangler secret put CENTRAL_OAUTH_PRIVATE_JWK
+pnpm --filter @vynodea/control-plane exec wrangler secret put CENTRAL_OAUTH_PRIVATE_JWK
 ```
 
 In local mock mode, the control plane generates an ephemeral signing key automatically. In live mode, `CENTRAL_OAUTH_PRIVATE_JWK` is required so tokens remain verifiable across deploys and isolates.
@@ -156,10 +156,10 @@ Create a GitHub OAuth app with:
 
 ```txt
 Homepage URL:
-  https://devruntime.dev
+  https://vynodea.dev
 
 Authorization callback URL:
-  https://devruntime.dev/api/auth/github/callback
+  https://vynodea.dev/api/auth/github/callback
 ```
 
 Set the public client id in `apps/control-plane/wrangler.jsonc`:
@@ -176,7 +176,7 @@ Set the public client id in `apps/control-plane/wrangler.jsonc`:
 Set the client secret as a Worker secret:
 
 ```bash
-pnpm --filter @devruntime/control-plane exec wrangler secret put GITHUB_OAUTH_CLIENT_SECRET
+pnpm --filter @vynodea/control-plane exec wrangler secret put GITHUB_OAUTH_CLIENT_SECRET
 ```
 
 Auth data is stored in D1:
@@ -198,7 +198,7 @@ Set these Worker vars in `wrangler.jsonc`:
 ```jsonc
 {
   "vars": {
-    "ROOT_DOMAIN": "devruntime.dev",
+    "ROOT_DOMAIN": "vynodea.dev",
     "RUNTIME_LOCAL_SERVICE": "http://127.0.0.1:3939",
     "CLOUDFLARE_ACCOUNT_ID": "...",
     "CLOUDFLARE_ZONE_ID": "...",
@@ -206,7 +206,7 @@ Set these Worker vars in `wrangler.jsonc`:
     "CONTROL_PLANE_MODE": "live",
     "CONTROL_PLANE_AUTH_MODE": "github",
     "GITHUB_OAUTH_CLIENT_ID": "...",
-    "CENTRAL_OAUTH_ISSUER": "https://devruntime.dev",
+    "CENTRAL_OAUTH_ISSUER": "https://vynodea.dev",
     "MANAGED_TUNNEL_LIMIT": "1000"
   }
 }
@@ -218,14 +218,14 @@ Then deploy:
 pnpm control:worker:deploy
 ```
 
-Do not attach a Worker route to `*.devruntime.dev/*` unless you intentionally want the Worker to intercept runtime subdomains. Runtime slugs should be DNS CNAMEs to each tunnel target. The control plane and central OAuth endpoints run at `devruntime.dev/*`.
+Do not attach a Worker route to `*.vynodea.dev/*` unless you intentionally want the Worker to intercept runtime subdomains. Runtime slugs should be DNS CNAMEs to each tunnel target. The control plane and central OAuth endpoints run at `vynodea.dev/*`.
 
 ## Local Node Cloudflare Mode
 
 If these variables are present, the local Node API uses live Cloudflare:
 
 ```bash
-export DEVRUNTIME_CONTROL_PLANE_DOMAIN=devruntime.dev
+export VYNODEA_CONTROL_PLANE_DOMAIN=vynodea.dev
 export CLOUDFLARE_ACCOUNT_ID=...
 export CLOUDFLARE_ZONE_ID=...
 export CLOUDFLARE_API_TOKEN=...

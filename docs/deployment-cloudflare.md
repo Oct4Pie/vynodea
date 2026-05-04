@@ -4,23 +4,23 @@ This is the easiest supported way to expose a local OAuth-enabled MCP runtime to
 
 ## Recommended shape
 
-DevRuntime supports two durable Cloudflare Tunnel ownership models:
+Vynodea supports two durable Cloudflare Tunnel ownership models:
 
 ```txt
 Default hosted mode:
-  DevRuntime control plane creates the tunnel and DNS route.
+  Vynodea control plane creates the tunnel and DNS route.
   The local runtime runs cloudflared with the returned tunnel token.
-  The runtime uses central DevRuntime OAuth.
+  The runtime uses central Vynodea OAuth.
 
 User-owned mode:
   The user creates or owns the Cloudflare tunnel/config.
-  DevRuntime only starts the local MCP runtime and cloudflared replica.
+  Vynodea only starts the local MCP runtime and cloudflared replica.
   The runtime defaults to local OAuth unless central auth is requested explicitly.
 ```
 
 The hosted/control-plane path is the default product mode because it gives users the least setup work: sign in, reserve a slug, get a connection bundle, and run the local runtime with the bundled token. The user-owned path remains fully supported for self-hosters and users who want all tunnel resources in their own Cloudflare account.
 
-DevRuntime's managed hosted mode has an explicit capacity limit. The default cap is `1000` managed tunnels. When that capacity is full, the control plane stops creating managed runtimes and tells users to switch to user-owned Cloudflare mode instead. That keeps the free/low-cost hosted control plane honest without blocking serious users who can bring their own Cloudflare account.
+Vynodea's managed hosted mode has an explicit capacity limit. The default cap is `1000` managed tunnels. When that capacity is full, the control plane stops creating managed runtimes and tells users to switch to user-owned Cloudflare mode instead. That keeps the free/low-cost hosted control plane honest without blocking serious users who can bring their own Cloudflare account.
 
 ## Hosted default: managed tunnel token
 
@@ -32,14 +32,14 @@ node apps/cli/dist/index.js expose cloudflare \
   --token <cloudflare-tunnel-token>
 ```
 
-Create the public hostname through the DevRuntime control plane and run the returned connection bundle locally.
+Create the public hostname through the Vynodea control plane and run the returned connection bundle locally.
 
 That command:
 
 - binds the MCP runtime to `127.0.0.1:3939`
 - enables OAuth in central mode
 - sets the runtime public origin to `https://runtime.example.com`
-- advertises the DevRuntime control plane as the authorization server
+- advertises the Vynodea control plane as the authorization server
 - starts `cloudflared` with the managed tunnel token
 - does not require local tunnel credentials or a Cloudflare origin cert
 
@@ -50,19 +50,19 @@ https://runtime.example.com/mcp
 https://runtime.example.com/.well-known/oauth-protected-resource
 ```
 
-The protected resource metadata points clients to central OAuth endpoints on `https://devruntime.dev`:
+The protected resource metadata points clients to central OAuth endpoints on `https://vynodea.dev`:
 
 ```txt
-https://devruntime.dev/.well-known/oauth-authorization-server
-https://devruntime.dev/oauth/authorize
-https://devruntime.dev/oauth/token
-https://devruntime.dev/oauth/register
-https://devruntime.dev/oauth/jwks
+https://vynodea.dev/.well-known/oauth-authorization-server
+https://vynodea.dev/oauth/authorize
+https://vynodea.dev/oauth/token
+https://vynodea.dev/oauth/register
+https://vynodea.dev/oauth/jwks
 ```
 
 ## User-owned: project-local bootstrap
 
-If the user wants to own the Cloudflare tunnel in their own account, use the project-local bootstrap mode and let `devruntime` create `.cloudflared/` in the current repo, generate the local config, provision the tunnel, and start both the MCP runtime and the `cloudflared` replica.
+If the user wants to own the Cloudflare tunnel in their own account, use the project-local bootstrap mode and let `vynodea` create `.cloudflared/` in the current repo, generate the local config, provision the tunnel, and start both the MCP runtime and the `cloudflared` replica.
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
@@ -79,7 +79,7 @@ That command:
 - stores Cloudflare files in `$PWD/.cloudflared/`
 - starts `cloudflared`
 
-Use `--auth central --central-issuer https://devruntime.dev` only when that runtime hostname is also registered in the hosted control plane. Otherwise local OAuth is the correct self-owned default.
+Use `--auth central --central-issuer https://vynodea.dev` only when that runtime hostname is also registered in the hosted control plane. Otherwise local OAuth is the correct self-owned default.
 
 ## Prerequisites
 
@@ -101,7 +101,7 @@ node apps/cli/dist/index.js expose cloudflare \
   --bootstrap-secret change-me
 ```
 
-`devruntime` waits for `cloudflared` to print the random `https://...trycloudflare.com` URL, then uses that URL for the runtime's OAuth metadata during the current session.
+`vynodea` waits for `cloudflared` to print the random `https://...trycloudflare.com` URL, then uses that URL for the runtime's OAuth metadata during the current session.
 
 Notes:
 
@@ -123,7 +123,7 @@ node apps/cli/dist/index.js expose cloudflare \
   --bootstrap-secret change-me
 ```
 
-`devruntime` writes a tunnel config file under `~/.devruntime/cloudflare/` and runs `cloudflared` against it.
+`vynodea` writes a tunnel config file under `~/.vynodea/cloudflare/` and runs `cloudflared` against it.
 
 ## Existing custom cloudflared config
 
@@ -151,7 +151,7 @@ ingress:
 
 In this mode:
 
-- `devruntime` does not rewrite the config file
+- `vynodea` does not rewrite the config file
 - credentials stay wherever the user already keeps them
 - the runtime still sets OAuth metadata from `--hostname` or `--public-url`
 - pass `--auth local --bootstrap-secret ...` for standalone local OAuth, or `--auth central` only for a hostname registered in the hosted control plane
@@ -184,4 +184,4 @@ pnpm smoke
 - Keep the runtime itself bound to loopback. Let Cloudflare handle public ingress.
 - Treat the tunnel token as sensitive.
 - `--bootstrap-secret` protects the local OAuth setup page and should not be omitted for public local-OAuth exposure.
-- Managed token mode intentionally does not use a local bootstrap secret; user consent and token issuance happen at `devruntime.dev`.
+- Managed token mode intentionally does not use a local bootstrap secret; user consent and token issuance happen at `vynodea.dev`.

@@ -7,9 +7,9 @@ Add an MCP server entry pointing at the built CLI:
 ```json
 {
   "mcpServers": {
-    "devruntime": {
+    "vynodea": {
       "command": "node",
-      "args": ["/absolute/path/to/devruntime/apps/cli/dist/index.js", "mcp", "--stdio"]
+      "args": ["/absolute/path/to/vynodea/apps/cli/dist/index.js", "mcp", "--stdio"]
     }
   }
 }

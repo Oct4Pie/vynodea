@@ -1,5 +1,5 @@
-import type { Workspace } from "@devruntime/shared";
-import { PolicyDeniedError } from "@devruntime/shared";
+import type { Workspace } from "@vynodea/shared";
+import { PolicyDeniedError } from "@vynodea/shared";
 
 export type NetworkPolicy = Workspace["networkPolicy"];
 

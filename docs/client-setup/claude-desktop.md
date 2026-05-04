@@ -14,7 +14,7 @@ Use this MCP server config:
 ```json
 {
   "command": "node",
-  "args": ["/absolute/path/to/devruntime/apps/cli/dist/index.js", "mcp", "--stdio"]
+  "args": ["/absolute/path/to/vynodea/apps/cli/dist/index.js", "mcp", "--stdio"]
 }
 ```
 

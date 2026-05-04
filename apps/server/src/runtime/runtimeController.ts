@@ -21,7 +21,7 @@ import {
   type Service,
   type Workspace,
   type WorkspaceSnapshot
-} from "@devruntime/shared";
+} from "@vynodea/shared";
 import type { RuntimeConfig } from "../config.js";
 import { createNoopLogger, type Logger } from "../logging/logger.js";
 import { assertCommandAllowed } from "../policy/commandPolicy.js";
@@ -94,8 +94,8 @@ export class RuntimeController {
       createdAt: now,
       lastUsedAt: now,
       networkPolicy: "dev",
-      containerName: `devruntime_${workspaceId}_dev`,
-      networkName: `devruntime_${workspaceId}`
+      containerName: `vynodea_${workspaceId}_dev`,
+      networkName: `vynodea_${workspaceId}`
     };
 
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });
@@ -155,8 +155,8 @@ export class RuntimeController {
       installUrl: this.config.githubAppSlug ? `${this.config.githubWebBaseUrl}/apps/${this.config.githubAppSlug}/installations/new` : undefined,
       repoSources: state.githubRepoSources.length,
       preparedWorkspaces: state.gitWorkspaceSources.length,
-      branchPrefix: "devruntime/",
-      workspaceBranchPrefix: "devruntime/work/"
+      branchPrefix: "vynodea/",
+      workspaceBranchPrefix: "vynodea/work/"
     };
   }
 
@@ -255,8 +255,8 @@ export class RuntimeController {
       createdAt: now,
       lastUsedAt: now,
       networkPolicy: "dev",
-      containerName: `devruntime_${workspaceId}_dev`,
-      networkName: `devruntime_${workspaceId}`
+      containerName: `vynodea_${workspaceId}_dev`,
+      networkName: `vynodea_${workspaceId}`
     };
 
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });
@@ -315,7 +315,7 @@ export class RuntimeController {
     const currentSha = await this.gitHeadSha(workspace);
     let refreshed = false;
     if (sourceHeadSha !== currentSha) {
-      const tempRef = `refs/devruntime/source/${workspaceSource.targetBranch.replace(/[^a-zA-Z0-9._/-]+/g, "-")}`;
+      const tempRef = `refs/vynodea/source/${workspaceSource.targetBranch.replace(/[^a-zA-Z0-9._/-]+/g, "-")}`;
       await execa("git", ["fetch", workspaceSource.mirrorPath, `refs/heads/${workspaceSource.targetBranch}:${tempRef}`], { cwd: workspace.repoPath });
       await execa("git", ["reset", "--hard", sourceHeadSha], { cwd: workspace.repoPath });
       await execa("git", ["update-ref", "-d", tempRef], { cwd: workspace.repoPath, reject: false });
@@ -1325,7 +1325,7 @@ export class RuntimeController {
 
   async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; secret?: string }): Promise<Approval> {
     if (!this.config.approvalSecret || input.secret !== this.config.approvalSecret) {
-      throw new PolicyDeniedError("approval.respond requires DEVRUNTIME_APPROVAL_SECRET.");
+      throw new PolicyDeniedError("approval.respond requires VYNODEA_APPROVAL_SECRET.");
     }
     const state = await this.store.read();
     const approval = state.approvals.find((item) => item.id === input.approvalId);
@@ -1472,7 +1472,7 @@ export class RuntimeController {
   }
 
   private async createGithubInstallationToken(repoSource: GitHubRepoSource): Promise<string> {
-    if (!this.config.githubAppId) throw new PolicyDeniedError("DEVRUNTIME_GITHUB_APP_ID is required to generate GitHub installation tokens.");
+    if (!this.config.githubAppId) throw new PolicyDeniedError("VYNODEA_GITHUB_APP_ID is required to generate GitHub installation tokens.");
     if (!repoSource.installationId) throw new PolicyDeniedError("GitHub repo source has no installation id.");
     const privateKey = await this.githubPrivateKey();
     const jwt = createGithubAppJwt(this.config.githubAppId, privateKey);
@@ -1496,7 +1496,7 @@ export class RuntimeController {
   private async githubPrivateKey(): Promise<string> {
     if (this.config.githubAppPrivateKey) return this.config.githubAppPrivateKey;
     if (this.config.githubAppPrivateKeyPath) return fs.readFile(this.config.githubAppPrivateKeyPath, "utf8");
-    throw new PolicyDeniedError("DEVRUNTIME_GITHUB_APP_PRIVATE_KEY or DEVRUNTIME_GITHUB_APP_PRIVATE_KEY_PATH is required.");
+    throw new PolicyDeniedError("VYNODEA_GITHUB_APP_PRIVATE_KEY or VYNODEA_GITHUB_APP_PRIVATE_KEY_PATH is required.");
   }
 
   private async createGithubPullRequest(
@@ -1566,10 +1566,10 @@ export class RuntimeController {
       reject: false,
       env: {
         ...process.env,
-        GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "DevRuntime",
-        GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "devruntime.local@example.invalid",
-        GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "DevRuntime",
-        GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "devruntime.local@example.invalid"
+        GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "Vynodea",
+        GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "vynodea.local@example.invalid",
+        GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "Vynodea",
+        GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "vynodea.local@example.invalid"
       }
     });
     if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git commit failed");
@@ -1837,7 +1837,7 @@ function normalizeGitCloneUrl(input: string): string {
 
 function normalizePrBranchName(input: string, workspaceId: string): string {
   const raw = input.trim().replace(/^refs\/heads\//, "");
-  const withoutPrefix = raw.startsWith("devruntime/") ? raw.slice("devruntime/".length) : raw;
+  const withoutPrefix = raw.startsWith("vynodea/") ? raw.slice("vynodea/".length) : raw;
   const slug = withoutPrefix
     .toLowerCase()
     .replace(/[^a-z0-9._/-]+/g, "-")
@@ -1846,7 +1846,7 @@ function normalizePrBranchName(input: string, workspaceId: string): string {
     .replace(/\.\./g, ".")
     .slice(0, 120);
   const suffix = slug || `pr-${workspaceId.replace(/^ws_/, "")}`;
-  const branch = `devruntime/${suffix}`;
+  const branch = `vynodea/${suffix}`;
   assertSafeGitRef(branch);
   return branch;
 }
@@ -1858,7 +1858,7 @@ function normalizeTargetBranch(input: string): string {
 }
 
 function workspaceWorkBranch(workspace: Workspace, targetBranch: string): string {
-  const branch = `devruntime/work/${slugify(targetBranch) || "branch"}-${workspace.id.replace(/^ws_/, "")}`;
+  const branch = `vynodea/work/${slugify(targetBranch) || "branch"}-${workspace.id.replace(/^ws_/, "")}`;
   assertSafeGitRef(branch);
   return branch;
 }
@@ -1892,7 +1892,7 @@ async function githubJson(
       authorization: `Bearer ${input.token}`,
       "content-type": "application/json",
       "x-github-api-version": "2026-03-10",
-      "user-agent": "devruntime"
+      "user-agent": "vynodea"
     },
     body: input.body ? JSON.stringify(input.body) : undefined
   });
@@ -1916,7 +1916,7 @@ async function withGitAskpass<T>(runtimeDir: string, authToken: string | undefin
     `#!/bin/sh
 case "$1" in
   *Username*) printf "%s\\n" "x-access-token" ;;
-  *Password*) printf "%s\\n" "$DEVRUNTIME_GIT_TOKEN" ;;
+  *Password*) printf "%s\\n" "$VYNODEA_GIT_TOKEN" ;;
   *) printf "\\n" ;;
 esac
 `,
@@ -1927,7 +1927,7 @@ esac
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
       GIT_ASKPASS: askpassPath,
-      DEVRUNTIME_GIT_TOKEN: authToken
+      VYNODEA_GIT_TOKEN: authToken
     });
   } finally {
     await fs.rm(askpassPath, { force: true });
@@ -1937,10 +1937,10 @@ esac
 function gitIdentityEnv(): NodeJS.ProcessEnv {
   return {
     ...process.env,
-    GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "DevRuntime",
-    GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "devruntime.local@example.invalid",
-    GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "DevRuntime",
-    GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "devruntime.local@example.invalid"
+    GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "Vynodea",
+    GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "vynodea.local@example.invalid",
+    GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "Vynodea",
+    GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "vynodea.local@example.invalid"
   };
 }
 

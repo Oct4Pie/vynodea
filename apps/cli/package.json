@@ -1,18 +1,18 @@
 {
-  "name": "@devruntime/cli",
+  "name": "@vynodea/cli",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
-    "devruntime": "dist/index.js"
+    "vynodea": "dist/index.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "devruntime": "node dist/index.js"
+    "vynodea": "node dist/index.js"
   },
   "dependencies": {
-    "@devruntime/server": "workspace:*",
+    "@vynodea/server": "workspace:*",
     "commander": "^14.0.3",
     "execa": "^9.6.1"
   }

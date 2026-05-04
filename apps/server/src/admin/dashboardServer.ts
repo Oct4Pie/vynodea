@@ -21,7 +21,7 @@ export async function startDashboardServer(
 ): Promise<DashboardServerHandle> {
   const host = input.host ?? "127.0.0.1";
   if (!isLoopbackHost(host) && !config.dashboardToken) {
-    throw new Error("Dashboard host must be loopback unless DEVRUNTIME_DASHBOARD_TOKEN is configured.");
+    throw new Error("Dashboard host must be loopback unless VYNODEA_DASHBOARD_TOKEN is configured.");
   }
   const port = input.port ?? 3941;
   const audit = new AuditLogger(config.auditLogPath);
@@ -69,7 +69,7 @@ export async function startDashboardServer(
       const authenticated = isAuthenticated(req, tokenHash);
       if (url.pathname.startsWith("/admin/")) {
         if (!authenticated) {
-          sendJson(res, 401, { error: "unauthorized" }, { "www-authenticate": 'Bearer realm="devruntime-dashboard"' });
+          sendJson(res, 401, { error: "unauthorized" }, { "www-authenticate": 'Bearer realm="vynodea-dashboard"' });
           return;
         }
         await handleAdminRequest({ req, res, url, controller, audit });
@@ -359,7 +359,7 @@ function isAuthenticated(req: IncomingMessage, tokenHash: string | undefined): b
   if (header?.startsWith("Bearer ")) {
     return timingSafeEqual(sha256(header.slice("Bearer ".length)), tokenHash);
   }
-  const cookie = parseCookies(req.headers.cookie ?? "").devruntime_dashboard_session;
+  const cookie = parseCookies(req.headers.cookie ?? "").vynodea_dashboard_session;
   if (!cookie) return false;
   return timingSafeEqual(cookie, tokenHash);
 }
@@ -376,7 +376,7 @@ function parseCookies(header: string): Record<string, string> {
 
 function sessionCookie(tokenHash: string, secure: boolean): string {
   const parts = [
-    `devruntime_dashboard_session=${encodeURIComponent(tokenHash)}`,
+    `vynodea_dashboard_session=${encodeURIComponent(tokenHash)}`,
     "Path=/",
     "HttpOnly",
     "SameSite=Lax"
@@ -417,7 +417,7 @@ function loginHtml(): string {
   <body>
     <form method="post" action="/login">
       <div>
-        <h1>DevRuntime</h1>
+        <h1>Vynodea</h1>
         <p>Dashboard access token required.</p>
       </div>
       <label>Dashboard token<input required type="password" name="token" autocomplete="current-password"></label>

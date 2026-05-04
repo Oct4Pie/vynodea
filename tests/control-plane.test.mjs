@@ -38,7 +38,7 @@ test("control plane D1 migration is generated from the Drizzle schema shape", as
 });
 
 test("control plane API provisions runtime slugs and returns connection bundles", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-control-plane-"));
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-"));
   const port = await freePort();
   const config = configFor(dataDir, port);
   const service = new ControlPlaneService(
@@ -47,7 +47,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
       async provision(input) {
         return {
           tunnelId: "11111111-2222-3333-4444-555555555555",
-          tunnelName: `devruntime-${input.slug}`,
+          tunnelName: `vynodea-${input.slug}`,
           tunnelTarget: "11111111-2222-3333-4444-555555555555.cfargotunnel.com",
           tunnelToken: "secret-tunnel-token",
           dnsRecordId: "dns_123"
@@ -62,7 +62,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
   const handle = await startControlPlaneServer({ config, service });
   try {
     const html = await fetch(`${handle.url}/`).then((response) => response.text());
-    assert.match(html, /DevRuntime Control Plane/);
+    assert.match(html, /Vynodea Control Plane/);
 
     const created = await fetch(`${handle.url}/api/runtimes`, {
       method: "POST",
@@ -70,7 +70,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
       body: JSON.stringify({ slug: "User 2738", localService: "http://127.0.0.1:3939" })
     }).then((response) => response.json());
     assert.equal(created.slug, "user-2738");
-    assert.equal(created.publicUrl, "https://user-2738.devruntime.dev");
+    assert.equal(created.publicUrl, "https://user-2738.vynodea.dev");
     assert.equal(created.tunnelToken, "<redacted>");
 
     const summary = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
@@ -86,10 +86,10 @@ test("control plane API provisions runtime slugs and returns connection bundles"
 
     const bundle = await fetch(`${handle.url}/api/runtimes/${created.id}/connection-bundle`).then((response) => response.json());
     assert.equal(bundle.tunnelToken, "secret-tunnel-token");
-    assert.equal(bundle.mcpUrl, "https://user-2738.devruntime.dev/mcp");
-    assert.equal(bundle.env.DEVRUNTIME_OAUTH_MODE, "central");
-    assert.equal(bundle.env.DEVRUNTIME_OAUTH_ISSUER, config.mcpOAuth.issuer);
-    assert.equal(bundle.env.DEVRUNTIME_MCP_RESOURCE, "https://user-2738.devruntime.dev/mcp");
+    assert.equal(bundle.mcpUrl, "https://user-2738.vynodea.dev/mcp");
+    assert.equal(bundle.env.VYNODEA_OAUTH_MODE, "central");
+    assert.equal(bundle.env.VYNODEA_OAUTH_ISSUER, config.mcpOAuth.issuer);
+    assert.equal(bundle.env.VYNODEA_MCP_RESOURCE, "https://user-2738.vynodea.dev/mcp");
     assert.deepEqual(bundle.cloudflaredCommand.slice(0, 5), ["cloudflared", "tunnel", "--no-autoupdate", "run", "--token"]);
 
     const rotated = await fetch(`${handle.url}/api/runtimes/${created.id}/rotate-token`, { method: "POST" }).then((response) => response.json());
@@ -103,7 +103,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
 });
 
 test("central MCP OAuth supports DCR, PKCE authorization code exchange, refresh, and signed JWTs", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-control-plane-oauth-"));
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-oauth-"));
   const port = await freePort();
   const config = {
     ...configFor(dataDir, port),
@@ -219,7 +219,7 @@ test("central MCP OAuth supports DCR, PKCE authorization code exchange, refresh,
 });
 
 test("control plane rejects managed runtime creation at tunnel capacity", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-control-plane-cap-"));
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-cap-"));
   const port = await freePort();
   const config = { ...configFor(dataDir, port), managedTunnelLimit: 1 };
   let provisionCount = 0;
@@ -230,7 +230,7 @@ test("control plane rejects managed runtime creation at tunnel capacity", async 
         provisionCount += 1;
         return {
           tunnelId: `tun_${input.slug}`,
-          tunnelName: `devruntime-${input.slug}`,
+          tunnelName: `vynodea-${input.slug}`,
           tunnelTarget: `tun_${input.slug}.cfargotunnel.com`,
           tunnelToken: `token-${input.slug}`,
           dnsRecordId: `dns_${input.slug}`
@@ -271,7 +271,7 @@ test("Cloudflare tunnel provider creates remote tunnel config and DNS CNAME", as
   const api = await startFakeCloudflareApi();
   try {
     const provider = new CloudflareTunnelProvider({
-      ...configFor("/tmp/devruntime-control-plane-unused", 3977),
+      ...configFor("/tmp/vynodea-control-plane-unused", 3977),
       cloudflare: {
         mode: "live",
         apiBaseUrl: api.url,
@@ -282,7 +282,7 @@ test("Cloudflare tunnel provider creates remote tunnel config and DNS CNAME", as
     });
     const provisioned = await provider.provision({
       slug: "alice",
-      hostname: "alice.devruntime.dev",
+      hostname: "alice.vynodea.dev",
       localService: "http://127.0.0.1:3939"
     });
     assert.equal(provisioned.tunnelId, "tun_123");
@@ -295,14 +295,14 @@ test("Cloudflare tunnel provider creates remote tunnel config and DNS CNAME", as
       "PUT /accounts/acct_123/cfd_tunnel/tun_123/configurations",
       "POST /zones/zone_123/dns_records"
     ]);
-    assert.equal(api.requests[0].body.name, "devruntime-alice");
+    assert.equal(api.requests[0].body.name, "vynodea-alice");
     assert.equal(api.requests[0].body.config_src, "cloudflare");
     assert.deepEqual(api.requests[1].body.config.ingress, [
-      { hostname: "alice.devruntime.dev", service: "http://127.0.0.1:3939" },
+      { hostname: "alice.vynodea.dev", service: "http://127.0.0.1:3939" },
       { service: "http_status:404" }
     ]);
     assert.equal(api.requests[2].body.type, "CNAME");
-    assert.equal(api.requests[2].body.name, "alice.devruntime.dev");
+    assert.equal(api.requests[2].body.name, "alice.vynodea.dev");
     assert.equal(api.requests[2].body.content, "tun_123.cfargotunnel.com");
     assert.equal(api.requests[2].body.proxied, true);
   } finally {
@@ -314,16 +314,16 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   const env = createWorkerEnv();
   const ctx = createExecutionContext();
 
-  const health = await worker.fetch(new Request("https://devruntime.dev/health"), env, ctx);
+  const health = await worker.fetch(new Request("https://vynodea.dev/health"), env, ctx);
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true });
 
   const cookie = await mockLogin(env, ctx, "Worker User");
-  const unauthenticated = await worker.fetch(new Request("https://devruntime.dev/api/runtimes"), env, ctx);
+  const unauthenticated = await worker.fetch(new Request("https://vynodea.dev/api/runtimes"), env, ctx);
   assert.equal(unauthenticated.status, 401);
 
   const created = await worker.fetch(
-    new Request("https://devruntime.dev/api/runtimes", {
+    new Request("https://vynodea.dev/api/runtimes", {
       method: "POST",
       headers: { "content-type": "application/json", cookie },
       body: JSON.stringify({ slug: "Worker User", localService: "http://127.0.0.1:3939" })
@@ -334,28 +334,28 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   assert.equal(created.status, 201);
   const runtime = await created.json();
   assert.equal(runtime.slug, "worker-user");
-  assert.equal(runtime.publicUrl, "https://worker-user.devruntime.dev");
+  assert.equal(runtime.publicUrl, "https://worker-user.vynodea.dev");
   assert.equal(runtime.tunnelToken, "<redacted>");
   assert.match(runtime.tunnelTarget, /\.cfargotunnel\.com$/);
 
-  const summary = await worker.fetch(new Request("https://devruntime.dev/api/summary", { headers: { cookie } }), env, ctx).then((response) => response.json());
+  const summary = await worker.fetch(new Request("https://vynodea.dev/api/summary", { headers: { cookie } }), env, ctx).then((response) => response.json());
   assert.equal(summary.cloudflareMode, "mock");
   assert.equal(summary.runtimes.length, 1);
 
   const otherCookie = await mockLogin(env, ctx, "Other User");
-  const forbiddenBundle = await worker.fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie: otherCookie } }), env, ctx);
+  const forbiddenBundle = await worker.fetch(new Request(`https://vynodea.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie: otherCookie } }), env, ctx);
   assert.equal(forbiddenBundle.status, 404);
 
   const bundle = await worker
-    .fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
+    .fetch(new Request(`https://vynodea.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
     .then((response) => response.json());
-  assert.equal(bundle.mcpUrl, "https://worker-user.devruntime.dev/mcp");
+  assert.equal(bundle.mcpUrl, "https://worker-user.vynodea.dev/mcp");
   assert.match(bundle.tunnelToken, /^mock-token-worker-user-/);
 
-  const rotated = await worker.fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/rotate-token`, { method: "POST", headers: { cookie } }), env, ctx);
+  const rotated = await worker.fetch(new Request(`https://vynodea.dev/api/runtimes/${runtime.id}/rotate-token`, { method: "POST", headers: { cookie } }), env, ctx);
   assert.equal(rotated.status, 200);
   const rotatedBundle = await worker
-    .fetch(new Request(`https://devruntime.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
+    .fetch(new Request(`https://vynodea.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
     .then((response) => response.json());
   assert.notEqual(rotatedBundle.tunnelToken, bundle.tunnelToken);
 
@@ -370,7 +370,7 @@ function configFor(dataDir, port) {
     publicBaseUrl: `http://127.0.0.1:${port}`,
     dataDir,
     statePath: path.join(dataDir, "state.json"),
-    rootDomain: "devruntime.dev",
+    rootDomain: "vynodea.dev",
     runtimeLocalService: "http://127.0.0.1:3939",
     managedTunnelLimit: 1000,
     mcpOAuth: {
@@ -380,7 +380,7 @@ function configFor(dataDir, port) {
     },
     auth: {
       mode: "disabled",
-      sessionCookieName: "devruntime_session",
+      sessionCookieName: "vynodea_session",
       sessionTtlSeconds: 2592000
     },
     cloudflare: {
@@ -397,7 +397,7 @@ async function pkceChallenge(verifier) {
 
 async function mockLogin(env, ctx, name) {
   const response = await worker.fetch(
-    new Request("https://devruntime.dev/api/auth/mock-login", {
+    new Request("https://vynodea.dev/api/auth/mock-login", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name })
@@ -495,7 +495,7 @@ function createExecutionContext() {
 
 function createWorkerEnv() {
   return {
-    ROOT_DOMAIN: "devruntime.dev",
+    ROOT_DOMAIN: "vynodea.dev",
     RUNTIME_LOCAL_SERVICE: "http://127.0.0.1:3939",
     CONTROL_PLANE_MODE: "mock",
     CONTROL_PLANE_AUTH_MODE: "mock",

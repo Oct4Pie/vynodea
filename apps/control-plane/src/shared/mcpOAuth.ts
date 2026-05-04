@@ -1,5 +1,5 @@
 import { exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
-import { DEFAULT_AI_SCOPES } from "@devruntime/shared";
+import { DEFAULT_AI_SCOPES } from "@vynodea/shared";
 import { HttpError, badRequest } from "./controlPlane.js";
 import type { ControlPlaneAuthService } from "./auth.js";
 import type { McpOAuthRepository, RuntimeRepository } from "./repository.js";
@@ -202,7 +202,7 @@ export class ControlPlaneMcpOAuthService {
     if (this.config.auth.mode === "github") {
       throw new RedirectError(`/api/auth/github/start?returnTo=${encodeURIComponent(returnTo)}`);
     }
-    throw new HttpError(401, "Sign in to DevRuntime before authorizing this MCP client.");
+    throw new HttpError(401, "Sign in to Vynodea before authorizing this MCP client.");
   }
 
   private signing(): Promise<SigningMaterial> {

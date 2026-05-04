@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
-import { loadConfig, runHttpMcpServer } from "@devruntime/server";
+import { loadConfig, runHttpMcpServer } from "@vynodea/server";
 
 export interface CloudflareExposeOptions {
   quick?: boolean;
@@ -140,7 +140,7 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
   }
   if (configPath) {
     if (!tunnel) {
-      throw new Error("Using an existing cloudflared config requires --tunnel so devruntime knows which tunnel replica to run.");
+      throw new Error("Using an existing cloudflared config requires --tunnel so vynodea knows which tunnel replica to run.");
     }
     if (credentialsFile) {
       throw new Error("When --config-path is provided, credentials must come from that config file. Do not also pass --credentials-file.");
@@ -171,7 +171,7 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
 }
 
 export function deriveProjectTunnelName(cwd: string): string {
-  const base = path.basename(cwd).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "devruntime";
+  const base = path.basename(cwd).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "vynodea";
   const suffix = createHash("sha1").update(path.resolve(cwd)).digest("hex").slice(0, 8);
   return `${base}-${suffix}`;
 }
@@ -191,7 +191,7 @@ export function planProjectCloudflarePaths(input: { cwd: string; tunnelName?: st
     configPath: path.join(baseDir, "config.yml"),
     certPath: path.join(baseDir, "cert.pem"),
     credentialsFile: path.join(baseDir, `${tunnelName}.json`),
-    metadataPath: path.join(baseDir, "devruntime.json"),
+    metadataPath: path.join(baseDir, "vynodea.json"),
     tunnelName
   };
 }
@@ -461,21 +461,21 @@ export async function startCloudflareTunnel(input: ResolvedCloudflareExposeOptio
 }
 
 async function startRuntimeForCloudflare(input: ResolvedCloudflareExposeOptions): Promise<{ url: string; close(): Promise<void> }> {
-  process.env.DEVRUNTIME_HTTP_HOST = input.localHost;
-  process.env.DEVRUNTIME_HTTP_PORT = String(input.localPort);
-  process.env.DEVRUNTIME_OAUTH_ENABLED = "true";
-  process.env.DEVRUNTIME_OAUTH_MODE = input.authMode;
-  process.env.DEVRUNTIME_PUBLIC_URL = input.publicUrl;
-  process.env.DEVRUNTIME_MCP_RESOURCE = `${input.publicUrl}/mcp`;
+  process.env.VYNODEA_HTTP_HOST = input.localHost;
+  process.env.VYNODEA_HTTP_PORT = String(input.localPort);
+  process.env.VYNODEA_OAUTH_ENABLED = "true";
+  process.env.VYNODEA_OAUTH_MODE = input.authMode;
+  process.env.VYNODEA_PUBLIC_URL = input.publicUrl;
+  process.env.VYNODEA_MCP_RESOURCE = `${input.publicUrl}/mcp`;
   if (input.authMode === "central") {
-    const issuer = (input.centralIssuer ?? process.env.DEVRUNTIME_CENTRAL_OAUTH_ISSUER ?? "https://devruntime.dev").replace(/\/$/, "");
-    process.env.DEVRUNTIME_OAUTH_ISSUER = issuer;
-    process.env.DEVRUNTIME_OAUTH_JWKS_URI = input.centralJwksUri ?? `${issuer}/oauth/jwks`;
-    delete process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET;
+    const issuer = (input.centralIssuer ?? process.env.VYNODEA_CENTRAL_OAUTH_ISSUER ?? "https://vynodea.dev").replace(/\/$/, "");
+    process.env.VYNODEA_OAUTH_ISSUER = issuer;
+    process.env.VYNODEA_OAUTH_JWKS_URI = input.centralJwksUri ?? `${issuer}/oauth/jwks`;
+    delete process.env.VYNODEA_OAUTH_BOOTSTRAP_SECRET;
   } else if (input.bootstrapSecret) {
-    process.env.DEVRUNTIME_OAUTH_ISSUER = input.publicUrl;
-    process.env.DEVRUNTIME_OAUTH_JWKS_URI = `${input.publicUrl}/oauth/jwks`;
-    process.env.DEVRUNTIME_OAUTH_BOOTSTRAP_SECRET = input.bootstrapSecret;
+    process.env.VYNODEA_OAUTH_ISSUER = input.publicUrl;
+    process.env.VYNODEA_OAUTH_JWKS_URI = `${input.publicUrl}/oauth/jwks`;
+    process.env.VYNODEA_OAUTH_BOOTSTRAP_SECRET = input.bootstrapSecret;
   }
   return runHttpMcpServer();
 }

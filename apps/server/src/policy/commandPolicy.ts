@@ -1,4 +1,4 @@
-import { PolicyDeniedError, type RiskLevel } from "@devruntime/shared";
+import { PolicyDeniedError, type RiskLevel } from "@vynodea/shared";
 
 export function assertCommandAllowed(command: string, risk: RiskLevel): void {
   if (risk === "blocked") {

@@ -24,8 +24,8 @@ This repo is at a reasonable local MVP boundary.
 - Short and long-running exec tools.
 - Dependency detection/install/add wrappers.
 - Git status/diff/branch/checkout/commit/restore.
-- GitHub repo sources that prepare credential-free, remote-free local workspaces on a single `devruntime/work/*` branch.
-- Internal GitHub PR draft proposals with normalized `devruntime/*` branch names and stored diffs for dashboard review.
+- GitHub repo sources that prepare credential-free, remote-free local workspaces on a single `vynodea/work/*` branch.
+- Internal GitHub PR draft proposals with normalized `vynodea/*` branch names and stored diffs for dashboard review.
 - Dashboard/CLI publishing for internal PR drafts through runtime-held GitHub App credentials.
 - Approval records for destructive or high-risk actions.
 - Service/log/preview tools for the dev container and template sidecars.
@@ -35,7 +35,7 @@ This repo is at a reasonable local MVP boundary.
 - Shared cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go inside the dev container.
 - Snapshot retention pruning with configurable per-workspace limits.
 - Strict dev-container profile with read-only rootfs, tmpfs runtime paths, non-root user, dropped capabilities, and no-new-privileges by default.
-- Default `DEVRUNTIME_TOOL_PROFILE=compact` exposes domain-scoped consolidated tools; `DEVRUNTIME_TOOL_PROFILE=full` also exposes legacy granular tool names.
+- Default `VYNODEA_TOOL_PROFILE=compact` exposes domain-scoped consolidated tools; `VYNODEA_TOOL_PROFILE=full` also exposes legacy granular tool names.
 
 ## Default Safety Rules
 
@@ -88,7 +88,7 @@ The MCP endpoint is:
 http://127.0.0.1:3939/mcp
 ```
 
-Set `DEVRUNTIME_HTTP_TOKEN` to require `Authorization: Bearer <token>`. Non-localhost HTTP binds require a token.
+Set `VYNODEA_HTTP_TOKEN` to require `Authorization: Bearer <token>`. Non-localhost HTTP binds require a token.
 
 OAuth local endpoint:
 
@@ -99,7 +99,7 @@ node apps/cli/dist/index.js serve --http --oauth --auth local --port 3939 --publ
 Central OAuth validation endpoint:
 
 ```bash
-node apps/cli/dist/index.js serve --http --oauth --auth central --port 3939 --public-url https://runtime.example.com --issuer https://devruntime.dev
+node apps/cli/dist/index.js serve --http --oauth --auth central --port 3939 --public-url https://runtime.example.com --issuer https://vynodea.dev
 ```
 
 Local proxy to a remote OAuth runtime:

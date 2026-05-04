@@ -10,7 +10,7 @@ import { StdioClientTransport } from "../apps/server/node_modules/@modelcontextp
 
 const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(import.meta.dirname, "..");
-const home = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-smoke-local-"));
+const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-smoke-local-"));
 let workspace;
 let transport;
 
@@ -21,7 +21,7 @@ try {
     args: ["apps/cli/dist/index.js", "mcp", "--stdio"],
     cwd: repoRoot,
     env: {
-      DEVRUNTIME_HOME: home
+      VYNODEA_HOME: home
     },
     stderr: "pipe"
   });

@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { saveConnectionProfile, startProxy } from "../apps/cli/dist/proxy.js";
 
-const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-smoke-proxy-"));
-process.env.DEVRUNTIME_HOME = dataDir;
+const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-smoke-proxy-"));
+process.env.VYNODEA_HOME = dataDir;
 let sawBearer = false;
 const remote = await startRemote(async (req) => {
   sawBearer = req.headers.authorization === "Bearer smoke-token";
@@ -50,7 +50,7 @@ try {
 } finally {
   await remote.close();
   await fs.rm(dataDir, { recursive: true, force: true });
-  delete process.env.DEVRUNTIME_HOME;
+  delete process.env.VYNODEA_HOME;
 }
 
 async function startRemote(handler) {

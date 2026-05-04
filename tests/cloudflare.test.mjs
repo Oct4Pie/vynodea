@@ -93,7 +93,7 @@ test("project-local Cloudflare paths live under $PWD/.cloudflared", () => {
   assert.equal(planned.configPath, path.join(cwd, ".cloudflared", "config.yml"));
   assert.equal(planned.certPath, path.join(cwd, ".cloudflared", "cert.pem"));
   assert.equal(planned.credentialsFile, path.join(cwd, ".cloudflared", `${tunnelName}.json`));
-  assert.equal(planned.metadataPath, path.join(cwd, ".cloudflared", "devruntime.json"));
+  assert.equal(planned.metadataPath, path.join(cwd, ".cloudflared", "vynodea.json"));
 });
 
 test("project-local tunnel name is stable for a given working directory", () => {

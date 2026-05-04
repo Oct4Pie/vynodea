@@ -1,5 +1,5 @@
 {
-  "name": "@devruntime/server",
+  "name": "@vynodea/server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -16,7 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@devruntime/shared": "workspace:*",
+    "@vynodea/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "execa": "^9.6.1",
     "jose": "^6.2.3",
