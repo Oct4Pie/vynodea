@@ -10,6 +10,7 @@ export interface OAuthUserInput {
 
 export interface RuntimeRepository {
   listRuntimesForUser(userId: string): Promise<RuntimeRegistration[]>;
+  countActiveRuntimes(): Promise<number>;
   findRuntimeForUser(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration | undefined>;
   findActiveRuntimeBySlug(slug: string): Promise<RuntimeRegistration | undefined>;
   createRuntime(runtime: RuntimeRegistration): Promise<void>;

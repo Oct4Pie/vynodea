@@ -75,6 +75,13 @@ test("control plane API provisions runtime slugs and returns connection bundles"
     const summary = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
     assert.equal(summary.runtimes.length, 1);
     assert.equal(summary.cloudflareMode, "mock");
+    assert.deepEqual(summary.managedTunnelCapacity, {
+      defaultMode: "managed",
+      limit: 1000,
+      used: 1,
+      available: 999,
+      fallback: "user-owned-cloudflare"
+    });
 
     const bundle = await fetch(`${handle.url}/api/runtimes/${created.id}/connection-bundle`).then((response) => response.json());
     assert.equal(bundle.tunnelToken, "secret-tunnel-token");
@@ -85,6 +92,55 @@ test("control plane API provisions runtime slugs and returns connection bundles"
     assert.equal(rotated.tunnelToken, "<redacted>");
     const rotatedBundle = await fetch(`${handle.url}/api/runtimes/${created.id}/connection-bundle`).then((response) => response.json());
     assert.equal(rotatedBundle.tunnelToken, "rotated-tunnel-token");
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("control plane rejects managed runtime creation at tunnel capacity", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "devruntime-control-plane-cap-"));
+  const port = await freePort();
+  const config = { ...configFor(dataDir, port), managedTunnelLimit: 1 };
+  let provisionCount = 0;
+  const service = new ControlPlaneService(
+    config,
+    {
+      async provision(input) {
+        provisionCount += 1;
+        return {
+          tunnelId: `tun_${input.slug}`,
+          tunnelName: `devruntime-${input.slug}`,
+          tunnelTarget: `tun_${input.slug}.cfargotunnel.com`,
+          tunnelToken: `token-${input.slug}`,
+          dnsRecordId: `dns_${input.slug}`
+        };
+      },
+      async rotateToken() {
+        return "rotated-tunnel-token";
+      }
+    },
+    new JsonRuntimeRepository(config.statePath)
+  );
+  const handle = await startControlPlaneServer({ config, service });
+  try {
+    const first = await fetch(`${handle.url}/api/runtimes`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ slug: "first-runtime", localService: "http://127.0.0.1:3939" })
+    });
+    assert.equal(first.status, 201);
+
+    const second = await fetch(`${handle.url}/api/runtimes`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ slug: "second-runtime", localService: "http://127.0.0.1:3939" })
+    });
+    assert.equal(second.status, 429);
+    const error = await second.json();
+    assert.match(error.error, /Managed Cloudflare tunnel capacity is full/);
+    assert.match(error.error, /user-owned Cloudflare tunnel mode/);
+    assert.equal(provisionCount, 1);
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
@@ -196,6 +252,7 @@ function configFor(dataDir, port) {
     statePath: path.join(dataDir, "state.json"),
     rootDomain: "devruntime.dev",
     runtimeLocalService: "http://127.0.0.1:3939",
+    managedTunnelLimit: 1000,
     cloudflare: {
       mode: "mock",
       apiBaseUrl: "https://api.cloudflare.com/client/v4"
@@ -307,6 +364,7 @@ function createWorkerEnv() {
     RUNTIME_LOCAL_SERVICE: "http://127.0.0.1:3939",
     CONTROL_PLANE_MODE: "mock",
     CONTROL_PLANE_AUTH_MODE: "mock",
+    MANAGED_TUNNEL_LIMIT: "1000",
     DB: new FakeD1(),
     ARTIFACTS: {
       objects: [],
@@ -339,6 +397,9 @@ class FakeD1 {
       if (sql.includes('from "runtime_registrations"') && sql.includes('"slug" = ?') && sql.includes('"status" <> ?')) {
         const row = db.runtimeRows.find((row) => row.slug === params[0] && row.status !== params[1]);
         return row ? [row] : [];
+      }
+      if (sql.includes('from "runtime_registrations"') && sql.includes('"status" <> ?')) {
+        return [...db.runtimeRows].filter((row) => row.status !== params[0]);
       }
       if (sql.includes('from "runtime_registrations"') && sql.includes('"id" = ?') && sql.includes('"slug" = ?')) {
         const userId = sql.includes('"user_id" = ?') ? params[0] : undefined;

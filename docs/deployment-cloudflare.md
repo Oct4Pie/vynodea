@@ -4,7 +4,57 @@ This is the easiest supported way to expose a local OAuth-enabled MCP runtime to
 
 ## Recommended shape
 
-Use the project-local bootstrap mode and let `devruntime` create `.cloudflared/` in the current repo, generate the local config, provision the tunnel, and start both the MCP runtime and the `cloudflared` replica.
+DevRuntime supports two durable Cloudflare Tunnel ownership models:
+
+```txt
+Default hosted mode:
+  DevRuntime control plane creates the tunnel and DNS route.
+  The local runtime runs cloudflared with the returned tunnel token.
+
+User-owned mode:
+  The user creates or owns the Cloudflare tunnel/config.
+  DevRuntime only starts the local MCP runtime and cloudflared replica.
+```
+
+The hosted/control-plane path is the default product mode because it gives users the least setup work: sign in, reserve a slug, get a connection bundle, and run the local runtime with the bundled token. The user-owned path remains fully supported for self-hosters and users who want all tunnel resources in their own Cloudflare account.
+
+DevRuntime's managed hosted mode has an explicit capacity limit. The default cap is `1000` managed tunnels. When that capacity is full, the control plane stops creating managed runtimes and tells users to switch to user-owned Cloudflare mode instead. That keeps the free/low-cost hosted control plane honest without blocking serious users who can bring their own Cloudflare account.
+
+## Hosted default: managed tunnel token
+
+When the hosted control plane returns a connection bundle, it includes a `cloudflared tunnel run --token ...` command. Locally, the equivalent command shape is:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --hostname runtime.example.com \
+  --token <cloudflare-tunnel-token> \
+  --bootstrap-secret change-me
+```
+
+Create the public hostname through the DevRuntime control plane or Cloudflare dashboard and point it to `http://127.0.0.1:3939`.
+
+That command:
+
+- binds the MCP runtime to `127.0.0.1:3939`
+- enables OAuth
+- sets the runtime public origin to `https://runtime.example.com`
+- starts `cloudflared` with the managed tunnel token
+- does not require local tunnel credentials or a Cloudflare origin cert
+
+Public endpoints then live at:
+
+```txt
+https://runtime.example.com/mcp
+https://runtime.example.com/.well-known/oauth-protected-resource
+https://runtime.example.com/.well-known/oauth-authorization-server
+https://runtime.example.com/oauth/authorize
+https://runtime.example.com/oauth/token
+https://runtime.example.com/oauth/register
+```
+
+## User-owned: project-local bootstrap
+
+If the user wants to own the Cloudflare tunnel in their own account, use the project-local bootstrap mode and let `devruntime` create `.cloudflared/` in the current repo, generate the local config, provision the tunnel, and start both the MCP runtime and the `cloudflared` replica.
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
@@ -20,17 +70,6 @@ That command:
 - sets the runtime public origin to `https://runtime.example.com`
 - stores Cloudflare files in `$PWD/.cloudflared/`
 - starts `cloudflared`
-
-Public endpoints then live at:
-
-```txt
-https://runtime.example.com/mcp
-https://runtime.example.com/.well-known/oauth-protected-resource
-https://runtime.example.com/.well-known/oauth-authorization-server
-https://runtime.example.com/oauth/authorize
-https://runtime.example.com/oauth/token
-https://runtime.example.com/oauth/register
-```
 
 ## Prerequisites
 
@@ -60,19 +99,6 @@ Notes:
 - it is best for trials, not long-lived ChatGPT connector setups
 - it does not require local `cloudflared` config, tunnel credentials, or a hostname
 - Cloudflare documents quick tunnels as random `trycloudflare.com` URLs for experimentation
-
-## Dashboard token mode
-
-If you prefer the dashboard-managed tunnel token flow:
-
-```bash
-node apps/cli/dist/index.js expose cloudflare \
-  --hostname runtime.example.com \
-  --token <cloudflare-tunnel-token> \
-  --bootstrap-secret change-me
-```
-
-Create the public hostname in the Cloudflare dashboard and point it to `http://127.0.0.1:3939`.
 
 ## Local config mode
 

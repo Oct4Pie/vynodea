@@ -22,6 +22,7 @@ interface Env {
   GITHUB_OAUTH_CLIENT_SECRET?: string;
   SESSION_COOKIE_NAME?: string;
   SESSION_TTL_SECONDS?: string;
+  MANAGED_TUNNEL_LIMIT?: string;
 }
 
 export default {
@@ -54,6 +55,7 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     rootDomain: rootDomain(env),
     runtimeLocalService: runtimeLocalService(env),
     defaultUserId: "cloud-user",
+    managedTunnelLimit: Number(env.MANAGED_TUNNEL_LIMIT ?? 1000),
     auth: {
       mode: env.CONTROL_PLANE_AUTH_MODE ?? "github",
       githubClientId: env.GITHUB_OAUTH_CLIENT_ID,

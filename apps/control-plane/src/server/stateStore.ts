@@ -5,12 +5,14 @@ import type { AuthRepository, OAuthUserInput, RuntimeRepository } from "../share
 import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, OAuthState, RuntimeRegistration } from "../shared/types.js";
 import type { ControlPlaneState } from "./types.js";
 
-const emptyState: ControlPlaneState = {
-  runtimes: [],
-  users: [],
-  sessions: [],
-  oauthStates: []
-};
+function freshEmptyState(): ControlPlaneState {
+  return {
+    runtimes: [],
+    users: [],
+    sessions: [],
+    oauthStates: []
+  };
+}
 
 export class ControlPlaneStateStore {
   constructor(private readonly statePath: string) {}
@@ -26,7 +28,7 @@ export class ControlPlaneStateStore {
         oauthStates: parsed.oauthStates ?? []
       };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ...emptyState };
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return freshEmptyState();
       throw error;
     }
   }
@@ -48,6 +50,10 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository 
 
   async listRuntimesForUser(userId: string): Promise<RuntimeRegistration[]> {
     return (await this.store.read()).runtimes.filter((runtime) => runtime.userId === userId);
+  }
+
+  async countActiveRuntimes(): Promise<number> {
+    return (await this.store.read()).runtimes.filter((runtime) => runtime.status !== "revoked").length;
   }
 
   async findRuntimeForUser(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration | undefined> {

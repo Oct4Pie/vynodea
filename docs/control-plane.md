@@ -2,6 +2,22 @@
 
 The hosted control plane is the managed `devruntime.dev` layer for users who want a zero-config public MCP runtime URL.
 
+This is the default DevRuntime Cloudflare mode:
+
+```txt
+Mode B: DevRuntime-managed tunnel
+  DevRuntime creates the Cloudflare Tunnel, DNS route, and tunnel token.
+  The user runs a local cloudflared replica with that token.
+  This is the default hosted UX.
+
+Mode A: user-owned tunnel
+  Still supported through project-local, generated-config, or existing-config CLI modes.
+  Tunnel credentials and DNS live in the user's Cloudflare account.
+  This is the fallback when managed tunnel capacity is exhausted.
+```
+
+The managed tunnel limit is intentionally explicit. The default is `1000`, matching the practical Cloudflare Tunnel account-limit shape for one tunnel per runtime. If the hosted control plane reaches that limit, runtime creation returns a capacity error telling the user to use the user-owned Cloudflare mode instead. Set `MANAGED_TUNNEL_LIMIT` on the Worker or `DEVRUNTIME_MANAGED_TUNNEL_LIMIT` in local Node mode to lower or raise the product cap.
+
 ```txt
 auth.devruntime.dev / control plane
   -> user signs in
@@ -139,7 +155,8 @@ Set these Worker vars in `wrangler.jsonc`:
     "CLOUDFLARE_API_BASE_URL": "https://api.cloudflare.com/client/v4",
     "CONTROL_PLANE_MODE": "live",
     "CONTROL_PLANE_AUTH_MODE": "github",
-    "GITHUB_OAUTH_CLIENT_ID": "..."
+    "GITHUB_OAUTH_CLIENT_ID": "...",
+    "MANAGED_TUNNEL_LIMIT": "1000"
   }
 }
 ```

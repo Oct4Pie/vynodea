@@ -18,6 +18,11 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository {
     return rows.map(runtimeFromRecord);
   }
 
+  async countActiveRuntimes(): Promise<number> {
+    const rows = await this.db.select().from(runtimeRegistrations).where(ne(runtimeRegistrations.status, "revoked"));
+    return rows.length;
+  }
+
   async findRuntimeForUser(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration | undefined> {
     const [row] = await this.db
       .select()

@@ -5,6 +5,7 @@ export interface ControlPlaneRuntimeConfig {
   rootDomain: string;
   runtimeLocalService: string;
   defaultUserId?: string;
+  managedTunnelLimit: number;
   auth: {
     mode: "disabled" | "github" | "mock";
     githubClientId?: string;
@@ -52,6 +53,13 @@ export interface ControlPlaneSummary {
   rootDomain: string;
   publicBaseUrl: string;
   runtimeLocalService: string;
+  managedTunnelCapacity: {
+    defaultMode: "managed";
+    limit: number;
+    used: number;
+    available: number;
+    fallback: "user-owned-cloudflare";
+  };
   runtimes: RuntimeRegistration[];
 }
 

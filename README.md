@@ -84,6 +84,19 @@ http://127.0.0.1:3939/oauth/register
 
 Native Cloudflare Tunnel exposure for hosted MCP clients:
 
+Default hosted mode uses a DevRuntime-managed Cloudflare Tunnel token from the control plane connection bundle. The user only needs to run the local runtime and attach the returned `cloudflared` replica:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --hostname runtime.example.com \
+  --token <cloudflare-tunnel-token> \
+  --bootstrap-secret change-me
+```
+
+User-owned Cloudflare setups are also supported for self-hosters and teams that want the tunnel and DNS route in their own Cloudflare account.
+
+The hosted control plane has an explicit managed-tunnel cap, defaulting to `1000`. If managed capacity is full, DevRuntime tells the user to use user-owned Cloudflare mode instead of failing obscurely at Cloudflare provisioning time.
+
 For a quick temporary trial with a random `trycloudflare.com` URL:
 
 ```bash
@@ -94,7 +107,7 @@ node apps/cli/dist/index.js expose cloudflare \
 
 This starts a Cloudflare Quick Tunnel, prints the random public URL, and uses it as the runtime OAuth origin for the current run. It is intentionally ephemeral.
 
-For a project-local reusable setup:
+For a project-local reusable user-owned setup:
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
@@ -104,15 +117,6 @@ node apps/cli/dist/index.js expose cloudflare \
 ```
 
 This creates and reuses a project-local `.cloudflared/` directory, logs into Cloudflare when needed, creates a tunnel when needed, writes `config.yml` locally, provisions the DNS route, keeps the runtime on loopback, and attaches a `cloudflared` replica for `https://runtime.example.com`.
-
-If you prefer the Cloudflare dashboard-managed token flow:
-
-```bash
-node apps/cli/dist/index.js expose cloudflare \
-  --hostname runtime.example.com \
-  --token <cloudflare-tunnel-token> \
-  --bootstrap-secret change-me
-```
 
 If a user already manages `cloudflared` with a custom config file and credentials, point `devruntime` at that config:
 

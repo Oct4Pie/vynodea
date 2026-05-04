@@ -144,7 +144,7 @@ expose
   .option("--hostname <hostname>", "Public Cloudflare hostname, for example runtime.example.com")
   .requiredOption("--bootstrap-secret <secret>", "OAuth setup secret required on the runtime authorize page")
   .option("--quick", "Use a random trycloudflare.com quick tunnel for temporary trials")
-  .option("--token <token>", "Dashboard-managed Cloudflare Tunnel token (recommended)")
+  .option("--token <token>", "DevRuntime-managed or dashboard-managed Cloudflare Tunnel token (recommended hosted mode)")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
   .option("--tunnel <nameOrUuid>", "Locally-managed Cloudflare Tunnel name or UUID")
   .option("--project-local", "Create and reuse a project-local .cloudflared/ setup under the current working directory")

@@ -131,6 +131,11 @@ export function App() {
                   Create a managed Cloudflare Tunnel and map a runtime slug like <code>{suggestedSlug}.{summary?.rootDomain ?? "devruntime.dev"}</code> to a
                   local MCP runtime.
                 </p>
+                {summary ? (
+                  <p className="meta">
+                    Managed tunnel capacity: {summary.managedTunnelCapacity.used}/{summary.managedTunnelCapacity.limit}. If full, use user-owned Cloudflare mode.
+                  </p>
+                ) : null}
               </div>
               <form className="provision-form" onSubmit={createRuntime}>
                 <label>

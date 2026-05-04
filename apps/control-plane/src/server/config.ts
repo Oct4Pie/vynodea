@@ -20,6 +20,7 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
     statePath: path.join(dataDir, "state.json"),
     rootDomain,
     runtimeLocalService: process.env.DEVRUNTIME_CONTROL_PLANE_RUNTIME_SERVICE ?? "http://127.0.0.1:3939",
+    managedTunnelLimit: Number(process.env.DEVRUNTIME_MANAGED_TUNNEL_LIMIT ?? process.env.MANAGED_TUNNEL_LIMIT ?? 1000),
     auth: {
       mode: authMode,
       githubClientId: process.env.GITHUB_OAUTH_CLIENT_ID,

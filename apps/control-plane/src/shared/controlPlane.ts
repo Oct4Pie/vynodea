@@ -9,11 +9,19 @@ export class ControlPlaneService {
   ) {}
 
   async summary(userId: string): Promise<ControlPlaneSummary> {
+    const used = await this.repository.countActiveRuntimes();
     return {
       cloudflareMode: this.config.cloudflare.mode,
       rootDomain: this.config.rootDomain,
       publicBaseUrl: this.config.publicBaseUrl,
       runtimeLocalService: this.config.runtimeLocalService,
+      managedTunnelCapacity: {
+        defaultMode: "managed",
+        limit: this.config.managedTunnelLimit,
+        used,
+        available: Math.max(this.config.managedTunnelLimit - used, 0),
+        fallback: "user-owned-cloudflare"
+      },
       runtimes: await this.repository.listRuntimesForUser(userId)
     };
   }
@@ -32,6 +40,7 @@ export class ControlPlaneService {
     const slug = normalizeSlug(input.slug);
     const existing = await this.repository.findActiveRuntimeBySlug(slug);
     if (existing) throw conflict(`Slug is already reserved: ${slug}`);
+    await this.assertManagedTunnelCapacity();
     const now = new Date().toISOString();
     const hostname = `${slug}.${this.config.rootDomain}`;
     const localService = normalizeLocalService(input.localService ?? this.config.runtimeLocalService);
@@ -54,6 +63,15 @@ export class ControlPlaneService {
     };
     await this.repository.createRuntime(runtime);
     return runtime;
+  }
+
+  private async assertManagedTunnelCapacity(): Promise<void> {
+    const used = await this.repository.countActiveRuntimes();
+    if (used < this.config.managedTunnelLimit) return;
+    throw new HttpError(
+      429,
+      `Managed Cloudflare tunnel capacity is full (${used}/${this.config.managedTunnelLimit}). DevRuntime cannot afford more managed tunnels on this control plane right now; use user-owned Cloudflare tunnel mode instead.`
+    );
   }
 
   async rotateTunnelToken(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration> {

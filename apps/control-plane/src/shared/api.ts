@@ -20,7 +20,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
 
   app.onError((error, c) => {
     const status = error instanceof HttpError ? error.status : error instanceof z.ZodError ? 400 : 500;
-    return c.json({ error: error instanceof Error ? error.message : String(error) }, status as 400 | 404 | 409 | 413 | 500);
+    return c.json({ error: error instanceof Error ? error.message : String(error) }, status as 400 | 404 | 409 | 413 | 429 | 500);
   });
 
   const routes = app
