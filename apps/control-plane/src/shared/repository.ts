@@ -1,4 +1,4 @@
-import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, RuntimeRegistration } from "./types.js";
+import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, PasswordCredential, RuntimeRegistration } from "./types.js";
 
 export interface OAuthUserInput {
   provider: "github" | "mock";
@@ -21,11 +21,15 @@ export interface RuntimeRepository {
 
 export interface AuthRepository {
   upsertOAuthUser(input: OAuthUserInput): Promise<ControlPlaneUser>;
+  findUserById(userId: string): Promise<ControlPlaneUser | undefined>;
   createSession(input: ControlPlaneSession): Promise<void>;
   findSessionByTokenHash(tokenHash: string, now: string): Promise<AuthenticatedSession | undefined>;
   deleteSessionByTokenHash(tokenHash: string): Promise<void>;
   createOAuthState(input: OAuthState): Promise<void>;
   consumeOAuthState(state: string, provider: string, now: string): Promise<OAuthState | undefined>;
+  findPasswordCredentialByEmail(email: string): Promise<PasswordCredential | undefined>;
+  createPasswordCredential(user: ControlPlaneUser, credential: PasswordCredential): Promise<void>;
+  updatePasswordCredential(credential: PasswordCredential): Promise<void>;
 }
 
 export interface McpOAuthRepository {

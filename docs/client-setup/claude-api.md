@@ -8,16 +8,14 @@ Server requirements:
 - Streamable HTTP endpoint, for example `https://alice.rt.vynodea.dev/mcp`.
 - OAuth metadata and authorization flow if the server requires auth. Hosted Vynodea Cloud uses central OAuth at `https://vynodea.dev`; self-hosted runtime mode can host local OAuth itself.
 
-Hosted/control-plane command from a connection bundle:
+Hosted Vynodea Cloud setup:
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
-  --quick \
-  --auth central \
-  --public-url https://alice.rt.vynodea.dev \
-  --register https://vynodea.dev \
-  --connector-token <connector-token>
+node apps/cli/dist/index.js cloud login
+node apps/cli/dist/index.js cloud start
 ```
+
+`cloud login` signs you in through `https://vynodea.dev`, reserves a hosted runtime URL, and saves the local connector profile. `cloud start` starts the runtime and prints the public MCP URL.
 
 Self-hosted local-OAuth command:
 

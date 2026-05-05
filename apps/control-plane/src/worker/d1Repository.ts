@@ -1,9 +1,9 @@
 import { and, desc, eq, gt, ne, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { AuthRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
-import { mcpOAuthAuthorizationCodes, mcpOAuthClients, mcpOAuthRefreshTokens, oauthStates, runtimeRegistrations, sessions, users } from "../shared/schema.js";
+import { mcpOAuthAuthorizationCodes, mcpOAuthClients, mcpOAuthRefreshTokens, oauthStates, passwordCredentials, runtimeRegistrations, sessions, users } from "../shared/schema.js";
 import { runtimeFromRecord, runtimeToRecord } from "../shared/runtimeMapper.js";
-import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, RuntimeRegistration } from "../shared/types.js";
+import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, PasswordCredential, RuntimeRegistration } from "../shared/types.js";
 import { publicUser } from "../shared/auth.js";
 
 export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository {
@@ -100,6 +100,11 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
     return userFromRecord(user);
   }
 
+  async findUserById(userId: string): Promise<ControlPlaneUser | undefined> {
+    const [user] = await this.db.select().from(users).where(eq(users.id, userId)).limit(1);
+    return user ? userFromRecord(user) : undefined;
+  }
+
   async createSession(input: ControlPlaneSession): Promise<void> {
     await this.db.insert(sessions).values(input);
   }
@@ -128,6 +133,33 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
     const [row] = await this.db.select().from(oauthStates).where(and(eq(oauthStates.state, state), eq(oauthStates.provider, provider), gt(oauthStates.expiresAt, now))).limit(1);
     await this.db.delete(oauthStates).where(eq(oauthStates.state, state));
     return row;
+  }
+
+  async findPasswordCredentialByEmail(email: string): Promise<PasswordCredential | undefined> {
+    const [row] = await this.db.select().from(passwordCredentials).where(eq(passwordCredentials.email, email)).limit(1);
+    return row;
+  }
+
+  async createPasswordCredential(user: ControlPlaneUser, credential: PasswordCredential): Promise<void> {
+    await this.db.insert(users).values({
+      ...user,
+      email: user.email ?? null,
+      avatarUrl: user.avatarUrl ?? null
+    });
+    await this.db.insert(passwordCredentials).values({
+      ...credential,
+      lockedUntil: credential.lockedUntil ?? null
+    });
+  }
+
+  async updatePasswordCredential(credential: PasswordCredential): Promise<void> {
+    await this.db
+      .update(passwordCredentials)
+      .set({
+        ...credential,
+        lockedUntil: credential.lockedUntil ?? null
+      })
+      .where(eq(passwordCredentials.userId, credential.userId));
   }
 
   async createMcpOAuthClient(input: McpOAuthClient): Promise<void> {

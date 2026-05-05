@@ -90,7 +90,18 @@ http://127.0.0.1:3939/oauth/register
 
 Native Cloudflare Tunnel exposure for hosted MCP clients:
 
-Default hosted mode uses one Vynodea Worker route for `*.rt.vynodea.dev/*`. The control plane reserves a URL such as `https://alice.rt.vynodea.dev`, returns a connector token, and the local CLI opens a Cloudflare Quick Tunnel then registers the current `trycloudflare.com` target with Vynodea:
+Default hosted mode uses one Vynodea Worker route for `*.rt.vynodea.dev/*`. The CLI opens the hosted onboarding flow, the web app signs the user in, reserves a URL such as `https://alice.rt.vynodea.dev`, and calls back to the local CLI with the connector profile:
+
+```bash
+node apps/cli/dist/index.js cloud login
+node apps/cli/dist/index.js cloud start
+```
+
+`cloud login` starts a loopback setup callback, opens `https://vynodea.dev`, and stores the configured profile in `~/.vynodea/cloud.json` with owner-only permissions. `cloud start` starts the local HTTP MCP runtime, opens a Cloudflare Quick Tunnel, registers the current `trycloudflare.com` target with Vynodea, and prints the stable remote MCP URL.
+
+Hosted mode uses central Vynodea OAuth. The public runtime advertises `https://vynodea.dev` as its authorization server, and access tokens are audience-bound to that runtime's `/mcp` resource. The Worker only proxies MCP/OAuth/well-known/health paths to registered runtimes so hosted quick tunnels are not a general-purpose public tunnel service.
+
+The lower-level connection-bundle command remains available for debugging and automation:
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
@@ -100,8 +111,6 @@ node apps/cli/dist/index.js expose cloudflare \
   --register https://vynodea.dev \
   --connector-token <connector-token>
 ```
-
-Hosted mode uses central Vynodea OAuth. The public runtime advertises `https://vynodea.dev` as its authorization server, and access tokens are audience-bound to that runtime's `/mcp` resource.
 
 This default does not create per-runtime DNS records or per-runtime named tunnels in Vynodea's Cloudflare account. User-owned Cloudflare setups are still supported for self-hosters and teams that want custom hostnames, named tunnels, and DNS routes in their own Cloudflare account.
 

@@ -1,6 +1,6 @@
 import { HttpError, badRequest } from "./controlPlane.js";
 import type { AuthRepository } from "./repository.js";
-import type { AuthenticatedSession, AuthenticatedUser, ControlPlaneRuntimeConfig, ControlPlaneSession, ControlPlaneUser, OAuthState } from "./types.js";
+import type { AuthenticatedSession, AuthenticatedUser, ControlPlaneRuntimeConfig, ControlPlaneSession, ControlPlaneUser, OAuthState, PasswordCredential } from "./types.js";
 
 interface GitHubTokenResponse {
   access_token?: string;
@@ -35,6 +35,75 @@ export class ControlPlaneAuthService {
       authMode: this.config.auth.mode,
       user: session?.user
     };
+  }
+
+  async passwordSignup(input: { email: string; password: string; name?: string }): Promise<Response> {
+    if (this.config.auth.mode !== "password") throw new HttpError(404, "Password signup is not enabled.");
+    const email = normalizeEmail(input.email);
+    const passwordCheck = validatePassword({ password: input.password, email, serviceName: "vynodea" });
+    if (!passwordCheck.ok) throw badRequest(passwordCheck.reason);
+    const existing = await this.repository.findPasswordCredentialByEmail(email);
+    if (existing) throw badRequest("An account already exists for that email.");
+    const now = new Date().toISOString();
+    const user: ControlPlaneUser = {
+      id: randomId("user"),
+      provider: "password",
+      providerUserId: email,
+      email,
+      name: input.name?.trim() || email,
+      createdAt: now,
+      updatedAt: now
+    };
+    await this.repository.createPasswordCredential(user, {
+      userId: user.id,
+      email,
+      passwordHash: await hashPassword(input.password),
+      failedAttempts: "0",
+      lockedUntil: null,
+      passwordChangedAt: now,
+      createdAt: now,
+      updatedAt: now
+    });
+    return new Response(JSON.stringify({ user: publicUser(user) }), {
+      headers: {
+        "content-type": "application/json",
+        "set-cookie": await this.createSessionCookie(user)
+      }
+    });
+  }
+
+  async passwordLogin(input: { email: string; password: string }): Promise<Response> {
+    if (this.config.auth.mode !== "password") throw new HttpError(404, "Password login is not enabled.");
+    const email = normalizeEmail(input.email);
+    const genericError = "Email or password is incorrect.";
+    const credential = await this.repository.findPasswordCredentialByEmail(email);
+    if (!credential) {
+      await slowHashForUnknownAccount(input.password);
+      throw badRequest(genericError);
+    }
+    const now = new Date();
+    if (credential.lockedUntil && credential.lockedUntil > now.toISOString()) {
+      throw new HttpError(429, "Too many failed attempts. Try again later.");
+    }
+    const valid = await verifyPassword(input.password, credential.passwordHash);
+    if (!valid) {
+      await this.recordFailedPasswordAttempt(credential);
+      throw badRequest(genericError);
+    }
+    const user = await this.repository.findUserById(credential.userId);
+    if (!user) throw badRequest(genericError);
+    await this.repository.updatePasswordCredential({
+      ...credential,
+      failedAttempts: "0",
+      lockedUntil: null,
+      updatedAt: now.toISOString()
+    });
+    return new Response(JSON.stringify({ user: publicUser(user) }), {
+      headers: {
+        "content-type": "application/json",
+        "set-cookie": await this.createSessionCookie(user)
+      }
+    });
   }
 
   async authenticate(request: Request): Promise<AuthenticatedSession | undefined> {
@@ -101,6 +170,18 @@ export class ControlPlaneAuthService {
         "content-type": "application/json",
         "set-cookie": await this.createSessionCookie(user)
       }
+    });
+  }
+
+  private async recordFailedPasswordAttempt(credential: PasswordCredential): Promise<void> {
+    const now = new Date();
+    const failedAttempts = Number(credential.failedAttempts || "0") + 1;
+    const lockedUntil = failedAttempts >= 10 ? new Date(now.getTime() + 15 * 60_000).toISOString() : null;
+    await this.repository.updatePasswordCredential({
+      ...credential,
+      failedAttempts: String(failedAttempts),
+      lockedUntil,
+      updatedAt: now.toISOString()
     });
   }
 
@@ -226,14 +307,103 @@ function required(value: string | undefined, name: string): string {
   return value;
 }
 
+const PASSWORD_MIN_LENGTH = 15;
+const PASSWORD_MAX_LENGTH = 256;
+const PASSWORD_HASH_ITERATIONS = 600_000;
+const COMMON_PASSWORDS = new Set([
+  "password",
+  "password1",
+  "password123",
+  "12345678",
+  "123456789",
+  "1234567890",
+  "qwerty123",
+  "qwertyuiop",
+  "letmein123",
+  "welcome123",
+  "iloveyou",
+  "adminadmin",
+  "vynodea",
+  "devruntime"
+]);
+
+function validatePassword(input: { password: string; email: string; serviceName: string }): { ok: true } | { ok: false; reason: string } {
+  const password = input.password.normalize("NFKC");
+  if (password.length < PASSWORD_MIN_LENGTH) return { ok: false, reason: `Password must be at least ${PASSWORD_MIN_LENGTH} characters.` };
+  if (password.length > PASSWORD_MAX_LENGTH) return { ok: false, reason: `Password must be ${PASSWORD_MAX_LENGTH} characters or fewer.` };
+  const lower = password.toLowerCase();
+  const localPart = input.email.split("@")[0]?.toLowerCase() ?? "";
+  if (COMMON_PASSWORDS.has(lower) || lower.includes(input.serviceName) || (localPart.length >= 4 && lower.includes(localPart))) {
+    return { ok: false, reason: "Password is too easy to guess. Use a longer unique passphrase." };
+  }
+  if (/^(.)\1+$/u.test(password) || /(?:012345|123456|234567|abcdef|qwerty)/iu.test(password)) {
+    return { ok: false, reason: "Password contains a common repeated or sequential pattern." };
+  }
+  return { ok: true };
+}
+
+function normalizeEmail(input: string): string {
+  const email = input.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/u.test(email)) throw badRequest("Enter a valid email address.");
+  if (email.length > 254) throw badRequest("Email address is too long.");
+  return email;
+}
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  const hash = await pbkdf2(password.normalize("NFKC"), salt, PASSWORD_HASH_ITERATIONS);
+  return `pbkdf2-sha256$${PASSWORD_HASH_ITERATIONS}$${base64url(salt)}$${base64url(hash)}`;
+}
+
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const [algorithm, iterationsText, saltText, hashText] = stored.split("$");
+  if (algorithm !== "pbkdf2-sha256") return false;
+  const iterations = Number(iterationsText);
+  if (!Number.isSafeInteger(iterations) || iterations < PASSWORD_HASH_ITERATIONS) return false;
+  const salt = base64urlDecode(saltText);
+  const expected = base64urlDecode(hashText);
+  const actual = await pbkdf2(password.normalize("NFKC"), salt, iterations);
+  return constantTimeEqual(actual, expected);
+}
+
+async function slowHashForUnknownAccount(password: string): Promise<void> {
+  await pbkdf2(password.normalize("NFKC"), new Uint8Array(16), PASSWORD_HASH_ITERATIONS);
+}
+
+async function pbkdf2(password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt: salt.buffer.slice(salt.byteOffset, salt.byteOffset + salt.byteLength) as ArrayBuffer,
+      iterations
+    },
+    key,
+    256
+  );
+  return new Uint8Array(bits);
+}
+
+function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
+  let diff = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let index = 0; index < length; index += 1) diff |= (a[index] ?? 0) ^ (b[index] ?? 0);
+  return diff === 0;
+}
+
 function randomId(prefix: string): string {
   return `${prefix}_${randomToken(16)}`;
 }
 
 function randomToken(bytes = 32): string {
+  return base64url(randomBytes(bytes));
+}
+
+function randomBytes(bytes: number): Uint8Array {
   const data = new Uint8Array(bytes);
   crypto.getRandomValues(data);
-  return base64url(data);
+  return data;
 }
 
 async function sha256(input: string): Promise<string> {
@@ -245,4 +415,12 @@ function base64url(data: Uint8Array): string {
   let binary = "";
   for (const byte of data) binary += String.fromCharCode(byte);
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+function base64urlDecode(input: string): Uint8Array {
+  const padded = input.replaceAll("-", "+").replaceAll("_", "/").padEnd(Math.ceil(input.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const output = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) output[index] = binary.charCodeAt(index);
+  return output;
 }

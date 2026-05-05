@@ -82,6 +82,18 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const body = (await c.req.json().catch(() => ({}))) as { name?: string };
       return deps.auth.mockLogin(body.name ?? "Mock User");
     })
+    .post("/api/auth/signup", async (c) => {
+      if (!deps.auth) throw new HttpError(404, "Password signup is not enabled.");
+      const body = (await c.req.json().catch(() => ({}))) as { email?: string; password?: string; name?: string };
+      if (!body.email || !body.password) throw new HttpError(400, "Signup requires email and password.");
+      return deps.auth.passwordSignup({ email: body.email, password: body.password, name: body.name });
+    })
+    .post("/api/auth/login", async (c) => {
+      if (!deps.auth) throw new HttpError(404, "Password login is not enabled.");
+      const body = (await c.req.json().catch(() => ({}))) as { email?: string; password?: string };
+      if (!body.email || !body.password) throw new HttpError(400, "Login requires email and password.");
+      return deps.auth.passwordLogin({ email: body.email, password: body.password });
+    })
     .post("/api/auth/logout", async (c) => (deps.auth ? deps.auth.logout(c.req.raw) : c.json({ ok: true })))
     .get("/api/summary", async (c) => {
       const user = await requireUser(c, deps);

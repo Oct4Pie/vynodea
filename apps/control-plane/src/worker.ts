@@ -11,7 +11,7 @@ interface Env {
   ASSETS?: Fetcher;
   ROOT_DOMAIN: string;
   RUNTIME_LOCAL_SERVICE: string;
-  CONTROL_PLANE_AUTH_MODE?: "github" | "mock" | "disabled";
+  CONTROL_PLANE_AUTH_MODE?: "github" | "password" | "mock" | "disabled";
   GITHUB_OAUTH_CLIENT_ID?: string;
   GITHUB_OAUTH_CLIENT_SECRET?: string;
   SESSION_COOKIE_NAME?: string;
@@ -59,6 +59,7 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     rootDomain: rootDomain(env),
     runtimeLocalService: runtimeLocalService(env),
     defaultUserId: "cloud-user",
+    maxRuntimesPerUser: 3,
     mcpOAuth: {
       issuer: (env.CENTRAL_OAUTH_ISSUER ?? publicBaseUrl).replace(/\/$/, ""),
       privateJwk: env.CENTRAL_OAUTH_PRIVATE_JWK,
@@ -66,7 +67,7 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
       refreshTokenTtlSeconds: Number(env.CENTRAL_OAUTH_REFRESH_TOKEN_TTL_SECONDS ?? 60 * 60 * 24 * 30)
     },
     auth: {
-      mode: env.CONTROL_PLANE_AUTH_MODE ?? "github",
+      mode: env.CONTROL_PLANE_AUTH_MODE ?? "password",
       githubClientId: env.GITHUB_OAUTH_CLIENT_ID,
       githubClientSecret: env.GITHUB_OAUTH_CLIENT_SECRET,
       sessionCookieName: env.SESSION_COOKIE_NAME ?? "vynodea_session",
@@ -81,6 +82,19 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
 
 async function proxyRuntimeRequest(request: Request, repository: D1RuntimeRepository): Promise<Response> {
   const requestUrl = new URL(request.url);
+  if (!isAllowedRuntimePath(requestUrl.pathname)) {
+    return Response.json({ error: "runtime_path_not_allowed" }, { status: 403 });
+  }
+  if (!isAllowedRuntimeMethod(request.method)) {
+    return Response.json({ error: "runtime_method_not_allowed" }, { status: 405 });
+  }
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (contentLength > 2_000_000) {
+    return Response.json({ error: "runtime_request_too_large" }, { status: 413 });
+  }
+  if (request.headers.get("upgrade")) {
+    return Response.json({ error: "runtime_upgrade_not_allowed" }, { status: 400 });
+  }
   const runtime = await repository.findRuntimeByPublicHostname(requestUrl.hostname);
   if (!runtime) return Response.json({ error: "runtime_not_found" }, { status: 404 });
   if (runtime.status !== "connected" || !runtime.targetUrl) {
@@ -106,6 +120,14 @@ async function proxyRuntimeRequest(request: Request, repository: D1RuntimeReposi
       redirect: "manual"
     })
   );
+}
+
+function isAllowedRuntimePath(pathname: string): boolean {
+  return pathname === "/mcp" || pathname === "/health" || pathname.startsWith("/.well-known/") || pathname.startsWith("/oauth/");
+}
+
+function isAllowedRuntimeMethod(method: string): boolean {
+  return ["GET", "HEAD", "POST", "OPTIONS", "DELETE"].includes(method.toUpperCase());
 }
 
 async function writeArtifact(env: Env, key: string, body: RuntimeRegistration | (RuntimeRegistration & { connectorTokenHash: string })): Promise<void> {

@@ -2,16 +2,14 @@
 
 Use remote Streamable HTTP with OAuth enabled. Hosted Vynodea Cloud runtimes use central OAuth at `https://vynodea.dev`; self-hosted runtimes can use local OAuth.
 
-Hosted/control-plane command from a connection bundle:
+Hosted Vynodea Cloud setup:
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
-  --quick \
-  --auth central \
-  --public-url https://alice.rt.vynodea.dev \
-  --register https://vynodea.dev \
-  --connector-token <connector-token>
+node apps/cli/dist/index.js cloud login
+node apps/cli/dist/index.js cloud start
 ```
+
+`cloud login` opens the Vynodea dashboard, signs you in, reserves your `https://<slug>.rt.vynodea.dev` runtime URL, and configures the local CLI through a loopback callback. `cloud start` prints the remote MCP URL to paste into ChatGPT.
 
 Self-hosted local-OAuth command behind HTTPS:
 

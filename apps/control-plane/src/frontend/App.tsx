@@ -14,6 +14,10 @@ export function App() {
   const [slug, setSlug] = useState("");
   const [localService, setLocalService] = useState("");
   const [selectedBundle, setSelectedBundle] = useState<ConnectionBundle | null>(null);
+  const [authIntent, setAuthIntent] = useState<"login" | "signup">("signup");
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
   const [status, setStatus] = useState("Loading control plane...");
   const [error, setError] = useState<string | null>(null);
 
@@ -87,6 +91,64 @@ export function App() {
     const suffix = Math.random().toString(36).slice(2, 8);
     return `user-${suffix}`;
   }, []);
+  const localSetup = useMemo(() => {
+    const params = new URLSearchParams(window.location.search);
+    const setupUrl = params.get("localSetup");
+    const nonce = params.get("nonce");
+    const profileName = params.get("profile") ?? "default";
+    return setupUrl && nonce && isLoopbackSetupUrl(setupUrl) ? { setupUrl, nonce, profileName } : null;
+  }, []);
+
+  async function submitPasswordAuth(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    setStatus(authIntent === "signup" ? "Creating account..." : "Signing in...");
+    try {
+      const endpoint = authIntent === "signup" ? api.api.auth.signup : api.api.auth.login;
+      await readResponse(
+        await endpoint.$post({
+          json: authIntent === "signup" ? { email, password, name: name || undefined } : { email, password }
+        })
+      );
+      setPassword("");
+      await loadInitialState();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+      setStatus("Sign-in failed.");
+    }
+  }
+
+  async function configureLocal(bundle: ConnectionBundle) {
+    if (!localSetup) return;
+    setError(null);
+    setStatus("Configuring local Vynodea CLI...");
+    try {
+      const response = await fetch(localSetup.setupUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          nonce: localSetup.nonce,
+          profileName: localSetup.profileName,
+          controlUrl: window.location.origin,
+          publicUrl: bundle.publicUrl,
+          mcpUrl: bundle.mcpUrl,
+          registerUrl: window.location.origin,
+          connectorToken: bundle.connectorToken
+        })
+      });
+      if (!response.ok) throw new Error(`Local configure failed: ${await response.text()}`);
+      setStatus(`Configured local profile for ${bundle.mcpUrl}`);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : String(error));
+      setStatus("Local configure failed.");
+    }
+  }
+
+  async function configureRuntime(runtimeId: string) {
+    const bundle = await readResponse<ConnectionBundle>(await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } }));
+    setSelectedBundle(bundle);
+    await configureLocal(bundle);
+  }
 
   return (
     <main>
@@ -112,6 +174,8 @@ export function App() {
             <button type="button" onClick={mockLogin}>
               Mock Login
             </button>
+          ) : auth?.authMode === "password" ? (
+            <span className="meta">Sign in below</span>
           ) : (
             <a className="button-link" href="/api/auth/github/start">
               GitHub Login
@@ -132,7 +196,7 @@ export function App() {
                 </p>
                 {summary ? (
                   <p className="meta">
-                    Runtime route: {summary.routing.runtimeRoute}. BYO Cloudflare tunnel mode remains optional for custom domains.
+                    Runtime route: {summary.routing.runtimeRoute}. {localSetup ? "After reserving a URL, configure this machine with one click." : "BYO Cloudflare tunnel mode remains optional for custom domains."}
                   </p>
                 ) : null}
               </div>
@@ -176,6 +240,11 @@ export function App() {
                       <button type="button" onClick={() => loadBundle(runtime.id)}>
                         Connection Bundle
                       </button>
+                      {localSetup ? (
+                        <button type="button" onClick={() => configureRuntime(runtime.id)}>
+                          Configure Local
+                        </button>
+                      ) : null}
                       <button type="button" onClick={() => rotateConnectorToken(runtime.id)}>
                         New Connector Token
                       </button>
@@ -209,6 +278,11 @@ export function App() {
                     Connector token
                     <textarea readOnly value={selectedBundle.connectorToken} />
                   </label>
+                  {localSetup ? (
+                    <button type="button" onClick={() => configureLocal(selectedBundle)}>
+                      Configure This Machine
+                    </button>
+                  ) : null}
                 </div>
               ) : (
                 <p className="empty">Select a runtime to view the CLI connection bundle.</p>
@@ -224,12 +298,40 @@ export function App() {
               <p>Runtime URLs, connection bundles, and connector tokens are scoped to your account.</p>
             </div>
             <div className="provision-form">
-              {auth?.authMode === "mock" ? (
+              {auth?.authMode === "password" ? (
+                <form className="provision-form" onSubmit={submitPasswordAuth}>
+                  <label>
+                    Email
+                    <input type="email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} required />
+                  </label>
+                  {authIntent === "signup" ? (
+                    <label>
+                      Name
+                      <input value={name} onChange={(event) => setName(event.currentTarget.value)} placeholder="Your name" />
+                    </label>
+                  ) : null}
+                  <label>
+                    Password
+                    <input
+                      type="password"
+                      value={password}
+                      onChange={(event) => setPassword(event.currentTarget.value)}
+                      minLength={15}
+                      autoComplete={authIntent === "signup" ? "new-password" : "current-password"}
+                      required
+                    />
+                  </label>
+                  <button type="submit">{authIntent === "signup" ? "Create Account" : "Sign In"}</button>
+                  <button type="button" onClick={() => setAuthIntent(authIntent === "signup" ? "login" : "signup")}>
+                    {authIntent === "signup" ? "Use Existing Account" : "Create Account"}
+                  </button>
+                </form>
+              ) : auth?.authMode === "mock" ? (
                 <button type="button" onClick={mockLogin}>
                   Mock Login
                 </button>
               ) : (
-                <a className="button-link" href="/api/auth/github/start">
+                <a className="button-link" href={`/api/auth/github/start?returnTo=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`}>
                   Continue with GitHub
                 </a>
               )}
@@ -249,4 +351,13 @@ async function readResponse<T>(response: Response): Promise<T> {
 function shellQuote(value: string): string {
   if (/^[a-zA-Z0-9_./:=@-]+$/.test(value)) return value;
   return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function isLoopbackSetupUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" && ["127.0.0.1", "localhost", "::1"].includes(url.hostname);
+  } catch {
+    return false;
+  }
 }

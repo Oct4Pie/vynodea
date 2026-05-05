@@ -239,6 +239,53 @@ test("central MCP OAuth supports DCR, PKCE authorization code exchange, refresh,
   }
 });
 
+test("password auth enforces strong signup passwords and creates sessions", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-password-"));
+  const port = await freePort();
+  const config = {
+    ...configFor(dataDir, port),
+    auth: {
+      ...configFor(dataDir, port).auth,
+      mode: "password"
+    }
+  };
+  const handle = await startControlPlaneServer({ config });
+  try {
+    const weak = await fetch(`${handle.url}/api/auth/signup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "dev@example.com", password: "password123", name: "Dev" })
+    });
+    assert.equal(weak.status, 400);
+    assert.match(await weak.text(), /at least 15 characters|too easy to guess/);
+
+    const signup = await fetch(`${handle.url}/api/auth/signup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "dev@example.com", password: "correct horse battery maple", name: "Dev" })
+    });
+    assert.equal(signup.status, 200);
+    const signupCookie = signup.headers.get("set-cookie");
+    assert.ok(signupCookie);
+
+    const me = await fetch(`${handle.url}/api/auth/me`, { headers: { cookie: signupCookie } }).then((response) => response.json());
+    assert.equal(me.authenticated, true);
+    assert.equal(me.user.email, "dev@example.com");
+
+    await fetch(`${handle.url}/api/auth/logout`, { method: "POST", headers: { cookie: signupCookie } });
+    const login = await fetch(`${handle.url}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "DEV@example.com", password: "correct horse battery maple" })
+    });
+    assert.equal(login.status, 200);
+    assert.ok(login.headers.get("set-cookie"));
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("control plane reserves multiple hosted slugs without allocating per-runtime Cloudflare tunnels", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-slugs-"));
   const port = await freePort();
@@ -379,6 +426,9 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
     return originalFetch(request, init);
   };
   try {
+    const blocked = await worker.fetch(new Request("https://worker-user.rt.vynodea.dev/not-mcp"), env, ctx);
+    assert.equal(blocked.status, 403);
+
     const proxied = await worker.fetch(new Request("https://worker-user.rt.vynodea.dev/mcp"), env, ctx);
     assert.equal(proxied.status, 200);
     assert.deepEqual(await proxied.json(), {
@@ -404,6 +454,7 @@ function configFor(dataDir, port) {
     statePath: path.join(dataDir, "state.json"),
     rootDomain: "vynodea.dev",
     runtimeLocalService: "http://127.0.0.1:3939",
+    maxRuntimesPerUser: 3,
     mcpOAuth: {
       issuer: `http://127.0.0.1:${port}`,
       accessTokenTtlSeconds: 3600,

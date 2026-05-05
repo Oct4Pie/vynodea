@@ -11,7 +11,7 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID ?? process.env.VYNODEA_CLOUDFLARE_ACCOUNT_ID;
   const zoneId = process.env.CLOUDFLARE_ZONE_ID ?? process.env.VYNODEA_CLOUDFLARE_ZONE_ID;
   const liveCloudflare = Boolean(apiToken && accountId && zoneId);
-  const authMode = (process.env.VYNODEA_CONTROL_PLANE_AUTH_MODE ?? process.env.CONTROL_PLANE_AUTH_MODE ?? "disabled") as "disabled" | "github" | "mock";
+  const authMode = (process.env.VYNODEA_CONTROL_PLANE_AUTH_MODE ?? process.env.CONTROL_PLANE_AUTH_MODE ?? "disabled") as "disabled" | "github" | "password" | "mock";
   return {
     host,
     port,
@@ -20,6 +20,7 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
     statePath: path.join(dataDir, "state.json"),
     rootDomain,
     runtimeLocalService: process.env.VYNODEA_CONTROL_PLANE_RUNTIME_SERVICE ?? "http://127.0.0.1:3939",
+    maxRuntimesPerUser: Number(process.env.VYNODEA_MAX_RUNTIMES_PER_USER ?? 3),
     mcpOAuth: {
       issuer: (process.env.VYNODEA_CENTRAL_OAUTH_ISSUER ?? process.env.CENTRAL_OAUTH_ISSUER ?? (process.env.VYNODEA_CONTROL_PLANE_PUBLIC_URL ?? `http://${host}:${port}`)).replace(/\/$/, ""),
       privateJwk: process.env.VYNODEA_CENTRAL_OAUTH_PRIVATE_JWK ?? process.env.CENTRAL_OAUTH_PRIVATE_JWK,

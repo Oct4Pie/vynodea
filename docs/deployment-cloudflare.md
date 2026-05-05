@@ -24,26 +24,24 @@ The hosted path does not create per-runtime DNS records and does not allocate on
 
 ## Hosted Default: Connector Dispatch
 
-Create the public runtime URL through the Vynodea control plane. The connection bundle returns a command like:
+The normal user path is browser-assisted and does not require manual connector-token copying:
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
-  --quick \
-  --auth central \
-  --public-url https://alice.rt.vynodea.dev \
-  --register https://vynodea.dev \
-  --connector-token <connector-token>
+node apps/cli/dist/index.js cloud login
+node apps/cli/dist/index.js cloud start
 ```
 
-That command:
+`cloud login` starts a local loopback setup server and opens `https://vynodea.dev`. After the user signs up or signs in, the dashboard reserves a runtime URL and calls back to the local CLI with the connector profile. `cloud start` uses the saved profile to:
 
 - binds the MCP runtime to `127.0.0.1:3939`
 - enables OAuth in central mode
-- sets the runtime public origin to `https://alice.rt.vynodea.dev`
+- sets the runtime public origin to the reserved `https://<slug>.rt.vynodea.dev`
 - advertises `https://vynodea.dev` as the authorization server
 - starts a Cloudflare Quick Tunnel
 - registers the discovered `https://...trycloudflare.com` URL with Vynodea
 - does not require a Cloudflare account, DNS record, named tunnel, local origin cert, or tunnel token
+
+The saved cloud profile lives in `~/.vynodea/cloud.json` with owner-only permissions and contains the connector token. Treat it as local sensitive state.
 
 Public endpoints then live at:
 
@@ -60,6 +58,19 @@ https://vynodea.dev/oauth/authorize
 https://vynodea.dev/oauth/token
 https://vynodea.dev/oauth/register
 https://vynodea.dev/oauth/jwks
+```
+
+The Worker only forwards MCP/OAuth/well-known/health paths, rejects upgrade requests, and enforces a small request-size ceiling. Hosted quick tunnels are for MCP runtime traffic, not arbitrary public web hosting.
+
+For debugging or automation, the lower-level connection-bundle command is still available:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --quick \
+  --auth central \
+  --public-url https://alice.rt.vynodea.dev \
+  --register https://vynodea.dev \
+  --connector-token <connector-token>
 ```
 
 ## User-Owned: Project-Local Bootstrap

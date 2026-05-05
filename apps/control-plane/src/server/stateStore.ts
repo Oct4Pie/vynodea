@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { publicUser } from "../shared/auth.js";
 import type { AuthRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
-import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, RuntimeRegistration } from "../shared/types.js";
+import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, PasswordCredential, RuntimeRegistration } from "../shared/types.js";
 import type { ControlPlaneState } from "./types.js";
 
 function freshEmptyState(): ControlPlaneState {
@@ -11,6 +11,7 @@ function freshEmptyState(): ControlPlaneState {
     users: [],
     sessions: [],
     oauthStates: [],
+    passwordCredentials: [],
     mcpOAuthClients: [],
     mcpOAuthAuthorizationCodes: [],
     mcpOAuthRefreshTokens: []
@@ -28,6 +29,7 @@ export class ControlPlaneStateStore {
         runtimes: parsed.runtimes ?? [],
         users: parsed.users ?? [],
         sessions: parsed.sessions ?? [],
+        passwordCredentials: parsed.passwordCredentials ?? [],
         oauthStates: parsed.oauthStates ?? [],
         mcpOAuthClients: parsed.mcpOAuthClients ?? [],
         mcpOAuthAuthorizationCodes: parsed.mcpOAuthAuthorizationCodes ?? [],
@@ -122,6 +124,10 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     return user;
   }
 
+  async findUserById(userId: string): Promise<ControlPlaneUser | undefined> {
+    return (await this.store.read()).users.find((user) => user.id === userId);
+  }
+
   async createSession(input: ControlPlaneSession): Promise<void> {
     const state = await this.store.read();
     state.sessions.push(input);
@@ -161,6 +167,25 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     const [oauthState] = state.oauthStates.splice(index, 1);
     await this.store.write(state);
     return oauthState;
+  }
+
+  async findPasswordCredentialByEmail(email: string): Promise<PasswordCredential | undefined> {
+    return (await this.store.read()).passwordCredentials.find((credential) => credential.email === email);
+  }
+
+  async createPasswordCredential(user: ControlPlaneUser, credential: PasswordCredential): Promise<void> {
+    const state = await this.store.read();
+    state.users.push(user);
+    state.passwordCredentials.push(credential);
+    await this.store.write(state);
+  }
+
+  async updatePasswordCredential(credential: PasswordCredential): Promise<void> {
+    const state = await this.store.read();
+    const index = state.passwordCredentials.findIndex((item) => item.userId === credential.userId);
+    if (index === -1) state.passwordCredentials.push(credential);
+    else state.passwordCredentials[index] = credential;
+    await this.store.write(state);
   }
 
   async createMcpOAuthClient(input: McpOAuthClient): Promise<void> {

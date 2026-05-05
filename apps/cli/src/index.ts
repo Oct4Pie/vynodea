@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
 import { createRuntimeController, loadConfig, runDashboardServer, runHttpMcpServer, runStdioMcpServer } from "@vynodea/server";
+import { loadCloudProfile, startCloudLogin, startCloudProfile } from "./cloudProfile.js";
 import { bootstrapProjectCloudflare, startCloudflareExposure } from "./cloudflare.js";
 import { connectRemote, loadConnectionProfile, startProxy } from "./proxy.js";
 
@@ -137,6 +138,88 @@ program
   });
 
 const expose = program.command("expose").description("Expose the runtime through a supported public ingress.");
+
+const cloud = program.command("cloud").description("Configure and run Vynodea Cloud hosted runtime connectors.");
+
+cloud
+  .command("login")
+  .description("Open Vynodea Cloud onboarding and save the local connector profile.")
+  .option("--control-url <url>", "Vynodea control-plane origin", "https://vynodea.dev")
+  .option("--profile <name>", "Local cloud profile name", "default")
+  .option("--callback-port <port>", "Loopback setup callback port", "3950")
+  .option("--no-open", "Print the onboarding URL instead of opening a browser")
+  .action(async (options: { controlUrl: string; profile: string; callbackPort: string; open?: boolean }) => {
+    const profile = await startCloudLogin({
+      controlUrl: options.controlUrl,
+      profileName: options.profile,
+      callbackPort: Number(options.callbackPort),
+      openBrowser: options.open
+    });
+    console.log(`Configured Vynodea Cloud profile '${profile.name}'.`);
+    console.log(`Remote MCP URL: ${profile.mcpUrl}`);
+  });
+
+cloud
+  .command("current")
+  .description("Show the current Vynodea Cloud connector profile.")
+  .option("--profile <name>", "Local cloud profile name")
+  .action(async (options: { profile?: string }) => {
+    const profile = await loadCloudProfile(options.profile);
+    console.log(JSON.stringify({ ...profile, connectorToken: "<redacted>" }, null, 2));
+  });
+
+cloud
+  .command("start")
+  .description("Start the local MCP runtime, quick tunnel, and hosted connector registration from a saved cloud profile.")
+  .option("--profile <name>", "Local cloud profile name")
+  .option("--local-host <host>", "Loopback bind host for the local MCP runtime", "127.0.0.1")
+  .option("--local-port <port>", "Loopback bind port for the local MCP runtime", "3939")
+  .option("--cloudflared-bin <path>", "cloudflared executable path", "cloudflared")
+  .option("--log-level <level>", "cloudflared log level")
+  .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
+  .option("--autoupdate", "Allow cloudflared to manage its own updates")
+  .action(
+    async (options: {
+      profile?: string;
+      localHost: string;
+      localPort: string;
+      cloudflaredBin: string;
+      logLevel?: string;
+      runtimeLogLevel?: string;
+      autoupdate?: boolean;
+    }) => {
+      if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
+      const handle = await startCloudProfile({
+        profileName: options.profile,
+        localHost: options.localHost,
+        localPort: Number(options.localPort),
+        cloudflaredBin: options.cloudflaredBin,
+        logLevel: options.logLevel,
+        noAutoupdate: !options.autoupdate
+      });
+      console.log(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
+      console.log(`Remote MCP URL: ${handle.publicUrl}/mcp`);
+      console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
+      const stop = async (exitCode = 0) => {
+        process.exitCode = exitCode;
+        process.off("SIGINT", onSigint);
+        process.off("SIGTERM", onSigterm);
+        await handle.close();
+      };
+      const onSigint = () => void stop(0);
+      const onSigterm = () => void stop(0);
+      process.once("SIGINT", onSigint);
+      process.once("SIGTERM", onSigterm);
+      try {
+        await handle.tunnel.exited;
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : String(error));
+        await stop(1);
+        return;
+      }
+      await stop(0);
+    }
+  );
 
 expose
   .command("cloudflare")

@@ -1,10 +1,11 @@
-import type { McpOAuthAuthorizationCodeRecord, McpOAuthClientRecord, McpOAuthRefreshTokenRecord, OAuthStateRecord, RuntimeRegistrationRecord, SessionRecord, UserRecord } from "./schema.js";
+import type { McpOAuthAuthorizationCodeRecord, McpOAuthClientRecord, McpOAuthRefreshTokenRecord, OAuthStateRecord, PasswordCredentialRecord, RuntimeRegistrationRecord, SessionRecord, UserRecord } from "./schema.js";
 
 export interface ControlPlaneRuntimeConfig {
   publicBaseUrl: string;
   rootDomain: string;
   runtimeLocalService: string;
   defaultUserId?: string;
+  maxRuntimesPerUser: number;
   mcpOAuth: {
     issuer: string;
     privateJwk?: string;
@@ -12,7 +13,7 @@ export interface ControlPlaneRuntimeConfig {
     refreshTokenTtlSeconds: number;
   };
   auth: {
-    mode: "disabled" | "github" | "mock";
+    mode: "disabled" | "github" | "password" | "mock";
     githubClientId?: string;
     githubClientSecret?: string;
     sessionCookieName: string;
@@ -40,6 +41,7 @@ export type ControlPlaneUser = Omit<UserRecord, "email" | "avatarUrl"> & {
 };
 export type ControlPlaneSession = SessionRecord;
 export type OAuthState = OAuthStateRecord;
+export type PasswordCredential = PasswordCredentialRecord;
 export type McpOAuthClient = McpOAuthClientRecord;
 export type McpOAuthAuthorizationCode = McpOAuthAuthorizationCodeRecord;
 export type McpOAuthRefreshToken = McpOAuthRefreshTokenRecord;

@@ -7,6 +7,7 @@ export const runtimeStatusSchema = z.enum(["reserved", "connected", "error", "re
 export const runtimeRegistrationActiveSlugIndexName = "runtime_registrations_slug_active_idx";
 export const usersProviderIndexName = "users_provider_user_idx";
 export const sessionsTokenIndexName = "sessions_token_hash_idx";
+export const passwordCredentialsEmailIndexName = "password_credentials_email_idx";
 export const mcpOAuthClientsClientIndexName = "mcp_oauth_clients_client_idx";
 export const mcpOAuthCodesClientIndexName = "mcp_oauth_codes_client_idx";
 export const mcpOAuthRefreshTokensClientIndexName = "mcp_oauth_refresh_tokens_client_idx";
@@ -57,6 +58,21 @@ export const sessions = sqliteTable(
     lastSeenAt: text("last_seen_at").notNull()
   },
   (table) => [uniqueIndex(sessionsTokenIndexName).on(table.tokenHash)]
+);
+
+export const passwordCredentials = sqliteTable(
+  "password_credentials",
+  {
+    userId: text("user_id").primaryKey(),
+    email: text("email").notNull(),
+    passwordHash: text("password_hash").notNull(),
+    failedAttempts: text("failed_attempts").notNull(),
+    lockedUntil: text("locked_until"),
+    passwordChangedAt: text("password_changed_at").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull()
+  },
+  (table) => [uniqueIndex(passwordCredentialsEmailIndexName).on(table.email)]
 );
 
 export const oauthStates = sqliteTable("oauth_states", {
@@ -129,6 +145,8 @@ export type SessionRecord = typeof sessions.$inferSelect;
 export type NewSessionRecord = typeof sessions.$inferInsert;
 export type OAuthStateRecord = typeof oauthStates.$inferSelect;
 export type NewOAuthStateRecord = typeof oauthStates.$inferInsert;
+export type PasswordCredentialRecord = typeof passwordCredentials.$inferSelect;
+export type NewPasswordCredentialRecord = typeof passwordCredentials.$inferInsert;
 export type McpOAuthClientRecord = typeof mcpOAuthClients.$inferSelect;
 export type NewMcpOAuthClientRecord = typeof mcpOAuthClients.$inferInsert;
 export type McpOAuthAuthorizationCodeRecord = typeof mcpOAuthAuthorizationCodes.$inferSelect;

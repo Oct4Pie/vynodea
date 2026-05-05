@@ -38,6 +38,10 @@ export class ControlPlaneService {
     const slug = normalizeSlug(input.slug);
     const existing = await this.repository.findActiveRuntimeBySlug(slug);
     if (existing) throw conflict(`Slug is already reserved: ${slug}`);
+    const activeForUser = (await this.repository.listRuntimesForUser(input.userId)).filter((runtime) => runtime.status !== "revoked").length;
+    if (activeForUser >= this.config.maxRuntimesPerUser) {
+      throw new HttpError(429, `Runtime limit reached (${activeForUser}/${this.config.maxRuntimesPerUser}). Delete or revoke an unused runtime before creating another.`);
+    }
     const now = new Date().toISOString();
     const hostname = `${slug}.${runtimeDomain(this.config.rootDomain)}`;
     const localService = normalizeLocalService(input.localService ?? this.config.runtimeLocalService);

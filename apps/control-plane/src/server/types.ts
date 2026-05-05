@@ -12,6 +12,7 @@ export interface ControlPlaneState {
   runtimes: import("../shared/types.js").RuntimeRegistration[];
   users: import("../shared/types.js").ControlPlaneUser[];
   sessions: import("../shared/types.js").ControlPlaneSession[];
+  passwordCredentials: import("../shared/types.js").PasswordCredential[];
   oauthStates: import("../shared/types.js").OAuthState[];
   mcpOAuthClients: import("../shared/types.js").McpOAuthClient[];
   mcpOAuthAuthorizationCodes: import("../shared/types.js").McpOAuthAuthorizationCode[];

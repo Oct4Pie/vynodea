@@ -135,7 +135,21 @@ In local mock mode, the control plane generates an ephemeral signing key automat
 
 ## Control Plane Auth
 
-Production control-plane APIs require a session. The Worker supports GitHub OAuth for real deployments and mock auth only for tests/local development.
+Production control-plane APIs require a session. The hosted default is password auth so a new user can install the CLI, open onboarding, create an account, and configure their local runtime without creating a GitHub OAuth dependency first. Password signup enforces long unique passphrases, hashes with PBKDF2-SHA256, records failed attempts, and locks accounts temporarily after repeated failures.
+
+The Worker also supports GitHub OAuth for deployments that prefer social login, and mock auth only for tests/local development.
+
+Password mode is the default in `apps/control-plane/wrangler.jsonc`:
+
+```jsonc
+{
+  "vars": {
+    "CONTROL_PLANE_AUTH_MODE": "password"
+  }
+}
+```
+
+GitHub OAuth mode remains available:
 
 Create a GitHub OAuth app with:
 
@@ -168,19 +182,26 @@ Runtime list/get/connection-bundle calls are scoped to the authenticated user. A
 
 ## Runtime Connector Flow
 
-1. User signs in at `https://vynodea.dev`.
-2. User reserves a slug, for example `alice`.
-3. Control plane creates a runtime registration for `https://alice.rt.vynodea.dev`.
-4. User opens the connection bundle.
-5. Bundle returns a one-time connector token and a CLI command:
+Default user flow:
+
+1. User installs/builds the CLI locally.
+2. User runs:
 
 ```bash
-vynodea expose cloudflare \
-  --quick \
-  --auth central \
-  --public-url https://alice.rt.vynodea.dev \
-  --register https://vynodea.dev \
-  --connector-token <connector-token>
+vynodea cloud login
+```
+
+3. CLI starts a loopback setup callback at `http://127.0.0.1:3950/configure`, generates a nonce, and opens `https://vynodea.dev?localSetup=...`.
+4. User signs up or signs in at `https://vynodea.dev`.
+5. User reserves a slug, for example `alice`.
+6. Control plane creates a runtime registration for `https://alice.rt.vynodea.dev`.
+7. User clicks **Configure Local**.
+8. The dashboard posts the connector profile to the loopback callback with the nonce.
+9. CLI stores the profile in `~/.vynodea/cloud.json`.
+10. User runs:
+
+```bash
+vynodea cloud start
 ```
 
 The CLI starts the local HTTP MCP runtime on loopback, starts a Cloudflare Quick Tunnel, extracts the random `https://...trycloudflare.com` URL, and registers it with:
@@ -192,12 +213,25 @@ Authorization: Bearer <connector-token>
 
 After registration, requests to `https://alice.rt.vynodea.dev/mcp` are proxied by the Worker to the current quick-tunnel target.
 
+The lower-level connection-bundle command remains available:
+
+```bash
+vynodea expose cloudflare \
+  --quick \
+  --auth central \
+  --public-url https://alice.rt.vynodea.dev \
+  --register https://vynodea.dev \
+  --connector-token <connector-token>
+```
+
 ## API
 
 ```txt
 GET  /api/auth/me
 GET  /api/auth/github/start
 GET  /api/auth/github/callback
+POST /api/auth/signup
+POST /api/auth/login
 POST /api/auth/logout
 
 GET  /api/summary
@@ -218,3 +252,5 @@ POST /oauth/revoke
 ```
 
 The connector target endpoint accepts only HTTPS Cloudflare Quick Tunnel origins ending in `.trycloudflare.com` in hosted mode. BYO/custom-domain tunnel support remains in the CLI, but it is not the default hosted control-plane path.
+
+Hosted runtime proxying is intentionally narrow. The wildcard runtime Worker route accepts only MCP, OAuth, well-known metadata, and health paths; rejects large requests and upgrade requests; and does not forward arbitrary web traffic. This keeps `*.rt.vynodea.dev` from becoming an abuse-prone generic tunnel relay.

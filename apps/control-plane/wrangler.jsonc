@@ -21,8 +21,7 @@
   "vars": {
     "ROOT_DOMAIN": "vynodea.dev",
     "RUNTIME_LOCAL_SERVICE": "http://127.0.0.1:3939",
-    "CONTROL_PLANE_AUTH_MODE": "github",
-    "GITHUB_OAUTH_CLIENT_ID": "REPLACE_WITH_GITHUB_CLIENT_ID",
+    "CONTROL_PLANE_AUTH_MODE": "password",
     "CENTRAL_OAUTH_ISSUER": "https://vynodea.dev"
   },
   "d1_databases": [

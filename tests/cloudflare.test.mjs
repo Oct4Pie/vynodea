@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { loadCloudProfile, startCloudLogin } from "../apps/cli/dist/cloudProfile.js";
 import {
   buildCloudflaredCommand,
   buildCloudflaredQuickCommand,
@@ -57,6 +61,50 @@ test("Cloudflare quick mode supports hosted connector registration", () => {
   assert.equal(resolved.publicUrl, "https://alice.rt.vynodea.dev");
   assert.equal(resolved.registerUrl, "https://vynodea.dev");
   assert.equal(resolved.connectorToken, "vyn_rt_secret");
+});
+
+test("cloud login callback saves a local hosted connector profile", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-login-"));
+  const previousHome = process.env.VYNODEA_HOME;
+  const previousLog = console.log;
+  const logs = [];
+  process.env.VYNODEA_HOME = home;
+  console.log = (...args) => logs.push(args.join(" "));
+  try {
+    const callbackPort = await freePort();
+    const loginPromise = startCloudLogin({
+      controlUrl: "http://127.0.0.1:8787",
+      callbackPort,
+      openBrowser: false
+    });
+    const onboardingUrl = await waitForLoggedUrl(logs);
+    const nonce = new URL(onboardingUrl).searchParams.get("nonce");
+    assert.ok(nonce);
+
+    const response = await fetch(`http://127.0.0.1:${callbackPort}/configure`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://127.0.0.1:8787" },
+      body: JSON.stringify({
+        nonce,
+        controlUrl: "http://127.0.0.1:8787",
+        publicUrl: "https://alice.rt.vynodea.dev",
+        mcpUrl: "https://alice.rt.vynodea.dev/mcp",
+        registerUrl: "http://127.0.0.1:8787",
+        connectorToken: "vyn_rt_alice_secret"
+      })
+    });
+    assert.equal(response.status, 200);
+
+    const profile = await loginPromise;
+    assert.equal(profile.mcpUrl, "https://alice.rt.vynodea.dev/mcp");
+    assert.equal(profile.connectorToken, "vyn_rt_alice_secret");
+    assert.equal((await loadCloudProfile()).publicUrl, "https://alice.rt.vynodea.dev");
+  } finally {
+    console.log = previousLog;
+    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = previousHome;
+    await fs.rm(home, { recursive: true, force: true });
+  }
 });
 
 test("Cloudflare expose builds a local tunnel config when credentials are provided", () => {
@@ -205,3 +253,37 @@ test("Cloudflare expose rejects incomplete or conflicting options", () => {
     /must use https/
   );
 });
+
+function waitForLoggedUrl(logs) {
+  const startedAt = Date.now();
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      const text = logs.join("\n");
+      const match = text.match(/https?:\/\/[^\s]+/u);
+      if (match) {
+        resolve(match[0]);
+        return;
+      }
+      if (Date.now() - startedAt > 5000) {
+        reject(new Error("Timed out waiting for onboarding URL."));
+        return;
+      }
+      setTimeout(check, 25);
+    };
+    check();
+  });
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => {
+        if (typeof address === "object" && address) resolve(address.port);
+        else reject(new Error("Could not allocate port."));
+      });
+    });
+  });
+}
