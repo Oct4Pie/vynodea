@@ -112,7 +112,7 @@ node apps/cli/dist/index.js expose cloudflare \
   --connector-token <connector-token>
 ```
 
-This default does not create per-runtime DNS records or per-runtime named tunnels in Vynodea's Cloudflare account. User-owned Cloudflare setups are still supported for self-hosters and teams that want custom hostnames, named tunnels, and DNS routes in their own Cloudflare account.
+This default does not create per-runtime DNS records or per-runtime named tunnels in Vynodea's Cloudflare account. The hosted zone still needs one-time proxied DNS records for the Worker route hostnames: `AAAA @ 100::` and `AAAA *.rt 100::`. User-owned Cloudflare setups are still supported for self-hosters and teams that want custom hostnames, named tunnels, and DNS routes in their own Cloudflare account.
 
 For a quick temporary trial with a random `trycloudflare.com` URL:
 

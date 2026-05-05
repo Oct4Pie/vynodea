@@ -24,6 +24,15 @@ This is intentionally not a per-user DNS or per-runtime named-tunnel system. The
 *.rt.vynodea.dev/*
 ```
 
+Cloudflare Worker routes still require proxied DNS records for the routed hostnames. For an originless Worker route, create these one time in the `vynodea.dev` zone:
+
+```txt
+AAAA  @      100::  proxied
+AAAA  *.rt   100::  proxied
+```
+
+The first record lets `vynodea.dev/*` reach the control-plane Worker. The second record lets every `slug.rt.vynodea.dev/*` request reach the same Worker, where Vynodea dispatches by hostname.
+
 User-owned Cloudflare tunnels are still supported through CLI project-local, generated-config, and existing-config modes. Those modes are for custom domains or teams that want tunnel credentials and DNS in their own Cloudflare account.
 
 ## Packages

@@ -20,7 +20,16 @@ User-owned mode:
   runtime defaults to local OAuth unless central auth is requested explicitly
 ```
 
-The hosted path does not create per-runtime DNS records and does not allocate one named Cloudflare Tunnel per runtime in Vynodea's account.
+The hosted path does not create per-runtime DNS records and does not allocate one named Cloudflare Tunnel per runtime in Vynodea's account. It still needs the normal Cloudflare prerequisite for Worker routes: proxied DNS records for the hostnames that should invoke the Worker.
+
+Create these once in the `vynodea.dev` zone:
+
+```txt
+AAAA  @      100::  proxied
+AAAA  *.rt   100::  proxied
+```
+
+After those records exist, `vynodea.dev/*` and every `*.rt.vynodea.dev/*` request can reach the deployed Worker route.
 
 ## Hosted Default: Connector Dispatch
 
