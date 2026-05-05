@@ -191,7 +191,7 @@ export function App() {
               <div>
                 <h2>Reserve a user runtime URL</h2>
                 <p>
-                  Reserve a hosted runtime slug like <code>{suggestedSlug}.{summary?.runtimeDomain ?? "rt.vynodea.dev"}</code>. The Worker dispatches that
+                  Reserve a hosted runtime slug like <code>{suggestedSlug}.{summary?.runtimeDomain ?? "vynodea.dev"}</code>. The Worker dispatches that
                   URL to your currently registered quick-tunnel target.
                 </p>
                 {summary ? (

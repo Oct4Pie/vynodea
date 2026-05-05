@@ -8,8 +8,8 @@ Vynodea supports two Cloudflare exposure models:
 
 ```txt
 Hosted default:
-  vynodea.dev reserves https://<slug>.rt.vynodea.dev
-  one wildcard Worker route handles *.rt.vynodea.dev/*
+  vynodea.dev reserves https://<slug>.vynodea.dev
+  one wildcard Worker route handles *.vynodea.dev/*
   local CLI opens a Cloudflare Quick Tunnel
   local CLI registers the current trycloudflare.com target with Vynodea
   runtime uses central Vynodea OAuth
@@ -26,10 +26,10 @@ Create these once in the `vynodea.dev` zone:
 
 ```txt
 AAAA  @      100::  proxied
-AAAA  *.rt   100::  proxied
+AAAA  *      100::  proxied
 ```
 
-After those records exist, `vynodea.dev/*` and every `*.rt.vynodea.dev/*` request can reach the deployed Worker route.
+After those records exist, `vynodea.dev/*` and every `*.vynodea.dev/*` request can reach the deployed Worker route.
 
 ## Hosted Default: Connector Dispatch
 
@@ -44,7 +44,7 @@ node apps/cli/dist/index.js cloud start
 
 - binds the MCP runtime to `127.0.0.1:3939`
 - enables OAuth in central mode
-- sets the runtime public origin to the reserved `https://<slug>.rt.vynodea.dev`
+- sets the runtime public origin to the reserved `https://<slug>.vynodea.dev`
 - advertises `https://vynodea.dev` as the authorization server
 - starts a Cloudflare Quick Tunnel
 - registers the discovered `https://...trycloudflare.com` URL with Vynodea
@@ -55,8 +55,8 @@ The saved cloud profile lives in `~/.vynodea/cloud.json` with owner-only permiss
 Public endpoints then live at:
 
 ```txt
-https://alice.rt.vynodea.dev/mcp
-https://alice.rt.vynodea.dev/.well-known/oauth-protected-resource
+https://alice.vynodea.dev/mcp
+https://alice.vynodea.dev/.well-known/oauth-protected-resource
 ```
 
 The protected resource metadata points clients to central OAuth endpoints on `https://vynodea.dev`:
@@ -77,7 +77,7 @@ For debugging or automation, the lower-level connection-bundle command is still 
 node apps/cli/dist/index.js expose cloudflare \
   --quick \
   --auth central \
-  --public-url https://alice.rt.vynodea.dev \
+  --public-url https://alice.vynodea.dev \
   --register https://vynodea.dev \
   --connector-token <connector-token>
 ```
@@ -116,7 +116,7 @@ Hosted default mode does not require `cloudflared tunnel login`. User-owned name
 
 ## Quick Trial Mode
 
-For a short-lived trial or demo that does not use the hosted `rt.vynodea.dev` dispatch layer, use a random Cloudflare Quick Tunnel URL with local OAuth:
+For a short-lived trial or demo that does not use the hosted `vynodea.dev` dispatch layer, use a random Cloudflare Quick Tunnel URL with local OAuth:
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
@@ -191,7 +191,7 @@ cloudflared tunnel route dns my-tunnel runtime.example.com
 From another terminal:
 
 ```bash
-node apps/cli/dist/index.js doctor --remote https://alice.rt.vynodea.dev/mcp
+node apps/cli/dist/index.js doctor --remote https://alice.vynodea.dev/mcp
 ```
 
 You can also run the regular smoke suite locally before exposure:
@@ -202,7 +202,7 @@ pnpm smoke
 
 ## Notes
 
-- Hosted default URLs are stable at `https://<slug>.rt.vynodea.dev`.
+- Hosted default URLs are stable at `https://<slug>.vynodea.dev`.
 - Hosted connector targets are ephemeral and refreshed by rerunning the connection-bundle command.
 - Keep the runtime itself bound to loopback. Let Cloudflare handle public ingress.
 - Treat connector tokens, tunnel tokens, and local OAuth bootstrap secrets as sensitive.

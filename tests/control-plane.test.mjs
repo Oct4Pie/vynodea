@@ -76,7 +76,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
       body: JSON.stringify({ slug: "User 2738", localService: "http://127.0.0.1:3939" })
     }).then((response) => response.json());
     assert.equal(created.slug, "user-2738");
-    assert.equal(created.publicUrl, "https://user-2738.rt.vynodea.dev");
+    assert.equal(created.publicUrl, "https://user-2738.vynodea.dev");
     assert.equal(created.connectorTokenHash, "<redacted>");
     assert.equal(created.status, "reserved");
 
@@ -84,18 +84,18 @@ test("control plane API provisions runtime slugs and returns connection bundles"
     assert.equal(summary.runtimes.length, 1);
     assert.deepEqual(summary.routing, {
       defaultMode: "worker-dispatch",
-      runtimeWildcard: "*.rt.vynodea.dev",
-      runtimeRoute: "*.rt.vynodea.dev/*",
+      runtimeWildcard: "*.vynodea.dev",
+      runtimeRoute: "*.vynodea.dev/*",
       connectorTarget: "quick-trycloudflare",
       byoCloudflareMode: "optional"
     });
 
     const bundle = await fetch(`${handle.url}/api/runtimes/${created.id}/connection-bundle`).then((response) => response.json());
     assert.match(bundle.connectorToken, /^vyn_rt_user-2738_/);
-    assert.equal(bundle.mcpUrl, "https://user-2738.rt.vynodea.dev/mcp");
+    assert.equal(bundle.mcpUrl, "https://user-2738.vynodea.dev/mcp");
     assert.equal(bundle.env.VYNODEA_OAUTH_MODE, "central");
     assert.equal(bundle.env.VYNODEA_OAUTH_ISSUER, config.mcpOAuth.issuer);
-    assert.equal(bundle.env.VYNODEA_MCP_RESOURCE, "https://user-2738.rt.vynodea.dev/mcp");
+    assert.equal(bundle.env.VYNODEA_MCP_RESOURCE, "https://user-2738.vynodea.dev/mcp");
     assert.deepEqual(bundle.vynodeaCommand.slice(0, 5), ["vynodea", "expose", "cloudflare", "--quick", "--auth"]);
 
     const rejected = await fetch(`${handle.url}/api/connectors/${created.slug}/target`, {
@@ -309,7 +309,7 @@ test("control plane reserves multiple hosted slugs without allocating per-runtim
     const summary = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
     assert.deepEqual(
       summary.runtimes.map((runtime) => runtime.publicUrl).sort(),
-      ["https://first-runtime.rt.vynodea.dev", "https://second-runtime.rt.vynodea.dev"]
+      ["https://first-runtime.vynodea.dev", "https://second-runtime.vynodea.dev"]
     );
   } finally {
     await handle.close();
@@ -384,12 +384,12 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   assert.equal(created.status, 201);
   const runtime = await created.json();
   assert.equal(runtime.slug, "worker-user");
-  assert.equal(runtime.publicUrl, "https://worker-user.rt.vynodea.dev");
+  assert.equal(runtime.publicUrl, "https://worker-user.vynodea.dev");
   assert.equal(runtime.connectorTokenHash, "<redacted>");
   assert.equal(runtime.status, "reserved");
 
   const summary = await worker.fetch(new Request("https://vynodea.dev/api/summary", { headers: { cookie } }), env, ctx).then((response) => response.json());
-  assert.equal(summary.routing.runtimeRoute, "*.rt.vynodea.dev/*");
+  assert.equal(summary.routing.runtimeRoute, "*.vynodea.dev/*");
   assert.equal(summary.runtimes.length, 1);
 
   const otherCookie = await mockLogin(env, ctx, "Other User");
@@ -399,7 +399,7 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   const bundle = await worker
     .fetch(new Request(`https://vynodea.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
     .then((response) => response.json());
-  assert.equal(bundle.mcpUrl, "https://worker-user.rt.vynodea.dev/mcp");
+  assert.equal(bundle.mcpUrl, "https://worker-user.vynodea.dev/mcp");
   assert.match(bundle.connectorToken, /^vyn_rt_worker-user_/);
 
   const connected = await worker.fetch(
@@ -426,15 +426,15 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
     return originalFetch(request, init);
   };
   try {
-    const blocked = await worker.fetch(new Request("https://worker-user.rt.vynodea.dev/not-mcp"), env, ctx);
+    const blocked = await worker.fetch(new Request("https://worker-user.vynodea.dev/not-mcp"), env, ctx);
     assert.equal(blocked.status, 403);
 
-    const proxied = await worker.fetch(new Request("https://worker-user.rt.vynodea.dev/mcp"), env, ctx);
+    const proxied = await worker.fetch(new Request("https://worker-user.vynodea.dev/mcp"), env, ctx);
     assert.equal(proxied.status, 200);
     assert.deepEqual(await proxied.json(), {
       proxied: true,
       path: "/mcp",
-      publicUrl: "https://worker-user.rt.vynodea.dev"
+      publicUrl: "https://worker-user.vynodea.dev"
     });
   } finally {
     globalThis.fetch = originalFetch;

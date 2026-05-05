@@ -1,6 +1,6 @@
 import { createControlPlaneApi } from "./shared/api.js";
 import { ControlPlaneAuthService } from "./shared/auth.js";
-import { ControlPlaneService, redactedRuntime, runtimeDomain } from "./shared/controlPlane.js";
+import { ControlPlaneService, isReservedRuntimeSlug, redactedRuntime, runtimeDomain } from "./shared/controlPlane.js";
 import { ControlPlaneMcpOAuthService } from "./shared/mcpOAuth.js";
 import type { ControlPlaneRuntimeConfig, RuntimeRegistration } from "./shared/types.js";
 import { D1RuntimeRepository } from "./worker/d1Repository.js";
@@ -154,7 +154,7 @@ function isRuntimeHost(hostname: string, rootDomainValue: string): boolean {
   const normalized = hostname.toLowerCase();
   if (!normalized.endsWith(suffix)) return false;
   const slug = normalized.slice(0, -suffix.length);
-  return Boolean(slug) && !slug.includes(".");
+  return Boolean(slug) && !slug.includes(".") && !isReservedRuntimeSlug(slug);
 }
 
 function rootDomain(env: Env): string {

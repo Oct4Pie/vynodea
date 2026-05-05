@@ -8,7 +8,7 @@ Default hosted shape:
 vynodea.dev
   dashboard, API, central MCP OAuth
 
-*.rt.vynodea.dev
+*.vynodea.dev
   one wildcard Worker route
   Worker dispatches by slug to the current registered connector target
 
@@ -18,20 +18,20 @@ user machine / VPS
   CLI registers https://...trycloudflare.com as the current target
 ```
 
-This is intentionally not a per-user DNS or per-runtime named-tunnel system. The only hosted DNS/routing requirement is the single runtime wildcard namespace:
+This is intentionally not a per-user DNS or per-runtime named-tunnel system. The only hosted DNS/routing requirement is the single runtime wildcard route:
 
 ```txt
-*.rt.vynodea.dev/*
+*.vynodea.dev/*
 ```
 
 Cloudflare Worker routes still require proxied DNS records for the routed hostnames. For an originless Worker route, create these one time in the `vynodea.dev` zone:
 
 ```txt
 AAAA  @      100::  proxied
-AAAA  *.rt   100::  proxied
+AAAA  *      100::  proxied
 ```
 
-The first record lets `vynodea.dev/*` reach the control-plane Worker. The second record lets every `slug.rt.vynodea.dev/*` request reach the same Worker, where Vynodea dispatches by hostname.
+The first record lets `vynodea.dev/*` reach the control-plane Worker. The second record lets every `slug.vynodea.dev/*` request reach the same Worker, where Vynodea dispatches by hostname.
 
 User-owned Cloudflare tunnels are still supported through CLI project-local, generated-config, and existing-config modes. Those modes are for custom domains or teams that want tunnel credentials and DNS in their own Cloudflare account.
 
@@ -51,7 +51,7 @@ pnpm --filter @vynodea/control-plane worker:dev
 pnpm --filter @vynodea/control-plane deploy
 ```
 
-The Worker serves the React build from the Workers assets binding, handles `/api/*` and `/oauth/*`, and proxies `*.rt.vynodea.dev/*` to registered runtime connector targets.
+The Worker serves the React build from the Workers assets binding, handles `/api/*` and `/oauth/*`, and proxies `*.vynodea.dev/*` to registered runtime connector targets.
 
 The Node dev server stores local control-plane state in:
 
@@ -81,7 +81,7 @@ Routes:
 
 ```txt
 vynodea.dev/*
-*.rt.vynodea.dev/*
+*.vynodea.dev/*
 ```
 
 Create the resources:
@@ -122,7 +122,7 @@ https://vynodea.dev/oauth/revoke
 The central OAuth service supports Dynamic Client Registration, authorization-code PKCE with `S256`, refresh tokens, and RS256 access JWTs. Access tokens are audience-bound to the concrete runtime resource, for example:
 
 ```txt
-aud = https://alice.rt.vynodea.dev/mcp
+aud = https://alice.vynodea.dev/mcp
 iss = https://vynodea.dev
 ```
 
@@ -203,7 +203,7 @@ vynodea cloud login
 3. CLI starts a loopback setup callback at `http://127.0.0.1:3950/configure`, generates a nonce, and opens `https://vynodea.dev?localSetup=...`.
 4. User signs up or signs in at `https://vynodea.dev`.
 5. User reserves a slug, for example `alice`.
-6. Control plane creates a runtime registration for `https://alice.rt.vynodea.dev`.
+6. Control plane creates a runtime registration for `https://alice.vynodea.dev`.
 7. User clicks **Configure Local**.
 8. The dashboard posts the connector profile to the loopback callback with the nonce.
 9. CLI stores the profile in `~/.vynodea/cloud.json`.
@@ -220,7 +220,7 @@ POST /api/connectors/:slug/target
 Authorization: Bearer <connector-token>
 ```
 
-After registration, requests to `https://alice.rt.vynodea.dev/mcp` are proxied by the Worker to the current quick-tunnel target.
+After registration, requests to `https://alice.vynodea.dev/mcp` are proxied by the Worker to the current quick-tunnel target.
 
 The lower-level connection-bundle command remains available:
 
@@ -228,7 +228,7 @@ The lower-level connection-bundle command remains available:
 vynodea expose cloudflare \
   --quick \
   --auth central \
-  --public-url https://alice.rt.vynodea.dev \
+  --public-url https://alice.vynodea.dev \
   --register https://vynodea.dev \
   --connector-token <connector-token>
 ```
@@ -262,4 +262,4 @@ POST /oauth/revoke
 
 The connector target endpoint accepts only HTTPS Cloudflare Quick Tunnel origins ending in `.trycloudflare.com` in hosted mode. BYO/custom-domain tunnel support remains in the CLI, but it is not the default hosted control-plane path.
 
-Hosted runtime proxying is intentionally narrow. The wildcard runtime Worker route accepts only MCP, OAuth, well-known metadata, and health paths; rejects large requests and upgrade requests; and does not forward arbitrary web traffic. This keeps `*.rt.vynodea.dev` from becoming an abuse-prone generic tunnel relay.
+Hosted runtime proxying is intentionally narrow. The wildcard runtime Worker route accepts only MCP, OAuth, well-known metadata, and health paths; rejects large requests and upgrade requests; and does not forward arbitrary web traffic. This keeps `*.vynodea.dev` from becoming an abuse-prone generic tunnel relay.

@@ -116,7 +116,7 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
     const authMode = input.authMode ?? (registerUrl && connectorToken ? "central" : "local");
     if (authMode === "central") {
       if (publicUrl === "https://pending.trycloudflare.invalid") {
-        throw new Error("Central quick mode requires --public-url, usually https://<slug>.rt.vynodea.dev from the Vynodea connection bundle.");
+        throw new Error("Central quick mode requires --public-url, usually https://<slug>.vynodea.dev from the Vynodea connection bundle.");
       }
       if (!registerUrl || !connectorToken) {
         throw new Error("Central quick mode requires --register and --connector-token so the quick tunnel target can be registered.");
@@ -633,7 +633,9 @@ function normalizeOrigin(value: string): string {
 
 function runtimeSlugFromPublicUrl(publicUrl: string): string {
   const hostname = new URL(publicUrl).hostname;
-  const match = hostname.match(/^([a-z0-9-]+)\.rt\./iu);
-  if (!match) throw new Error("Public URL must use the hosted runtime shape https://<slug>.rt.<domain> for connector registration.");
-  return match[1].toLowerCase();
+  const [slug, ...rest] = hostname.split(".");
+  if (!slug || rest.length < 2 || !/^[a-z0-9-]+$/iu.test(slug)) {
+    throw new Error("Public URL must use the hosted runtime shape https://<slug>.<domain> for connector registration.");
+  }
+  return slug.toLowerCase();
 }

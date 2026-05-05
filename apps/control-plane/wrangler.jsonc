@@ -14,7 +14,7 @@
       "zone_name": "vynodea.dev"
     },
     {
-      "pattern": "*.rt.vynodea.dev/*",
+      "pattern": "*.vynodea.dev/*",
       "zone_name": "vynodea.dev"
     }
   ],

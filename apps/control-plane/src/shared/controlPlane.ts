@@ -156,6 +156,9 @@ export function normalizeSlug(input: string): string {
   if (!/^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?$/.test(slug)) {
     throw badRequest("Slug must be 3-63 lowercase letters, numbers, or dashes, and cannot start or end with a dash.");
   }
+  if (isReservedRuntimeSlug(slug)) {
+    throw badRequest(`Slug is reserved: ${slug}`);
+  }
   return slug;
 }
 
@@ -180,8 +183,14 @@ export function normalizeConnectorTargetUrl(input: string): string {
 }
 
 export function runtimeDomain(rootDomainValue: string): string {
-  return `rt.${rootDomainValue.replace(/^\*\./, "").replace(/\.$/, "")}`;
+  return rootDomainValue.replace(/^\*\./, "").replace(/\.$/, "");
 }
+
+export function isReservedRuntimeSlug(slug: string): boolean {
+  return RESERVED_RUNTIME_SLUGS.has(slug);
+}
+
+const RESERVED_RUNTIME_SLUGS = new Set(["admin", "api", "app", "auth", "blog", "cdn", "dashboard", "docs", "email", "ftp", "help", "mail", "mcp", "oauth", "rt", "ssh", "status", "support", "www"]);
 
 function connectorTokenFor(slug: string): string {
   return `vyn_rt_${slug}_${crypto.randomUUID().replaceAll("-", "")}`;

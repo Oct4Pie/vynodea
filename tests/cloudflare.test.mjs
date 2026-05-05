@@ -52,13 +52,13 @@ test("Cloudflare expose still supports BYO token tunnel mode", () => {
 test("Cloudflare quick mode supports hosted connector registration", () => {
   const resolved = resolveCloudflareExposeOptions({
     quick: true,
-    publicUrl: "https://alice.rt.vynodea.dev",
+    publicUrl: "https://alice.vynodea.dev",
     registerUrl: "https://vynodea.dev/",
     connectorToken: "vyn_rt_secret"
   });
   assert.equal(resolved.mode, "quick");
   assert.equal(resolved.authMode, "central");
-  assert.equal(resolved.publicUrl, "https://alice.rt.vynodea.dev");
+  assert.equal(resolved.publicUrl, "https://alice.vynodea.dev");
   assert.equal(resolved.registerUrl, "https://vynodea.dev");
   assert.equal(resolved.connectorToken, "vyn_rt_secret");
 });
@@ -87,8 +87,8 @@ test("cloud login callback saves a local hosted connector profile", async () => 
       body: JSON.stringify({
         nonce,
         controlUrl: "http://127.0.0.1:8787",
-        publicUrl: "https://alice.rt.vynodea.dev",
-        mcpUrl: "https://alice.rt.vynodea.dev/mcp",
+        publicUrl: "https://alice.vynodea.dev",
+        mcpUrl: "https://alice.vynodea.dev/mcp",
         registerUrl: "http://127.0.0.1:8787",
         connectorToken: "vyn_rt_alice_secret"
       })
@@ -96,9 +96,9 @@ test("cloud login callback saves a local hosted connector profile", async () => 
     assert.equal(response.status, 200);
 
     const profile = await loginPromise;
-    assert.equal(profile.mcpUrl, "https://alice.rt.vynodea.dev/mcp");
+    assert.equal(profile.mcpUrl, "https://alice.vynodea.dev/mcp");
     assert.equal(profile.connectorToken, "vyn_rt_alice_secret");
-    assert.equal((await loadCloudProfile()).publicUrl, "https://alice.rt.vynodea.dev");
+    assert.equal((await loadCloudProfile()).publicUrl, "https://alice.vynodea.dev");
   } finally {
     console.log = previousLog;
     if (previousHome === undefined) delete process.env.VYNODEA_HOME;
@@ -190,7 +190,7 @@ test("Cloudflare expose rejects incomplete or conflicting options", () => {
       resolveCloudflareExposeOptions({
         quick: true,
         authMode: "central",
-        publicUrl: "https://alice.rt.vynodea.dev"
+        publicUrl: "https://alice.vynodea.dev"
       }),
     /requires --register and --connector-token/
   );

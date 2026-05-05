@@ -9,7 +9,7 @@ node apps/cli/dist/index.js cloud login
 node apps/cli/dist/index.js cloud start
 ```
 
-`cloud login` opens the Vynodea dashboard, signs you in, reserves your `https://<slug>.rt.vynodea.dev` runtime URL, and configures the local CLI through a loopback callback. `cloud start` prints the remote MCP URL to paste into ChatGPT.
+`cloud login` opens the Vynodea dashboard, signs you in, reserves your `https://<slug>.vynodea.dev` runtime URL, and configures the local CLI through a loopback callback. `cloud start` prints the remote MCP URL to paste into ChatGPT.
 
 Self-hosted local-OAuth command behind HTTPS:
 
@@ -21,14 +21,14 @@ node apps/cli/dist/index.js serve --http --oauth --auth local --host 127.0.0.1 -
 Remote MCP URL:
 
 ```txt
-https://alice.rt.vynodea.dev/mcp
+https://alice.vynodea.dev/mcp
 ```
 
 Required public runtime endpoints:
 
 ```txt
-https://alice.rt.vynodea.dev/mcp
-https://alice.rt.vynodea.dev/.well-known/oauth-protected-resource
+https://alice.vynodea.dev/mcp
+https://alice.vynodea.dev/.well-known/oauth-protected-resource
 ```
 
 In central mode, the runtime metadata points ChatGPT to:
@@ -54,7 +54,7 @@ https://runtime.example.com/oauth/jwks
 Before configuring ChatGPT, verify the remote endpoint:
 
 ```bash
-node apps/cli/dist/index.js doctor --remote https://alice.rt.vynodea.dev/mcp
+node apps/cli/dist/index.js doctor --remote https://alice.vynodea.dev/mcp
 ```
 
 Current runtime behavior:
