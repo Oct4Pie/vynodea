@@ -259,10 +259,18 @@ test("password auth enforces strong signup passwords and creates sessions", asyn
     assert.equal(weak.status, 400);
     assert.match(await weak.text(), /at least 15 characters|too easy to guess/);
 
+    const phraseWithEmailPart = await fetch(`${handle.url}/api/auth/signup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "dev@example.com", password: "dev can use this long passphrase", name: "Dev" })
+    });
+    assert.equal(phraseWithEmailPart.status, 200);
+    await fetch(`${handle.url}/api/auth/logout`, { method: "POST", headers: { cookie: phraseWithEmailPart.headers.get("set-cookie") ?? "" } });
+
     const signup = await fetch(`${handle.url}/api/auth/signup`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "dev@example.com", password: "correct horse battery maple", name: "Dev" })
+      body: JSON.stringify({ email: "dev2@example.com", password: "correct horse battery maple", name: "Dev" })
     });
     assert.equal(signup.status, 200);
     const signupCookie = signup.headers.get("set-cookie");
@@ -270,13 +278,13 @@ test("password auth enforces strong signup passwords and creates sessions", asyn
 
     const me = await fetch(`${handle.url}/api/auth/me`, { headers: { cookie: signupCookie } }).then((response) => response.json());
     assert.equal(me.authenticated, true);
-    assert.equal(me.user.email, "dev@example.com");
+    assert.equal(me.user.email, "dev2@example.com");
 
     await fetch(`${handle.url}/api/auth/logout`, { method: "POST", headers: { cookie: signupCookie } });
     const login = await fetch(`${handle.url}/api/auth/login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "DEV@example.com", password: "correct horse battery maple" })
+      body: JSON.stringify({ email: "DEV2@example.com", password: "correct horse battery maple" })
     });
     assert.equal(login.status, 200);
     assert.ok(login.headers.get("set-cookie"));

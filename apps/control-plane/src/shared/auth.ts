@@ -333,10 +333,10 @@ function validatePassword(input: { password: string; email: string; serviceName:
   if (password.length > PASSWORD_MAX_LENGTH) return { ok: false, reason: `Password must be ${PASSWORD_MAX_LENGTH} characters or fewer.` };
   const lower = password.toLowerCase();
   const localPart = input.email.split("@")[0]?.toLowerCase() ?? "";
-  if (COMMON_PASSWORDS.has(lower) || lower.includes(input.serviceName) || (localPart.length >= 4 && lower.includes(localPart))) {
+  if (COMMON_PASSWORDS.has(lower) || lower === input.serviceName || (localPart.length >= 4 && lower === localPart)) {
     return { ok: false, reason: "Password is too easy to guess. Use a longer unique passphrase." };
   }
-  if (/^(.)\1+$/u.test(password) || /(?:012345|123456|234567|abcdef|qwerty)/iu.test(password)) {
+  if (/^(.)\1+$/u.test(password)) {
     return { ok: false, reason: "Password contains a common repeated or sequential pattern." };
   }
   return { ok: true };
