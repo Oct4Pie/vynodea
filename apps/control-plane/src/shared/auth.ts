@@ -309,7 +309,7 @@ function required(value: string | undefined, name: string): string {
 
 const PASSWORD_MIN_LENGTH = 15;
 const PASSWORD_MAX_LENGTH = 256;
-const PASSWORD_HASH_ITERATIONS = 600_000;
+const PASSWORD_HASH_ITERATIONS = 100_000;
 const COMMON_PASSWORDS = new Set([
   "password",
   "password1",
@@ -329,11 +329,12 @@ const COMMON_PASSWORDS = new Set([
 
 function validatePassword(input: { password: string; email: string; serviceName: string }): { ok: true } | { ok: false; reason: string } {
   const password = input.password.normalize("NFKC");
+  const normalizedPassword = password.trim();
   if (password.length < PASSWORD_MIN_LENGTH) return { ok: false, reason: `Password must be at least ${PASSWORD_MIN_LENGTH} characters.` };
   if (password.length > PASSWORD_MAX_LENGTH) return { ok: false, reason: `Password must be ${PASSWORD_MAX_LENGTH} characters or fewer.` };
-  const lower = password.toLowerCase();
+  const lower = normalizedPassword.toLowerCase();
   const localPart = input.email.split("@")[0]?.toLowerCase() ?? "";
-  if (COMMON_PASSWORDS.has(lower) || lower === input.serviceName || (localPart.length >= 4 && lower === localPart)) {
+  if (COMMON_PASSWORDS.has(lower) || lower === input.serviceName || lower === input.email || (localPart.length >= 4 && lower === localPart)) {
     return { ok: false, reason: "Password is too easy to guess. Use a longer unique passphrase." };
   }
   if (/^(.)\1+$/u.test(password)) {

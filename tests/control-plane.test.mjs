@@ -259,6 +259,14 @@ test("password auth enforces strong signup passwords and creates sessions", asyn
     assert.equal(weak.status, 400);
     assert.match(await weak.text(), /at least 15 characters|too easy to guess/);
 
+    const emailPassword = await fetch(`${handle.url}/api/auth/signup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "emailpass@example.com", password: "emailpass@example.com", name: "Email Pass" })
+    });
+    assert.equal(emailPassword.status, 400);
+    assert.match(await emailPassword.text(), /too easy to guess/);
+
     const phraseWithEmailPart = await fetch(`${handle.url}/api/auth/signup`, {
       method: "POST",
       headers: { "content-type": "application/json" },
