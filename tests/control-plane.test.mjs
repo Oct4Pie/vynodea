@@ -495,7 +495,7 @@ test("central GitHub App install syncs repositories and serves connector-scoped 
   const port = await freePort();
   const { privateKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
-    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    privateKeyEncoding: { type: "pkcs1", format: "pem" },
     publicKeyEncoding: { type: "spki", format: "pem" }
   });
   const config = {

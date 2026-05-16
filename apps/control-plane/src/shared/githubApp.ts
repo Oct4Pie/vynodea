@@ -281,13 +281,86 @@ function normalizeFullName(input: string): string {
 
 async function createGithubAppJwt(appId: string, privateKey: string): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
-  const key = await importPKCS8(privateKey, "RS256");
+  let key: CryptoKey;
+  try {
+    key = await importPKCS8(pkcs8PrivateKey(privateKey), "RS256");
+  } catch {
+    throw new HttpError(500, "GitHub App private key could not be loaded. Store the generated GitHub App private key as VYNODEA_GITHUB_APP_PRIVATE_KEY.");
+  }
   return new SignJWT({})
     .setProtectedHeader({ alg: "RS256" })
     .setIssuedAt(now - 60)
     .setExpirationTime(now + 9 * 60)
     .setIssuer(appId)
     .sign(key);
+}
+
+function pkcs8PrivateKey(privateKey: string): string {
+  const value = privateKey.trim();
+  if (!value.includes("-----BEGIN RSA PRIVATE KEY-----")) return value;
+  const pkcs1 = decodePem(value, "RSA PRIVATE KEY");
+  const rsaEncryptionAlgorithm = bytesFromHex("300d06092a864886f70d0101010500");
+  const privateKeyInfo = derSequence(concatBytes(derIntegerZero(), rsaEncryptionAlgorithm, derOctetString(pkcs1)));
+  return encodePem("PRIVATE KEY", privateKeyInfo);
+}
+
+function decodePem(pem: string, label: string): Uint8Array {
+  const escapedLabel = label.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  const match = pem.match(new RegExp(`-----BEGIN ${escapedLabel}-----([\\s\\S]*?)-----END ${escapedLabel}-----`, "u"));
+  if (!match) throw new Error(`Missing ${label} PEM block.`);
+  const binary = atob(match[1].replace(/\s+/gu, ""));
+  const output = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) output[index] = binary.charCodeAt(index);
+  return output;
+}
+
+function encodePem(label: string, bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  const base64 = btoa(binary);
+  const lines = base64.match(/.{1,64}/gu) ?? [base64];
+  return `-----BEGIN ${label}-----\n${lines.join("\n")}\n-----END ${label}-----`;
+}
+
+function derSequence(content: Uint8Array): Uint8Array {
+  return concatBytes(Uint8Array.of(0x30), derLength(content.length), content);
+}
+
+function derOctetString(content: Uint8Array): Uint8Array {
+  return concatBytes(Uint8Array.of(0x04), derLength(content.length), content);
+}
+
+function derIntegerZero(): Uint8Array {
+  return Uint8Array.of(0x02, 0x01, 0x00);
+}
+
+function derLength(length: number): Uint8Array {
+  if (length < 0x80) return Uint8Array.of(length);
+  const bytes: number[] = [];
+  let value = length;
+  while (value > 0) {
+    bytes.unshift(value & 0xff);
+    value >>= 8;
+  }
+  return Uint8Array.of(0x80 | bytes.length, ...bytes);
+}
+
+function bytesFromHex(hex: string): Uint8Array {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function concatBytes(...parts: Uint8Array[]): Uint8Array {
+  const output = new Uint8Array(parts.reduce((size, part) => size + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.length;
+  }
+  return output;
 }
 
 async function githubJson<T>(
