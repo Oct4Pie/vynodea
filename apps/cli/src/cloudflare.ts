@@ -368,7 +368,7 @@ export async function registerConnectorTarget(input: ResolvedCloudflareExposeOpt
         [
           "Vynodea rejected the saved connector token.",
           detail ? `Details: ${detail}` : undefined,
-          "Run `vynodea login --cloud` again, or open the dashboard and use Configure This Machine to refresh this profile."
+          "Run `vynodea login --cloud` again, or open the dashboard and use configure this machine to refresh this profile."
         ]
           .filter(Boolean)
           .join("\n")

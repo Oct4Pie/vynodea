@@ -6,6 +6,7 @@ const state = {
   currentTab: "overview",
   githubAppConfig: null,
   githubRepoSelection: new Set(),
+  workspaceSearch: "",
   githubAppRepos: [],
   githubAppRepoOptions: { state: "idle", message: "" },
   githubAppRepoQuery: "",
@@ -79,6 +80,7 @@ const refs = {
   githubAppRepoState: byId("github-app-repo-state"),
   githubAppRepos: byId("github-app-repos"),
   githubIncludedRepoSearch: byId("github-included-repo-search"),
+  workspaceSearch: byId("workspace-search"),
   auditCount: byId("audit-count"),
   audit: byId("audit"),
   approvalCount: byId("approval-count"),
@@ -106,6 +108,10 @@ function pluralize(count, singular, plural) {
 refs.refresh.addEventListener("click", () => void loadSummary());
 refs.copyMcp.addEventListener("click", () => void copyMcpUrl());
 refs.workspaceForm.addEventListener("submit", (event) => void createWorkspace(event));
+refs.workspaceSearch?.addEventListener("input", () => {
+  state.workspaceSearch = refs.workspaceSearch.value;
+  renderWorkspaces(state.summary?.workspaces ?? [], state.summary?.activeWorkspace);
+});
 refs.githubRepoForm.addEventListener("submit", (event) => void addGithubRepo(event));
 refs.githubTokenForm.addEventListener("submit", (event) => event.preventDefault());
 refs.githubAppRepoSearch?.addEventListener("input", () => {
@@ -465,10 +471,41 @@ function renderTemplates(templates) {
 }
 
 function renderWorkspaces(workspaces, activeWorkspace) {
-  refs.workspaceCount.textContent = String(workspaces.length);
+  const query = normalizeSearchQuery(state.workspaceSearch);
+  const visible = query.length ? workspaces.filter((workspace) => workspaceMatchesSearch(workspace, query)) : workspaces;
   const activeId = activeWorkspace?.id;
-  refs.workspaces.replaceChildren(...workspaces.map((w) => workspaceCard(w, activeId === w.id)));
-  if (!workspaces.length) refs.workspaces.append(empty("No workspaces yet. Create one above or add a repo from the GitHub screen."));
+  const sorted = [...visible].sort((a, b) => {
+    if (a.id === activeId) return -1;
+    if (b.id === activeId) return 1;
+    return String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base" });
+  });
+  refs.workspaceCount.textContent = String(sorted.length);
+  refs.workspaces.replaceChildren(...sorted.map((w) => workspaceCard(w, activeId === w.id)));
+  if (!workspaces.length) {
+    refs.workspaces.append(empty("No workspaces yet. Create one above or add a repo from the GitHub screen."));
+    return;
+  }
+  if (!sorted.length) {
+    refs.workspaces.append(empty(`No workspaces match "${query.join(" ")}".`));
+  }
+}
+
+function workspaceMatchesSearch(workspace, query) {
+  const haystack = [
+    workspace.name,
+    workspace.slug,
+    workspace.source?.fullName,
+    workspace.source?.repo,
+    workspace.source?.owner,
+    workspace.repoPath,
+    workspace.runtimeProvider,
+    workspace.networkPolicy,
+    workspace.status
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return query.every((part) => haystack.includes(part));
 }
 
 function workspaceCard(workspace, isActive) {
@@ -853,7 +890,7 @@ function renderWsPrDrafts(drafts) {
 function renderWsGithubSource(workspace) {
   const source = workspace.source;
   if (!source) {
-    refs.wsGithubSource.innerHTML = `<div class="empty">No GitHub source linked. Add a repo source in the GitHub screen and prepare a workspace from it.</div>`;
+    refs.wsGithubSource.innerHTML = `<div class="empty">No GitHub source linked. Add a repository in the GitHub screen and create a workspace from it.</div>`;
     return;
   }
   refs.wsGithubSource.replaceChildren(
@@ -907,10 +944,12 @@ function renderGithub(repos, githubStatus) {
   const visibleRepos = filterGithubRepos(repos, query);
   refs.githubRepoCount.textContent = query ? `${visibleRepos.length}/${repos.length}` : String(repos.length);
   refs.githubStatus.textContent = githubStatus?.createsRemotePr
-    ? "MCP clients can list these repos, inspect branches read-only, prepare workspaces, and draft PRs."
+    ? "MCP clients can list these repos, browse branches read-only, open workspaces, and draft PRs."
     : githubStatus?.cloud?.configured
       ? "Choose repositories above to make them visible to this runtime."
-      : githubStatus?.installUrl
+      : githubStatus?.appConfigured
+        ? "GitHub App is configured. Choose repositories above after installation/token setup."
+        : githubStatus?.installUrl
         ? "Custom GitHub App is configured. Choose repositories above after installation."
         : "Connect Vynodea Cloud or configure a self-hosted GitHub App.";
   refs.githubRepos.replaceChildren(
@@ -921,22 +960,22 @@ function renderGithub(repos, githubStatus) {
           titleLine(repo.fullName, [
             badge(repo.status, repo.status === "available" ? "ok" : "danger"),
             badge(repo.visibility ?? "unknown"),
-            workspace ? badge("workspace ready", "ok") : badge("not ready", "muted")
+            workspace ? badge("workspace ready", "ok") : badge("not prepared", "muted")
           ]),
           div("actions", [
             workspace
-              ? actionButton("Open Workspace", () => navigate("workspace-detail", workspace.id), "primary")
-              : actionButton("Create workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(repo.id), actionLockKey("runtime-repo-workspace", repo.id)), "primary"),
-            actionButton("Remove from Runtime", (e) => withLoading(e.currentTarget, () => deleteGithubRepo(repo.id), actionLockKey("runtime-repo-remove", repo.id)), "danger")
+              ? actionButton("Open workspace", () => navigate("workspace-detail", workspace.id), "primary")
+              : actionButton("Prepare workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(repo.id), actionLockKey("repo-workspace", repo.id)), "primary"),
+            actionButton("Remove from runtime", (e) => withLoading(e.currentTarget, () => deleteGithubRepo(repo.id), actionLockKey("runtime-repo-remove", repo.id)), "danger")
           ])
         ]),
-        meta(`Default branch: ${repo.targetBranch || repo.defaultBranch}. Branches are discoverable read-only through MCP.`),
+        meta(`Default branch: ${repo.targetBranch || repo.defaultBranch}. Branches are read-only in MCP.`),
         code(repo.cloneUrl),
         repo.lastError ? meta(repo.lastError) : meta(repo.lastFetchedAt ? `last fetched ${formatDate(repo.lastFetchedAt)}` : "not fetched yet")
       ]);
     })
   );
-  if (!repos.length) refs.githubRepos.append(empty("Select repositories above to include them in this runtime."));
+  if (!repos.length) refs.githubRepos.append(empty("No repositories are included yet. Select repos above and click Include."));
   else if (!visibleRepos.length) refs.githubRepos.append(empty(`No included repositories match "${state.githubIncludedRepoQuery.trim()}".`));
 }
 
@@ -944,7 +983,7 @@ function renderGithubApp() {
   const cfg = state.githubAppConfig;
   if (!cfg) return;
   const cloudReady = Boolean(cfg.cloud?.configured);
-  refs.githubConfigBadge.textContent = cloudReady ? "vynodea app" : cfg.configured ? "custom app" : "not connected";
+  refs.githubConfigBadge.textContent = cloudReady ? "vynodea app" : cfg.configured ? "self-hosted app" : "not configured";
   refs.githubConfigBadge.className = `badge ${cloudReady || cfg.configured ? "ok" : "warn"}`;
   refs.githubAppStatus.textContent = cloudReady
     ? "Using the Vynodea GitHub App by default. Custom self-hosted apps are available below."
@@ -981,8 +1020,8 @@ function renderGithubCloudCard(cloud) {
   }
   refs.githubCloudCard.replaceChildren(
     div("connection-copy", [
-      row([
-        titleLine("Vynodea GitHub App", [badge("recommended", "info"), badge("not connected", "warn")]),
+        row([
+          titleLine("Vynodea GitHub App", [badge("recommended", "info"), badge("not configured", "warn")]),
         div("actions", [actionButton("Connect Vynodea Cloud", () => setupCloudFromDashboard(), "primary")])
       ]),
       meta(cloud?.error ?? "Open this machine in your browser and connect to your Vynodea account."),
@@ -1076,7 +1115,7 @@ function renderAvailableGithubRepos(repos, options) {
   const toolbar = div("repo-picker-toolbar", [
     meta(
       repos.length
-        ? `${visibleRepos.length} shown · ${visibleIncludedCount} included · ${selected.length} selected`
+        ? `${visibleRepos.length} results · ${visibleIncludedCount} already included · ${selected.length} queued`
         : options.message
     ),
     repos.length
@@ -1093,12 +1132,7 @@ function renderAvailableGithubRepos(repos, options) {
         ])
       : span("meta", "")
   ]);
-  refs.githubAppRepos.replaceChildren(
-    toolbar,
-    ...visibleRepos.map((repo) =>
-      availableGithubRepoItem(repo, included, repos, options)
-    )
-  );
+  refs.githubAppRepos.replaceChildren(toolbar, ...visibleRepos.map((repo) => availableGithubRepoItem(repo, included, repos, options)));
   if (!repos.length) refs.githubAppRepos.append(empty(options.message));
   else if (!visibleRepos.length) refs.githubAppRepos.append(empty(`No repositories match "${state.githubAppRepoQuery.trim()}".`));
 }
@@ -1107,46 +1141,42 @@ function availableGithubRepoItem(repo, included, allRepos, options) {
   const key = repo.fullName.toLowerCase();
   const includedRepo = included.get(key);
   const workspace = includedRepo ? githubWorkspaceForRepo(includedRepo) : null;
-  const checkbox = document.createElement("input");
-  checkbox.type = "checkbox";
-  checkbox.checked = Boolean(includedRepo) || state.githubRepoSelection.has(key);
-  checkbox.setAttribute("aria-label", `${includedRepo ? "Remove" : "Select"} ${repo.fullName}`);
-  checkbox.addEventListener("change", async () => {
-    if (includedRepo) {
-      if (checkbox.checked) return;
-      try {
-        await withLoading(checkbox, () => removeGithubRepoFromRuntime(includedRepo.id, { confirmRemoval: false }), actionLockKey("available-repo-remove", includedRepo.id));
-      } catch (error) {
-        checkbox.checked = true;
-        checkbox.disabled = false;
-      }
-      return;
-    }
-    if (checkbox.checked) state.githubRepoSelection.add(key);
-    else state.githubRepoSelection.delete(key);
-    renderAvailableGithubRepos(allRepos, options);
-  });
+  const isIncluded = Boolean(includedRepo);
+  const checkbox = isIncluded ? null : document.createElement("input");
+  if (checkbox) {
+    checkbox.type = "checkbox";
+    checkbox.checked = state.githubRepoSelection.has(key);
+    checkbox.setAttribute("aria-label", `Select ${repo.fullName}`);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) state.githubRepoSelection.add(key);
+      else state.githubRepoSelection.delete(key);
+      renderAvailableGithubRepos(allRepos, options);
+    });
+  }
 
   return item([
     row([
       div("repo-select-line", [
-        checkbox,
+        ...(checkbox ? [checkbox] : []),
         titleLine(repo.fullName, [
           badge(repo.private ? "private" : "public"),
-          badge(repo.source === "vynodea-cloud" ? "vynodea app" : "custom app", repo.source === "vynodea-cloud" ? "ok" : "info"),
-          includedRepo ? badge("included", "ok") : badge("not included", "muted")
+          badge(repo.source === "vynodea-cloud" ? "vynodea app" : "self-hosted app", repo.source === "vynodea-cloud" ? "ok" : "info"),
+          isIncluded ? badge("included", "ok") : badge("not included", "muted")
         ])
       ]),
       div("actions", [
         includedRepo
           ? workspace
-            ? actionButton("Open Workspace", () => navigate("workspace-detail", workspace.id), "primary")
-            : actionButton("Create workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(includedRepo.id), actionLockKey("available-repo-workspace", includedRepo.id)), "primary")
-          : actionButton("Include in Runtime", (e) => withLoading(e.currentTarget, () => includeGithubRepos([repo]), actionLockKey("available-repo-include", repo.id)), "primary"),
+          ? actionButton("Open workspace", () => navigate("workspace-detail", workspace.id), "primary")
+          : actionButton("Prepare workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(includedRepo.id), actionLockKey("repo-workspace", includedRepo.id)), "primary")
+        : actionButton("Include in runtime", (e) => withLoading(e.currentTarget, () => includeGithubRepos([repo]), actionLockKey("available-repo-include", repo.id)), "primary"),
+        isIncluded
+          ? actionButton("Remove from runtime", (e) => withLoading(e.currentTarget, () => deleteGithubRepo(includedRepo.id), actionLockKey("available-repo-remove", includedRepo.id)), "danger")
+          : null,
         linkButton("GitHub", repo.htmlUrl ?? `https://github.com/${repo.fullName}`)
       ])
     ]),
-    meta(`Default branch: ${repo.defaultBranch}. Agents only see repos included in this runtime.`),
+    meta(`Default branch: ${repo.defaultBranch}. ${repo.fullName} can be prepared into a workspace for agent tasks.`),
     code(repo.cloneUrl)
   ]);
 }
@@ -1157,7 +1187,7 @@ function batchIncludeButton(selected) {
     .sort()
     .join("|");
   const button = actionButton(
-    selected.length ? `Include ${selected.length}` : "Include Selected",
+    selected.length ? `Include ${selected.length} selected` : "Include selected",
     (e) => withLoading(e.currentTarget, () => includeGithubRepos(selected), actionLockKey("available-repo-batch", selectedKey)),
     "primary"
   );
@@ -1346,18 +1376,54 @@ async function createWorkspace(event) {
   const form = event.currentTarget;
   const formData = new FormData(form);
   const name = formString(formData, "name");
+  const projectName = formString(formData, "projectName") || undefined;
+  const desiredTemplate = formString(formData, "template") || undefined;
+  const existing = findExistingWorkspace(state.summary?.workspaces ?? [], name, projectName);
+  if (existing) {
+    await withLoading(button, async () => {
+      await switchWorkspace(existing.id, `Workspace "${existing.name}" already exists.`);
+      navigate("workspace-detail", existing.id);
+      form.reset();
+      setStatus(`Opened existing workspace "${existing.name}".`);
+      toast(`Workspace "${existing.name}" is already set up.`, "info");
+    }, actionLockKey("workspace-open-existing", existing.id));
+    return;
+  }
   await withLoading(button, async () => {
     await postAndRefresh(
       "/admin/workspaces",
       {
         name,
-        projectName: formString(formData, "projectName") || undefined,
-        template: formString(formData, "template") || undefined
+        projectName,
+        template: desiredTemplate
       },
       "Workspace created."
     );
   }, actionLockKey("workspace-create", name || "untitled"));
   form.reset();
+}
+
+function findExistingWorkspace(workspaces, name, projectName) {
+  const targetSlug = normalizeNameToSlug(name);
+  if (!targetSlug) return null;
+  const matches = workspaces.filter((workspace) => normalizeNameToSlug(workspace.name) === targetSlug);
+  if (!matches.length) return null;
+  return matches.sort((a, b) => new Date(b.lastUsedAt || b.createdAt || 0) - new Date(a.lastUsedAt || a.createdAt || 0))[0];
+}
+
+async function switchWorkspace(workspaceId, message) {
+  await postJson(`/admin/workspaces/${encodeURIComponent(workspaceId)}/switch`, {});
+  await loadSummary();
+  if (message) toast(message, "info");
+}
+
+function normalizeNameToSlug(value) {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-+)|(-+$)/g, "")
+    .replace(/-+/g, "-");
 }
 
 async function addGithubRepo(event) {

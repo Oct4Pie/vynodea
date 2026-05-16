@@ -31,7 +31,7 @@
       <aside class="sidebar" id="global-sidebar" aria-label="Dashboard screens">
         <a href="#overview" class="nav-link active" data-screen="overview">
           <span class="nav-icon" aria-hidden="true">&#9679;</span>
-          Overview
+          Machine
         </a>
         <a href="#workspaces" class="nav-link" data-screen="workspaces">
           <span class="nav-icon" aria-hidden="true">&#9638;</span>
@@ -43,11 +43,11 @@
         </a>
         <a href="#audit" class="nav-link" data-screen="audit">
           <span class="nav-icon" aria-hidden="true">&#9654;</span>
-          Audit
+          Activity
         </a>
         <a href="#settings" class="nav-link" data-screen="settings">
           <span class="nav-icon" aria-hidden="true">&#9680;</span>
-          System
+          Settings
         </a>
       </aside>
 
@@ -82,14 +82,14 @@
           <div class="grid two">
             <section class="panel">
               <div class="panel-header">
-                <div><h2>Setup Checklist</h2><p class="panel-note">Steps to get this machine running.</p></div>
+                <div><h2>Quick Setup</h2><p class="panel-note">Get this machine ready for agents in a few steps.</p></div>
                 <span id="setup-state" class="badge">checking</span>
               </div>
               <div id="setup-list" class="checklist"></div>
             </section>
             <section class="panel">
               <div class="panel-header">
-                <div><h2>Next Up</h2><p class="panel-note">Context-aware shortcuts for the current runtime state.</p></div>
+                <div><h2>Quick Actions</h2><p class="panel-note">Shortcuts for the current machine state.</p></div>
               </div>
               <div class="quick-actions home-actions" id="overview-actions"></div>
               <details class="manual-add">
@@ -145,14 +145,18 @@
               <div><h2>Workspaces</h2><p class="panel-note">Your project workspaces.</p></div>
               <span id="workspace-count" class="badge">0</span>
             </div>
+            <div class="repo-search">
+              <label class="field-label" for="workspace-search">Search workspaces</label>
+              <input id="workspace-search" type="search" autocomplete="off" placeholder="name, project, path">
+            </div>
             <form id="workspace-form" class="form-grid">
               <div>
-                <label class="field-label" for="ws-name">Name</label>
+                <label class="field-label" for="ws-name">Workspace name</label>
                 <input id="ws-name" name="name" autocomplete="off" placeholder="my-project" required>
               </div>
               <div>
-                <label class="field-label" for="ws-project">Project</label>
-                <input id="ws-project" name="projectName" autocomplete="off" placeholder="project name">
+                <label class="field-label" for="ws-project">Project (optional)</label>
+                <input id="ws-project" name="projectName" autocomplete="off" placeholder="group or owner namespace">
               </div>
               <div>
                 <label class="field-label" for="workspace-template">Template</label>
@@ -286,15 +290,15 @@
           <div class="grid two">
             <section class="panel">
               <div class="panel-header">
-                <div><h2>Step 1 — Connect GitHub</h2><p id="github-app-status" class="panel-note">Use the Vynodea GitHub App for private repo access and PR publishing.</p></div>
-                <span id="github-config-badge" class="badge">not connected</span>
+                <div><h2>Step 1 — Connect GitHub</h2><p id="github-app-status" class="panel-note">Enable private repository access and PR publishing.</p></div>
+                <span id="github-config-badge" class="badge">not configured</span>
               </div>
               <div id="github-cloud-card" class="connection-card"></div>
               <details class="manual-add github-advanced">
-                <summary>Self-host or use a custom GitHub App</summary>
+                <summary>Use a custom GitHub App</summary>
                 <form id="github-app-form" class="form-grid">
                   <div>
-                    <label class="field-label" for="github-app-id">App ID</label>
+                    <label class="field-label" for="github-app-id">GitHub App ID</label>
                     <input id="github-app-id" name="appId" autocomplete="off" placeholder="123456">
                   </div>
                   <div>
@@ -310,10 +314,10 @@
                 <div class="config-row">
                   <label class="field-label" for="github-app-private-key">Private Key</label>
                   <textarea id="github-app-private-key" name="privateKey" rows="4" placeholder="-----BEGIN RSA PRIVATE KEY----- ..."></textarea>
-                  <p class="field-help">Use this only when you are self-hosting GitHub access. Paste the full PEM private key from your GitHub App settings, or use the one-off install token above.</p>
+                  <p class="field-help">Paste the full PEM private key from your GitHub App settings, or use the one-off install token above.</p>
                 </div>
                 <div class="quick-actions">
-                  <button type="button" id="save-github-app" class="btn-primary">Save Custom App</button>
+                  <button type="button" id="save-github-app" class="btn-primary">Save app</button>
                   <button type="button" id="test-github-app">Test Custom App</button>
                   <a id="github-install-link" class="button-link" href="#" target="_blank" rel="noreferrer" style="display:none">Install Custom App</a>
                 </div>
@@ -321,35 +325,35 @@
             </section>
             <section class="panel">
               <div class="panel-header">
-                <div><h2>Choose Repositories</h2><p class="panel-note">Select which GitHub App repositories this runtime exposes to MCP clients.</p></div>
+                <div><h2>Available Repositories</h2><p class="panel-note">Pick repos this runtime should show to agents.</p></div>
                 <span id="github-app-repo-state" class="badge muted">checking</span>
               </div>
               <div class="repo-search">
                 <label class="field-label" for="github-app-repo-search">Search</label>
-                <input id="github-app-repo-search" type="search" autocomplete="off" placeholder="owner, repo, branch">
+                <input id="github-app-repo-search" type="search" autocomplete="off" placeholder="search by repo or owner">
               </div>
               <div id="github-app-repos" class="list"></div>
             </section>
           </div>
-          <section class="panel">
-            <div class="panel-header">
-              <div><h2>Included in Runtime</h2><p id="github-status" class="panel-note">Repos visible to MCP GitHub tools and available for isolated workspaces.</p></div>
-              <span id="github-repo-count" class="badge">0</span>
-            </div>
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Included in Runtime</h2><p id="github-status" class="panel-note">These repos are exposed to MCP tools and can be prepared as workspaces.</p></div>
+                <span id="github-repo-count" class="badge">0</span>
+              </div>
             <div class="repo-search repo-search-inline">
               <label class="field-label" for="github-included-repo-search">Search</label>
-              <input id="github-included-repo-search" type="search" autocomplete="off" placeholder="included repositories">
+              <input id="github-included-repo-search" type="search" autocomplete="off" placeholder="search included repos">
             </div>
             <details class="manual-add">
-              <summary>Add by owner/repo</summary>
+              <summary>Add repository manually</summary>
               <form id="github-repo-form" class="manual-repo-form">
                 <div class="repo-form primary-repo-fields">
                   <div>
-                    <label class="field-label" for="github-full-name">Owner / Repo</label>
+                    <label class="field-label" for="github-full-name">Repository (owner/repo)</label>
                     <input id="github-full-name" name="fullName" autocomplete="off" placeholder="owner/repo" required>
                   </div>
                   <div>
-                    <label class="field-label" for="github-target-branch">Target Branch</label>
+                    <label class="field-label" for="github-target-branch">Branch</label>
                     <input id="github-target-branch" name="targetBranch" autocomplete="off" placeholder="main">
                   </div>
                   <button type="submit" class="btn-primary">Add repository</button>

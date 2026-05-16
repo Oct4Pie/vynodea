@@ -77,5 +77,17 @@ function parseCustomAppMode(input: string): "disabled" | "local-only" {
 }
 
 function normalizePrivateKey(input: string | undefined): string | undefined {
-  return input?.replaceAll("\\n", "\n");
+  if (!input) return undefined;
+  let value = input.trim();
+  if (!value) return undefined;
+  if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+    value = value.slice(1, -1).trim();
+  }
+  return value
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }

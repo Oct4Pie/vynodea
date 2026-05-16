@@ -279,11 +279,25 @@ function normalizeFullName(input: string): string {
   return value;
 }
 
+function normalizePrivateKey(input: string): string {
+  let value = input.trim();
+  if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+    value = value.slice(1, -1).trim();
+  }
+  return value
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 async function createGithubAppJwt(appId: string, privateKey: string): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   let key: CryptoKey;
   try {
-    key = await importPKCS8(pkcs8PrivateKey(privateKey), "RS256");
+    key = await importPKCS8(pkcs8PrivateKey(normalizePrivateKey(privateKey)), "RS256");
   } catch {
     throw new HttpError(500, "GitHub App private key could not be loaded. Store the generated GitHub App private key as VYNODEA_GITHUB_APP_PRIVATE_KEY.");
   }

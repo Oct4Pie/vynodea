@@ -52,6 +52,8 @@ export class RuntimeController {
   private readonly secrets: SecretsStore;
   private readonly runningProcesses = new Map<string, ChildProcess>();
   private readonly browser = new BrowserSessionManager();
+  private readonly githubWorkspacePreparationLocks = new Map<string, Promise<Workspace>>();
+  private readonly workspaceCreationLocks = new Map<string, Promise<Workspace>>();
 
   constructor(
     private readonly config: RuntimeConfig,
@@ -75,19 +77,56 @@ export class RuntimeController {
   }
 
   async createWorkspace(input: { name: string; projectName?: string; template?: string }): Promise<Workspace> {
-    const state = await this.store.read();
-    const now = new Date().toISOString();
     const projectName = input.projectName ?? input.name;
     const projectSlug = slugify(projectName);
-    let project = state.projects.find((item) => item.slug === projectSlug);
+    const workspaceSlug = slugify(input.name);
+    const lockKey = `${projectSlug}:${workspaceSlug}`;
+    const inFlight = this.workspaceCreationLocks.get(lockKey);
+    if (inFlight) return inFlight;
+
+    const creation = this.createWorkspaceUnlocked({
+      name: input.name,
+      projectName,
+      template: input.template?.trim(),
+      workspaceSlug,
+      projectSlug
+    });
+    this.workspaceCreationLocks.set(lockKey, creation);
+    try {
+      return await creation;
+    } finally {
+      if (this.workspaceCreationLocks.get(lockKey) === creation) {
+        this.workspaceCreationLocks.delete(lockKey);
+      }
+    }
+  }
+
+  private async createWorkspaceUnlocked(input: {
+    name: string;
+    projectName: string;
+    template?: string;
+    workspaceSlug: string;
+    projectSlug: string;
+  }): Promise<Workspace> {
+    const state = await this.store.read();
+    const now = new Date().toISOString();
+    let project = state.projects.find((item) => item.slug === input.projectSlug);
     if (!project) {
       project = {
         id: id("proj"),
-        name: projectName,
-        slug: projectSlug,
+        name: input.projectName,
+        slug: input.projectSlug,
         createdAt: now
       };
       state.projects.push(project);
+    }
+    const existingWorkspace = state.workspaces.find((workspace) => workspace.projectId === project.id && slugify(workspace.name) === input.workspaceSlug);
+    if (existingWorkspace) {
+      existingWorkspace.lastUsedAt = now;
+      state.currentWorkspaceId = existingWorkspace.id;
+      await this.store.write(state);
+      this.logger.info("Workspace already exists, reused", { workspaceId: existingWorkspace.id, name: existingWorkspace.name });
+      return attachWorkspaceSource(existingWorkspace, state);
     }
 
     const workspaceId = id("ws");
@@ -97,7 +136,7 @@ export class RuntimeController {
       id: workspaceId,
       projectId: project.id,
       name: input.name,
-      slug: slugify(input.name),
+      slug: input.workspaceSlug,
       runtimeProvider: "docker",
       rootPath,
       repoPath,
@@ -274,17 +313,61 @@ export class RuntimeController {
     const state = await this.store.read();
     const source = this.findGithubSource(state, input.repoSourceId, input.fullName);
     const targetBranch = normalizeTargetBranch(input.targetBranch ?? source.targetBranch ?? source.defaultBranch);
-    const now = new Date().toISOString();
     const existingWorkspaceSource = state.gitWorkspaceSources.find((item) => item.repoSourceId === source.id && item.targetBranch === targetBranch);
     const existingWorkspace = existingWorkspaceSource ? state.workspaces.find((workspace) => workspace.id === existingWorkspaceSource.workspaceId) : undefined;
     if (existingWorkspace) {
+      const now = new Date().toISOString();
       existingWorkspace.lastUsedAt = now;
       state.currentWorkspaceId = existingWorkspace.id;
       await this.store.write(state);
       this.logger.info("GitHub workspace already prepared", { workspaceId: existingWorkspace.id, repoSourceId: source.id, targetBranch });
       return attachWorkspaceSource(existingWorkspace, state);
     }
+    const lockKey = `${source.id}:${targetBranch}`;
+    const inFlight = this.githubWorkspacePreparationLocks.get(lockKey);
+    if (inFlight) return inFlight;
+
+    const prepared = this.createGithubWorkspaceFromRepo({
+      sourceId: source.id,
+      workspaceName: input.workspaceName,
+      projectName: input.projectName,
+      targetBranch,
+      authToken: input.authToken
+    });
+    this.githubWorkspacePreparationLocks.set(lockKey, prepared);
+    try {
+      return await prepared;
+    } finally {
+      if (this.githubWorkspacePreparationLocks.get(lockKey) === prepared) {
+        this.githubWorkspacePreparationLocks.delete(lockKey);
+      }
+    }
+  }
+
+  private async createGithubWorkspaceFromRepo(input: {
+    sourceId: string;
+    workspaceName?: string;
+    projectName?: string;
+    targetBranch: string;
+    authToken?: string;
+  }): Promise<Workspace> {
+    const state = await this.store.read();
+    const source = this.findGithubSource(state, input.sourceId);
+    if (!source) throw new NotFoundError("GitHub repo source not found for workspace preparation.");
+
     const projectName = input.projectName ?? source.fullName;
+    const targetBranch = normalizeTargetBranch(input.targetBranch);
+    const existingWorkspaceSource = state.gitWorkspaceSources.find((item) => item.repoSourceId === source.id && item.targetBranch === targetBranch);
+    const existingWorkspace = existingWorkspaceSource ? state.workspaces.find((workspace) => workspace.id === existingWorkspaceSource.workspaceId) : undefined;
+    if (existingWorkspace) {
+      existingWorkspace.lastUsedAt = new Date().toISOString();
+      state.currentWorkspaceId = existingWorkspace.id;
+      await this.store.write(state);
+      this.logger.info("GitHub workspace already prepared (post-lock)", { workspaceId: existingWorkspace.id, repoSourceId: source.id, targetBranch });
+      return attachWorkspaceSource(existingWorkspace, state);
+    }
+
+    const now = new Date().toISOString();
     const projectSlug = slugify(projectName);
     let project = state.projects.find((item) => item.slug === projectSlug);
     if (!project) {
@@ -359,6 +442,26 @@ export class RuntimeController {
       await this.store.write(state);
       throw error;
     }
+  }
+
+  private createGithubAppJwtSafe(appId: string, privateKey: string): string {
+    const normalized = normalizePrivateKey(privateKey);
+    let key: ReturnType<typeof crypto.createPrivateKey>;
+    try {
+      key = crypto.createPrivateKey(normalized ?? privateKey);
+    } catch (error) {
+      throw new PolicyDeniedError("GitHub App private key could not be loaded. Use the generated private key from your GitHub App.");
+    }
+    const now = Math.floor(Date.now() / 1000);
+    const header = base64UrlJson({ alg: "RS256", typ: "JWT" });
+    const payload = base64UrlJson({
+      iat: now - 60,
+      exp: now + 9 * 60,
+      iss: appId
+    });
+    const signingInput = `${header}.${payload}`;
+    const signature = crypto.createSign("RSA-SHA256").update(signingInput).sign(key).toString("base64url");
+    return `${signingInput}.${signature}`;
   }
 
   async refreshGithubWorkspace(input: { workspaceId?: string; authToken?: string } = {}): Promise<Workspace & { refreshed: boolean; sourceHeadSha: string }> {
@@ -1605,7 +1708,7 @@ export class RuntimeController {
     if (!appConfig.appId) throw new PolicyDeniedError("GitHub App ID is required. Configure it in the GitHub screen.");
     if (!repoSource.installationId) throw new PolicyDeniedError("This repo source needs a GitHub App installation ID.");
     const privateKey = await this.githubPrivateKey();
-    const jwt = createGithubAppJwt(appConfig.appId, privateKey);
+    const jwt = this.createGithubAppJwtSafe(appConfig.appId, privateKey);
     const response = await githubJson(appConfig.apiBaseUrl, `/app/installations/${repoSource.installationId}/access_tokens`, {
       method: "POST",
       token: jwt,
@@ -1625,8 +1728,17 @@ export class RuntimeController {
 
   private async githubPrivateKey(): Promise<string> {
     const appConfig = await this.githubAppConfig();
-    if (appConfig.privateKey) return appConfig.privateKey;
-    if (this.config.githubAppPrivateKeyPath) return fs.readFile(this.config.githubAppPrivateKeyPath, "utf8");
+    if (appConfig.privateKey) {
+      const normalized = normalizePrivateKey(appConfig.privateKey);
+      if (!normalized) throw new PolicyDeniedError("GitHub App private key is empty. Paste a valid private key.");
+      return normalized;
+    }
+    if (this.config.githubAppPrivateKeyPath) {
+      const fileKey = await fs.readFile(this.config.githubAppPrivateKeyPath, "utf8");
+      const normalized = normalizePrivateKey(fileKey);
+      if (!normalized) throw new PolicyDeniedError("GitHub App private key file is empty. Update VYNODEA_GITHUB_APP_PRIVATE_KEY_PATH.");
+      return normalized;
+    }
     throw new PolicyDeniedError("GitHub App private key is required. Paste it in the GitHub screen.");
   }
 
@@ -1644,7 +1756,7 @@ export class RuntimeController {
       const appConfig = await this.githubAppConfig();
       if (!appConfig.appId) return { ok: false, error: "GitHub App ID is not configured." };
       const privateKey = await this.githubPrivateKey();
-      const jwt = createGithubAppJwt(appConfig.appId, privateKey);
+      const jwt = this.createGithubAppJwtSafe(appConfig.appId, privateKey);
       const response = await githubJson(appConfig.apiBaseUrl, "/app", { method: "GET", token: jwt });
       return { ok: true, appName: response.name, appUrl: response.html_url };
     } catch (error) {
@@ -1657,7 +1769,7 @@ export class RuntimeController {
     const appConfig = await this.githubAppConfig();
     if (!appConfig.appId) throw new PolicyDeniedError("GitHub App is not configured. Add your App ID and private key in the GitHub screen.");
     const privateKey = await this.githubPrivateKey();
-    const jwt = createGithubAppJwt(appConfig.appId, privateKey);
+    const jwt = this.createGithubAppJwtSafe(appConfig.appId, privateKey);
 
     const installations: Array<{ id: number; account: { login: string } }> = (await githubJson(appConfig.apiBaseUrl, "/app/installations", { method: "GET", token: jwt })) as any;
     const repos: Array<{ fullName: string; cloneUrl: string; defaultBranch: string; installationId: string; private: boolean }> = [];
@@ -2124,23 +2236,26 @@ function normalizeTargetBranch(input: string): string {
   return branch;
 }
 
+function normalizePrivateKey(input: string): string | undefined {
+  if (!input) return undefined;
+  let value = input.trim();
+  if (!value) return undefined;
+  if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+    value = value.slice(1, -1).trim();
+  }
+  return value
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function workspaceWorkBranch(workspace: Workspace, targetBranch: string): string {
   const branch = `vynodea/work/${slugify(targetBranch) || "branch"}-${workspace.id.replace(/^ws_/, "")}`;
   assertSafeGitRef(branch);
   return branch;
-}
-
-function createGithubAppJwt(appId: string, privateKey: string): string {
-  const now = Math.floor(Date.now() / 1000);
-  const header = base64UrlJson({ alg: "RS256", typ: "JWT" });
-  const payload = base64UrlJson({
-    iat: now - 60,
-    exp: now + 9 * 60,
-    iss: appId
-  });
-  const signingInput = `${header}.${payload}`;
-  const signature = crypto.createSign("RSA-SHA256").update(signingInput).sign(privateKey).toString("base64url");
-  return `${signingInput}.${signature}`;
 }
 
 function base64UrlJson(input: Record<string, unknown>): string {

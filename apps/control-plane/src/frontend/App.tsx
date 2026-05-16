@@ -38,6 +38,24 @@ export function App() {
   const connectionState = selectedRuntime ? runtimeConnectionState(selectedRuntime) : "missing";
   const pendingOAuth = useMemo(() => pendingOAuthFromReturnTo(), []);
   const localSetupAttempted = useRef(false);
+  const pendingActions = useRef(new Set<string>());
+  const [, touchAction] = useState(0);
+
+  function isActionPending(actionKey: string): boolean {
+    return pendingActions.current.has(actionKey);
+  }
+
+  async function runAction<T>(actionKey: string, handler: () => Promise<T>): Promise<T | undefined> {
+    if (pendingActions.current.has(actionKey)) return;
+    pendingActions.current.add(actionKey);
+    touchAction((value) => value + 1);
+    try {
+      return await handler();
+    } finally {
+      pendingActions.current.delete(actionKey);
+      touchAction((value) => value + 1);
+    }
+  }
 
   useEffect(() => {
     void loadInitialState();
@@ -116,61 +134,69 @@ export function App() {
 
   async function createRuntime(event: FormEvent) {
     event.preventDefault();
-    setError(null);
-    setStatus("Reserving runtime URL...");
-    try {
-      const runtime = await readResponse<RuntimeRegistration>(await api.api.runtimes.$post({ json: { slug, localService: localService || undefined } }));
-      setSlug("");
-      setLocalService("");
-      if (localSetup) {
-        localSetupAttempted.current = true;
+    await runAction("runtime:create", async () => {
+      setError(null);
+      setStatus("Reserving runtime URL...");
+      try {
+        const runtime = await readResponse<RuntimeRegistration>(await api.api.runtimes.$post({ json: { slug, localService: localService || undefined } }));
+        setSlug("");
+        setLocalService("");
+        if (localSetup) {
+          localSetupAttempted.current = true;
+          await loadSummary();
+          await configureRuntime(runtime.id);
+          return;
+        }
         await loadSummary();
-        await configureRuntime(runtime.id);
-        return;
+        const bundle = await loadBundle(runtime.id);
+        if (!bundle) return;
+        setSelectedBundle(bundle);
+        setStatus(`Reserved ${runtime.publicUrl}`);
+        addToast(`Runtime ${runtime.slug} reserved.`, "success");
+      } catch (error) {
+        setError(error instanceof Error ? error.message : String(error));
+        setStatus("Provisioning failed.");
+        addToast("Provisioning failed.", "error");
       }
-      await loadSummary();
-      await loadBundle(runtime.id);
-      setStatus(`Reserved ${runtime.publicUrl}`);
-      addToast(`Runtime ${runtime.slug} reserved.`, "success");
-    } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
-      setStatus("Provisioning failed.");
-      addToast("Provisioning failed.", "error");
-    }
+    });
   }
 
-  async function loadBundle(runtimeId: string): Promise<ConnectionBundle> {
-    setError(null);
-    setStatus("Generating setup command...");
-    try {
-      const bundle = await readResponse<ConnectionBundle>(await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } }));
-      setSelectedBundle(bundle);
-      setStatus("Setup command generated. Existing connectors keep working.");
-      return bundle;
-    } catch (e) {
-      setError(errorMessage(e));
-      setStatus("Failed to load bundle.");
-      throw e;
-    }
+  async function loadBundle(runtimeId: string): Promise<ConnectionBundle | undefined> {
+    return runAction(`bundle:load:${runtimeId}`, async () => {
+      setError(null);
+      setStatus("Generating setup command...");
+      try {
+        const bundle = await readResponse<ConnectionBundle>(await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } }));
+        setSelectedBundle(bundle);
+        setStatus("Setup command generated. Existing connectors keep working.");
+        return bundle;
+      } catch (e) {
+        setError(errorMessage(e));
+        setStatus("Failed to load bundle.");
+        throw e;
+      }
+    });
   }
 
   async function rotateConnectorToken(runtimeId: string) {
-    const confirmed = window.confirm("Rotate this connector token? Existing setup commands and configured machines for this runtime will stop working until reconfigured.");
-    if (!confirmed) return;
-    setError(null);
-    setStatus("Rotating connector token...");
-    try {
-      const bundle = await readResponse<ConnectionBundle>(await api.api.runtimes[":id"]["rotate-connector-token"].$post({ param: { id: runtimeId } }));
-      setSelectedBundle(bundle);
-      await loadSummary();
-      await loadGitHubStatus();
-      setStatus("Connector token rotated. Reconfigure any machines that should keep connecting.");
-      addToast("Connector token rotated.", "success");
-    } catch (e) {
-      setError(errorMessage(e));
-      setStatus("Token rotation failed.");
-      addToast("Token rotation failed.", "error");
-    }
+    await runAction(`runtime:${runtimeId}:rotate-token`, async () => {
+      const confirmed = window.confirm("Rotate this connector token? Existing setup commands and configured machines for this runtime will stop working until reconfigured.");
+      if (!confirmed) return;
+      setError(null);
+      setStatus("Rotating connector token...");
+      try {
+        const bundle = await readResponse<ConnectionBundle>(await api.api.runtimes[":id"]["rotate-connector-token"].$post({ param: { id: runtimeId } }));
+        setSelectedBundle(bundle);
+        await loadSummary();
+        await loadGitHubStatus();
+        setStatus("Connector token rotated. Reconfigure any machines that should keep connecting.");
+        addToast("Connector token rotated.", "success");
+      } catch (e) {
+        setError(errorMessage(e));
+        setStatus("Token rotation failed.");
+        addToast("Token rotation failed.", "error");
+      }
+    });
   }
 
   async function mockLogin() {
@@ -263,8 +289,15 @@ export function App() {
   }
 
   async function configureRuntime(runtimeId: string) {
-    const bundle = await loadBundle(runtimeId);
-    await configureLocal(bundle);
+    await runAction(`runtime:${runtimeId}:configure`, async () => {
+      const bundle = await loadBundle(runtimeId);
+      if (!bundle) return;
+      await configureLocal(bundle);
+    });
+  }
+
+  function runtimeConfigureActionPending(runtimeId: string): boolean {
+    return isActionPending(`runtime:${runtimeId}:configure`);
   }
 
   function copyToClipboard(text: string, label = "Copied") {
@@ -432,7 +465,7 @@ export function App() {
                       placeholder={summary?.runtimeLocalService ?? "http://127.0.0.1:3939"}
                     />
                   </label>
-                  <button type="submit" className="btn-primary">
+                  <button type="submit" className="btn-primary" disabled={isActionPending("runtime:create")}>
                     Reserve runtime URL
                   </button>
                 </form>
@@ -520,7 +553,7 @@ export function App() {
                   <div className="row">
                     <strong>Vynodea GitHub App</strong>
                     <span className={`badge ${githubStatus?.central.configured ? "badge-ok" : "badge-warn"}`}>
-                      {githubStatus?.central.configured ? "connected" : "not connected"}
+                      {githubStatus?.central.configured ? "ready" : "not configured"}
                     </span>
                   </div>
                   <p className="meta">
@@ -607,22 +640,32 @@ export function App() {
                     <a href={runtime.publicUrl} target="_blank" rel="noreferrer">
                       {runtime.publicUrl}
                     </a>
-                    <code>{runtime.targetUrl ?? "not connected"}</code>
+                    <code>{runtime.targetUrl ?? "not connected yet"}</code>
                     <span className="meta">{runtime.localService}</span>
                     {localSetup && !localConfigured ? (
                       <div className="button-row">
-                        <button type="button" className="btn-primary" onClick={() => configureRuntime(runtime.id)}>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          disabled={runtimeConfigureActionPending(runtime.id)}
+                          onClick={() => configureRuntime(runtime.id)}
+                        >
                           Configure this machine
                         </button>
                       </div>
                     ) : null}
-                    <details className="runtime-settings">
-                      <summary>Runtime settings</summary>
-                      <div className="button-row">
-                        <button type="button" onClick={() => loadBundle(runtime.id)}>
+                      <details className="runtime-settings">
+                        <summary>Runtime settings</summary>
+                        <div className="button-row">
+                          <button type="button" disabled={isActionPending(`bundle:load:${runtime.id}`)} onClick={() => loadBundle(runtime.id)}>
                           Show setup details
                         </button>
-                        <button type="button" className="btn-danger" onClick={() => rotateConnectorToken(runtime.id)}>
+                        <button
+                          type="button"
+                          className="btn-danger"
+                          disabled={isActionPending(`runtime:${runtime.id}:rotate-token`)}
+                          onClick={() => rotateConnectorToken(runtime.id)}
+                        >
                           Rotate connector token
                         </button>
                       </div>
@@ -691,7 +734,12 @@ export function App() {
                     </label>
                   </details>
                   {localSetup && !localConfigured ? (
-                    <button type="button" className="btn-primary" onClick={() => configureLocal(selectedBundle)}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={runtimeConfigureActionPending(selectedBundle.runtimeId)}
+                      onClick={() => configureRuntime(selectedBundle.runtimeId)}
+                    >
                       Configure this machine
                     </button>
                   ) : null}
@@ -914,7 +962,7 @@ function runtimeConnectionState(runtime: RuntimeListItem): ConnectionState {
 function connectionLabel(state: ConnectionState): string {
   if (state === "connected") return "connected now";
   if (state === "stale") return "stale";
-  if (state === "not-connected") return "not connected";
+  if (state === "not-connected") return "disconnected";
   return "not started";
 }
 
@@ -931,7 +979,7 @@ function githubConnectionLabel(status: GitHubStatus | null): string {
   if (status.connections.length) return `${status.connections.length} connected`;
   if (status.central.configured) return "ready";
   if (status.custom.enabled) return "custom only";
-  return "not connected";
+  return "not configured";
 }
 
 function githubConnectionDetail(connection: GitHubStatus["connections"][number]): string {

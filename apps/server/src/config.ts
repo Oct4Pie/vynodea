@@ -92,7 +92,18 @@ export function loadConfig(): RuntimeConfig {
 
 function normalizePrivateKey(input: string | undefined): string | undefined {
   if (!input) return undefined;
-  return input.includes("\\n") ? input.replaceAll("\\n", "\n") : input;
+  let value = input.trim();
+  if (!value) return undefined;
+  if ((value.startsWith("\"") && value.endsWith("\"")) || (value.startsWith("'") && value.endsWith("'"))) {
+    value = value.slice(1, -1).trim();
+  }
+  return value
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 function readPersistedApprovalSecret(filePath: string): string | undefined {
