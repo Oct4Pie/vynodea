@@ -32,6 +32,8 @@ import type {
 } from "../shared/types.js";
 import { publicUser } from "../shared/auth.js";
 
+const GITHUB_REPOSITORY_INSERT_CHUNK_SIZE = 5;
+
 export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository, GitHubConnectionRepository {
   private readonly db;
 
@@ -288,7 +290,9 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
 
   async replaceGithubAppRepositoriesForConnection(connectionId: string, repositories: GitHubAppRepository[]): Promise<void> {
     await this.db.delete(githubAppRepositories).where(eq(githubAppRepositories.connectionId, connectionId));
-    if (repositories.length) await this.db.insert(githubAppRepositories).values(repositories.map(githubRepositoryToRecord));
+    for (let index = 0; index < repositories.length; index += GITHUB_REPOSITORY_INSERT_CHUNK_SIZE) {
+      await this.db.insert(githubAppRepositories).values(repositories.slice(index, index + GITHUB_REPOSITORY_INSERT_CHUNK_SIZE).map(githubRepositoryToRecord));
+    }
   }
 }
 

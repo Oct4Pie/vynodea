@@ -32,10 +32,10 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
         method: c.req.method,
         path: url.pathname,
         status,
-        message: error instanceof Error ? error.message : String(error)
+        message: privateErrorSummary(error)
       })
     );
-    return c.json({ error: error instanceof Error ? error.message : String(error) }, status as 400 | 404 | 409 | 413 | 429 | 500);
+    return c.json({ error: publicErrorMessage(error) }, status as 400 | 401 | 403 | 404 | 409 | 413 | 429 | 500);
   });
 
   const routes = app
@@ -219,4 +219,21 @@ function bearerToken(c: Context): string {
   const token = auth.match(/^Bearer\s+(.+)$/iu)?.[1];
   if (!token) throw new HttpError(401, "Connector API requires a Bearer connector token.");
   return token;
+}
+
+function publicErrorMessage(error: unknown): string {
+  if (error instanceof HttpError) return error.message;
+  if (error instanceof z.ZodError) return "Invalid request.";
+  return "Internal server error.";
+}
+
+function privateErrorSummary(error: unknown): string {
+  if (error instanceof HttpError || error instanceof z.ZodError) return publicErrorMessage(error);
+  if (error instanceof Error) return `${error.name || "Error"}: ${redactInternalErrorMessage(error.message)}`;
+  return redactInternalErrorMessage(String(error));
+}
+
+function redactInternalErrorMessage(message: string): string {
+  if (message.includes("Failed query:") || message.includes("params:")) return "database query failed";
+  return message.length > 300 ? `${message.slice(0, 300)}...` : message;
 }

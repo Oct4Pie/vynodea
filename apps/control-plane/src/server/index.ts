@@ -44,7 +44,7 @@ export async function startControlPlaneServer(input: { config?: ControlPlaneConf
       await serveStatic({ res, url, staticRoot });
     } catch (error) {
       const status = error instanceof HttpError ? error.status : 500;
-      sendJson(res, status, { error: error instanceof Error ? error.message : String(error) });
+      sendJson(res, status, { error: error instanceof HttpError ? error.message : "Internal server error." });
     }
   });
 

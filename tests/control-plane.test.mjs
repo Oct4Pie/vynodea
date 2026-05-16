@@ -11,9 +11,11 @@ import { CloudflareTunnelProvider } from "../apps/control-plane/dist/server/clou
 import { ControlPlaneService } from "../apps/control-plane/dist/server/controlPlane.js";
 import { startControlPlaneServer } from "../apps/control-plane/dist/server/index.js";
 import { JsonRuntimeRepository } from "../apps/control-plane/dist/server/stateStore.js";
+import { createControlPlaneApi } from "../apps/control-plane/dist/shared/api.js";
 import { ControlPlaneMcpOAuthService } from "../apps/control-plane/dist/shared/mcpOAuth.js";
 import { runtimeRegistrationActiveSlugIndexName } from "../apps/control-plane/dist/shared/schema.js";
 import { controlPlaneMigrationSignatures } from "../apps/control-plane/dist/shared/schemaIntrospection.js";
+import { D1RuntimeRepository } from "../apps/control-plane/dist/worker/worker/d1Repository.js";
 import worker from "../apps/control-plane/dist/worker/worker.js";
 
 test("control plane D1 migration is generated from the Drizzle schema shape", async () => {
@@ -60,6 +62,52 @@ test("control plane D1 migration is generated from the Drizzle schema shape", as
     assert.deepEqual(migratedColumns, expectedSignature);
   }
   assert.match(migrationSql, new RegExp(`${runtimeRegistrationActiveSlugIndexName}[\\s\\S]*WHERE[\\s\\S]*status[\\s\\S]*revoked`));
+});
+
+test("control plane API redacts unexpected internal errors", async () => {
+  const api = createControlPlaneApi({
+    service: {
+      async summary() {
+        throw new Error('Failed query: insert into "github_app_repositories" values (...)\nparams: private-repository-name');
+      }
+    },
+    anonymousUserId: "user_error"
+  });
+
+  const response = await api.fetch(new Request("https://vynodea.dev/api/summary"));
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), { error: "Internal server error." });
+});
+
+test("D1 GitHub repository replacement chunks large installations", async () => {
+  const db = new FakeD1({ maxParams: 100 });
+  const repository = new D1RuntimeRepository(db);
+  const repositories = Array.from({ length: 70 }, (_, index) => ({
+    id: `ghrepo_${index}`,
+    userId: "user_large",
+    connectionId: "ghc_large",
+    installationId: "132768439",
+    owner: "Oct4Pie",
+    repo: `repo-${index}`,
+    fullName: `Oct4Pie/repo-${index}`,
+    cloneUrl: `https://github.com/Oct4Pie/repo-${index}.git`,
+    htmlUrl: `https://github.com/Oct4Pie/repo-${index}`,
+    defaultBranch: "main",
+    private: index % 2 === 0,
+    permissionsJson: JSON.stringify({ contents: "read" }),
+    selected: true,
+    createdAt: "2026-05-16T03:23:43.465Z",
+    updatedAt: "2026-05-16T03:23:43.465Z"
+  }));
+
+  await repository.replaceGithubAppRepositoriesForConnection("ghc_large", repositories);
+
+  const listed = await repository.listGithubAppRepositoriesForConnection("ghc_large");
+  assert.equal(listed.length, 70);
+  assert.equal(listed[0].connectionId, "ghc_large");
+  assert.equal(listed[0].private, true);
+  assert.ok(db.githubRepositoryInsertParamCounts.length > 1);
+  assert.ok(db.githubRepositoryInsertParamCounts.every((count) => count <= 100));
 });
 
 test("control plane API provisions runtime slugs and returns connection bundles", async () => {
@@ -1017,6 +1065,12 @@ class FakeD1 {
   userRows = [];
   sessionRows = [];
   oauthStateRows = [];
+  githubRepositoryRows = [];
+  githubRepositoryInsertParamCounts = [];
+
+  constructor(input = {}) {
+    this.maxParams = input.maxParams ?? Infinity;
+  }
 
   prepare(sql) {
     const db = this;
@@ -1075,10 +1129,17 @@ class FakeD1 {
         const row = db.oauthStateRows.find((row) => row.state === params[0] && row.provider === params[1] && row.expires_at > params[2]);
         return row ? [row] : [];
       }
+      if (sql.includes('from "github_app_repositories"') && sql.includes('"connection_id" = ?')) {
+        return [...db.githubRepositoryRows].filter((row) => row.connection_id === params[0]).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+      }
+      if (sql.includes('from "github_app_repositories"') && sql.includes('"user_id" = ?')) {
+        return [...db.githubRepositoryRows].filter((row) => row.user_id === params[0]).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+      }
       throw new Error(`Unsupported D1 select query: ${sql}`);
     };
     return {
       bind(...input) {
+        if (input.length > db.maxParams) throw new Error(`too many bound parameters: ${input.length}`);
         params = input;
         return this;
       },
@@ -1211,6 +1272,33 @@ class FakeD1 {
           db.oauthStateRows = db.oauthStateRows.filter((row) => row.state !== params[0]);
           return { success: true, meta: {} };
         }
+        if (sql.startsWith('delete from "github_app_repositories"')) {
+          db.githubRepositoryRows = db.githubRepositoryRows.filter((row) => row.connection_id !== params[0]);
+          return { success: true, meta: {} };
+        }
+        if (sql.startsWith('insert into "github_app_repositories"')) {
+          db.githubRepositoryInsertParamCounts.push(params.length);
+          for (let index = 0; index < params.length; index += 15) {
+            db.githubRepositoryRows.push({
+              id: params[index],
+              user_id: params[index + 1],
+              connection_id: params[index + 2],
+              installation_id: params[index + 3],
+              owner: params[index + 4],
+              repo: params[index + 5],
+              full_name: params[index + 6],
+              clone_url: params[index + 7],
+              html_url: params[index + 8],
+              default_branch: params[index + 9],
+              private: params[index + 10],
+              permissions_json: params[index + 11],
+              selected: params[index + 12],
+              created_at: params[index + 13],
+              updated_at: params[index + 14]
+            });
+          }
+          return { success: true, meta: {} };
+        }
         throw new Error(`Unsupported D1 run query: ${sql}`);
       }
     };
@@ -1218,6 +1306,7 @@ class FakeD1 {
 }
 
 function rowToValues(sql, row) {
+  if (sql.includes('from "github_app_repositories"')) return rowToGithubRepositoryValues(row);
   if (sql.includes('from "runtime_connector_tokens"')) return rowToRuntimeConnectorTokenValues(row);
   if (sql.includes('from "users"')) return rowToUserValues(row);
   if (sql.includes('from "sessions"')) return rowToSessionValues(row);
@@ -1257,4 +1346,24 @@ function rowToSessionValues(row) {
 
 function rowToOAuthStateValues(row) {
   return [row.state, row.provider, row.return_to, row.created_at, row.expires_at];
+}
+
+function rowToGithubRepositoryValues(row) {
+  return [
+    row.id,
+    row.user_id,
+    row.connection_id,
+    row.installation_id,
+    row.owner,
+    row.repo,
+    row.full_name,
+    row.clone_url,
+    row.html_url,
+    row.default_branch,
+    row.private,
+    row.permissions_json,
+    row.selected,
+    row.created_at,
+    row.updated_at
+  ];
 }
