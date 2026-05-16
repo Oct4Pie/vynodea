@@ -96,20 +96,7 @@ export class ControlPlaneService {
       mcpUrl: `${runtime.publicUrl}/mcp`,
       connectorToken: token,
       connectorRegistrationEndpoint,
-      vynodeaCommand: [
-        "vynodea",
-        "expose",
-        "cloudflare",
-        "--quick",
-        "--auth",
-        "central",
-        "--public-url",
-        runtime.publicUrl,
-        "--register",
-        this.config.publicBaseUrl,
-        "--connector-token",
-        token
-      ],
+      vynodeaCommand: ["vynodea", "start", "--cloud"],
       env: {
         VYNODEA_PUBLIC_URL: runtime.publicUrl,
         VYNODEA_OAUTH_ENABLED: "true",

@@ -9,7 +9,8 @@ const state = {
   githubAppRepos: [],
   githubAppRepoOptions: { state: "idle", message: "" },
   githubAppRepoQuery: "",
-  githubIncludedRepoQuery: ""
+  githubIncludedRepoQuery: "",
+  pendingActions: new Set()
 };
 
 let cloudSetupPoll = null;
@@ -89,6 +90,17 @@ const refs = {
   outputSubtitle: byId("output-subtitle"),
   settingsLoadDiff: byId("settings-load-diff")
 };
+
+function actionLockKey(action, ...parts) {
+  return `${action}:${parts
+    .map((part) => String(part ?? "").trim())
+    .filter(Boolean)
+    .join("|")}`;
+}
+
+function pluralize(count, singular, plural) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
 
 // Global event listeners
 refs.refresh.addEventListener("click", () => void loadSummary());
@@ -276,7 +288,13 @@ async function loadSummary() {
     const workspaceCount = summary.workspaces?.length ?? 0;
     const repoCount = summary.githubRepos?.length ?? 0;
     const pending = summary.pendingApprovals ?? 0;
-    setStatus(`${workspaceCount} workspace(s), ${repoCount} GitHub repo(s), ${pending} pending approval(s)`);
+    setStatus(
+      `${pluralize(workspaceCount, "workspace", "workspaces")} · ${pluralize(repoCount, "linked GitHub repository", "linked GitHub repositories")} · ${pluralize(
+        pending,
+        "pending approval",
+        "pending approvals"
+      )}`
+    );
     updateCopyMcpButton();
   } catch (error) {
     setStatus(errorMessage(error));
@@ -320,12 +338,12 @@ function renderAll(summary) {
 function renderOverviewActions(summary) {
   if (!refs.overviewActions) return;
   const active = summary.activeWorkspace;
-  const workspaceButton = actionButton(active ? "Open Active Workspace" : "Create Workspace", () => {
+  const workspaceButton = actionButton(active ? "Open active workspace" : "Go to workspaces", () => {
     if (active) navigate("workspace-detail", active.id);
     else navigate("workspaces");
   }, "primary");
   const githubReady = (summary.githubRepos?.length ?? 0) > 0 || Boolean(summary.githubStatus?.cloud?.configured || summary.githubStatus?.installUrl);
-  const githubButton = actionButton(githubReady ? "Manage Repositories" : "Connect GitHub", () => navigate("github"));
+  const githubButton = actionButton(githubReady ? "Manage included repos" : "Connect GitHub", () => navigate("github"));
   const changesButton = actionButton("Review Changes", () => {
     if (active) navigate("workspace-detail", active.id, "git");
   }, active ? "primary" : "");
@@ -341,14 +359,18 @@ function renderStats(summary) {
     stat("Client URL", clientUrl ?? "not running", remoteMcpUrl(summary) ? "Public URL for hosted clients." : "Local URL for clients on this machine."),
     stat("Active Workspace", active ? active.name : "none", active ? active.status : "Create or select a workspace."),
     stat("Approvals", String(summary.pendingApprovals ?? 0), summary.runtime?.approvalRespondEnabled ? "Approval password ready." : "Set an approval password in System."),
-    stat("Processes", String(runningProcesses), `${summary.services?.length ?? 0} service(s), ${summary.previews?.length ?? 0} preview(s).`)
+    stat(
+      "Processes",
+      String(runningProcesses),
+      `${pluralize(summary.services?.length ?? 0, "service", "services")}, ${pluralize(summary.previews?.length ?? 0, "preview", "previews")}`
+    )
   );
 }
 
 function renderSetup(summary) {
   const githubCloud = summary.githubStatus?.cloud;
   const githubDetail = (summary.githubRepos?.length ?? 0) > 0
-    ? `${summary.githubRepos.length} repo(s) ready for workspaces.`
+    ? `${summary.githubRepos.length} ${summary.githubRepos.length === 1 ? "repository is" : "repositories are"} ready for workspaces.`
     : githubCloud?.configured
       ? "Vynodea GitHub App is ready. Repositories appear automatically after GitHub is connected."
       : "Connect Vynodea Cloud or use the self-hosted GitHub App settings.";
@@ -480,19 +502,19 @@ function workspaceCard(workspace, isActive) {
 
   const switchBtn = card.querySelector('[data-action="switch"]');
   switchBtn?.addEventListener("click", () => {
-    withLoading(switchBtn, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/switch`, {}, "Workspace switched."));
+    withLoading(switchBtn, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/switch`, {}, "Workspace switched."), actionLockKey("workspace-switch", workspace.id));
   });
   const startBtn = card.querySelector('[data-action="start"]');
   startBtn?.addEventListener("click", () => {
-    withLoading(startBtn, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/start`, {}, "Workspace started."));
+    withLoading(startBtn, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/start`, {}, "Workspace started."), actionLockKey("workspace-start", workspace.id));
   });
   const stopBtn = card.querySelector('[data-action="stop"]');
   stopBtn?.addEventListener("click", () => {
-    withLoading(stopBtn, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/stop`, {}, "Workspace stopped."));
+    withLoading(stopBtn, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/stop`, {}, "Workspace stopped."), actionLockKey("workspace-stop", workspace.id));
   });
   const refreshBtn = card.querySelector('[data-action="refresh"]');
   refreshBtn?.addEventListener("click", () => {
-    withLoading(refreshBtn, () => refreshGithubWorkspace(workspace.id));
+    withLoading(refreshBtn, () => refreshGithubWorkspace(workspace.id), actionLockKey("workspace-refresh", workspace.id));
   });
 
   return card;
@@ -529,15 +551,15 @@ function renderActiveWorkspaceCard(workspace) {
 
   const switchBtn2 = card.querySelector('[data-action="switch"]');
   switchBtn2?.addEventListener("click", () => {
-    withLoading(switchBtn2, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/switch`, {}, "Workspace switched."));
+    withLoading(switchBtn2, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/switch`, {}, "Workspace switched."), actionLockKey("workspace-switch", workspace.id));
   });
   const startBtn2 = card.querySelector('[data-action="start"]');
   startBtn2?.addEventListener("click", () => {
-    withLoading(startBtn2, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/start`, {}, "Workspace started."));
+    withLoading(startBtn2, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/start`, {}, "Workspace started."), actionLockKey("workspace-start", workspace.id));
   });
   const stopBtn2 = card.querySelector('[data-action="stop"]');
   stopBtn2?.addEventListener("click", () => {
-    withLoading(stopBtn2, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/stop`, {}, "Workspace stopped."));
+    withLoading(stopBtn2, () => postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/stop`, {}, "Workspace stopped."), actionLockKey("workspace-stop", workspace.id));
   });
   card.querySelector('[data-action="view"]')?.addEventListener("click", () => {
     navigate("workspace-detail", workspace.id);
@@ -703,7 +725,7 @@ async function commitWorkspace(event) {
       toast("Changes committed.", "success");
       form.reset();
       await renderGitTab(state.currentWorkspaceId);
-    });
+    }, actionLockKey("workspace-commit", state.currentWorkspaceId, "single"));
   } catch (error) {
     toast(errorMessage(error), "error");
   }
@@ -716,11 +738,15 @@ async function commitAllWorkspace() {
     return;
   }
   try {
-    await withLoading(byId("ws-commit-all"), async () => {
-      await postJson(`/admin/workspaces/${encodeURIComponent(state.currentWorkspaceId)}/git-commit`, { message: message.trim() });
-      toast("All changes committed.", "success");
-      await renderGitTab(state.currentWorkspaceId);
-    });
+    await withLoading(
+      byId("ws-commit-all"),
+      async () => {
+        await postJson(`/admin/workspaces/${encodeURIComponent(state.currentWorkspaceId)}/git-commit`, { message: message.trim() });
+        toast("All changes committed.", "success");
+        await renderGitTab(state.currentWorkspaceId);
+      },
+      actionLockKey("workspace-commit", state.currentWorkspaceId, "all")
+    );
   } catch (error) {
     toast(errorMessage(error), "error");
   }
@@ -744,7 +770,9 @@ function renderWsProcesses(processes) {
           titleLine(p.cmd, [badge(p.status, p.status === "running" ? "ok" : "muted"), badge(p.risk, riskTone(p.risk))]),
           div("actions", [
             actionButton("Logs", () => loadProcessLogs(p.id)),
-            p.status === "running" ? actionButton("Stop", (e) => withLoading(e.currentTarget, () => stopProcess(p.id)), "danger") : null
+            p.status === "running"
+              ? actionButton("Stop", (e) => withLoading(e.currentTarget, () => stopProcess(p.id), actionLockKey("process-stop", p.id)), "danger")
+              : null
           ])
         ]),
         meta(`${p.id} / ${p.cwd} / ${formatDate(p.startedAt)}`),
@@ -763,10 +791,10 @@ function renderWsServices(services) {
         row([
           titleLine(s.name, [badge(s.status, statusTone(s.status)), badge(s.role)]),
           div("actions", [
-            actionButton("Start", (e) => withLoading(e.currentTarget, () => serviceAction(s.name, "start"))),
-            actionButton("Restart", (e) => withLoading(e.currentTarget, () => serviceAction(s.name, "restart"))),
+            actionButton("Start", (e) => withLoading(e.currentTarget, () => serviceAction(s.name, "start"), actionLockKey("service-start", state.currentWorkspaceId, s.name))),
+            actionButton("Restart", (e) => withLoading(e.currentTarget, () => serviceAction(s.name, "restart"), actionLockKey("service-restart", state.currentWorkspaceId, s.name))),
             actionButton("Logs", () => loadServiceLogs(s.name)),
-            actionButton("Stop", (e) => withLoading(e.currentTarget, () => serviceAction(s.name, "stop")), "danger")
+            actionButton("Stop", (e) => withLoading(e.currentTarget, () => serviceAction(s.name, "stop"), actionLockKey("service-stop", state.currentWorkspaceId, s.name)), "danger")
           ])
         ]),
         meta(s.image),
@@ -784,7 +812,12 @@ function renderWsPreviews(previews) {
       item([
         row([
           titleLine(`Port ${p.port}`, [badge(p.status, p.status === "open" ? "ok" : "muted")]),
-          div("actions", [linkButton("Open", p.url), p.status === "open" ? actionButton("Close", (e) => withLoading(e.currentTarget, () => closePreview(p.id)), "danger") : null])
+          div("actions", [
+            linkButton("Open", p.url),
+            p.status === "open"
+              ? actionButton("Close", (e) => withLoading(e.currentTarget, () => closePreview(p.id), actionLockKey("preview-close", p.id)), "danger")
+              : null
+          ])
         ]),
         code(p.url),
         meta(`${p.host}:${p.hostPort} / ${formatDate(p.createdAt)}`)
@@ -804,7 +837,7 @@ function renderWsPrDrafts(drafts) {
           div("actions", [
             actionButton("Diff", () => loadPrDraftDiff(draft.id)),
             draft.status === "draft"
-              ? actionButton("Publish", (e) => withLoading(e.currentTarget, () => publishPrDraft(draft.id)), "primary")
+              ? actionButton("Publish", (e) => withLoading(e.currentTarget, () => publishPrDraft(draft.id), actionLockKey("publish-pr", draft.id)), "primary")
               : linkButton("Open PR", draft.publishedUrl)
           ])
         ]),
@@ -864,8 +897,8 @@ function approvalActions(approval) {
     return div("actions", [actionButton("Set Password", () => navigate("settings"), "primary")]);
   }
   return div("actions", [
-    actionButton("Approve", (e) => withLoading(e.currentTarget, () => respondApproval(approval.id, "approved"))),
-    actionButton("Deny", (e) => withLoading(e.currentTarget, () => respondApproval(approval.id, "denied")), "danger")
+    actionButton("Approve", (e) => withLoading(e.currentTarget, () => respondApproval(approval.id, "approved"), actionLockKey("approval", approval.id, "approve"))),
+    actionButton("Deny", (e) => withLoading(e.currentTarget, () => respondApproval(approval.id, "denied"), actionLockKey("approval", approval.id, "deny")), "danger")
   ]);
 }
 
@@ -888,13 +921,13 @@ function renderGithub(repos, githubStatus) {
           titleLine(repo.fullName, [
             badge(repo.status, repo.status === "available" ? "ok" : "danger"),
             badge(repo.visibility ?? "unknown"),
-            workspace ? badge("workspace ready", "ok") : badge("not prepared", "muted")
+            workspace ? badge("workspace ready", "ok") : badge("not ready", "muted")
           ]),
           div("actions", [
             workspace
               ? actionButton("Open Workspace", () => navigate("workspace-detail", workspace.id), "primary")
-              : actionButton("Prepare Workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(repo.id)), "primary"),
-            actionButton("Remove from Runtime", (e) => withLoading(e.currentTarget, () => deleteGithubRepo(repo.id)), "danger")
+              : actionButton("Create workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(repo.id), actionLockKey("runtime-repo-workspace", repo.id)), "primary"),
+            actionButton("Remove from Runtime", (e) => withLoading(e.currentTarget, () => deleteGithubRepo(repo.id), actionLockKey("runtime-repo-remove", repo.id)), "danger")
           ])
         ]),
         meta(`Default branch: ${repo.targetBranch || repo.defaultBranch}. Branches are discoverable read-only through MCP.`),
@@ -952,7 +985,7 @@ function renderGithubCloudCard(cloud) {
         titleLine("Vynodea GitHub App", [badge("recommended", "info"), badge("not connected", "warn")]),
         div("actions", [actionButton("Connect Vynodea Cloud", () => setupCloudFromDashboard(), "primary")])
       ]),
-      meta(cloud?.error ?? "Connect this machine to your Vynodea account in the browser."),
+      meta(cloud?.error ?? "Open this machine in your browser and connect to your Vynodea account."),
       meta("This opens Vynodea Cloud, configures this machine through the local dashboard, then you can install the GitHub App from here."),
       meta("For self-hosted deployments, open the advanced section and enter your own GitHub App credentials.")
     ])
@@ -1081,9 +1114,8 @@ function availableGithubRepoItem(repo, included, allRepos, options) {
   checkbox.addEventListener("change", async () => {
     if (includedRepo) {
       if (checkbox.checked) return;
-      checkbox.disabled = true;
       try {
-        await removeGithubRepoFromRuntime(includedRepo.id, { confirmRemoval: false });
+        await withLoading(checkbox, () => removeGithubRepoFromRuntime(includedRepo.id, { confirmRemoval: false }), actionLockKey("available-repo-remove", includedRepo.id));
       } catch (error) {
         checkbox.checked = true;
         checkbox.disabled = false;
@@ -1109,8 +1141,8 @@ function availableGithubRepoItem(repo, included, allRepos, options) {
         includedRepo
           ? workspace
             ? actionButton("Open Workspace", () => navigate("workspace-detail", workspace.id), "primary")
-            : actionButton("Prepare Workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(includedRepo.id)), "primary")
-          : actionButton("Include in Runtime", (e) => withLoading(e.currentTarget, () => includeGithubRepos([repo])), "primary"),
+            : actionButton("Create workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(includedRepo.id), actionLockKey("available-repo-workspace", includedRepo.id)), "primary")
+          : actionButton("Include in Runtime", (e) => withLoading(e.currentTarget, () => includeGithubRepos([repo]), actionLockKey("available-repo-include", repo.id)), "primary"),
         linkButton("GitHub", repo.htmlUrl ?? `https://github.com/${repo.fullName}`)
       ])
     ]),
@@ -1120,7 +1152,15 @@ function availableGithubRepoItem(repo, included, allRepos, options) {
 }
 
 function batchIncludeButton(selected) {
-  const button = actionButton(selected.length ? `Include ${selected.length}` : "Include Selected", (e) => withLoading(e.currentTarget, () => includeGithubRepos(selected)), "primary");
+  const selectedKey = selected
+    .map((repo) => repo.fullName.toLowerCase())
+    .sort()
+    .join("|");
+  const button = actionButton(
+    selected.length ? `Include ${selected.length}` : "Include Selected",
+    (e) => withLoading(e.currentTarget, () => includeGithubRepos(selected), actionLockKey("available-repo-batch", selectedKey)),
+    "primary"
+  );
   button.disabled = selected.length === 0;
   return button;
 }
@@ -1204,7 +1244,7 @@ async function saveGithubAppConfig() {
       renderGithubApp();
       await discoverGithubRepos();
       await loadSummary();
-    });
+    }, actionLockKey("github-app-save"));
   } catch (error) {
     toast(errorMessage(error), "error");
   }
@@ -1222,7 +1262,7 @@ async function testGithubAppConfig() {
       }
       if (result.ok) await discoverGithubRepos();
       setStatus(result.ok ? `GitHub App connected: ${result.appName ?? ""}` : `GitHub App test failed: ${result.error ?? ""}`);
-    });
+    }, actionLockKey("github-app-test"));
   } catch (error) {
     setStatus(errorMessage(error));
     toast(errorMessage(error), "error");
@@ -1305,17 +1345,18 @@ async function createWorkspace(event) {
   const button = event.submitter;
   const form = event.currentTarget;
   const formData = new FormData(form);
+  const name = formString(formData, "name");
   await withLoading(button, async () => {
     await postAndRefresh(
       "/admin/workspaces",
       {
-        name: formString(formData, "name"),
+        name,
         projectName: formString(formData, "projectName") || undefined,
         template: formString(formData, "template") || undefined
       },
       "Workspace created."
     );
-  });
+  }, actionLockKey("workspace-create", name || "untitled"));
   form.reset();
 }
 
@@ -1324,18 +1365,23 @@ async function addGithubRepo(event) {
   const button = event.submitter;
   const form = event.currentTarget;
   const formData = new FormData(form);
-  await withLoading(button, async () => {
-    await postAndRefresh(
-      "/admin/github/repos",
-      {
-        fullName: formString(formData, "fullName"),
-        targetBranch: formString(formData, "targetBranch") || undefined,
-        installationId: formString(formData, "installationId") || undefined,
-        cloneUrl: formString(formData, "cloneUrl") || undefined
-      },
-      "GitHub repo source added."
-    );
-  });
+  const fullName = formString(formData, "fullName");
+  await withLoading(
+    button,
+    async () => {
+      await postAndRefresh(
+        "/admin/github/repos",
+        {
+          fullName,
+          targetBranch: formString(formData, "targetBranch") || undefined,
+          installationId: formString(formData, "installationId") || undefined,
+          cloneUrl: formString(formData, "cloneUrl") || undefined
+        },
+        "GitHub repo source added."
+      );
+    },
+    actionLockKey("github-repo-add", fullName)
+  );
   form.reset();
 }
 
@@ -1374,7 +1420,7 @@ async function saveApprovalSecret(event) {
     localStorage.setItem("vynodea.approvalSecret", state.approvalSecret);
     toast("Approval password set for this machine.", "success");
     await loadSummary();
-  });
+  }, actionLockKey("approval-secret-save"));
 }
 
 async function serviceAction(service, action) {
@@ -1401,8 +1447,15 @@ async function openPreview(event) {
   event.preventDefault();
   const form = event.currentTarget;
   const formData = new FormData(form);
-  await postAndRefresh("/admin/previews/open", { port: formString(formData, "port") }, "Preview opened.");
-  form.reset();
+  const port = formString(formData, "port");
+  await withLoading(
+    event.submitter,
+    async () => {
+      await postAndRefresh("/admin/previews/open", { port }, "Preview opened.");
+      form.reset();
+    },
+    actionLockKey("preview-open", port)
+  );
 }
 
 async function closePreview(previewId) {
@@ -1845,16 +1898,30 @@ function errorMessage(error) {
   return String(error);
 }
 
-async function withLoading(button, asyncFn) {
-  if (!button) return asyncFn();
-  const original = button.textContent;
+async function withLoading(button, asyncFn, actionKey) {
+  const effectiveActionKey = actionKey || button.dataset?.actionLockKey;
+  if (!button) {
+    if (effectiveActionKey && state.pendingActions.has(effectiveActionKey)) return;
+    if (effectiveActionKey) state.pendingActions.add(effectiveActionKey);
+    try {
+      return await asyncFn();
+    } finally {
+      if (effectiveActionKey) state.pendingActions.delete(effectiveActionKey);
+    }
+  }
+  if (effectiveActionKey && state.pendingActions.has(effectiveActionKey)) return;
+  if (effectiveActionKey) state.pendingActions.add(effectiveActionKey);
+  const isButton = button.tagName === "BUTTON";
+  const original = isButton ? button.textContent : null;
+  const wasDisabled = button.disabled;
   button.disabled = true;
-  button.textContent = "Working...";
+  if (isButton) button.textContent = "Working...";
   try {
     return await asyncFn();
   } finally {
-    button.disabled = false;
-    button.textContent = original;
+    button.disabled = wasDisabled;
+    if (isButton && original !== null) button.textContent = original;
+    if (effectiveActionKey) state.pendingActions.delete(effectiveActionKey);
   }
 }
 

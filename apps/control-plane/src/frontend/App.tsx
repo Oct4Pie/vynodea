@@ -357,7 +357,7 @@ export function App() {
           <section className="band">
             <div className="panel hero-panel">
               <div>
-                <h2>{selectedRuntime ? "Your runtime is ready to connect" : "Create your runtime URL"}</h2>
+                <h2>{selectedRuntime ? "Your runtime is ready to connect" : "Reserve your runtime URL"}</h2>
                 <p>
                   {selectedRuntime ? (
                     <>
@@ -433,7 +433,7 @@ export function App() {
                     />
                   </label>
                   <button type="submit" className="btn-primary">
-                    Create runtime URL
+                    Reserve runtime URL
                   </button>
                 </form>
               )}
@@ -465,7 +465,7 @@ export function App() {
                 </li>
                 <li className={`step ${selectedRuntime ? "done" : "current"}`}>
                   <div className="step-content">
-                    <strong>Create runtime URL</strong>
+                    <strong>Reserve runtime URL</strong>
                     <span>{selectedRuntime ? selectedRuntime.publicUrl : "Choose a slug above."}</span>
                   </div>
                 </li>
@@ -481,7 +481,7 @@ export function App() {
                   }`}
                 >
                   <div className="step-content">
-                    <strong>Connect this machine</strong>
+                    <strong>Configure local machine</strong>
                     <span>
                       {localSetupDetail(localSetup, localConfigured, selectedRuntime, summary?.runtimes.length ?? 0)}
                     </span>
@@ -520,7 +520,7 @@ export function App() {
                   <div className="row">
                     <strong>Vynodea GitHub App</strong>
                     <span className={`badge ${githubStatus?.central.configured ? "badge-ok" : "badge-warn"}`}>
-                      {githubStatus?.central.configured ? "ready" : "not configured"}
+                      {githubStatus?.central.configured ? "connected" : "not connected"}
                     </span>
                   </div>
                   <p className="meta">
@@ -612,7 +612,7 @@ export function App() {
                     {localSetup && !localConfigured ? (
                       <div className="button-row">
                         <button type="button" className="btn-primary" onClick={() => configureRuntime(runtime.id)}>
-                          Connect This Machine
+                          Configure this machine
                         </button>
                       </div>
                     ) : null}
@@ -620,10 +620,10 @@ export function App() {
                       <summary>Runtime settings</summary>
                       <div className="button-row">
                         <button type="button" onClick={() => loadBundle(runtime.id)}>
-                          Setup Command
+                          Show setup details
                         </button>
                         <button type="button" className="btn-danger" onClick={() => rotateConnectorToken(runtime.id)}>
-                          Rotate Token
+                          Rotate connector token
                         </button>
                       </div>
                     </details>
@@ -692,7 +692,7 @@ export function App() {
                   </details>
                   {localSetup && !localConfigured ? (
                     <button type="button" className="btn-primary" onClick={() => configureLocal(selectedBundle)}>
-                      Connect This Machine
+                      Configure this machine
                     </button>
                   ) : null}
                 </div>
@@ -896,10 +896,11 @@ function pickLocalSetupRuntime(runtimes: RuntimeListItem[], localSetup: LocalSet
 }
 
 function localSetupDetail(localSetup: LocalSetupRequest, configured: boolean, runtime: RuntimeListItem | undefined, runtimeCount: number): string {
-  if (!localSetup) return "Use Vynodea Local to connect this machine.";
+  if (!localSetup) return "Open this dashboard on your local machine to finish setup.";
   if (configured) return "Local CLI profile is configured.";
-  if (!runtime) return "Create a runtime URL to connect automatically.";
-  if (runtimeCount > 1 && !localSetup.runtimeSlug) return "Choose Connect This Machine on the runtime for this computer.";
+  if (!runtime) return "Reserve a runtime URL to connect automatically.";
+  if (runtimeCount > 1 && !localSetup.runtimeSlug)
+    return "Pick the runtime for this machine and click Configure this machine.";
   return "Configuring the local CLI profile...";
 }
 
@@ -914,7 +915,7 @@ function connectionLabel(state: ConnectionState): string {
   if (state === "connected") return "connected now";
   if (state === "stale") return "stale";
   if (state === "not-connected") return "not connected";
-  return "not set up";
+  return "not started";
 }
 
 function connectorDetail(runtime: RuntimeListItem | undefined): string {
@@ -928,9 +929,9 @@ function connectorDetail(runtime: RuntimeListItem | undefined): string {
 function githubConnectionLabel(status: GitHubStatus | null): string {
   if (!status) return "checking";
   if (status.connections.length) return `${status.connections.length} connected`;
-  if (status.central.configured) return "ready to connect";
+  if (status.central.configured) return "ready";
   if (status.custom.enabled) return "custom only";
-  return "not configured";
+  return "not connected";
 }
 
 function githubConnectionDetail(connection: GitHubStatus["connections"][number]): string {

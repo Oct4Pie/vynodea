@@ -725,7 +725,7 @@ function normalizePublicUrl(value?: string): string {
         "  vynodea start --cloud",
         "",
         "Manual Cloudflare setup:",
-        "  vynodea expose cloudflare --hostname runtime.example.com --bootstrap-secret <secret>"
+        "  vynodea expose cloudflare --hostname runtime.example.com --public-url https://runtime.example.com"
       ].join("\n")
     );
   }
