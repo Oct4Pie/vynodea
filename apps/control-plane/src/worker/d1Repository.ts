@@ -1,12 +1,38 @@
 import { and, desc, eq, gt, ne, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import type { AuthRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
-import { mcpOAuthAuthorizationCodes, mcpOAuthClients, mcpOAuthRefreshTokens, oauthStates, passwordCredentials, runtimeRegistrations, sessions, users } from "../shared/schema.js";
+import type { AuthRepository, GitHubConnectionRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
+import {
+  githubAppConnections,
+  githubAppRepositories,
+  mcpOAuthAuthorizationCodes,
+  mcpOAuthClients,
+  mcpOAuthRefreshTokens,
+  oauthStates,
+  passwordCredentials,
+  runtimeConnectorTokens,
+  runtimeRegistrations,
+  sessions,
+  users
+} from "../shared/schema.js";
 import { runtimeFromRecord, runtimeToRecord } from "../shared/runtimeMapper.js";
-import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, PasswordCredential, RuntimeRegistration } from "../shared/types.js";
+import type {
+  AuthenticatedSession,
+  ControlPlaneSession,
+  ControlPlaneUser,
+  GitHubAppConnection,
+  GitHubAppConnectionMode,
+  GitHubAppRepository,
+  McpOAuthAuthorizationCode,
+  McpOAuthClient,
+  McpOAuthRefreshToken,
+  OAuthState,
+  PasswordCredential,
+  RuntimeConnectorToken,
+  RuntimeRegistration
+} from "../shared/types.js";
 import { publicUser } from "../shared/auth.js";
 
-export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository {
+export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository, GitHubConnectionRepository {
   private readonly db;
 
   constructor(database: D1Database) {
@@ -66,6 +92,31 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
 
   async updateRuntime(runtime: RuntimeRegistration): Promise<void> {
     await this.db.update(runtimeRegistrations).set(runtimeToRecord(runtime)).where(eq(runtimeRegistrations.id, runtime.id));
+  }
+
+  async createRuntimeConnectorToken(input: RuntimeConnectorToken): Promise<void> {
+    await this.db.insert(runtimeConnectorTokens).values({
+      ...input,
+      lastUsedAt: input.lastUsedAt ?? null,
+      revokedAt: input.revokedAt ?? null
+    });
+  }
+
+  async findRuntimeConnectorToken(runtimeId: string, tokenHash: string): Promise<RuntimeConnectorToken | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(runtimeConnectorTokens)
+      .where(and(eq(runtimeConnectorTokens.runtimeId, runtimeId), eq(runtimeConnectorTokens.tokenHash, tokenHash)))
+      .limit(1);
+    return row && !row.revokedAt ? row : undefined;
+  }
+
+  async revokeRuntimeConnectorTokens(runtimeId: string, now: string): Promise<void> {
+    await this.db.update(runtimeConnectorTokens).set({ revokedAt: now }).where(eq(runtimeConnectorTokens.runtimeId, runtimeId));
+  }
+
+  async markRuntimeConnectorTokenUsed(tokenHash: string, now: string): Promise<void> {
+    await this.db.update(runtimeConnectorTokens).set({ lastUsedAt: now }).where(eq(runtimeConnectorTokens.tokenHash, tokenHash));
   }
 
   async upsertOAuthUser(input: OAuthUserInput): Promise<ControlPlaneUser> {
@@ -197,6 +248,48 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
   async revokeMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<void> {
     await this.db.update(mcpOAuthRefreshTokens).set({ revokedAt: now }).where(eq(mcpOAuthRefreshTokens.tokenHash, tokenHash));
   }
+
+  async listGithubAppConnectionsForUser(userId: string): Promise<GitHubAppConnection[]> {
+    const rows = await this.db.select().from(githubAppConnections).where(eq(githubAppConnections.userId, userId)).orderBy(desc(githubAppConnections.updatedAt));
+    return rows.map(githubConnectionFromRecord);
+  }
+
+  async findGithubAppConnectionForUser(userId: string, mode: GitHubAppConnectionMode, installationIdOrConnectionId: string): Promise<GitHubAppConnection | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(githubAppConnections)
+      .where(
+        and(
+          eq(githubAppConnections.userId, userId),
+          eq(githubAppConnections.mode, mode),
+          or(eq(githubAppConnections.id, installationIdOrConnectionId), eq(githubAppConnections.installationId, installationIdOrConnectionId))
+        )
+      )
+      .limit(1);
+    return row ? githubConnectionFromRecord(row) : undefined;
+  }
+
+  async upsertGithubAppConnection(input: GitHubAppConnection): Promise<void> {
+    const existing = await this.findGithubAppConnectionForUser(input.userId, input.mode, input.installationId);
+    const record = githubConnectionToRecord(input);
+    if (existing) await this.db.update(githubAppConnections).set(record).where(eq(githubAppConnections.id, existing.id));
+    else await this.db.insert(githubAppConnections).values(record);
+  }
+
+  async listGithubAppRepositoriesForUser(userId: string): Promise<GitHubAppRepository[]> {
+    const rows = await this.db.select().from(githubAppRepositories).where(eq(githubAppRepositories.userId, userId)).orderBy(desc(githubAppRepositories.updatedAt));
+    return rows.map(githubRepositoryFromRecord);
+  }
+
+  async listGithubAppRepositoriesForConnection(connectionId: string): Promise<GitHubAppRepository[]> {
+    const rows = await this.db.select().from(githubAppRepositories).where(eq(githubAppRepositories.connectionId, connectionId)).orderBy(desc(githubAppRepositories.updatedAt));
+    return rows.map(githubRepositoryFromRecord);
+  }
+
+  async replaceGithubAppRepositoriesForConnection(connectionId: string, repositories: GitHubAppRepository[]): Promise<void> {
+    await this.db.delete(githubAppRepositories).where(eq(githubAppRepositories.connectionId, connectionId));
+    if (repositories.length) await this.db.insert(githubAppRepositories).values(repositories.map(githubRepositoryToRecord));
+  }
 }
 
 function userFromRecord(user: typeof users.$inferSelect): ControlPlaneUser {
@@ -204,5 +297,39 @@ function userFromRecord(user: typeof users.$inferSelect): ControlPlaneUser {
     ...user,
     email: user.email ?? undefined,
     avatarUrl: user.avatarUrl ?? undefined
+  };
+}
+
+function githubConnectionFromRecord(record: typeof githubAppConnections.$inferSelect): GitHubAppConnection {
+  return {
+    ...record,
+    accountAvatarUrl: record.accountAvatarUrl ?? undefined,
+    lastSyncedAt: record.lastSyncedAt ?? undefined,
+    lastError: record.lastError ?? undefined
+  };
+}
+
+function githubConnectionToRecord(connection: GitHubAppConnection): typeof githubAppConnections.$inferInsert {
+  return {
+    ...connection,
+    accountAvatarUrl: connection.accountAvatarUrl ?? null,
+    lastSyncedAt: connection.lastSyncedAt ?? null,
+    lastError: connection.lastError ?? null
+  };
+}
+
+function githubRepositoryFromRecord(record: typeof githubAppRepositories.$inferSelect): GitHubAppRepository {
+  return {
+    ...record,
+    private: record.private === "true",
+    selected: record.selected === "true"
+  };
+}
+
+function githubRepositoryToRecord(repository: GitHubAppRepository): typeof githubAppRepositories.$inferInsert {
+  return {
+    ...repository,
+    private: String(repository.private),
+    selected: String(repository.selected)
   };
 }

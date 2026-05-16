@@ -296,6 +296,20 @@ function applyExternalOriginHeaders(req: IncomingMessage, config: RuntimeConfig)
 
 function sendUnauthorized(res: ServerResponse, oauth: OAuthRuntime, message: string): void {
   const metadata = oauth.protectedResourceMetadata();
-  res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${metadata.resource ? `${metadata.resource}`.replace(/\\/g, "\\\\").replace(/"/g, '\\"') : ""}"`);
+  res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl(metadata)}"`);
   sendText(res, 401, message);
+}
+
+function resourceMetadataUrl(metadata: Record<string, unknown>): string {
+  const resource = typeof metadata.resource === "string" ? metadata.resource : "";
+  try {
+    const url = new URL(resource);
+    return escapeAuthParam(`${url.origin}/.well-known/oauth-protected-resource`);
+  } catch {
+    return "";
+  }
+}
+
+function escapeAuthParam(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }

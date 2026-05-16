@@ -3,6 +3,7 @@ import { z } from "zod/v4";
 import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
 import type { ControlPlaneAuthService } from "./auth.js";
+import type { ControlPlaneGitHubAppService } from "./githubApp.js";
 import { RedirectError, type ControlPlaneMcpOAuthService } from "./mcpOAuth.js";
 import { createRuntimeRequestSchema } from "./validation.js";
 import { HttpError, redactedRuntime, redactedRuntimes, type ControlPlaneService } from "./controlPlane.js";
@@ -12,6 +13,7 @@ interface ControlPlaneApiDeps {
   service: ControlPlaneService;
   auth?: ControlPlaneAuthService;
   mcpOAuth?: ControlPlaneMcpOAuthService;
+  github?: ControlPlaneGitHubAppService;
   anonymousUserId?: string;
   afterRuntimeReserved?(runtime: RuntimeRegistration): void | Promise<void>;
   afterConnectorTargetUpdated?(runtime: RuntimeRegistration): void | Promise<void>;
@@ -23,6 +25,16 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
   app.onError((error, c) => {
     if (error instanceof RedirectError) return c.redirect(error.location, 302);
     const status = error instanceof HttpError ? error.status : error instanceof z.ZodError ? 400 : 500;
+    const url = new URL(c.req.url);
+    console.warn(
+      "[control-plane] request_error",
+      JSON.stringify({
+        method: c.req.method,
+        path: url.pathname,
+        status,
+        message: error instanceof Error ? error.message : String(error)
+      })
+    );
     return c.json({ error: error instanceof Error ? error.message : String(error) }, status as 400 | 404 | 409 | 413 | 429 | 500);
   });
 
@@ -48,6 +60,10 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
       return deps.mcpOAuth.authorize(c.req.raw);
     })
+    .post("/oauth/authorize", async (c) => {
+      if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      return deps.mcpOAuth.approve(c.req.raw);
+    })
     .post("/oauth/token", async (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
       return deps.mcpOAuth.token(c.req.raw);
@@ -61,6 +77,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
         return c.json({
           authenticated: true,
           authMode: "disabled" as const,
+          authMethods: { password: false, github: false, mock: false },
           user: anonymousUser(deps)
         });
       }
@@ -135,6 +152,49 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       });
       await deps.afterConnectorTargetUpdated?.(update.runtime);
       return c.json({ ok: true, runtime: redactedRuntime(update.runtime), targetUrl: update.targetUrl });
+    })
+    .get("/api/github/status", async (c) => {
+      if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
+      const user = await requireUser(c, deps);
+      return c.json(await deps.github.status(user.id));
+    })
+    .get("/api/github/install/start", async (c) => {
+      if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
+      const user = await requireUser(c, deps);
+      return deps.github.startInstall(user.id, c.req.query("returnTo") ?? "/");
+    })
+    .get("/api/github/install/callback", async (c) => {
+      if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
+      const user = await requireUser(c, deps);
+      return deps.github.completeInstall(user.id, {
+        installationId: c.req.query("installation_id"),
+        setupAction: c.req.query("setup_action"),
+        state: c.req.query("state")
+      });
+    })
+    .post("/api/github/installations/:installationId/sync", async (c) => {
+      if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
+      const user = await requireUser(c, deps);
+      return c.json(await deps.github.syncInstallation(user.id, c.req.param("installationId")));
+    })
+    .get("/api/connectors/:slug/github/repositories", async (c) => {
+      if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
+      const token = bearerToken(c);
+      const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: token });
+      return c.json(await deps.github.connectorRepositories(runtime.userId));
+    })
+    .post("/api/connectors/:slug/github/installations/:installationId/access-token", async (c) => {
+      if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
+      const token = bearerToken(c);
+      const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: token });
+      const body = (await c.req.json().catch(() => ({}))) as { fullName?: string; purpose?: "clone" | "pull_request" };
+      return c.json(
+        await deps.github.connectorInstallationToken(runtime.userId, {
+          installationId: c.req.param("installationId"),
+          fullName: body.fullName,
+          purpose: body.purpose
+        })
+      );
     });
 
   return routes;
@@ -152,4 +212,11 @@ function anonymousUser(deps: ControlPlaneApiDeps): AuthenticatedUser {
     id: deps.anonymousUserId ?? "local-dev-user",
     name: "Local Dev User"
   };
+}
+
+function bearerToken(c: Context): string {
+  const auth = c.req.header("authorization") ?? "";
+  const token = auth.match(/^Bearer\s+(.+)$/iu)?.[1];
+  if (!token) throw new HttpError(401, "Connector API requires a Bearer connector token.");
+  return token;
 }

@@ -8,15 +8,17 @@ export class ControlPlaneService {
   ) {}
 
   async summary(userId: string): Promise<ControlPlaneSummary> {
+    const runtimeBaseDomain = runtimeDomain(this.config.rootDomain);
+    const runtimeSuffix = runtimeHostnameSuffix(this.config.runtimeSubdomain);
     return {
       rootDomain: this.config.rootDomain,
-      runtimeDomain: runtimeDomain(this.config.rootDomain),
+      runtimeDomain: runtimeBaseDomain,
       publicBaseUrl: this.config.publicBaseUrl,
       runtimeLocalService: this.config.runtimeLocalService,
       routing: {
         defaultMode: "worker-dispatch",
-        runtimeWildcard: `*.${runtimeDomain(this.config.rootDomain)}`,
-        runtimeRoute: `*.${runtimeDomain(this.config.rootDomain)}/*`,
+        runtimeWildcard: runtimeSuffix ? `*-${runtimeSuffix}.${runtimeBaseDomain}` : `*.${runtimeBaseDomain}`,
+        runtimeRoute: `*.${runtimeBaseDomain}/*`,
         connectorTarget: "quick-trycloudflare",
         byoCloudflareMode: "optional"
       },
@@ -43,16 +45,15 @@ export class ControlPlaneService {
       throw new HttpError(429, `Runtime limit reached (${activeForUser}/${this.config.maxRuntimesPerUser}). Delete or revoke an unused runtime before creating another.`);
     }
     const now = new Date().toISOString();
-    const hostname = `${slug}.${runtimeDomain(this.config.rootDomain)}`;
+    const hostname = runtimeHostname(this.config.rootDomain, slug, this.config.runtimeSubdomain);
     const localService = normalizeLocalService(input.localService ?? this.config.runtimeLocalService);
-    const connectorToken = connectorTokenFor(slug);
     const runtime: RuntimeRegistration = {
       id: id("rt"),
       userId: input.userId,
       slug,
       hostname,
       publicUrl: `https://${hostname}`,
-      connectorTokenHash: await hashSecret(connectorToken),
+      connectorTokenHash: "",
       localService,
       status: "reserved",
       createdAt: now,
@@ -64,23 +65,29 @@ export class ControlPlaneService {
 
   async rotateConnectorToken(userId: string, runtimeIdOrSlug: string): Promise<ConnectionBundle> {
     const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
-    return this.issueConnectionBundle(runtime);
+    return this.issueConnectionBundle(runtime, { revokeExisting: true });
   }
 
   async connectionBundle(userId: string, runtimeIdOrSlug: string): Promise<ConnectionBundle> {
     const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
-    return this.issueConnectionBundle(runtime);
+    return this.issueConnectionBundle(runtime, { revokeExisting: false });
   }
 
-  private async issueConnectionBundle(runtime: RuntimeRegistration): Promise<ConnectionBundle> {
+  private async issueConnectionBundle(runtime: RuntimeRegistration, options: { revokeExisting: boolean }): Promise<ConnectionBundle> {
     const token = connectorTokenFor(runtime.slug);
+    const tokenHash = await hashSecret(token);
     const now = new Date().toISOString();
-    const next: RuntimeRegistration = {
-      ...runtime,
-      connectorTokenHash: await hashSecret(token),
-      updatedAt: now
-    };
-    await this.repository.updateRuntime(next);
+    if (options.revokeExisting) {
+      await this.repository.revokeRuntimeConnectorTokens(runtime.id, now);
+      await this.repository.updateRuntime({ ...runtime, connectorTokenHash: "", updatedAt: now });
+    }
+    await this.repository.createRuntimeConnectorToken({
+      tokenHash,
+      runtimeId: runtime.id,
+      createdAt: now,
+      lastUsedAt: null,
+      revokedAt: null
+    });
     const connectorRegistrationEndpoint = `${this.config.publicBaseUrl}/api/connectors/${runtime.slug}/target`;
     return {
       runtimeId: runtime.id,
@@ -115,12 +122,7 @@ export class ControlPlaneService {
   }
 
   async updateConnectorTarget(input: { slug: string; connectorToken: string; targetUrl: string }): Promise<ConnectorTargetUpdate> {
-    const slug = normalizeSlug(input.slug);
-    const runtime = await this.repository.findActiveRuntimeBySlug(slug);
-    if (!runtime) throw notFound("Runtime connector not found.");
-    if ((await hashSecret(input.connectorToken)) !== runtime.connectorTokenHash) {
-      throw new HttpError(401, "Invalid connector token.");
-    }
+    const runtime = await this.authenticateConnector({ slug: input.slug, connectorToken: input.connectorToken });
     const targetUrl = normalizeConnectorTargetUrl(input.targetUrl);
     const now = new Date().toISOString();
     const next: RuntimeRegistration = {
@@ -133,6 +135,30 @@ export class ControlPlaneService {
     };
     await this.repository.updateRuntime(next);
     return { runtime: next, targetUrl };
+  }
+
+  async authenticateConnector(input: { slug: string; connectorToken: string }): Promise<RuntimeRegistration> {
+    const slug = normalizeSlug(input.slug);
+    const runtime = await this.repository.findActiveRuntimeBySlug(slug);
+    if (!runtime) throw notFound("Runtime connector not found.");
+    const tokenHash = await hashSecret(input.connectorToken);
+    const token = await this.repository.findRuntimeConnectorToken(runtime.id, tokenHash);
+    const legacyToken = legacyConnectorTokenHashes(runtime).includes(tokenHash);
+    if (!token && !legacyToken) {
+      throw new HttpError(401, "Invalid connector token.");
+    }
+    const now = new Date().toISOString();
+    if (token) await this.repository.markRuntimeConnectorTokenUsed(tokenHash, now);
+    else {
+      await this.repository.createRuntimeConnectorToken({
+        tokenHash,
+        runtimeId: runtime.id,
+        createdAt: runtime.createdAt,
+        lastUsedAt: now,
+        revokedAt: null
+      });
+    }
+    return runtime;
   }
 }
 
@@ -183,7 +209,18 @@ export function normalizeConnectorTargetUrl(input: string): string {
 }
 
 export function runtimeDomain(rootDomainValue: string): string {
-  return rootDomainValue.replace(/^\*\./, "").replace(/\.$/, "");
+  const root = rootDomainValue.replace(/^\*\./, "").replace(/\.$/, "");
+  return root;
+}
+
+export function runtimeHostname(rootDomainValue: string, slug: string, runtimeSubdomain = "rt"): string {
+  const root = runtimeDomain(rootDomainValue);
+  const suffix = runtimeHostnameSuffix(runtimeSubdomain);
+  return suffix ? `${slug}-${suffix}.${root}` : `${slug}.${root}`;
+}
+
+export function runtimeHostnameSuffix(runtimeSubdomain = "rt"): string {
+  return runtimeSubdomain.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
 export function isReservedRuntimeSlug(slug: string): boolean {
@@ -194,6 +231,18 @@ const RESERVED_RUNTIME_SLUGS = new Set(["admin", "api", "app", "auth", "blog", "
 
 function connectorTokenFor(slug: string): string {
   return `vyn_rt_${slug}_${crypto.randomUUID().replaceAll("-", "")}`;
+}
+
+function legacyConnectorTokenHashes(runtime: RuntimeRegistration): string[] {
+  const value = runtime.connectorTokenHash.trim();
+  if (!value) return [];
+  if (!value.startsWith("[")) return [value];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [value];
+  }
 }
 
 async function hashSecret(secret: string): Promise<string> {

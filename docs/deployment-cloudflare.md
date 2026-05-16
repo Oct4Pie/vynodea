@@ -8,8 +8,8 @@ Vynodea supports two Cloudflare exposure models:
 
 ```txt
 Hosted default:
-  vynodea.dev reserves https://<slug>.vynodea.dev
-  one wildcard Worker route handles *.vynodea.dev/*
+  vynodea.dev reserves https://<slug>-rt.vynodea.dev
+  the Worker accepts only *-rt runtime hostnames
   local CLI opens a Cloudflare Quick Tunnel
   local CLI registers the current trycloudflare.com target with Vynodea
   runtime uses central Vynodea OAuth
@@ -29,34 +29,46 @@ AAAA  @      100::  proxied
 AAAA  *      100::  proxied
 ```
 
-After those records exist, `vynodea.dev/*` and every `*.vynodea.dev/*` request can reach the deployed Worker route.
+After those records exist, `vynodea.dev/*` and every `*-rt.vynodea.dev/*` request can reach the deployed Worker route. The Worker redirects or rejects non-runtime hostnames, and runtime proxying is restricted to MCP-related paths.
 
 ## Hosted Default: Connector Dispatch
 
 The normal user path is browser-assisted and does not require manual connector-token copying:
 
 ```bash
-node apps/cli/dist/index.js cloud login
-node apps/cli/dist/index.js cloud start
+node apps/cli/dist/index.js login --cloud
+node apps/cli/dist/index.js start --cloud
 ```
 
-`cloud login` starts a local loopback setup server and opens `https://vynodea.dev`. After the user signs up or signs in, the dashboard reserves a runtime URL and calls back to the local CLI with the connector profile. `cloud start` uses the saved profile to:
+`login --cloud` starts a local loopback setup server and opens `https://vynodea.dev`. After the user signs up or signs in, the dashboard reserves a runtime URL and calls back to the local CLI with the connector profile. `start --cloud` uses the saved profile to:
 
 - binds the MCP runtime to `127.0.0.1:3939`
 - enables OAuth in central mode
-- sets the runtime public origin to the reserved `https://<slug>.vynodea.dev`
+- sets the runtime public origin to the reserved `https://<slug>-rt.vynodea.dev`
 - advertises `https://vynodea.dev` as the authorization server
 - starts a Cloudflare Quick Tunnel
 - registers the discovered `https://...trycloudflare.com` URL with Vynodea
+- starts the local operator dashboard on `127.0.0.1:3941` unless `--no-dashboard` is passed
 - does not require a Cloudflare account, DNS record, named tunnel, local origin cert, or tunnel token
+
+If Cloudflare WARP is running on the same machine, `vynodea` automatically starts `cloudflared` with `--protocol http2`. This avoids the common WARP/QUIC conflict while keeping WARP enabled. To override the behavior:
+
+```bash
+node apps/cli/dist/index.js start --cloud --tunnel-protocol auto
+node apps/cli/dist/index.js start --cloud --tunnel-protocol quic
+```
+
+You can also set `VYNODEA_CLOUDFLARED_PROTOCOL=http2` when wrapping the CLI in a script.
+
+For centrally managed WARP deployments, the durable network fix is to exclude Cloudflare Tunnel destinations such as `region1.v2.argotunnel.com` and `region2.v2.argotunnel.com` from WARP Split Tunnels.
 
 The saved cloud profile lives in `~/.vynodea/cloud.json` with owner-only permissions and contains the connector token. Treat it as local sensitive state.
 
 Public endpoints then live at:
 
 ```txt
-https://alice.vynodea.dev/mcp
-https://alice.vynodea.dev/.well-known/oauth-protected-resource
+https://alice-rt.vynodea.dev/mcp
+https://alice-rt.vynodea.dev/.well-known/oauth-protected-resource
 ```
 
 The protected resource metadata points clients to central OAuth endpoints on `https://vynodea.dev`:
@@ -71,13 +83,13 @@ https://vynodea.dev/oauth/jwks
 
 The Worker only forwards MCP/OAuth/well-known/health paths, rejects upgrade requests, and enforces a small request-size ceiling. Hosted quick tunnels are for MCP runtime traffic, not arbitrary public web hosting.
 
-For debugging or automation, the lower-level connection-bundle command is still available:
+For debugging or automation, generating a setup command issues an additional connector token without invalidating existing machines. The low-level tunnel command is advanced-only; the normal user flow is `vynodea login --cloud` followed by `vynodea start --cloud`.
 
 ```bash
 node apps/cli/dist/index.js expose cloudflare \
   --quick \
   --auth central \
-  --public-url https://alice.vynodea.dev \
+  --public-url https://alice-rt.vynodea.dev \
   --register https://vynodea.dev \
   --connector-token <connector-token>
 ```
@@ -191,7 +203,7 @@ cloudflared tunnel route dns my-tunnel runtime.example.com
 From another terminal:
 
 ```bash
-node apps/cli/dist/index.js doctor --remote https://alice.vynodea.dev/mcp
+node apps/cli/dist/index.js doctor --remote https://alice-rt.vynodea.dev/mcp
 ```
 
 You can also run the regular smoke suite locally before exposure:
@@ -202,8 +214,9 @@ pnpm smoke
 
 ## Notes
 
-- Hosted default URLs are stable at `https://<slug>.vynodea.dev`.
-- Hosted connector targets are ephemeral and refreshed by rerunning the connection-bundle command.
+- Hosted default URLs are stable at `https://<slug>-rt.vynodea.dev`.
+- Hosted connector targets are ephemeral and refreshed by `vynodea start --cloud`.
+- Connector tokens remain valid until explicit rotation; viewing setup commands should not break an existing machine.
 - Keep the runtime itself bound to loopback. Let Cloudflare handle public ingress.
 - Treat connector tokens, tunnel tokens, and local OAuth bootstrap secrets as sensitive.
 - `--bootstrap-secret` protects the local OAuth setup page and should not be omitted for public local-OAuth exposure.

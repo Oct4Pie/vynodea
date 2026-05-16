@@ -48,6 +48,6 @@ export function hashArgs(args: unknown): string {
 
 export function riskForTool(tool: string): RiskLevel {
   if (tool.startsWith("exec.")) return "medium";
-  if (tool === "fs.write" || tool === "fs.patch") return "medium";
+  if (tool === "fs.write" || tool === "fs.patch" || tool === "fs.apply_patch") return "medium";
   return "safe";
 }

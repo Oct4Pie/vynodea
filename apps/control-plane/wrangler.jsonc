@@ -6,7 +6,8 @@
   "assets": {
     "binding": "ASSETS",
     "directory": "./dist/client",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true
   },
   "routes": [
     {
@@ -20,9 +21,12 @@
   ],
   "vars": {
     "ROOT_DOMAIN": "vynodea.dev",
+    "RUNTIME_SUBDOMAIN": "rt",
     "RUNTIME_LOCAL_SERVICE": "http://127.0.0.1:3939",
     "CONTROL_PLANE_AUTH_MODE": "password",
-    "CENTRAL_OAUTH_ISSUER": "https://vynodea.dev"
+    "CENTRAL_OAUTH_ISSUER": "https://vynodea.dev",
+    "VYNODEA_GITHUB_APP_ID": "3708990",
+    "VYNODEA_GITHUB_APP_SLUG": "vynodea"
   },
   "d1_databases": [
     {

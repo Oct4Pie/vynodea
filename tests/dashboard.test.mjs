@@ -104,6 +104,39 @@ test("dashboard rejects non-loopback bind hosts", async () => {
   }
 });
 
+test("dashboard can set the approval password for this machine", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-approval-test-"));
+  const port = await freePort();
+  const config = configFor(dataDir, port);
+  config.approvalSecret = undefined;
+  const controller = new RuntimeController(config, new FakeProvider());
+  const workspace = await controller.createWorkspace({ name: "approval-dashboard" });
+  const approval = await controller.requestApproval({ action: "test.approval", reason: "needs review", risk: "high", workspaceId: workspace.id });
+  const handle = await startDashboardServer(controller, config, { port });
+  try {
+    const saved = await fetch(`${handle.url}/admin/approval-secret`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ secret: "new-approval-password" })
+    }).then((response) => response.json());
+    assert.equal(saved.approvalRespondEnabled, true);
+    assert.equal(config.approvalSecret, "new-approval-password");
+
+    const persisted = JSON.parse(await fs.readFile(path.join(dataDir, "approval.json"), "utf8"));
+    assert.equal(persisted.secret, "new-approval-password");
+
+    const approved = await fetch(`${handle.url}/admin/approvals/${approval.id}/respond`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ decision: "approved", secret: "new-approval-password" })
+    }).then((response) => response.json());
+    assert.equal(approved.status, "approved");
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("dashboard supports token-authenticated remote mode", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-auth-test-"));
   const port = await freePort();

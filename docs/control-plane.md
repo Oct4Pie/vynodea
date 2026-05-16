@@ -8,8 +8,8 @@ Default hosted shape:
 vynodea.dev
   dashboard, API, central MCP OAuth
 
-*.vynodea.dev
-  one wildcard Worker route
+*-rt.vynodea.dev
+  runtime hostname namespace
   Worker dispatches by slug to the current registered connector target
 
 user machine / VPS
@@ -18,10 +18,10 @@ user machine / VPS
   CLI registers https://...trycloudflare.com as the current target
 ```
 
-This is intentionally not a per-user DNS or per-runtime named-tunnel system. The only hosted DNS/routing requirement is the single runtime wildcard route:
+This is intentionally not a per-user DNS or per-runtime named-tunnel system. Runtime URLs live in the `*-rt` first-level namespace so they work with Cloudflare's standard wildcard certificate.
 
 ```txt
-*.vynodea.dev/*
+https://<slug>-rt.vynodea.dev/mcp
 ```
 
 Cloudflare Worker routes still require proxied DNS records for the routed hostnames. For an originless Worker route, create these one time in the `vynodea.dev` zone:
@@ -31,7 +31,7 @@ AAAA  @      100::  proxied
 AAAA  *      100::  proxied
 ```
 
-The first record lets `vynodea.dev/*` reach the control-plane Worker. The second record lets every `slug.vynodea.dev/*` request reach the same Worker, where Vynodea dispatches by hostname.
+The first record lets `vynodea.dev/*` reach the control-plane Worker. The wildcard record lets `slug-rt.vynodea.dev/*` reach the same Worker, where Vynodea accepts only the `*-rt` hostname namespace and dispatches by slug.
 
 User-owned Cloudflare tunnels are still supported through CLI project-local, generated-config, and existing-config modes. Those modes are for custom domains or teams that want tunnel credentials and DNS in their own Cloudflare account.
 
@@ -51,7 +51,7 @@ pnpm --filter @vynodea/control-plane worker:dev
 pnpm --filter @vynodea/control-plane deploy
 ```
 
-The Worker serves the React build from the Workers assets binding, handles `/api/*` and `/oauth/*`, and proxies `*.vynodea.dev/*` to registered runtime connector targets.
+The Worker serves the React build from the Workers assets binding, handles `/api/*` and `/oauth/*`, and proxies approved `*-rt.vynodea.dev/*` runtime hosts to registered connector targets.
 
 The Node dev server stores local control-plane state in:
 
@@ -122,7 +122,7 @@ https://vynodea.dev/oauth/revoke
 The central OAuth service supports Dynamic Client Registration, authorization-code PKCE with `S256`, refresh tokens, and RS256 access JWTs. Access tokens are audience-bound to the concrete runtime resource, for example:
 
 ```txt
-aud = https://alice.vynodea.dev/mcp
+aud = https://alice-rt.vynodea.dev/mcp
 iss = https://vynodea.dev
 ```
 
@@ -131,7 +131,7 @@ Authorization only succeeds when the signed-in user owns the runtime resource be
 Generate an RS256 private JWK for production:
 
 ```bash
-pnpm --filter @vynodea/control-plane exec node --input-type=module -e "import { exportJWK, generateKeyPair } from 'jose'; const { privateKey } = await generateKeyPair('RS256', { extractable: true }); console.log(JSON.stringify(await exportJWK(privateKey)))"
+pnpm --filter @vynodea/control-plane exec node --input-type=module -e "import { calculateJwkThumbprint, exportJWK, generateKeyPair } from 'jose'; const { privateKey } = await generateKeyPair('RS256', { extractable: true }); const jwk = await exportJWK(privateKey); jwk.kid = 'jwk_' + await calculateJwkThumbprint(jwk); jwk.alg = 'RS256'; jwk.use = 'sig'; console.log(JSON.stringify(jwk))"
 ```
 
 Store it as a Worker secret:
@@ -146,7 +146,7 @@ In local mock mode, the control plane generates an ephemeral signing key automat
 
 Production control-plane APIs require a session. The hosted default is password auth so a new user can install the CLI, open onboarding, create an account, and configure their local runtime without creating a GitHub OAuth dependency first. Password signup enforces long unique passphrases, hashes with PBKDF2-SHA256, records failed attempts, and locks accounts temporarily after repeated failures.
 
-The Worker also supports GitHub OAuth for deployments that prefer social login, and mock auth only for tests/local development.
+The Worker also supports GitHub OAuth for deployments that prefer social login, combined password plus GitHub auth for migrations, and mock auth only for tests/local development.
 
 Password mode is the default in `apps/control-plane/wrangler.jsonc`:
 
@@ -189,6 +189,48 @@ pnpm --filter @vynodea/control-plane exec wrangler secret put GITHUB_OAUTH_CLIEN
 
 Runtime list/get/connection-bundle calls are scoped to the authenticated user. A user cannot see another user's connector token.
 
+To offer both email/password and GitHub without stranding existing users, set:
+
+```jsonc
+{
+  "vars": {
+    "CONTROL_PLANE_AUTH_MODE": "password+github",
+    "GITHUB_OAUTH_CLIENT_ID": "..."
+  }
+}
+```
+
+The hosted Worker scopes the session cookie to `.vynodea.dev` and strips cookies before dispatching runtime traffic to a connector target, so dashboard sessions survive subdomain redirects without leaking to local runtimes.
+
+## GitHub App Connections
+
+The default hosted GitHub path is the central Vynodea GitHub App. Users sign in with email/password or GitHub OAuth, open the GitHub screen, and install the official app on selected repositories. Repository access appears in the dashboard automatically after installation.
+
+The control plane stores installation and repository metadata, not long-lived user GitHub tokens. Local runtimes use their connector token to request short-lived GitHub App installation tokens for clone, refresh, or PR publishing. Custom GitHub Apps remain available from the local runtime dashboard for advanced/self-hosted setups; their private keys stay on that machine.
+
+Configure the official app in the Worker with:
+
+```jsonc
+{
+  "vars": {
+    "VYNODEA_GITHUB_APP_ID": "...",
+    "VYNODEA_GITHUB_APP_SLUG": "vynodea"
+  }
+}
+```
+
+Set the private key as a Worker secret:
+
+```bash
+pnpm --filter @vynodea/control-plane exec wrangler secret put VYNODEA_GITHUB_APP_PRIVATE_KEY
+```
+
+The GitHub App setup URL should be:
+
+```txt
+https://vynodea.dev/api/github/install/callback
+```
+
 ## Runtime Connector Flow
 
 Default user flow:
@@ -197,41 +239,43 @@ Default user flow:
 2. User runs:
 
 ```bash
-vynodea cloud login
+vynodea login --cloud
 ```
 
-3. CLI starts a loopback setup callback at `http://127.0.0.1:3950/configure`, generates a nonce, and opens `https://vynodea.dev?localSetup=...`.
+3. CLI starts a loopback setup callback on the first free port starting at `3950`, generates a nonce, and opens `https://vynodea.dev?localSetup=...`.
 4. User signs up or signs in at `https://vynodea.dev`.
 5. User reserves a slug, for example `alice`.
-6. Control plane creates a runtime registration for `https://alice.vynodea.dev`.
-7. User clicks **Configure Local**.
+6. Control plane creates a runtime registration for `https://alice-rt.vynodea.dev`.
+7. If exactly one runtime is available, or the CLI requested a specific runtime during repair, the dashboard configures this machine automatically. Otherwise the user clicks **Configure This Machine** on the intended runtime.
 8. The dashboard posts the connector profile to the loopback callback with the nonce.
 9. CLI stores the profile in `~/.vynodea/cloud.json`.
 10. User runs:
 
 ```bash
-vynodea cloud start
+vynodea start --cloud
 ```
 
-The CLI starts the local HTTP MCP runtime on loopback, starts a Cloudflare Quick Tunnel, extracts the random `https://...trycloudflare.com` URL, and registers it with:
+The CLI starts the local HTTP MCP runtime on loopback, starts the local operator dashboard, starts a Cloudflare Quick Tunnel, extracts the random `https://...trycloudflare.com` URL, and registers it with:
 
 ```txt
 POST /api/connectors/:slug/target
 Authorization: Bearer <connector-token>
 ```
 
-After registration, requests to `https://alice.vynodea.dev/mcp` are proxied by the Worker to the current quick-tunnel target.
+After registration, requests to `https://alice-rt.vynodea.dev/mcp` are proxied by the Worker to the current quick-tunnel target.
 
-The lower-level connection-bundle command remains available:
+The lower-level connection-bundle flow remains available for advanced debugging and automation:
 
 ```bash
 vynodea expose cloudflare \
   --quick \
   --auth central \
-  --public-url https://alice.vynodea.dev \
+  --public-url https://alice-rt.vynodea.dev \
   --register https://vynodea.dev \
   --connector-token <connector-token>
 ```
+
+Viewing or generating a setup command issues an additional connector token and does not break already configured machines. `POST /api/runtimes/:id/rotate-connector-token` is the explicit destructive action: it revokes older connector tokens for that runtime and returns a fresh bundle.
 
 ## API
 
@@ -251,6 +295,13 @@ GET  /api/runtimes/:id/connection-bundle
 POST /api/runtimes/:id/rotate-connector-token
 POST /api/connectors/:slug/target
 
+GET  /api/github/status
+GET  /api/github/install/start
+GET  /api/github/install/callback
+POST /api/github/installations/:installationId/sync
+GET  /api/connectors/:slug/github/repositories
+POST /api/connectors/:slug/github/installations/:installationId/access-token
+
 GET  /.well-known/oauth-authorization-server
 GET  /.well-known/openid-configuration
 GET  /oauth/jwks
@@ -262,4 +313,4 @@ POST /oauth/revoke
 
 The connector target endpoint accepts only HTTPS Cloudflare Quick Tunnel origins ending in `.trycloudflare.com` in hosted mode. BYO/custom-domain tunnel support remains in the CLI, but it is not the default hosted control-plane path.
 
-Hosted runtime proxying is intentionally narrow. The wildcard runtime Worker route accepts only MCP, OAuth, well-known metadata, and health paths; rejects large requests and upgrade requests; and does not forward arbitrary web traffic. This keeps `*.vynodea.dev` from becoming an abuse-prone generic tunnel relay.
+Hosted runtime proxying is intentionally narrow. The wildcard runtime Worker route accepts only `/mcp`, `/.well-known/oauth-protected-resource`, and `/health`; rejects large requests and upgrade requests; and does not forward arbitrary web traffic. This keeps `*-rt.vynodea.dev` from becoming an abuse-prone generic tunnel relay.

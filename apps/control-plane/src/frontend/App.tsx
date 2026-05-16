@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { hc, type InferResponseType } from "hono/client";
 import type { ControlPlaneApi } from "../shared/api";
 
@@ -7,40 +7,111 @@ type AuthStatus = InferResponseType<typeof api.api.auth.me.$get>;
 type Summary = InferResponseType<typeof api.api.summary.$get>;
 type RuntimeRegistration = InferResponseType<typeof api.api.runtimes.$post>;
 type ConnectionBundle = InferResponseType<typeof api.api.runtimes[":id"]["connection-bundle"]["$get"]>;
+type GitHubStatus = InferResponseType<typeof api.api.github.status.$get>;
+
+interface ToastMessage {
+  id: number;
+  message: string;
+  type: "success" | "error" | "info";
+}
+
+let toastId = 0;
 
 export function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [githubStatus, setGithubStatus] = useState<GitHubStatus | null>(null);
   const [slug, setSlug] = useState("");
   const [localService, setLocalService] = useState("");
   const [selectedBundle, setSelectedBundle] = useState<ConnectionBundle | null>(null);
-  const [authIntent, setAuthIntent] = useState<"login" | "signup">("signup");
+  const [authIntent, setAuthIntent] = useState<"login" | "signup">("login");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
-  const [status, setStatus] = useState("Loading control plane...");
+  const [status, setStatus] = useState("Checking control plane...");
   const [error, setError] = useState<string | null>(null);
+  const [localConfigured, setLocalConfigured] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const authMethods = authMethodsForStatus(auth);
+  const runtimes = summary?.runtimes ?? [];
+  const selectedRuntime = selectedBundle ? runtimes.find((runtime) => runtime.id === selectedBundle.runtimeId) ?? runtimes[0] : runtimes[0];
+  const connectionState = selectedRuntime ? runtimeConnectionState(selectedRuntime) : "missing";
+  const pendingOAuth = useMemo(() => pendingOAuthFromReturnTo(), []);
+  const localSetupAttempted = useRef(false);
 
   useEffect(() => {
     void loadInitialState();
   }, []);
 
+  useEffect(() => {
+    if (!auth?.authenticated) return;
+    const timer = window.setInterval(() => {
+      void loadSummary();
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [auth?.authenticated]);
+
+  function addToast(message: string, type: ToastMessage["type"] = "info") {
+    const id = ++toastId;
+    setToasts((prev) => [...prev, { id, message, type }]);
+    const duration = type === "error" ? 6000 : 3200;
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, duration);
+  }
+
   async function loadInitialState() {
     setError(null);
-    const nextAuth = await readResponse<AuthStatus>(await api.api.auth.me.$get());
-    setAuth(nextAuth);
-    if (nextAuth.authenticated) await loadSummary();
-    else {
-      setSummary(null);
-      setStatus("Sign in to manage runtime connectors.");
+    try {
+      const nextAuth = await readResponse<AuthStatus>(await api.api.auth.me.$get());
+      setAuth(nextAuth);
+      if (nextAuth.authenticated) {
+        if (redirectToReturnTo()) return;
+        await Promise.all([loadSummary(), loadGitHubStatus()]);
+        if (pendingOAuth) setStatus(`Continue connecting ${pendingOAuth.clientLabel}.`);
+      } else {
+        setSummary(null);
+        setGithubStatus(null);
+        setStatus("Sign in to manage runtime connectors.");
+      }
+    } catch (e) {
+      setError(errorMessage(e));
+      setStatus("Failed to load initial state.");
     }
   }
 
   async function loadSummary() {
     setError(null);
-    const next = await readResponse<Summary>(await api.api.summary.$get());
-    setSummary(next);
-    setStatus(`${next.runtimes.length} runtime${next.runtimes.length === 1 ? "" : "s"} · ${next.routing.defaultMode}`);
+    try {
+      const next = await readResponse<Summary>(await api.api.summary.$get());
+      setSummary(next);
+      const localSetupRuntime = pickLocalSetupRuntime(next.runtimes, localSetup);
+      if (localSetup && !localConfigured && !localSetupAttempted.current && localSetupRuntime) {
+        localSetupAttempted.current = true;
+        await configureRuntime(localSetupRuntime.id);
+        return;
+      }
+      if (localSetup && !localConfigured && next.runtimes.length > 1) {
+        setStatus("Choose which runtime should configure this machine.");
+        return;
+      }
+      setStatus(`${next.runtimes.length} runtime${next.runtimes.length === 1 ? "" : "s"} · ${next.routing.defaultMode}`);
+    } catch (e) {
+      setError(errorMessage(e));
+      setStatus("Failed to load runtimes.");
+    }
+  }
+
+  async function refreshDashboard() {
+    await Promise.all([loadSummary(), loadGitHubStatus()]);
+  }
+
+  async function loadGitHubStatus() {
+    try {
+      setGithubStatus(await readResponse<GitHubStatus>(await api.api.github.status.$get()));
+    } catch {
+      setGithubStatus(null);
+    }
   }
 
   async function createRuntime(event: FormEvent) {
@@ -51,52 +122,93 @@ export function App() {
       const runtime = await readResponse<RuntimeRegistration>(await api.api.runtimes.$post({ json: { slug, localService: localService || undefined } }));
       setSlug("");
       setLocalService("");
+      if (localSetup) {
+        localSetupAttempted.current = true;
+        await loadSummary();
+        await configureRuntime(runtime.id);
+        return;
+      }
       await loadSummary();
       await loadBundle(runtime.id);
       setStatus(`Reserved ${runtime.publicUrl}`);
+      addToast(`Runtime ${runtime.slug} reserved.`, "success");
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
       setStatus("Provisioning failed.");
+      addToast("Provisioning failed.", "error");
     }
   }
 
-  async function loadBundle(runtimeId: string) {
+  async function loadBundle(runtimeId: string): Promise<ConnectionBundle> {
     setError(null);
-    const bundle = await readResponse<ConnectionBundle>(await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } }));
-    setSelectedBundle(bundle);
+    setStatus("Generating setup command...");
+    try {
+      const bundle = await readResponse<ConnectionBundle>(await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } }));
+      setSelectedBundle(bundle);
+      setStatus("Setup command generated. Existing connectors keep working.");
+      return bundle;
+    } catch (e) {
+      setError(errorMessage(e));
+      setStatus("Failed to load bundle.");
+      throw e;
+    }
   }
 
   async function rotateConnectorToken(runtimeId: string) {
+    const confirmed = window.confirm("Rotate this connector token? Existing setup commands and configured machines for this runtime will stop working until reconfigured.");
+    if (!confirmed) return;
     setError(null);
-    setStatus("Issuing connector token...");
-    await loadBundle(runtimeId);
-    await loadSummary();
-    setStatus("Connector token issued.");
+    setStatus("Rotating connector token...");
+    try {
+      const bundle = await readResponse<ConnectionBundle>(await api.api.runtimes[":id"]["rotate-connector-token"].$post({ param: { id: runtimeId } }));
+      setSelectedBundle(bundle);
+      await loadSummary();
+      await loadGitHubStatus();
+      setStatus("Connector token rotated. Reconfigure any machines that should keep connecting.");
+      addToast("Connector token rotated.", "success");
+    } catch (e) {
+      setError(errorMessage(e));
+      setStatus("Token rotation failed.");
+      addToast("Token rotation failed.", "error");
+    }
   }
 
   async function mockLogin() {
     setError(null);
-    await readResponse(await api.api.auth["mock-login"].$post({ json: { name: "Local Dev User" } }));
-    await loadInitialState();
+    try {
+      await readResponse(await api.api.auth["mock-login"].$post({ json: { name: "Local Dev User" } }));
+      await loadInitialState();
+      addToast("Logged in as dev user.", "success");
+    } catch (e) {
+      setError(errorMessage(e));
+      addToast("Mock login failed.", "error");
+    }
   }
 
   async function logout() {
     setError(null);
-    await readResponse(await api.api.auth.logout.$post());
-    setSelectedBundle(null);
-    await loadInitialState();
+    try {
+      await readResponse(await api.api.auth.logout.$post());
+      setSelectedBundle(null);
+      await loadInitialState();
+      addToast("Logged out.", "info");
+    } catch (e) {
+      setError(errorMessage(e));
+    }
   }
 
   const suggestedSlug = useMemo(() => {
     const suffix = Math.random().toString(36).slice(2, 8);
     return `user-${suffix}`;
   }, []);
+
   const localSetup = useMemo(() => {
     const params = new URLSearchParams(window.location.search);
     const setupUrl = params.get("localSetup");
     const nonce = params.get("nonce");
     const profileName = params.get("profile") ?? "default";
-    return setupUrl && nonce && isLoopbackSetupUrl(setupUrl) ? { setupUrl, nonce, profileName } : null;
+    const runtimeSlug = params.get("runtime");
+    return setupUrl && nonce && isLoopbackSetupUrl(setupUrl) ? { setupUrl, nonce, profileName, runtimeSlug: safeRuntimeSlug(runtimeSlug) } : null;
   }, []);
 
   async function submitPasswordAuth(event: FormEvent) {
@@ -111,10 +223,13 @@ export function App() {
         })
       );
       setPassword("");
+      if (redirectToReturnTo()) return;
       await loadInitialState();
+      addToast(authIntent === "signup" ? "Account created." : "Signed in.", "success");
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
       setStatus("Sign-in failed.");
+      addToast("Authentication failed.", "error");
     }
   }
 
@@ -137,84 +252,342 @@ export function App() {
         })
       });
       if (!response.ok) throw new Error(`Local configure failed: ${await response.text()}`);
-      setStatus(`Configured local profile for ${bundle.mcpUrl}`);
+      setLocalConfigured(true);
+      setStatus(`Configured local profile for ${bundle.mcpUrl}. Run vynodea start --cloud in your terminal.`);
+      addToast("Local CLI configured.", "success");
     } catch (error) {
       setError(error instanceof Error ? error.message : String(error));
       setStatus("Local configure failed.");
+      addToast("Local configure failed.", "error");
     }
   }
 
   async function configureRuntime(runtimeId: string) {
-    const bundle = await readResponse<ConnectionBundle>(await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } }));
-    setSelectedBundle(bundle);
+    const bundle = await loadBundle(runtimeId);
     await configureLocal(bundle);
+  }
+
+  function copyToClipboard(text: string, label = "Copied") {
+    void navigator.clipboard?.writeText(text);
+    addToast(label, "success");
   }
 
   return (
     <main>
+      {/* Toast container */}
+      <div className="toast-container">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast toast-${t.type}`}>
+            <span className="toast-icon">
+              {t.type === "success" ? "✓" : t.type === "error" ? "✗" : "ⓘ"}
+            </span>
+            <span>{t.message}</span>
+          </div>
+        ))}
+      </div>
+
       <header className="topbar">
-        <div>
-          <p className="eyebrow">Vynodea Cloud</p>
-          <h1>Runtime Control Plane</h1>
-          <p id="status">{status}</p>
-          {error ? <p className="error">{error}</p> : null}
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            V
+          </span>
+          <div>
+            <div className="eyebrow">Vynodea Cloud</div>
+            <h1>Runtime Dashboard</h1>
+          </div>
         </div>
         <div className="topbar-actions">
           {auth?.authenticated ? (
             <>
               <span className="meta">{auth.user?.name}</span>
-              <button type="button" onClick={loadSummary}>
+              <button type="button" onClick={refreshDashboard}>
                 Refresh
               </button>
-              <button type="button" onClick={logout}>
+              <button type="button" className="btn-ghost" onClick={logout}>
                 Logout
               </button>
             </>
-          ) : auth?.authMode === "mock" ? (
+          ) : authMethods.mock ? (
             <button type="button" onClick={mockLogin}>
               Mock Login
             </button>
-          ) : auth?.authMode === "password" ? (
+          ) : authMethods.password ? (
             <span className="meta">Sign in below</span>
           ) : (
-            <a className="button-link" href="/api/auth/github/start">
+            <a className="button-link btn-primary" href="/api/auth/github/start">
               GitHub Login
             </a>
           )}
         </div>
       </header>
 
+      {auth?.authenticated && pendingOAuth ? (
+        <section className="band">
+          <div className="panel oauth-panel">
+            <div>
+              <div className="eyebrow">Authorization</div>
+              <h2>Continue connecting {pendingOAuth.clientLabel}</h2>
+              <p>
+                {pendingOAuth.clientLabel} is asking to use <code>{pendingOAuth.resourceLabel}</code> with your Vynodea account.
+              </p>
+              <p className="meta">Callback: {pendingOAuth.redirectHost}</p>
+            </div>
+            <div className="button-row">
+              <button type="button" className="btn-primary" onClick={() => window.location.assign(pendingOAuth.returnTo)}>
+                Continue
+              </button>
+              <button type="button" onClick={() => cancelPendingOAuth(pendingOAuth)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       {auth?.authenticated ? (
         <>
+          {/* Status bar */}
+          <section className="band" style={{ paddingBottom: 0 }}>
+            <p id="status" className="meta" style={{ fontSize: "0.9rem", fontWeight: 500 }}>
+              {status}
+            </p>
+            {error ? <p className="error" style={{ marginTop: "0.5rem" }}>{error}</p> : null}
+          </section>
+
           <section className="band">
             <div className="panel hero-panel">
               <div>
-                <h2>Reserve a user runtime URL</h2>
+                <h2>{selectedRuntime ? "Your runtime is ready to connect" : "Create your runtime URL"}</h2>
                 <p>
-                  Reserve a hosted runtime slug like <code>{suggestedSlug}.{summary?.runtimeDomain ?? "vynodea.dev"}</code>. The Worker dispatches that
-                  URL to your currently registered quick-tunnel target.
+                  {selectedRuntime ? (
+                    <>
+                      Use <code>{selectedRuntime.publicUrl}</code> as the stable public home for this machine.
+                    </>
+                  ) : (
+                    <>
+                      Pick a hosted slug like{" "}
+                      <code>
+                        {suggestedSlug}-rt.{summary?.runtimeDomain ?? "vynodea.dev"}
+                      </code>
+                      . This stays stable while this machine reconnects with quick tunnels behind the scenes.
+                    </>
+                  )}
                 </p>
                 {summary ? (
                   <p className="meta">
-                    Runtime route: {summary.routing.runtimeRoute}. {localSetup ? "After reserving a URL, configure this machine with one click." : "BYO Cloudflare tunnel mode remains optional for custom domains."}
+                    Runtime hosts: {summary.routing.runtimeWildcard}.{" "}
+                    {localSetup
+                      ? selectedRuntime
+                        ? "This browser can configure the CLI profile for this machine."
+                        : "Creating a URL will configure this machine automatically."
+                      : "Custom-domain tunnels remain optional."}
                   </p>
                 ) : null}
               </div>
-              <form className="provision-form" onSubmit={createRuntime}>
-                <label>
-                  Slug
-                  <input value={slug} onChange={(event) => setSlug(event.currentTarget.value)} placeholder={suggestedSlug} required />
-                </label>
-                <label>
-                  Local service
-                  <input
-                    value={localService}
-                    onChange={(event) => setLocalService(event.currentTarget.value)}
-                    placeholder={summary?.runtimeLocalService ?? "http://127.0.0.1:3939"}
-                  />
-                </label>
-                <button type="submit">Provision</button>
-              </form>
+              {selectedRuntime ? (
+                <div className="provision-form">
+                  <label>
+                    Client URL
+                    <div className="copy-wrapper">
+                      <input readOnly value={`${selectedRuntime.publicUrl}/mcp`} />
+                      <button
+                        type="button"
+                        className="copy-btn"
+                        onClick={() => copyToClipboard(`${selectedRuntime.publicUrl}/mcp`, "Client URL copied")}
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  </label>
+                  <label>
+                    Start command
+                    <div className="copy-wrapper">
+                      <input readOnly value="vynodea start --cloud" />
+                      <button
+                        type="button"
+                        className="copy-btn"
+                        onClick={() => copyToClipboard("vynodea start --cloud", "Command copied")}
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  </label>
+                </div>
+              ) : (
+                <form className="provision-form" onSubmit={createRuntime}>
+                  <label>
+                    Slug
+                    <input
+                      value={slug}
+                      onChange={(event) => setSlug(event.currentTarget.value)}
+                      placeholder={suggestedSlug}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Local service
+                    <input
+                      value={localService}
+                      onChange={(event) => setLocalService(event.currentTarget.value)}
+                      placeholder={summary?.runtimeLocalService ?? "http://127.0.0.1:3939"}
+                    />
+                  </label>
+                  <button type="submit" className="btn-primary">
+                    Create runtime URL
+                  </button>
+                </form>
+              )}
+            </div>
+          </section>
+
+          <section className="band">
+            <div className="panel setup-panel">
+              <div className="panel-header">
+                <h2>Setup Checklist</h2>
+                <span
+                  className={`badge ${
+                    connectionState === "connected"
+                      ? "badge-ok"
+                      : connectionState === "stale"
+                        ? "badge-warn"
+                        : ""
+                  }`}
+                >
+                  {connectionLabel(connectionState)}
+                </span>
+              </div>
+              <ol className="steps">
+                <li className="step done">
+                  <div className="step-content">
+                    <strong>Sign in</strong>
+                    <span>{auth.user?.email ?? auth.user?.name}</span>
+                  </div>
+                </li>
+                <li className={`step ${selectedRuntime ? "done" : "current"}`}>
+                  <div className="step-content">
+                    <strong>Create runtime URL</strong>
+                    <span>{selectedRuntime ? selectedRuntime.publicUrl : "Choose a slug above."}</span>
+                  </div>
+                </li>
+                <li
+                  className={`step ${
+                    localSetup
+                      ? localConfigured
+                        ? "done"
+                        : "current"
+                      : selectedRuntime
+                        ? "done"
+                        : ""
+                  }`}
+                >
+                  <div className="step-content">
+                    <strong>Connect this machine</strong>
+                    <span>
+                      {localSetupDetail(localSetup, localConfigured, selectedRuntime, summary?.runtimes.length ?? 0)}
+                    </span>
+                  </div>
+                </li>
+                <li
+                  className={`step ${
+                    connectionState === "connected" ? "done" : selectedRuntime ? "current" : ""
+                  }`}
+                >
+                  <div className="step-content">
+                    <strong>Start connector</strong>
+                    <span>{connectorDetail(selectedRuntime)}</span>
+                  </div>
+                </li>
+                <li className={`step ${connectionState === "connected" ? "done" : ""}`}>
+                  <div className="step-content">
+                    <strong>Use in your client</strong>
+                    <span>{selectedRuntime ? `${selectedRuntime.publicUrl}/mcp` : "The client URL appears after setup."}</span>
+                  </div>
+                </li>
+              </ol>
+            </div>
+          </section>
+
+          <section className="band">
+            <div className="panel github-panel">
+              <div className="panel-header">
+                <h2>GitHub</h2>
+                <span className={`badge ${githubStatus?.connections.length ? "badge-ok" : githubStatus?.central.configured ? "badge-info" : "badge-warn"}`}>
+                  {githubConnectionLabel(githubStatus)}
+                </span>
+              </div>
+              <div className="github-body">
+                <div className="github-card">
+                  <div className="row">
+                    <strong>Vynodea GitHub App</strong>
+                    <span className={`badge ${githubStatus?.central.configured ? "badge-ok" : "badge-warn"}`}>
+                      {githubStatus?.central.configured ? "ready" : "not configured"}
+                    </span>
+                  </div>
+                  <p className="meta">
+                    Install the official app on selected repositories. Vynodea stores the installation, then mints short-lived tokens only when this runtime needs GitHub access.
+                  </p>
+                  <div className="button-row">
+                    {githubStatus?.central.appUrl || githubStatus?.central.installUrl ? (
+                      <a className="button-link btn-primary" href={githubStatus.central.appUrl ?? `${githubStatus.central.installUrl}?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`}>
+                        Open GitHub App
+                      </a>
+                    ) : null}
+                    {githubStatus?.central.appSlug ? <span className="badge">{githubStatus.central.appSlug}</span> : null}
+                  </div>
+                  {githubStatus?.central.setupCallbackUrl ? <code>{githubStatus.central.setupCallbackUrl}</code> : null}
+                </div>
+                <div className="github-card">
+                  <div className="row">
+                    <strong>Custom GitHub App</strong>
+                    <span className={`badge ${githubStatus?.custom.enabled ? "badge-info" : ""}`}>
+                      {githubStatus?.custom.enabled ? "available locally" : "disabled"}
+                    </span>
+                  </div>
+                  <p className="meta">
+                    Advanced users can configure their own GitHub App in the local runtime dashboard. The private key stays on that machine.
+                  </p>
+                  <code>http://127.0.0.1:3941/#github</code>
+                </div>
+              </div>
+              <div className="github-body github-lists">
+                <div>
+                  <div className="row list-heading">
+                    <strong>Installations</strong>
+                    <span className="badge">{githubStatus?.connections.length ?? 0}</span>
+                  </div>
+                  <div className="list compact-list">
+                    {(githubStatus?.connections ?? []).map((connection) => (
+                      <article className="item" key={connection.id}>
+                        <div className="row">
+                          <strong>{connection.accountLogin}</strong>
+                          <span className={`badge ${connection.status === "active" ? "badge-ok" : "badge-warn"}`}>{connection.status}</span>
+                        </div>
+                        <span className="meta">{githubConnectionDetail(connection)}</span>
+                      </article>
+                    ))}
+                    {!githubStatus?.connections.length ? <p className="empty">No GitHub installations connected yet.</p> : null}
+                  </div>
+                </div>
+                <div>
+                  <div className="row list-heading">
+                    <strong>Repositories</strong>
+                    <span className="badge">{githubStatus?.repositories.length ?? 0}</span>
+                  </div>
+                  <div className="list compact-list">
+                    {(githubStatus?.repositories ?? []).slice(0, 6).map((repo) => (
+                      <article className="item" key={repo.id}>
+                        <div className="row">
+                          <strong>{repo.fullName}</strong>
+                          <span className="badge">{repo.private ? "private" : "public"}</span>
+                        </div>
+                        <span className="meta">{repo.defaultBranch}</span>
+                      </article>
+                    ))}
+                    {githubStatus && githubStatus.repositories.length > 6 ? <p className="meta list-tail">+{githubStatus.repositories.length - 6} more repositories</p> : null}
+                    {!githubStatus?.repositories.length ? <p className="empty">Connected repositories appear here after the app is installed.</p> : null}
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -236,19 +609,24 @@ export function App() {
                     </a>
                     <code>{runtime.targetUrl ?? "not connected"}</code>
                     <span className="meta">{runtime.localService}</span>
-                    <div className="button-row">
-                      <button type="button" onClick={() => loadBundle(runtime.id)}>
-                        Connection Bundle
-                      </button>
-                      {localSetup ? (
-                        <button type="button" onClick={() => configureRuntime(runtime.id)}>
-                          Configure Local
+                    {localSetup && !localConfigured ? (
+                      <div className="button-row">
+                        <button type="button" className="btn-primary" onClick={() => configureRuntime(runtime.id)}>
+                          Connect This Machine
                         </button>
-                      ) : null}
-                      <button type="button" onClick={() => rotateConnectorToken(runtime.id)}>
-                        New Connector Token
-                      </button>
-                    </div>
+                      </div>
+                    ) : null}
+                    <details className="runtime-settings">
+                      <summary>Runtime settings</summary>
+                      <div className="button-row">
+                        <button type="button" onClick={() => loadBundle(runtime.id)}>
+                          Setup Command
+                        </button>
+                        <button type="button" className="btn-danger" onClick={() => rotateConnectorToken(runtime.id)}>
+                          Rotate Token
+                        </button>
+                      </div>
+                    </details>
                   </article>
                 ))}
                 {!summary?.runtimes.length ? <p className="empty">No runtimes provisioned yet.</p> : null}
@@ -257,57 +635,109 @@ export function App() {
 
             <div className="panel">
               <div className="panel-header">
-                <h2>Connection Bundle</h2>
+                <h2>Connection</h2>
                 <span className="badge">{selectedBundle ? selectedBundle.slug : "none"}</span>
               </div>
               {selectedBundle ? (
                 <div className="bundle">
                   <label>
-                    MCP URL
-                    <input readOnly value={selectedBundle.mcpUrl} />
+                    Client URL
+                    <div className="copy-wrapper">
+                      <input readOnly value={selectedBundle.mcpUrl} />
+                      <button type="button" className="copy-btn" onClick={() => copyToClipboard(selectedBundle.mcpUrl, "Client URL copied")}>
+                        Copy
+                      </button>
+                    </div>
                   </label>
                   <label>
-                    vynodea command
-                    <textarea readOnly value={selectedBundle.vynodeaCommand.map(shellQuote).join(" ")} />
+                    Recommended command
+                    <div className="copy-wrapper">
+                      <input
+                        readOnly
+                        value={localSetup ? "vynodea start --cloud" : selectedBundle.vynodeaCommand.map(shellQuote).join(" ")}
+                      />
+                      <button
+                        type="button"
+                        className="copy-btn"
+                        onClick={() =>
+                          copyToClipboard(
+                            localSetup ? "vynodea start --cloud" : selectedBundle.vynodeaCommand.map(shellQuote).join(" "),
+                            "Command copied"
+                          )
+                        }
+                      >
+                        Copy
+                      </button>
+                    </div>
                   </label>
-                  <label>
-                    Runtime env
-                    <textarea readOnly value={Object.entries(selectedBundle.env).map(([key, value]) => `${key}=${value}`).join("\n")} />
-                  </label>
-                  <label>
-                    Connector token
-                    <textarea readOnly value={selectedBundle.connectorToken} />
-                  </label>
-                  {localSetup ? (
-                    <button type="button" onClick={() => configureLocal(selectedBundle)}>
-                      Configure This Machine
+                  <details>
+                    <summary>Advanced connection details</summary>
+                    <label>
+                      Low-level command
+                      <textarea readOnly value={selectedBundle.vynodeaCommand.map(shellQuote).join(" ")} />
+                    </label>
+                    <label>
+                      Runtime env
+                      <textarea
+                        readOnly
+                        value={Object.entries(selectedBundle.env)
+                          .map(([key, value]) => `${key}=${value}`)
+                          .join("\n")}
+                      />
+                    </label>
+                    <label>
+                      Connector token
+                      <textarea readOnly value={selectedBundle.connectorToken} />
+                    </label>
+                  </details>
+                  {localSetup && !localConfigured ? (
+                    <button type="button" className="btn-primary" onClick={() => configureLocal(selectedBundle)}>
+                      Connect This Machine
                     </button>
                   ) : null}
                 </div>
               ) : (
-                <p className="empty">Select a runtime to view the CLI connection bundle.</p>
+                <p className="empty">Select a runtime to view the client URL and start command.</p>
               )}
             </div>
           </section>
         </>
       ) : (
         <section className="band">
-          <div className="panel hero-panel">
-            <div>
-              <h2>Sign in required</h2>
-              <p>Runtime URLs, connection bundles, and connector tokens are scoped to your account.</p>
+          <div className="panel hero-panel" style={{ maxWidth: "28rem", margin: "0 auto", marginTop: "3rem" }}>
+            <div style={{ textAlign: "center" }}>
+              <span
+                className="brand-mark"
+                style={{ width: "3rem", height: "3rem", fontSize: "1.5rem", marginBottom: "1rem", display: "inline-flex" }}
+                aria-hidden="true"
+              >
+                V
+              </span>
+              <h2 style={{ fontSize: "1.35rem" }}>Sign in to Vynodea</h2>
+              <p>Choose how you want to sign in.</p>
             </div>
             <div className="provision-form">
-              {auth?.authMode === "password" ? (
+              {authMethods.password ? (
                 <form className="provision-form" onSubmit={submitPasswordAuth}>
                   <label>
                     Email
-                    <input type="email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} required />
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(event) => setEmail(event.currentTarget.value)}
+                      autoComplete="email"
+                      required
+                    />
                   </label>
                   {authIntent === "signup" ? (
                     <label>
                       Name
-                      <input value={name} onChange={(event) => setName(event.currentTarget.value)} placeholder="Your name" />
+                      <input
+                        value={name}
+                        onChange={(event) => setName(event.currentTarget.value)}
+                        autoComplete="name"
+                        placeholder="Your name"
+                      />
                     </label>
                   ) : null}
                   <label>
@@ -320,21 +750,31 @@ export function App() {
                       autoComplete={authIntent === "signup" ? "new-password" : "current-password"}
                       required
                     />
+                    <span className="meta" style={{ fontSize: "0.75rem", marginTop: "4px", display: "block" }}>{authIntent === "signup" ? "Must be at least 15 characters." : ""}</span>
                   </label>
-                  <button type="submit">{authIntent === "signup" ? "Create Account" : "Sign In"}</button>
-                  <button type="button" onClick={() => setAuthIntent(authIntent === "signup" ? "login" : "signup")}>
-                    {authIntent === "signup" ? "Use Existing Account" : "Create Account"}
+                  <button type="submit" className="btn-primary">
+                    {authIntent === "signup" ? "Create account" : "Sign in"}
+                  </button>
+                  <button type="button" className="btn-ghost" onClick={() => setAuthIntent(authIntent === "signup" ? "login" : "signup")}>
+                    {authIntent === "signup" ? "I already have an account" : "Create an account"}
                   </button>
                 </form>
-              ) : auth?.authMode === "mock" ? (
+              ) : null}
+              {authMethods.github ? (
+                <a
+                  className="button-link btn-primary"
+                  href={`/api/auth/github/start?returnTo=${encodeURIComponent(
+                    safeReturnTo() ?? `${window.location.pathname}${window.location.search}`
+                  )}`}
+                >
+                  Continue with GitHub
+                </a>
+              ) : null}
+              {authMethods.mock ? (
                 <button type="button" onClick={mockLogin}>
                   Mock Login
                 </button>
-              ) : (
-                <a className="button-link" href={`/api/auth/github/start?returnTo=${encodeURIComponent(`${window.location.pathname}${window.location.search}`)}`}>
-                  Continue with GitHub
-                </a>
-              )}
+              ) : null}
             </div>
           </div>
         </section>
@@ -360,4 +800,153 @@ function isLoopbackSetupUrl(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+function safeRuntimeSlug(value: string | null): string | undefined {
+  return value && /^[a-z0-9-]{3,63}$/u.test(value) ? value : undefined;
+}
+
+function authMethodsForStatus(auth: AuthStatus | null): AuthStatus["authMethods"] {
+  if (auth?.authMethods) return auth.authMethods;
+  return {
+    password: auth?.authMode === "password" || auth?.authMode === "password+github",
+    github: auth?.authMode === "github" || auth?.authMode === "password+github",
+    mock: auth?.authMode === "mock"
+  };
+}
+
+function safeReturnTo(): string | null {
+  const value = new URLSearchParams(window.location.search).get("returnTo");
+  if (!value || !value.startsWith("/") || value.startsWith("//")) return null;
+  return value;
+}
+
+function redirectToReturnTo(): boolean {
+  const returnTo = safeReturnTo();
+  if (!returnTo) return false;
+  window.location.assign(returnTo);
+  return true;
+}
+
+interface PendingOAuthRequest {
+  returnTo: string;
+  clientLabel: string;
+  redirectHost: string;
+  redirectUri: string;
+  resourceLabel: string;
+  state?: string;
+}
+
+function pendingOAuthFromReturnTo(): PendingOAuthRequest | null {
+  const returnTo = safeReturnTo();
+  if (!returnTo || !isOAuthAuthorizeReturnTo(returnTo)) return null;
+  try {
+    const url = new URL(returnTo, window.location.origin);
+    const redirectUri = url.searchParams.get("redirect_uri");
+    const resource = url.searchParams.get("resource");
+    if (!redirectUri || !resource) return null;
+    const redirect = new URL(redirectUri);
+    const resourceUrl = new URL(resource);
+    return {
+      returnTo,
+      clientLabel: friendlyClientLabel(redirect.hostname),
+      redirectHost: redirect.hostname,
+      redirectUri,
+      resourceLabel: `${resourceUrl.hostname}${resourceUrl.pathname}`,
+      state: url.searchParams.get("state") ?? undefined
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isOAuthAuthorizeReturnTo(returnTo: string): boolean {
+  try {
+    return new URL(returnTo, window.location.origin).pathname === "/oauth/authorize";
+  } catch {
+    return false;
+  }
+}
+
+function friendlyClientLabel(hostname: string): string {
+  if (hostname === "claude.ai" || hostname.endsWith(".claude.ai")) return "Claude";
+  return hostname;
+}
+
+function cancelPendingOAuth(pending: PendingOAuthRequest): void {
+  const redirect = new URL(pending.redirectUri);
+  redirect.searchParams.set("error", "access_denied");
+  if (pending.state) redirect.searchParams.set("state", pending.state);
+  window.location.assign(redirect.href);
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+type RuntimeListItem = NonNullable<Summary>["runtimes"][number];
+type ConnectionState = "missing" | "not-connected" | "stale" | "connected";
+type LocalSetupRequest = { setupUrl: string; nonce: string; profileName: string; runtimeSlug?: string } | null;
+
+function pickLocalSetupRuntime(runtimes: RuntimeListItem[], localSetup: LocalSetupRequest): RuntimeListItem | undefined {
+  if (!localSetup) return undefined;
+  if (localSetup.runtimeSlug) return runtimes.find((runtime) => runtime.slug === localSetup.runtimeSlug);
+  return runtimes.length === 1 ? runtimes[0] : undefined;
+}
+
+function localSetupDetail(localSetup: LocalSetupRequest, configured: boolean, runtime: RuntimeListItem | undefined, runtimeCount: number): string {
+  if (!localSetup) return "Use Vynodea Local to connect this machine.";
+  if (configured) return "Local CLI profile is configured.";
+  if (!runtime) return "Create a runtime URL to connect automatically.";
+  if (runtimeCount > 1 && !localSetup.runtimeSlug) return "Choose Connect This Machine on the runtime for this computer.";
+  return "Configuring the local CLI profile...";
+}
+
+function runtimeConnectionState(runtime: RuntimeListItem): ConnectionState {
+  if (runtime.status !== "connected" || !runtime.targetUrl || !runtime.targetUpdatedAt) return "not-connected";
+  const updatedAt = Date.parse(runtime.targetUpdatedAt);
+  if (!Number.isFinite(updatedAt)) return "stale";
+  return Date.now() - updatedAt < 90_000 ? "connected" : "stale";
+}
+
+function connectionLabel(state: ConnectionState): string {
+  if (state === "connected") return "connected now";
+  if (state === "stale") return "stale";
+  if (state === "not-connected") return "not connected";
+  return "not set up";
+}
+
+function connectorDetail(runtime: RuntimeListItem | undefined): string {
+  if (!runtime) return "Create a runtime URL first.";
+  const state = runtimeConnectionState(runtime);
+  if (state === "connected") return `Connected ${relativeTime(runtime.targetUpdatedAt)}.`;
+  if (state === "stale") return `Last registration was ${relativeTime(runtime.targetUpdatedAt)}. Run vynodea start --cloud.`;
+  return "Run vynodea start --cloud and keep it running.";
+}
+
+function githubConnectionLabel(status: GitHubStatus | null): string {
+  if (!status) return "checking";
+  if (status.connections.length) return `${status.connections.length} connected`;
+  if (status.central.configured) return "ready to connect";
+  if (status.custom.enabled) return "custom only";
+  return "not configured";
+}
+
+function githubConnectionDetail(connection: GitHubStatus["connections"][number]): string {
+  const checked = connection.lastSyncedAt ? `checked ${relativeTime(connection.lastSyncedAt)}` : "repository check pending";
+  return `${connection.mode} app / installation ${connection.installationId} / ${checked}`;
+}
+
+function relativeTime(value: string | undefined): string {
+  if (!value) return "never";
+  const timestamp = Date.parse(value);
+  if (!Number.isFinite(timestamp)) return "at an unknown time";
+  const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000));
+  if (seconds < 10) return "just now";
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  return `${hours}h ago`;
 }

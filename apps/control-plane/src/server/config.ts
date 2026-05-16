@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import type { ControlPlaneAuthMode } from "../shared/types.js";
 import type { ControlPlaneConfig } from "./types.js";
 
 export function loadControlPlaneConfig(): ControlPlaneConfig {
@@ -7,11 +8,12 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
   const host = process.env.VYNODEA_CONTROL_PLANE_HOST ?? "127.0.0.1";
   const port = Number(process.env.VYNODEA_CONTROL_PLANE_PORT ?? "3977");
   const rootDomain = (process.env.VYNODEA_CONTROL_PLANE_DOMAIN ?? "vynodea.dev").replace(/^\*\./, "").replace(/\.$/, "");
+  const runtimeSubdomain = process.env.VYNODEA_CONTROL_PLANE_RUNTIME_SUBDOMAIN ?? "rt";
   const apiToken = process.env.CLOUDFLARE_API_TOKEN ?? process.env.VYNODEA_CLOUDFLARE_API_TOKEN;
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID ?? process.env.VYNODEA_CLOUDFLARE_ACCOUNT_ID;
   const zoneId = process.env.CLOUDFLARE_ZONE_ID ?? process.env.VYNODEA_CLOUDFLARE_ZONE_ID;
   const liveCloudflare = Boolean(apiToken && accountId && zoneId);
-  const authMode = (process.env.VYNODEA_CONTROL_PLANE_AUTH_MODE ?? process.env.CONTROL_PLANE_AUTH_MODE ?? "disabled") as "disabled" | "github" | "password" | "mock";
+  const authMode = parseAuthMode(process.env.VYNODEA_CONTROL_PLANE_AUTH_MODE ?? process.env.CONTROL_PLANE_AUTH_MODE ?? "disabled");
   return {
     host,
     port,
@@ -19,6 +21,7 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
     dataDir,
     statePath: path.join(dataDir, "state.json"),
     rootDomain,
+    runtimeSubdomain,
     runtimeLocalService: process.env.VYNODEA_CONTROL_PLANE_RUNTIME_SERVICE ?? "http://127.0.0.1:3939",
     maxRuntimesPerUser: Number(process.env.VYNODEA_MAX_RUNTIMES_PER_USER ?? 3),
     mcpOAuth: {
@@ -32,6 +35,7 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
       githubClientId: process.env.GITHUB_OAUTH_CLIENT_ID,
       githubClientSecret: process.env.GITHUB_OAUTH_CLIENT_SECRET,
       sessionCookieName: process.env.VYNODEA_CONTROL_PLANE_SESSION_COOKIE ?? "vynodea_session",
+      sessionCookieDomain: process.env.VYNODEA_CONTROL_PLANE_SESSION_COOKIE_DOMAIN,
       sessionTtlSeconds: Number(process.env.VYNODEA_CONTROL_PLANE_SESSION_TTL_SECONDS ?? 60 * 60 * 24 * 30)
     },
     cloudflare: {
@@ -40,6 +44,38 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
       apiToken,
       accountId,
       zoneId
+    },
+    githubApp: {
+      apiBaseUrl: (process.env.VYNODEA_GITHUB_API_BASE_URL ?? "https://api.github.com").replace(/\/$/, ""),
+      webBaseUrl: (process.env.VYNODEA_GITHUB_WEB_BASE_URL ?? "https://github.com").replace(/\/$/, ""),
+      customAppMode: parseCustomAppMode(process.env.VYNODEA_GITHUB_CUSTOM_APP_MODE ?? process.env.VYNODEA_GITHUB_APP_MODE ?? "local-only"),
+      centralAppId: process.env.VYNODEA_GITHUB_APP_ID,
+      centralAppSlug: process.env.VYNODEA_GITHUB_APP_SLUG,
+      centralAppPrivateKey: normalizePrivateKey(process.env.VYNODEA_GITHUB_APP_PRIVATE_KEY)
     }
   };
+}
+
+function parseAuthMode(input: string): ControlPlaneAuthMode {
+  const normalized = input
+    .toLowerCase()
+    .split(/[,+\s]+/u)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const modes = new Set(normalized);
+  if (modes.has("both") || (modes.has("password") && modes.has("github"))) return "password+github";
+  if (modes.has("password-github") || modes.has("github-password")) return "password+github";
+  if (modes.has("github")) return "github";
+  if (modes.has("password")) return "password";
+  if (modes.has("mock")) return "mock";
+  if (modes.has("disabled")) return "disabled";
+  return "disabled";
+}
+
+function parseCustomAppMode(input: string): "disabled" | "local-only" {
+  return input.trim().toLowerCase() === "disabled" ? "disabled" : "local-only";
+}
+
+function normalizePrivateKey(input: string | undefined): string | undefined {
+  return input?.replaceAll("\\n", "\n");
 }

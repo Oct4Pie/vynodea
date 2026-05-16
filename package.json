@@ -19,7 +19,7 @@
     "control:dev": "pnpm --filter @vynodea/control-plane dev",
     "control:serve": "pnpm --filter @vynodea/control-plane serve",
     "control:worker:dev": "pnpm --filter @vynodea/control-plane worker:dev",
-    "control:worker:deploy": "pnpm --filter @vynodea/control-plane deploy"
+    "control:worker:deploy": "pnpm --filter @vynodea/control-plane run deploy"
   },
   "devDependencies": {
     "@types/node": "^22.15.3",

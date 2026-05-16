@@ -52,6 +52,26 @@ export class StateStore {
     return state;
   }
 
+  async getSetting(key: string): Promise<string | undefined> {
+    const db = await this.open();
+    return getSetting(db, key);
+  }
+
+  async setSetting(key: string, value: string | undefined): Promise<void> {
+    const db = await this.open();
+    db.exec("begin immediate");
+    try {
+      db.prepare("delete from runtime_settings where key = ?").run(key);
+      if (value !== undefined) {
+        db.prepare("insert into runtime_settings (key, value) values (?, ?)").run(key, value);
+      }
+      db.exec("commit");
+    } catch (error) {
+      db.exec("rollback");
+      throw error;
+    }
+  }
+
   async write(state: RuntimeState): Promise<void> {
     const db = await this.open();
     db.exec("begin immediate");

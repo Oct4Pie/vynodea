@@ -4,6 +4,8 @@ import path from "node:path";
 import { execa } from "execa";
 import { loadConfig, runHttpMcpServer } from "@vynodea/server";
 
+export type CloudflaredProtocol = "auto" | "http2" | "quic";
+
 export interface CloudflareExposeOptions {
   quick?: boolean;
   hostname?: string;
@@ -17,6 +19,7 @@ export interface CloudflareExposeOptions {
   registerUrl?: string;
   connectorToken?: string;
   cloudflaredBin?: string;
+  tunnelProtocol?: CloudflaredProtocol;
   logLevel?: string;
   noAutoupdate?: boolean;
   token?: string;
@@ -40,6 +43,7 @@ export interface ResolvedCloudflareExposeOptions {
   registerUrl?: string;
   connectorToken?: string;
   cloudflaredBin: string;
+  tunnelProtocol?: CloudflaredProtocol;
   logLevel?: string;
   noAutoupdate: boolean;
   mode: "quick" | "token" | "generated-config" | "existing-config";
@@ -76,11 +80,19 @@ export interface ProjectCloudflareBootstrapOptions {
   localHost?: string;
   localPort?: number;
   cloudflaredBin?: string;
+  tunnelProtocol?: CloudflaredProtocol;
   logLevel?: string;
   noAutoupdate?: boolean;
   cwd?: string;
   tunnelName?: string;
   overwriteDns?: boolean;
+}
+
+export class ConnectorTokenRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConnectorTokenRejectedError";
+  }
 }
 
 interface ProjectCloudflareMetadata {
@@ -116,14 +128,14 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
     const authMode = input.authMode ?? (registerUrl && connectorToken ? "central" : "local");
     if (authMode === "central") {
       if (publicUrl === "https://pending.trycloudflare.invalid") {
-        throw new Error("Central quick mode requires --public-url, usually https://<slug>.vynodea.dev from the Vynodea connection bundle.");
+        throw new Error("Central quick mode requires --public-url, usually https://<slug>-rt.vynodea.dev from the Vynodea connection bundle.");
       }
       if (!registerUrl || !connectorToken) {
         throw new Error("Central quick mode requires --register and --connector-token so the quick tunnel target can be registered.");
       }
     }
     if (authMode === "local" && !input.bootstrapSecret) {
-      throw new Error("Local OAuth mode requires --bootstrap-secret.");
+      throw new Error("Local authentication mode requires --bootstrap-secret.");
     }
     return {
       quick,
@@ -139,6 +151,7 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
       registerUrl,
       connectorToken,
       cloudflaredBin: input.cloudflaredBin ?? "cloudflared",
+      tunnelProtocol: input.tunnelProtocol,
       logLevel: input.logLevel,
       noAutoupdate: input.noAutoupdate !== false,
       mode: "quick"
@@ -146,7 +159,7 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
   }
   const authMode = input.authMode ?? (token ? "central" : "local");
   if (authMode === "local" && !input.bootstrapSecret) {
-    throw new Error("Local OAuth mode requires --bootstrap-secret.");
+    throw new Error("Local authentication mode requires --bootstrap-secret.");
   }
   if (token && (tunnel || credentialsFile || configPath)) {
     throw new Error("Choose either Cloudflare Tunnel token mode (--token) or a locally-managed tunnel configuration.");
@@ -175,6 +188,7 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
     registerUrl,
     connectorToken,
     cloudflaredBin: input.cloudflaredBin ?? "cloudflared",
+    tunnelProtocol: input.tunnelProtocol,
     logLevel: input.logLevel,
     noAutoupdate: input.noAutoupdate !== false,
     mode: token ? "token" : configPath ? "existing-config" : "generated-config",
@@ -237,6 +251,7 @@ export function buildCloudflaredCommand(input: ResolvedCloudflareExposeOptions):
     args.push("--config", input.configPath);
   }
   args.push("tunnel");
+  if (input.tunnelProtocol) args.push("--protocol", input.tunnelProtocol);
   if (input.noAutoupdate) args.push("--no-autoupdate");
   if (input.logLevel) args.push("--loglevel", input.logLevel);
   args.push("run");
@@ -251,6 +266,7 @@ export function buildCloudflaredCommand(input: ResolvedCloudflareExposeOptions):
 
 export function buildCloudflaredQuickCommand(input: ResolvedCloudflareExposeOptions): { bin: string; args: string[] } {
   const args = ["tunnel"];
+  if (input.tunnelProtocol) args.push("--protocol", input.tunnelProtocol);
   if (input.noAutoupdate) args.push("--no-autoupdate");
   if (input.logLevel) args.push("--loglevel", input.logLevel);
   args.push("--url", input.localUrl);
@@ -263,8 +279,11 @@ export function extractQuickTunnelUrl(text: string): string | undefined {
 }
 
 export async function startCloudflareExposure(input: CloudflareExposeOptions): Promise<CloudflareExposeHandle> {
-  const resolved = resolveCloudflareExposeOptions(input);
+  const resolved = await resolveEffectiveCloudflareExposeOptions(resolveCloudflareExposeOptions(input));
   await assertCloudflaredInstalled(resolved.cloudflaredBin);
+  if (resolved.tunnelProtocol === "http2" && !input.tunnelProtocol && (await isWarpRunning())) {
+    process.stderr.write("Cloudflare WARP detected; using cloudflared --protocol http2 for a more reliable tunnel.\n");
+  }
   if (resolved.mode === "quick") {
     if (resolved.authMode === "central") {
       const runtime = await startRuntimeForCloudflare(resolved);
@@ -272,12 +291,14 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
         const tunnel = await startCloudflareQuickTunnel(resolved);
         try {
           await registerConnectorTarget(resolved, tunnel.publicUrl ?? resolved.publicUrl);
+          const heartbeat = startConnectorHeartbeat(resolved, tunnel.publicUrl ?? resolved.publicUrl);
           return {
             publicUrl: resolved.publicUrl,
             localUrl: resolved.localUrl,
             runtime,
             tunnel,
             close: async () => {
+              heartbeat.close();
               await tunnel.close();
               await runtime.close();
             }
@@ -340,8 +361,36 @@ export async function registerConnectorTarget(input: ResolvedCloudflareExposeOpt
     body: JSON.stringify({ targetUrl })
   });
   if (!response.ok) {
-    throw new Error(`Failed to register connector target with Vynodea (${response.status}): ${await response.text()}`);
+    const body = await response.text();
+    const detail = parseConnectorRegistrationError(body) ?? body;
+    if (response.status === 401) {
+      throw new ConnectorTokenRejectedError(
+        [
+          "Vynodea rejected the saved connector token.",
+          detail ? `Details: ${detail}` : undefined,
+          "Run `vynodea login --cloud` again, or open the dashboard and use Configure This Machine to refresh this profile."
+        ]
+          .filter(Boolean)
+          .join("\n")
+      );
+    }
+    throw new Error(`Failed to register connector target with Vynodea (${response.status}): ${detail}`);
   }
+}
+
+function startConnectorHeartbeat(input: ResolvedCloudflareExposeOptions, targetUrl: string): { close(): void } {
+  if (!input.registerUrl || !input.connectorToken) return { close() {} };
+  const timer = setInterval(() => {
+    void registerConnectorTarget(input, targetUrl).catch((error) => {
+      process.stderr.write(`Vynodea connector heartbeat failed: ${error instanceof Error ? error.message : String(error)}\n`);
+    });
+  }, 30_000);
+  timer.unref?.();
+  return {
+    close() {
+      clearInterval(timer);
+    }
+  };
 }
 
 export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
@@ -361,9 +410,10 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
   });
 
   let discoveredUrl: string | undefined;
+  let closing = false;
   const relay = (chunk: Buffer | string) => {
     const text = chunk.toString();
-    process.stderr.write(text);
+    if (!closing) writeVisibleQuickTunnelLog(text);
     discoveredUrl ??= extractQuickTunnelUrl(text);
   };
   child.stdout?.on("data", relay);
@@ -381,11 +431,24 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
     command,
     publicUrl,
     close: async () => {
+      closing = true;
       await stopChild(child);
       await fs.rm(quickHome, { recursive: true, force: true });
     },
     exited
   };
+}
+
+function writeVisibleQuickTunnelLog(text: string): void {
+  const visible = text
+    .split(/(?<=\n)/u)
+    .filter((line) => !isIgnorableQuickTunnelLogLine(line))
+    .join("");
+  if (visible) process.stderr.write(visible);
+}
+
+function isIgnorableQuickTunnelLogLine(line: string): boolean {
+  return line.includes("Cannot determine default configuration path") || line.includes("Cannot determine default origin certificate path");
 }
 
 export async function bootstrapProjectCloudflare(input: ProjectCloudflareBootstrapOptions): Promise<CloudflareExposeOptions> {
@@ -454,6 +517,7 @@ export async function bootstrapProjectCloudflare(input: ProjectCloudflareBootstr
     localPort: input.localPort,
     bootstrapSecret: input.bootstrapSecret,
     cloudflaredBin,
+    tunnelProtocol: input.tunnelProtocol,
     logLevel: input.logLevel,
     noAutoupdate: input.noAutoupdate,
     tunnel: tunnelName,
@@ -474,12 +538,41 @@ export async function bootstrapProjectCloudflare(input: ProjectCloudflareBootstr
     localPort: input.localPort,
     bootstrapSecret: input.bootstrapSecret,
     cloudflaredBin,
+    tunnelProtocol: input.tunnelProtocol,
     logLevel: input.logLevel,
     noAutoupdate: input.noAutoupdate,
     tunnel: tunnelName,
     configPath: project.configPath,
     cwd
   };
+}
+
+async function resolveEffectiveCloudflareExposeOptions(input: ResolvedCloudflareExposeOptions): Promise<ResolvedCloudflareExposeOptions> {
+  if (input.tunnelProtocol || process.env.VYNODEA_CLOUDFLARED_PROTOCOL) {
+    return {
+      ...input,
+      tunnelProtocol: normalizeCloudflaredProtocol(input.tunnelProtocol ?? process.env.VYNODEA_CLOUDFLARED_PROTOCOL)
+    };
+  }
+  if (await isWarpRunning()) return { ...input, tunnelProtocol: "http2" };
+  return input;
+}
+
+function normalizeCloudflaredProtocol(value: string | undefined): CloudflaredProtocol | undefined {
+  if (!value) return undefined;
+  if (value === "auto" || value === "http2" || value === "quic") return value;
+  throw new Error("cloudflared protocol must be one of: auto, http2, quic.");
+}
+
+async function isWarpRunning(): Promise<boolean> {
+  if (process.env.VYNODEA_ASSUME_WARP === "true") return true;
+  if (process.env.VYNODEA_ASSUME_WARP === "false") return false;
+  try {
+    const result = await execa("pgrep", ["-fl", "Cloudflare WARP|CloudflareWARP|warp-svc|warp-taskbar"], { reject: false, timeout: 2_000 });
+    return result.exitCode === 0 && /Cloudflare WARP|CloudflareWARP|warp-svc|warp-taskbar/iu.test(result.stdout);
+  } catch {
+    return false;
+  }
 }
 
 export async function startCloudflareTunnel(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
@@ -601,12 +694,41 @@ async function stopChild(child: { exitCode: number | null; kill: (...args: any[]
     await child.catch(() => undefined);
     return;
   }
-  child.kill("SIGTERM", { forceKillAfterTimeout: 5_000 });
-  await child.catch(() => undefined);
+  child.kill("SIGTERM");
+  const forceKill = setTimeout(() => {
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }, 5_000);
+  try {
+    await child.catch(() => undefined);
+  } finally {
+    clearTimeout(forceKill);
+  }
+}
+
+function parseConnectorRegistrationError(body: string): string | undefined {
+  try {
+    const parsed = JSON.parse(body) as { error?: unknown };
+    return typeof parsed.error === "string" ? parsed.error : undefined;
+  } catch {
+    return body.trim() || undefined;
+  }
 }
 
 function normalizePublicUrl(value?: string): string {
-  if (!value) throw new Error("Provide --hostname or --public-url for the public Cloudflare MCP origin.");
+  if (!value) {
+    throw new Error(
+      [
+        "Tell Vynodea which public URL to use.",
+        "",
+        "Hosted Vynodea Cloud setup:",
+        "  vynodea login --cloud",
+        "  vynodea start --cloud",
+        "",
+        "Manual Cloudflare setup:",
+        "  vynodea expose cloudflare --hostname runtime.example.com --bootstrap-secret <secret>"
+      ].join("\n")
+    );
+  }
   const url = new URL(value);
   if (url.protocol !== "https:") throw new Error("Cloudflare public URL must use https.");
   if (url.pathname !== "/" && url.pathname !== "") throw new Error("Cloudflare public URL must be an origin such as https://runtime.example.com, not a path.");
@@ -633,9 +755,10 @@ function normalizeOrigin(value: string): string {
 
 function runtimeSlugFromPublicUrl(publicUrl: string): string {
   const hostname = new URL(publicUrl).hostname;
-  const [slug, ...rest] = hostname.split(".");
+  const [label, ...rest] = hostname.split(".");
+  const slug = label?.endsWith("-rt") ? label.slice(0, -"rt".length - 1) : label?.startsWith("rt-") ? label.slice("rt-".length) : label;
   if (!slug || rest.length < 2 || !/^[a-z0-9-]+$/iu.test(slug)) {
-    throw new Error("Public URL must use the hosted runtime shape https://<slug>.<domain> for connector registration.");
+    throw new Error("Public URL must use the hosted runtime shape https://<slug>-rt.<domain> for connector registration.");
   }
   return slug.toLowerCase();
 }

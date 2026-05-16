@@ -166,7 +166,7 @@ test("fs attach enforces size limits", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "attach-limit" });
     await fs.writeFile(path.join(workspace.repoPath, "large.bin"), Buffer.alloc(16));
-    await assert.rejects(() => controller.attachFile({ path: "large.bin", maxBytes: 8 }), /exceeds maxBytes/);
+    await assert.rejects(() => controller.attachFile({ path: "large.bin", maxBytes: 8 }), /File is too large/);
   });
 });
 
@@ -636,6 +636,44 @@ test("nested new-file writes return useful diffs even when cache directories exi
     assert.match(diff, /\+Nested file diff works\./);
     assert.doesNotMatch(diff, /node_modules/);
     assert.doesNotMatch(diff, /\.npm-cache/);
+  });
+});
+
+test("unified diff patches apply inside the workspace and reject escapes", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "apply-patch" });
+    await controller.writeFile({ path: "src/app.txt", content: "hello\n" });
+
+    const diff = await controller.applyPatch({
+      patch: [
+        "diff --git a/src/app.txt b/src/app.txt",
+        "--- a/src/app.txt",
+        "+++ b/src/app.txt",
+        "@@ -1 +1 @@",
+        "-hello",
+        "+hello from patch",
+        "diff --git a/src/new.txt b/src/new.txt",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/src/new.txt",
+        "@@ -0,0 +1 @@",
+        "+new file",
+        ""
+      ].join("\n")
+    });
+
+    assert.equal(await controller.readFile({ path: "src/app.txt", maxBytes: 100 }), "hello from patch\n");
+    assert.equal(await controller.readFile({ path: "src/new.txt", maxBytes: 100 }), "new file\n");
+    assert.match(diff, /src\/app\.txt/);
+    assert.match(diff, /src\/new\.txt/);
+
+    await assert.rejects(
+      () =>
+        controller.applyPatch({
+          patch: ["diff --git a/../outside.txt b/../outside.txt", "--- a/../outside.txt", "+++ b/../outside.txt", "@@ -0,0 +1 @@", "+nope", ""].join("\n")
+        }),
+      /Path traversal/
+    );
   });
 });
 

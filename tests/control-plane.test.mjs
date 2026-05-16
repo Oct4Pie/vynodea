@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createLocalJWKSet, jwtVerify } from "../apps/control-plane/node_modules/jose/dist/webapi/index.js";
+import { createLocalJWKSet, exportJWK, generateKeyPair, jwtVerify } from "../apps/control-plane/node_modules/jose/dist/webapi/index.js";
 import { CloudflareTunnelProvider } from "../apps/control-plane/dist/server/cloudflare.js";
 import { ControlPlaneService } from "../apps/control-plane/dist/server/controlPlane.js";
 import { startControlPlaneServer } from "../apps/control-plane/dist/server/index.js";
 import { JsonRuntimeRepository } from "../apps/control-plane/dist/server/stateStore.js";
+import { ControlPlaneMcpOAuthService } from "../apps/control-plane/dist/shared/mcpOAuth.js";
 import { runtimeRegistrationActiveSlugIndexName } from "../apps/control-plane/dist/shared/schema.js";
 import { controlPlaneMigrationSignatures } from "../apps/control-plane/dist/shared/schemaIntrospection.js";
 import worker from "../apps/control-plane/dist/worker/worker.js";
@@ -68,7 +70,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
   const handle = await startControlPlaneServer({ config, service });
   try {
     const html = await fetch(`${handle.url}/`).then((response) => response.text());
-    assert.match(html, /Vynodea Control Plane/);
+    assert.match(html, /Vynodea Runtime Dashboard/);
 
     const created = await fetch(`${handle.url}/api/runtimes`, {
       method: "POST",
@@ -76,15 +78,15 @@ test("control plane API provisions runtime slugs and returns connection bundles"
       body: JSON.stringify({ slug: "User 2738", localService: "http://127.0.0.1:3939" })
     }).then((response) => response.json());
     assert.equal(created.slug, "user-2738");
-    assert.equal(created.publicUrl, "https://user-2738.vynodea.dev");
-    assert.equal(created.connectorTokenHash, "<redacted>");
+    assert.equal(created.publicUrl, "https://user-2738-rt.vynodea.dev");
+    assert.equal(created.connectorTokenHash, "");
     assert.equal(created.status, "reserved");
 
     const summary = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
     assert.equal(summary.runtimes.length, 1);
     assert.deepEqual(summary.routing, {
       defaultMode: "worker-dispatch",
-      runtimeWildcard: "*.vynodea.dev",
+      runtimeWildcard: "*-rt.vynodea.dev",
       runtimeRoute: "*.vynodea.dev/*",
       connectorTarget: "quick-trycloudflare",
       byoCloudflareMode: "optional"
@@ -92,10 +94,10 @@ test("control plane API provisions runtime slugs and returns connection bundles"
 
     const bundle = await fetch(`${handle.url}/api/runtimes/${created.id}/connection-bundle`).then((response) => response.json());
     assert.match(bundle.connectorToken, /^vyn_rt_user-2738_/);
-    assert.equal(bundle.mcpUrl, "https://user-2738.vynodea.dev/mcp");
+    assert.equal(bundle.mcpUrl, "https://user-2738-rt.vynodea.dev/mcp");
     assert.equal(bundle.env.VYNODEA_OAUTH_MODE, "central");
     assert.equal(bundle.env.VYNODEA_OAUTH_ISSUER, config.mcpOAuth.issuer);
-    assert.equal(bundle.env.VYNODEA_MCP_RESOURCE, "https://user-2738.vynodea.dev/mcp");
+    assert.equal(bundle.env.VYNODEA_MCP_RESOURCE, "https://user-2738-rt.vynodea.dev/mcp");
     assert.deepEqual(bundle.vynodeaCommand.slice(0, 5), ["vynodea", "expose", "cloudflare", "--quick", "--auth"]);
 
     const rejected = await fetch(`${handle.url}/api/connectors/${created.slug}/target`, {
@@ -114,9 +116,24 @@ test("control plane API provisions runtime slugs and returns connection bundles"
     assert.equal(connected.runtime.status, "connected");
     assert.equal(connected.runtime.targetUrl, "https://bold-hall-example.trycloudflare.com");
 
+    const additiveBundle = await fetch(`${handle.url}/api/runtimes/${created.id}/connection-bundle`).then((response) => response.json());
+    assert.notEqual(additiveBundle.connectorToken, bundle.connectorToken);
+    const stillConnected = await fetch(`${handle.url}/api/connectors/${created.slug}/target`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bundle.connectorToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ targetUrl: "https://second-target.trycloudflare.com" })
+    });
+    assert.equal(stillConnected.status, 200);
+
     const rotatedBundle = await fetch(`${handle.url}/api/runtimes/${created.id}/rotate-connector-token`, { method: "POST" }).then((response) => response.json());
     assert.match(rotatedBundle.connectorToken, /^vyn_rt_user-2738_/);
     assert.notEqual(rotatedBundle.connectorToken, bundle.connectorToken);
+    const revoked = await fetch(`${handle.url}/api/connectors/${created.slug}/target`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bundle.connectorToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ targetUrl: "https://revoked-target.trycloudflare.com" })
+    });
+    assert.equal(revoked.status, 401);
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
@@ -186,8 +203,52 @@ test("central MCP OAuth supports DCR, PKCE authorization code exchange, refresh,
     authorizationUrl.searchParams.set("state", "oauth-test-state");
 
     const authorization = await fetch(authorizationUrl, { headers: { cookie }, redirect: "manual" });
-    assert.equal(authorization.status, 302);
-    const redirect = new URL(authorization.headers.get("location"));
+    assert.equal(authorization.status, 200);
+    assert.match(authorization.headers.get("content-type"), /text\/html/);
+    const consentHtml = await authorization.text();
+    assert.match(consentHtml, /Authorize OAuth test client/);
+    assert.match(consentHtml, /127\.0\.0\.1/);
+    assert.match(consentHtml, /workspace:read/);
+
+    const denied = await fetch(`${handle.url}/oauth/authorize`, {
+      method: "POST",
+      headers: { cookie },
+      body: new URLSearchParams({
+        response_type: "code",
+        client_id: registered.client_id,
+        redirect_uri: "http://127.0.0.1:7777/callback",
+        resource,
+        scope: "workspace:read fs:read",
+        code_challenge: await pkceChallenge(codeVerifier),
+        code_challenge_method: "S256",
+        state: "oauth-test-state",
+        decision: "cancel"
+      }),
+      redirect: "manual"
+    });
+    assert.equal(denied.status, 302);
+    const deniedRedirect = new URL(denied.headers.get("location"));
+    assert.equal(deniedRedirect.searchParams.get("error"), "access_denied");
+    assert.equal(deniedRedirect.searchParams.get("state"), "oauth-test-state");
+
+    const approved = await fetch(`${handle.url}/oauth/authorize`, {
+      method: "POST",
+      headers: { cookie },
+      body: new URLSearchParams({
+        response_type: "code",
+        client_id: registered.client_id,
+        redirect_uri: "http://127.0.0.1:7777/callback",
+        resource,
+        scope: "workspace:read fs:read",
+        code_challenge: await pkceChallenge(codeVerifier),
+        code_challenge_method: "S256",
+        state: "oauth-test-state",
+        decision: "approve"
+      }),
+      redirect: "manual"
+    });
+    assert.equal(approved.status, 302);
+    const redirect = new URL(approved.headers.get("location"));
     assert.equal(redirect.origin + redirect.pathname, "http://127.0.0.1:7777/callback");
     assert.equal(redirect.searchParams.get("state"), "oauth-test-state");
     const code = redirect.searchParams.get("code");
@@ -239,6 +300,40 @@ test("central MCP OAuth supports DCR, PKCE authorization code exchange, refresh,
   }
 });
 
+test("central MCP OAuth uses stable key ids for production JWK secrets", async () => {
+  const { privateKey } = await generateKeyPair("RS256", { extractable: true });
+  const privateJwk = await exportJWK(privateKey);
+  delete privateJwk.kid;
+  const config = {
+    ...configFor("/tmp/vynodea-control-plane-oauth-kid", 0),
+    mcpOAuth: {
+      ...configFor("/tmp/vynodea-control-plane-oauth-kid", 0).mcpOAuth,
+      privateJwk: JSON.stringify(privateJwk)
+    },
+    cloudflare: {
+      mode: "live",
+      apiBaseUrl: "https://api.cloudflare.com/client/v4"
+    }
+  };
+
+  const first = await new ControlPlaneMcpOAuthService(config, {}, {}).jwks();
+  const second = await new ControlPlaneMcpOAuthService(config, {}, {}).jwks();
+  assert.match(first.keys[0].kid, /^jwk_/);
+  assert.equal(first.keys[0].kid, second.keys[0].kid);
+});
+
+test("central MCP OAuth refuses ephemeral signing keys in production mode", async () => {
+  const config = {
+    ...configFor("/tmp/vynodea-control-plane-oauth-live", 0),
+    cloudflare: {
+      mode: "live",
+      apiBaseUrl: "https://api.cloudflare.com/client/v4"
+    }
+  };
+
+  await assert.rejects(() => new ControlPlaneMcpOAuthService(config, {}, {}).jwks(), /CENTRAL_OAUTH_PRIVATE_JWK is required/);
+});
+
 test("password auth enforces strong signup passwords and creates sessions", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-password-"));
   const port = await freePort();
@@ -286,6 +381,7 @@ test("password auth enforces strong signup passwords and creates sessions", asyn
 
     const me = await fetch(`${handle.url}/api/auth/me`, { headers: { cookie: signupCookie } }).then((response) => response.json());
     assert.equal(me.authenticated, true);
+    assert.deepEqual(me.authMethods, { password: true, github: false, mock: false });
     assert.equal(me.user.email, "dev2@example.com");
 
     await fetch(`${handle.url}/api/auth/logout`, { method: "POST", headers: { cookie: signupCookie } });
@@ -298,6 +394,188 @@ test("password auth enforces strong signup passwords and creates sessions", asyn
     assert.ok(login.headers.get("set-cookie"));
   } finally {
     await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("password auth redirects interactive MCP OAuth users back through the dashboard", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-password-oauth-"));
+  const port = await freePort();
+  const config = {
+    ...configFor(dataDir, port),
+    auth: {
+      ...configFor(dataDir, port).auth,
+      mode: "password"
+    }
+  };
+  const handle = await startControlPlaneServer({ config });
+  try {
+    const authorizationUrl = new URL(`${handle.url}/oauth/authorize`);
+    authorizationUrl.searchParams.set("response_type", "code");
+    authorizationUrl.searchParams.set("client_id", "client_missing");
+    authorizationUrl.searchParams.set("redirect_uri", "http://127.0.0.1:7777/callback");
+    authorizationUrl.searchParams.set("resource", "https://alice-rt.vynodea.dev/mcp");
+    authorizationUrl.searchParams.set("code_challenge", "challenge");
+    authorizationUrl.searchParams.set("code_challenge_method", "S256");
+
+    const response = await fetch(authorizationUrl, { redirect: "manual" });
+    assert.equal(response.status, 302);
+    const location = new URL(response.headers.get("location"), handle.url);
+    assert.equal(location.pathname, "/");
+    assert.equal(location.searchParams.get("returnTo"), authorizationUrl.pathname + authorizationUrl.search);
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("combined password and GitHub auth exposes both sign-in methods", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-combined-auth-"));
+  const port = await freePort();
+  const config = {
+    ...configFor(dataDir, port),
+    auth: {
+      ...configFor(dataDir, port).auth,
+      mode: "password+github",
+      githubClientId: "github-client-id",
+      githubClientSecret: "github-client-secret"
+    }
+  };
+  const handle = await startControlPlaneServer({ config });
+  try {
+    const me = await fetch(`${handle.url}/api/auth/me`).then((response) => response.json());
+    assert.equal(me.authenticated, false);
+    assert.deepEqual(me.authMethods, { password: true, github: true, mock: false });
+
+    const signup = await fetch(`${handle.url}/api/auth/signup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: "both@example.com", password: "correct horse battery staple", name: "Both" })
+    });
+    assert.equal(signup.status, 200);
+
+    const githubStart = await fetch(`${handle.url}/api/auth/github/start?returnTo=/dashboard`, { redirect: "manual" });
+    assert.equal(githubStart.status, 302);
+    const location = new URL(githubStart.headers.get("location"));
+    assert.equal(location.origin + location.pathname, "https://github.com/login/oauth/authorize");
+    assert.equal(location.searchParams.get("client_id"), "github-client-id");
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("combined auth hides GitHub when OAuth client id is not configured", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-combined-auth-no-github-"));
+  const port = await freePort();
+  const config = {
+    ...configFor(dataDir, port),
+    auth: {
+      ...configFor(dataDir, port).auth,
+      mode: "password+github"
+    }
+  };
+  const handle = await startControlPlaneServer({ config });
+  try {
+    const me = await fetch(`${handle.url}/api/auth/me`).then((response) => response.json());
+    assert.equal(me.authenticated, false);
+    assert.deepEqual(me.authMethods, { password: true, github: false, mock: false });
+
+    const githubStart = await fetch(`${handle.url}/api/auth/github/start`, { redirect: "manual" });
+    assert.equal(githubStart.status, 404);
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("central GitHub App install syncs repositories and serves connector-scoped tokens", async () => {
+  const github = await startFakeGithubApi();
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-github-"));
+  const port = await freePort();
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" }
+  });
+  const config = {
+    ...configFor(dataDir, port),
+    auth: {
+      ...configFor(dataDir, port).auth,
+      mode: "mock"
+    },
+    githubApp: {
+      apiBaseUrl: github.url,
+      webBaseUrl: "https://github.example",
+      customAppMode: "local-only",
+      centralAppId: "12345",
+      centralAppSlug: "vynodea"
+    }
+  };
+  config.githubApp.centralAppPrivateKey = privateKey;
+  const handle = await startControlPlaneServer({ config });
+  try {
+    const cookie = await fetch(`${handle.url}/api/auth/mock-login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "GitHub User" })
+    }).then((response) => {
+      assert.equal(response.status, 200);
+      const setCookie = response.headers.get("set-cookie");
+      assert.ok(setCookie);
+      return setCookie;
+    });
+
+    const status = await fetch(`${handle.url}/api/github/status`, { headers: { cookie } }).then((response) => response.json());
+    assert.equal(status.central.configured, true);
+    assert.equal(status.custom.mode, "local-only");
+    assert.equal(status.central.installUrl, `${handle.url}/api/github/install/start`);
+
+    const start = await fetch(`${handle.url}/api/github/install/start?returnTo=/`, { headers: { cookie }, redirect: "manual" });
+    assert.equal(start.status, 302);
+    const installLocation = new URL(start.headers.get("location"));
+    assert.equal(installLocation.origin + installLocation.pathname, "https://github.example/apps/vynodea/installations/new");
+    const state = installLocation.searchParams.get("state");
+    assert.ok(state);
+
+    const callback = await fetch(`${handle.url}/api/github/install/callback?installation_id=123&setup_action=install&state=${encodeURIComponent(state)}`, {
+      headers: { cookie },
+      redirect: "manual"
+    });
+    assert.equal(callback.status, 302);
+    assert.equal(new URL(callback.headers.get("location")).searchParams.get("github"), "connected");
+
+    const synced = await fetch(`${handle.url}/api/github/status`, { headers: { cookie } }).then((response) => response.json());
+    assert.equal(synced.connections.length, 1);
+    assert.equal(synced.connections[0].accountLogin, "octo-org");
+    assert.deepEqual(
+      synced.repositories.map((repo) => repo.fullName),
+      ["octo-org/repo-private", "octo-org/repo-public"]
+    );
+
+    const runtime = await fetch(`${handle.url}/api/runtimes`, {
+      method: "POST",
+      headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({ slug: "GitHub Runtime", localService: "http://127.0.0.1:3939" })
+    }).then((response) => response.json());
+    const bundle = await fetch(`${handle.url}/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }).then((response) => response.json());
+    const connectorRepos = await fetch(`${handle.url}/api/connectors/${runtime.slug}/github/repositories`, {
+      headers: { authorization: `Bearer ${bundle.connectorToken}` }
+    }).then((response) => response.json());
+    assert.equal(connectorRepos.repositories.length, 2);
+
+    const token = await fetch(`${handle.url}/api/connectors/${runtime.slug}/github/installations/123/access-token`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bundle.connectorToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ fullName: "octo-org/repo-private", purpose: "pull_request" })
+    }).then((response) => response.json());
+    assert.equal(token.token, "token-pull-request");
+
+    const pullRequestTokenRequest = github.requests.find((request) => request.body?.permissions?.pull_requests === "write");
+    assert.deepEqual(pullRequestTokenRequest.body.repositories, ["repo-private"]);
+  } finally {
+    await handle.close();
+    await github.close();
     await fs.rm(dataDir, { recursive: true, force: true });
   }
 });
@@ -325,7 +603,7 @@ test("control plane reserves multiple hosted slugs without allocating per-runtim
     const summary = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
     assert.deepEqual(
       summary.runtimes.map((runtime) => runtime.publicUrl).sort(),
-      ["https://first-runtime.vynodea.dev", "https://second-runtime.vynodea.dev"]
+      ["https://first-runtime-rt.vynodea.dev", "https://second-runtime-rt.vynodea.dev"]
     );
   } finally {
     await handle.close();
@@ -384,7 +662,12 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true });
 
+  const reservedSubdomain = await worker.fetch(new Request("https://www.vynodea.dev/"), env, ctx);
+  assert.equal(reservedSubdomain.status, 302);
+  assert.equal(reservedSubdomain.headers.get("location"), "https://vynodea.dev/");
+
   const cookie = await mockLogin(env, ctx, "Worker User");
+  assert.match(cookie, /Domain=\.vynodea\.dev/);
   const unauthenticated = await worker.fetch(new Request("https://vynodea.dev/api/runtimes"), env, ctx);
   assert.equal(unauthenticated.status, 401);
 
@@ -400,8 +683,8 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   assert.equal(created.status, 201);
   const runtime = await created.json();
   assert.equal(runtime.slug, "worker-user");
-  assert.equal(runtime.publicUrl, "https://worker-user.vynodea.dev");
-  assert.equal(runtime.connectorTokenHash, "<redacted>");
+  assert.equal(runtime.publicUrl, "https://worker-user-rt.vynodea.dev");
+  assert.equal(runtime.connectorTokenHash, "");
   assert.equal(runtime.status, "reserved");
 
   const summary = await worker.fetch(new Request("https://vynodea.dev/api/summary", { headers: { cookie } }), env, ctx).then((response) => response.json());
@@ -415,7 +698,7 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   const bundle = await worker
     .fetch(new Request(`https://vynodea.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
     .then((response) => response.json());
-  assert.equal(bundle.mcpUrl, "https://worker-user.vynodea.dev/mcp");
+  assert.equal(bundle.mcpUrl, "https://worker-user-rt.vynodea.dev/mcp");
   assert.match(bundle.connectorToken, /^vyn_rt_worker-user_/);
 
   const connected = await worker.fetch(
@@ -433,25 +716,60 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   globalThis.fetch = async (request, init) => {
     const upstream = new URL(request instanceof Request ? request.url : request);
     if (upstream.hostname === "worker-target.trycloudflare.com") {
+      if (upstream.searchParams.get("unauthorized") === "1") {
+        return new Response("Missing bearer token", {
+          status: 401,
+          headers: { "www-authenticate": "Bearer resource_metadata=\"https://stale.example/mcp\"" }
+        });
+      }
       return Response.json({
         proxied: true,
         path: upstream.pathname,
-        publicUrl: request instanceof Request ? request.headers.get("x-vynodea-public-url") : null
+        publicUrl: request instanceof Request ? request.headers.get("x-vynodea-public-url") : null,
+        cookie: request instanceof Request ? request.headers.get("cookie") : null
       });
     }
     return originalFetch(request, init);
   };
   try {
-    const blocked = await worker.fetch(new Request("https://worker-user.vynodea.dev/not-mcp"), env, ctx);
-    assert.equal(blocked.status, 403);
+    const rootRedirect = await worker.fetch(new Request("https://worker-user-rt.vynodea.dev/"), env, ctx);
+    assert.equal(rootRedirect.status, 302);
+    assert.equal(rootRedirect.headers.get("location"), "https://vynodea.dev/");
 
-    const proxied = await worker.fetch(new Request("https://worker-user.vynodea.dev/mcp"), env, ctx);
+    const blocked = await worker.fetch(new Request("https://worker-user-rt.vynodea.dev/not-mcp"), env, ctx);
+    assert.equal(blocked.status, 404);
+
+    const blockedOAuth = await worker.fetch(new Request("https://worker-user-rt.vynodea.dev/oauth/authorize"), env, ctx);
+    assert.equal(blockedOAuth.status, 404);
+
+    const metadata = await worker.fetch(new Request("https://worker-user-rt.vynodea.dev/.well-known/oauth-protected-resource"), env, ctx);
+    assert.equal(metadata.status, 200);
+    assert.equal((await metadata.json()).resource, "https://worker-user-rt.vynodea.dev/mcp");
+
+    const proxied = await worker.fetch(new Request("https://worker-user-rt.vynodea.dev/mcp"), env, ctx);
     assert.equal(proxied.status, 200);
     assert.deepEqual(await proxied.json(), {
       proxied: true,
       path: "/mcp",
-      publicUrl: "https://worker-user.vynodea.dev"
+      publicUrl: "https://worker-user-rt.vynodea.dev",
+      cookie: null
     });
+
+    const unauthorized = await worker.fetch(new Request("https://worker-user-rt.vynodea.dev/mcp?unauthorized=1"), env, ctx);
+    assert.equal(unauthorized.status, 401);
+    assert.equal(unauthorized.headers.get("www-authenticate"), 'Bearer resource_metadata="https://worker-user-rt.vynodea.dev/.well-known/oauth-protected-resource"');
+
+    const purgedOldHost = await worker.fetch(new Request("https://worker-user.vynodea.dev/mcp"), env, ctx);
+    assert.equal(purgedOldHost.status, 302);
+    assert.equal(purgedOldHost.headers.get("location"), "https://vynodea.dev/");
+
+    const purgedPrefixHost = await worker.fetch(new Request("https://rt-worker-user.vynodea.dev/mcp"), env, ctx);
+    assert.equal(purgedPrefixHost.status, 302);
+    assert.equal(purgedPrefixHost.headers.get("location"), "https://vynodea.dev/");
+
+    const purgedNestedHost = await worker.fetch(new Request("https://worker-user.rt.vynodea.dev/mcp"), env, ctx);
+    assert.equal(purgedNestedHost.status, 302);
+    assert.equal(purgedNestedHost.headers.get("location"), "https://vynodea.dev/");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -484,6 +802,11 @@ function configFor(dataDir, port) {
     cloudflare: {
       mode: "mock",
       apiBaseUrl: "https://api.cloudflare.com/client/v4"
+    },
+    githubApp: {
+      apiBaseUrl: "https://api.github.com",
+      webBaseUrl: "https://github.com",
+      customAppMode: "local-only"
     }
   };
 }
@@ -546,6 +869,76 @@ function startFakeCloudflareApi() {
   });
 }
 
+function startFakeGithubApi() {
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    const body = await readJson(req);
+    const url = new URL(req.url, "http://127.0.0.1");
+    requests.push({ method: req.method, path: url.pathname, query: url.search, body, authorization: req.headers.authorization });
+    if (req.method === "GET" && url.pathname === "/app/installations/123") {
+      sendJson(res, 200, {
+        id: 123,
+        app_id: 12345,
+        repository_selection: "selected",
+        permissions: { contents: "write", pull_requests: "write", metadata: "read" },
+        account: { login: "octo-org", type: "Organization", avatar_url: "https://github.example/avatar.png" }
+      });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/app/installations/123/access_tokens") {
+      sendJson(res, 201, {
+        token: body.permissions?.pull_requests === "write" ? "token-pull-request" : "token-read",
+        expires_at: "2026-05-13T12:00:00Z"
+      });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/installation/repositories") {
+      sendJson(res, 200, {
+        repositories: [
+          {
+            full_name: "octo-org/repo-private",
+            name: "repo-private",
+            clone_url: "https://github.com/octo-org/repo-private.git",
+            html_url: "https://github.com/octo-org/repo-private",
+            default_branch: "main",
+            private: true,
+            owner: { login: "octo-org" },
+            permissions: { pull: true, push: true }
+          },
+          {
+            full_name: "octo-org/repo-public",
+            name: "repo-public",
+            clone_url: "https://github.com/octo-org/repo-public.git",
+            html_url: "https://github.com/octo-org/repo-public",
+            default_branch: "trunk",
+            private: false,
+            owner: { login: "octo-org" },
+            permissions: { pull: true, push: false }
+          }
+        ]
+      });
+      return;
+    }
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ message: "not found" }));
+  });
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address !== "object") {
+        reject(new Error("fake GitHub API did not bind"));
+        return;
+      }
+      resolve({
+        url: `http://127.0.0.1:${address.port}`,
+        requests,
+        close: () => new Promise((resolveClose, rejectClose) => server.close((error) => (error ? rejectClose(error) : resolveClose())))
+      });
+    });
+  });
+}
+
 async function readJson(req) {
   const chunks = [];
   for await (const chunk of req) {
@@ -558,6 +951,11 @@ async function readJson(req) {
 function sendCloudflare(res, result) {
   res.writeHead(200, { "content-type": "application/json" });
   res.end(JSON.stringify({ success: true, errors: [], messages: [], result }));
+}
+
+function sendJson(res, status, body) {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
 }
 
 async function readControlPlaneMigrationSql() {
@@ -615,6 +1013,7 @@ function createWorkerEnv() {
 
 class FakeD1 {
   runtimeRows = [];
+  runtimeConnectorTokenRows = [];
   userRows = [];
   sessionRows = [];
   oauthStateRows = [];
@@ -636,6 +1035,10 @@ class FakeD1 {
       }
       if (sql.includes('from "runtime_registrations"') && sql.includes('"status" <> ?')) {
         return [...db.runtimeRows].filter((row) => row.status !== params[0]);
+      }
+      if (sql.includes('from "runtime_connector_tokens"') && sql.includes('"runtime_id" = ?') && sql.includes('"token_hash" = ?')) {
+        const row = db.runtimeConnectorTokenRows.find((row) => row.runtime_id === params[0] && row.token_hash === params[1]);
+        return row ? [row] : [];
       }
       if (sql.includes('from "runtime_registrations"') && sql.includes('"id" = ?') && sql.includes('"slug" = ?')) {
         const userId = sql.includes('"user_id" = ?') ? params[0] : undefined;
@@ -726,6 +1129,27 @@ class FakeD1 {
           }
           return { success: true, meta: {} };
         }
+        if (sql.startsWith('insert into "runtime_connector_tokens"')) {
+          db.runtimeConnectorTokenRows.push({
+            token_hash: params[0],
+            runtime_id: params[1],
+            created_at: params[2],
+            last_used_at: params[3],
+            revoked_at: params[4]
+          });
+          return { success: true, meta: {} };
+        }
+        if (sql.startsWith('update "runtime_connector_tokens"') && sql.includes('"runtime_id" = ?')) {
+          for (const row of db.runtimeConnectorTokenRows) {
+            if (row.runtime_id === params[1]) row.revoked_at = params[0];
+          }
+          return { success: true, meta: {} };
+        }
+        if (sql.startsWith('update "runtime_connector_tokens"') && sql.includes('"token_hash" = ?')) {
+          const row = db.runtimeConnectorTokenRows.find((item) => item.token_hash === params[1]);
+          if (row) row.last_used_at = params[0];
+          return { success: true, meta: {} };
+        }
         if (sql.startsWith('insert into "users"')) {
           db.userRows.push({
             id: params[0],
@@ -794,6 +1218,7 @@ class FakeD1 {
 }
 
 function rowToValues(sql, row) {
+  if (sql.includes('from "runtime_connector_tokens"')) return rowToRuntimeConnectorTokenValues(row);
   if (sql.includes('from "users"')) return rowToUserValues(row);
   if (sql.includes('from "sessions"')) return rowToSessionValues(row);
   if (sql.includes('from "oauth_states"')) return rowToOAuthStateValues(row);
@@ -816,6 +1241,10 @@ function rowToRuntimeRegistrationValues(row) {
     row.updated_at,
     row.last_error
   ];
+}
+
+function rowToRuntimeConnectorTokenValues(row) {
+  return [row.token_hash, row.runtime_id, row.created_at, row.last_used_at, row.revoked_at];
 }
 
 function rowToUserValues(row) {

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { loadCloudProfile, startCloudLogin } from "../apps/cli/dist/cloudProfile.js";
+import { doctorCloudProfile, loadCloudProfile, startCloudLogin, waitForCloudProfileReady } from "../apps/cli/dist/cloudProfile.js";
 import {
   buildCloudflaredCommand,
   buildCloudflaredQuickCommand,
@@ -12,7 +13,8 @@ import {
   deriveProjectTunnelName,
   extractQuickTunnelUrl,
   planProjectCloudflarePaths,
-  resolveCloudflareExposeOptions
+  resolveCloudflareExposeOptions,
+  startCloudflareExposure
 } from "../apps/cli/dist/cloudflare.js";
 
 test("Cloudflare quick mode builds a trycloudflare command", () => {
@@ -52,15 +54,75 @@ test("Cloudflare expose still supports BYO token tunnel mode", () => {
 test("Cloudflare quick mode supports hosted connector registration", () => {
   const resolved = resolveCloudflareExposeOptions({
     quick: true,
-    publicUrl: "https://alice.vynodea.dev",
+    publicUrl: "https://alice-rt.vynodea.dev",
     registerUrl: "https://vynodea.dev/",
     connectorToken: "vyn_rt_secret"
   });
   assert.equal(resolved.mode, "quick");
   assert.equal(resolved.authMode, "central");
-  assert.equal(resolved.publicUrl, "https://alice.vynodea.dev");
+  assert.equal(resolved.publicUrl, "https://alice-rt.vynodea.dev");
   assert.equal(resolved.registerUrl, "https://vynodea.dev");
   assert.equal(resolved.connectorToken, "vyn_rt_secret");
+});
+
+test("Cloudflare commands can force HTTP/2 transport for WARP compatibility", () => {
+  const quick = resolveCloudflareExposeOptions({
+    quick: true,
+    localPort: 4949,
+    bootstrapSecret: "secret-123",
+    tunnelProtocol: "http2"
+  });
+  assert.deepEqual(buildCloudflaredQuickCommand(quick).args, ["tunnel", "--protocol", "http2", "--no-autoupdate", "--url", "http://127.0.0.1:4949"]);
+
+  const named = resolveCloudflareExposeOptions({
+    hostname: "runtime.example.com",
+    tunnel: "my-tunnel",
+    configPath: "/tmp/cloudflare.yml",
+    bootstrapSecret: "secret-123",
+    tunnelProtocol: "http2"
+  });
+  assert.deepEqual(buildCloudflaredCommand(named).args, ["--config", "/tmp/cloudflare.yml", "tunnel", "--protocol", "http2", "--no-autoupdate", "run", "my-tunnel"]);
+});
+
+test("Cloudflare expose rejects unsupported tunnel protocols", async () => {
+  await assert.rejects(
+    () =>
+      startCloudflareExposure({
+        quick: true,
+        bootstrapSecret: "secret-123",
+        tunnelProtocol: "bogus"
+      }),
+    /protocol must be one of/
+  );
+});
+
+test("Cloudflare quick registration reports invalid connector tokens without masking the error", async () => {
+  const cloudflaredBin = await createFakeCloudflared();
+  const localPort = await freePort();
+  const register = await startHttpServer((req, res) => {
+    if (req.url === "/api/connectors/alice/target" && req.method === "POST") {
+      return sendJson(res, 401, { error: "Invalid connector token." });
+    }
+    sendJson(res, 404, { error: "not_found" });
+  });
+  try {
+    await assert.rejects(
+      () =>
+        startCloudflareExposure({
+          quick: true,
+          authMode: "central",
+          publicUrl: "https://alice-rt.vynodea.dev",
+          registerUrl: register.url,
+          connectorToken: "stale-token",
+          cloudflaredBin,
+          localPort
+        }),
+      /Vynodea rejected the saved connector token[\s\S]*vynodea login --cloud/
+    );
+  } finally {
+    await register.close();
+    await fs.rm(path.dirname(cloudflaredBin), { recursive: true, force: true });
+  }
 });
 
 test("cloud login callback saves a local hosted connector profile", async () => {
@@ -87,8 +149,8 @@ test("cloud login callback saves a local hosted connector profile", async () => 
       body: JSON.stringify({
         nonce,
         controlUrl: "http://127.0.0.1:8787",
-        publicUrl: "https://alice.vynodea.dev",
-        mcpUrl: "https://alice.vynodea.dev/mcp",
+        publicUrl: "https://alice-rt.vynodea.dev",
+        mcpUrl: "https://alice-rt.vynodea.dev/mcp",
         registerUrl: "http://127.0.0.1:8787",
         connectorToken: "vyn_rt_alice_secret"
       })
@@ -96,13 +158,183 @@ test("cloud login callback saves a local hosted connector profile", async () => 
     assert.equal(response.status, 200);
 
     const profile = await loginPromise;
-    assert.equal(profile.mcpUrl, "https://alice.vynodea.dev/mcp");
+    assert.equal(profile.mcpUrl, "https://alice-rt.vynodea.dev/mcp");
     assert.equal(profile.connectorToken, "vyn_rt_alice_secret");
-    assert.equal((await loadCloudProfile()).publicUrl, "https://alice.vynodea.dev");
+    assert.equal((await loadCloudProfile()).publicUrl, "https://alice-rt.vynodea.dev");
   } finally {
     console.log = previousLog;
     if (previousHome === undefined) delete process.env.VYNODEA_HOME;
     else process.env.VYNODEA_HOME = previousHome;
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
+test("cloud login falls back when the default callback port is busy", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-login-port-"));
+  const occupied = await listenOnPort(3950);
+  const previousHome = process.env.VYNODEA_HOME;
+  const previousLog = console.log;
+  const logs = [];
+  process.env.VYNODEA_HOME = home;
+  console.log = (...args) => logs.push(args.join(" "));
+  try {
+    const loginPromise = startCloudLogin({
+      controlUrl: "http://127.0.0.1:8787",
+      openBrowser: false
+    });
+    const onboardingUrl = await waitForLoggedUrl(logs);
+    const setupUrl = new URL(onboardingUrl).searchParams.get("localSetup");
+    const nonce = new URL(onboardingUrl).searchParams.get("nonce");
+    assert.ok(setupUrl);
+    assert.ok(nonce);
+    assert.notEqual(new URL(setupUrl).port, "3950");
+
+    const response = await fetch(setupUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://127.0.0.1:8787" },
+      body: JSON.stringify({
+        nonce,
+        controlUrl: "http://127.0.0.1:8787",
+        publicUrl: "https://fallback-rt.vynodea.dev",
+        mcpUrl: "https://fallback-rt.vynodea.dev/mcp",
+        registerUrl: "http://127.0.0.1:8787",
+        connectorToken: "vyn_rt_fallback_secret"
+      })
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await loginPromise).publicUrl, "https://fallback-rt.vynodea.dev");
+  } finally {
+    console.log = previousLog;
+    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = previousHome;
+    await occupied.close();
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
+test("cloud doctor checks profile, local runtime, hosted route, and MCP challenge", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-doctor-"));
+  const previousHome = process.env.VYNODEA_HOME;
+  process.env.VYNODEA_HOME = home;
+  const control = await startHttpServer((req, res) => {
+    if (req.url === "/health") return sendJson(res, 200, { ok: true });
+    if (req.url === "/api/auth/me") return sendJson(res, 200, { authenticated: false, authMethods: { password: true, github: false, mock: false } });
+    sendJson(res, 404, { error: "not_found" });
+  });
+  const remote = await startHttpServer((req, res) => {
+    if (req.url === "/.well-known/oauth-protected-resource") {
+      return sendJson(res, 200, { resource: `${remote.url}/mcp`, authorization_servers: [control.url] });
+    }
+    if (req.url === "/mcp") {
+      res.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${remote.url}/.well-known/oauth-protected-resource"` });
+      res.end("Missing bearer token");
+      return;
+    }
+    sendJson(res, 404, { error: "not_found" });
+  });
+  const local = await startHttpServer((req, res) => {
+    if (req.url === "/health") return sendJson(res, 200, { ok: true });
+    sendJson(res, 404, { error: "not_found" });
+  });
+  try {
+    await fs.mkdir(home, { recursive: true });
+    await fs.writeFile(
+      path.join(home, "cloud.json"),
+      JSON.stringify(
+        {
+          current: "default",
+          profiles: {
+            default: {
+              name: "default",
+              controlUrl: control.url,
+              publicUrl: remote.url,
+              mcpUrl: `${remote.url}/mcp`,
+              registerUrl: control.url,
+              connectorToken: "vyn_rt_secret",
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString()
+            }
+          }
+        },
+        null,
+        2
+      )
+    );
+    const checks = await doctorCloudProfile({ localPort: local.port });
+    assert.deepEqual(checks.map((check) => `${check.level}:${check.label}`), [
+      "ok:Cloud profile",
+      "ok:Control plane",
+      "ok:Control-plane auth",
+      "ok:Local runtime",
+      "ok:Remote runtime route",
+      "ok:MCP auth challenge"
+    ]);
+  } finally {
+    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = previousHome;
+    await Promise.all([control.close(), remote.close(), local.close()]);
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
+test("cloud start readiness waits for the hosted route before declaring ready", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-ready-"));
+  const previousHome = process.env.VYNODEA_HOME;
+  process.env.VYNODEA_HOME = home;
+  let remoteHealthAttempts = 0;
+  const control = await startHttpServer((req, res) => {
+    if (req.url === "/health") return sendJson(res, 200, { ok: true });
+    if (req.url === "/api/auth/me") return sendJson(res, 200, { authenticated: false, authMethods: { password: true, github: false, mock: false } });
+    sendJson(res, 404, { error: "not_found" });
+  });
+  const remote = await startHttpServer((req, res) => {
+    if (req.url === "/.well-known/oauth-protected-resource") {
+      remoteHealthAttempts += 1;
+      if (remoteHealthAttempts < 3) return sendJson(res, 530, { error: "edge_not_ready" });
+      return sendJson(res, 200, { resource: `${remote.url}/mcp`, authorization_servers: [control.url] });
+    }
+    if (req.url === "/mcp") {
+      res.writeHead(401, { "www-authenticate": `Bearer resource_metadata="${remote.url}/.well-known/oauth-protected-resource"` });
+      res.end("Missing bearer token");
+      return;
+    }
+    sendJson(res, 404, { error: "not_found" });
+  });
+  const local = await startHttpServer((req, res) => {
+    if (req.url === "/health") return sendJson(res, 200, { ok: true });
+    sendJson(res, 404, { error: "not_found" });
+  });
+  try {
+    await fs.mkdir(home, { recursive: true });
+    await fs.writeFile(
+      path.join(home, "cloud.json"),
+      JSON.stringify(
+        {
+          current: "default",
+          profiles: {
+            default: {
+              name: "default",
+              controlUrl: control.url,
+              publicUrl: remote.url,
+              mcpUrl: `${remote.url}/mcp`,
+              registerUrl: control.url,
+              connectorToken: "vyn_rt_secret",
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString()
+            }
+          }
+        },
+        null,
+        2
+      )
+    );
+    const readiness = await waitForCloudProfileReady({ localPort: local.port, timeoutMs: 2_000, intervalMs: 10 });
+    assert.equal(readiness.ready, true);
+    assert.equal(remoteHealthAttempts, 3);
+  } finally {
+    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = previousHome;
+    await Promise.all([control.close(), remote.close(), local.close()]);
     await fs.rm(home, { recursive: true, force: true });
   }
 });
@@ -175,7 +407,7 @@ test("Cloudflare expose rejects incomplete or conflicting options", () => {
       resolveCloudflareExposeOptions({
         quick: true
       }),
-    /Local OAuth mode requires/
+    /Local authentication mode requires/
   );
   assert.throws(
     () =>
@@ -190,7 +422,7 @@ test("Cloudflare expose rejects incomplete or conflicting options", () => {
       resolveCloudflareExposeOptions({
         quick: true,
         authMode: "central",
-        publicUrl: "https://alice.vynodea.dev"
+        publicUrl: "https://alice-rt.vynodea.dev"
       }),
     /requires --register and --connector-token/
   );
@@ -274,6 +506,42 @@ function waitForLoggedUrl(logs) {
   });
 }
 
+function startHttpServer(handler) {
+  const server = http.createServer(handler);
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address !== "object") {
+        reject(new Error("server did not bind"));
+        return;
+      }
+      resolve({
+        port: address.port,
+        url: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise((resolveClose, rejectClose) => server.close((error) => (error ? rejectClose(error) : resolveClose())))
+      });
+    });
+  });
+}
+
+function listenOnPort(port) {
+  const server = net.createServer();
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      resolve({
+        close: () => new Promise((resolveClose, rejectClose) => server.close((error) => (error ? rejectClose(error) : resolveClose())))
+      });
+    });
+  });
+}
+
+function sendJson(res, status, body) {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
@@ -286,4 +554,23 @@ function freePort() {
       });
     });
   });
+}
+
+async function createFakeCloudflared() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-fake-cloudflared-"));
+  const file = path.join(dir, "cloudflared");
+  await fs.writeFile(
+    file,
+    `#!/usr/bin/env node
+if (process.argv.includes("--version")) {
+  console.log("cloudflared version fake");
+  process.exit(0);
+}
+console.error("INF |  https://fake-quick.trycloudflare.com  |");
+process.on("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+    { mode: 0o755 }
+  );
+  return file;
 }

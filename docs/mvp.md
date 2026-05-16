@@ -35,7 +35,7 @@ This repo is at a reasonable local MVP boundary.
 - Shared cache volumes for npm, pnpm, yarn, pip, uv, cargo, and Go inside the dev container.
 - Snapshot retention pruning with configurable per-workspace limits.
 - Strict dev-container profile with read-only rootfs, tmpfs runtime paths, non-root user, dropped capabilities, and no-new-privileges by default.
-- Default `VYNODEA_TOOL_PROFILE=compact` exposes domain-scoped consolidated tools; `VYNODEA_TOOL_PROFILE=full` also exposes legacy granular tool names.
+- Default `VYNODEA_TOOL_PROFILE=compact` exposes domain-scoped consolidated tools with cross-client-safe names such as `workspace_manage`; `VYNODEA_TOOL_PROFILE=full` also exposes granular tool names in the same safe format.
 
 ## Default Safety Rules
 
@@ -112,7 +112,14 @@ node apps/cli/dist/index.js proxy --local-port 3939
 Local dashboard:
 
 ```bash
-node apps/cli/dist/index.js dashboard --port 3941
+node apps/cli/dist/index.js dashboard
+```
+
+The regular runtime commands start the dashboard automatically:
+
+```bash
+node apps/cli/dist/index.js start
+node apps/cli/dist/index.js start --cloud
 ```
 
 ## Post-MVP

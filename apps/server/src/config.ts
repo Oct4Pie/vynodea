@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ export interface RuntimeConfig {
   workspaceRoot: string;
   templatesDir: string;
   defaultImage: string;
+  approvalSecretPath: string;
   approvalSecret?: string;
   dashboardToken?: string;
   httpHost: string;
@@ -45,6 +47,7 @@ export function loadConfig(): RuntimeConfig {
   const httpHost = process.env.VYNODEA_HTTP_HOST ?? "127.0.0.1";
   const httpPort = Number(process.env.VYNODEA_HTTP_PORT ?? "3939");
   const publicUrl = (process.env.VYNODEA_PUBLIC_URL ?? `http://${httpHost}:${httpPort}`).replace(/\/$/, "");
+  const approvalSecretPath = path.join(dataDir, "approval.json");
   return {
     dataDir,
     statePath: path.join(dataDir, "state.json"),
@@ -55,7 +58,8 @@ export function loadConfig(): RuntimeConfig {
     workspaceRoot: path.join(dataDir, "workspaces"),
     templatesDir: process.env.VYNODEA_TEMPLATES_DIR ?? path.join(repoRoot, "templates"),
     defaultImage: process.env.VYNODEA_IMAGE ?? "node:22-bookworm",
-    approvalSecret: process.env.VYNODEA_APPROVAL_SECRET,
+    approvalSecretPath,
+    approvalSecret: process.env.VYNODEA_APPROVAL_SECRET ?? readPersistedApprovalSecret(approvalSecretPath),
     dashboardToken: process.env.VYNODEA_DASHBOARD_TOKEN,
     httpHost,
     httpPort,
@@ -89,4 +93,15 @@ export function loadConfig(): RuntimeConfig {
 function normalizePrivateKey(input: string | undefined): string | undefined {
   if (!input) return undefined;
   return input.includes("\\n") ? input.replaceAll("\\n", "\n") : input;
+}
+
+function readPersistedApprovalSecret(filePath: string): string | undefined {
+  try {
+    const value: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    if (!value || typeof value !== "object" || !("secret" in value)) return undefined;
+    const secret = (value as { secret?: unknown }).secret;
+    return typeof secret === "string" && secret.trim() ? secret : undefined;
+  } catch {
+    return undefined;
+  }
 }

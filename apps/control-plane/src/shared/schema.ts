@@ -1,16 +1,22 @@
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { sql } from "drizzle-orm";
-import { sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { z } from "zod/v4";
 
 export const runtimeStatusSchema = z.enum(["reserved", "connected", "error", "revoked"]);
 export const runtimeRegistrationActiveSlugIndexName = "runtime_registrations_slug_active_idx";
+export const runtimeConnectorTokensRuntimeIndexName = "runtime_connector_tokens_runtime_idx";
 export const usersProviderIndexName = "users_provider_user_idx";
 export const sessionsTokenIndexName = "sessions_token_hash_idx";
 export const passwordCredentialsEmailIndexName = "password_credentials_email_idx";
 export const mcpOAuthClientsClientIndexName = "mcp_oauth_clients_client_idx";
 export const mcpOAuthCodesClientIndexName = "mcp_oauth_codes_client_idx";
 export const mcpOAuthRefreshTokensClientIndexName = "mcp_oauth_refresh_tokens_client_idx";
+export const githubAppConnectionsUserIndexName = "github_app_connections_user_idx";
+export const githubAppConnectionsInstallationIndexName = "github_app_connections_installation_idx";
+export const githubAppRepositoriesUserIndexName = "github_app_repositories_user_idx";
+export const githubAppRepositoriesConnectionIndexName = "github_app_repositories_connection_idx";
+export const githubAppRepositoriesConnectionFullNameIndexName = "github_app_repositories_connection_full_name_idx";
 
 export const runtimeRegistrations = sqliteTable(
   "runtime_registrations",
@@ -30,6 +36,18 @@ export const runtimeRegistrations = sqliteTable(
     lastError: text("last_error")
   },
   (table) => [uniqueIndex(runtimeRegistrationActiveSlugIndexName).on(table.slug).where(sql`${table.status} != 'revoked'`)]
+);
+
+export const runtimeConnectorTokens = sqliteTable(
+  "runtime_connector_tokens",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    runtimeId: text("runtime_id").notNull(),
+    createdAt: text("created_at").notNull(),
+    lastUsedAt: text("last_used_at"),
+    revokedAt: text("revoked_at")
+  },
+  (table) => [index(runtimeConnectorTokensRuntimeIndexName).on(table.runtimeId)]
 );
 
 export const users = sqliteTable(
@@ -129,6 +147,58 @@ export const mcpOAuthRefreshTokens = sqliteTable(
   (table) => [uniqueIndex(mcpOAuthRefreshTokensClientIndexName).on(table.clientId, table.tokenHash)]
 );
 
+export const githubAppConnections = sqliteTable(
+  "github_app_connections",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    mode: text("mode").$type<"vynodea" | "custom">().notNull(),
+    appId: text("app_id").notNull(),
+    appSlug: text("app_slug").notNull(),
+    installationId: text("installation_id").notNull(),
+    accountLogin: text("account_login").notNull(),
+    accountType: text("account_type").notNull(),
+    accountAvatarUrl: text("account_avatar_url"),
+    repositorySelection: text("repository_selection").notNull(),
+    permissionsJson: text("permissions_json").notNull(),
+    status: text("status").$type<"active" | "suspended" | "deleted" | "error">().notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    lastSyncedAt: text("last_synced_at"),
+    lastError: text("last_error")
+  },
+  (table) => [
+    index(githubAppConnectionsUserIndexName).on(table.userId),
+    uniqueIndex(githubAppConnectionsInstallationIndexName).on(table.userId, table.mode, table.installationId)
+  ]
+);
+
+export const githubAppRepositories = sqliteTable(
+  "github_app_repositories",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    connectionId: text("connection_id").notNull(),
+    installationId: text("installation_id").notNull(),
+    owner: text("owner").notNull(),
+    repo: text("repo").notNull(),
+    fullName: text("full_name").notNull(),
+    cloneUrl: text("clone_url").notNull(),
+    htmlUrl: text("html_url").notNull(),
+    defaultBranch: text("default_branch").notNull(),
+    private: text("private").notNull(),
+    permissionsJson: text("permissions_json").notNull(),
+    selected: text("selected").notNull(),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull()
+  },
+  (table) => [
+    index(githubAppRepositoriesUserIndexName).on(table.userId),
+    index(githubAppRepositoriesConnectionIndexName).on(table.connectionId),
+    uniqueIndex(githubAppRepositoriesConnectionFullNameIndexName).on(table.connectionId, table.fullName)
+  ]
+);
+
 export const runtimeRegistrationRecordSchema = createSelectSchema(runtimeRegistrations, {
   status: runtimeStatusSchema
 });
@@ -136,9 +206,13 @@ export const runtimeRegistrationRecordSchema = createSelectSchema(runtimeRegistr
 export const newRuntimeRegistrationRecordSchema = createInsertSchema(runtimeRegistrations, {
   status: runtimeStatusSchema
 });
+export const runtimeConnectorTokenRecordSchema = createSelectSchema(runtimeConnectorTokens);
+export const newRuntimeConnectorTokenRecordSchema = createInsertSchema(runtimeConnectorTokens);
 
 export type RuntimeRegistrationRecord = typeof runtimeRegistrations.$inferSelect;
 export type NewRuntimeRegistrationRecord = typeof runtimeRegistrations.$inferInsert;
+export type RuntimeConnectorTokenRecord = typeof runtimeConnectorTokens.$inferSelect;
+export type NewRuntimeConnectorTokenRecord = typeof runtimeConnectorTokens.$inferInsert;
 export type UserRecord = typeof users.$inferSelect;
 export type NewUserRecord = typeof users.$inferInsert;
 export type SessionRecord = typeof sessions.$inferSelect;
@@ -153,3 +227,7 @@ export type McpOAuthAuthorizationCodeRecord = typeof mcpOAuthAuthorizationCodes.
 export type NewMcpOAuthAuthorizationCodeRecord = typeof mcpOAuthAuthorizationCodes.$inferInsert;
 export type McpOAuthRefreshTokenRecord = typeof mcpOAuthRefreshTokens.$inferSelect;
 export type NewMcpOAuthRefreshTokenRecord = typeof mcpOAuthRefreshTokens.$inferInsert;
+export type GitHubAppConnectionRecord = typeof githubAppConnections.$inferSelect;
+export type NewGitHubAppConnectionRecord = typeof githubAppConnections.$inferInsert;
+export type GitHubAppRepositoryRecord = typeof githubAppRepositories.$inferSelect;
+export type NewGitHubAppRepositoryRecord = typeof githubAppRepositories.$inferInsert;

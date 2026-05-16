@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { execa } from "execa";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
@@ -7,18 +7,84 @@ import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
 import { createRuntimeController, loadConfig, runDashboardServer, runHttpMcpServer, runStdioMcpServer } from "@vynodea/server";
-import { loadCloudProfile, startCloudLogin, startCloudProfile } from "./cloudProfile.js";
-import { bootstrapProjectCloudflare, startCloudflareExposure } from "./cloudflare.js";
+import { doctorCloudProfile, loadCloudProfile, startCloudLogin, startCloudProfile, waitForCloudProfileReady, type CloudDoctorCheck } from "./cloudProfile.js";
+import { bootstrapProjectCloudflare, ConnectorTokenRejectedError, startCloudflareExposure } from "./cloudflare.js";
 import { connectRemote, loadConnectionProfile, startProxy } from "./proxy.js";
+import {
+  bold,
+  brightCyan,
+  brightGreen,
+  brightRed,
+  brightWhite,
+  brightYellow,
+  dim,
+  gray,
+  green,
+  print,
+  printCheck,
+  printCode,
+  printError,
+  printHeader,
+  printInfo,
+  printNote,
+  printPair,
+  printSuccess,
+  printTable,
+  printWarning,
+  red,
+  reset,
+  separator,
+  style,
+  yellow
+} from "./terminal.js";
 
 const program = new Command();
 
-program.name("vynodea").description("Integrated MCP server for safe coding-agent workspaces").version("0.1.0");
+program.name("vynodea").description("Safe workspace runtime for AI-assisted development.").version("0.1.0");
+program.showHelpAfterError();
+program.showSuggestionAfterError();
+
+function hiddenOption(flags: string, description: string, defaultValue?: string): Option {
+  const option = new Option(flags, description).hideHelp();
+  if (defaultValue !== undefined) option.default(defaultValue);
+  return option;
+}
+
+type DashboardCliHandle = {
+  url: string;
+  existing: boolean;
+  close(): Promise<void>;
+};
+
+type CloudStartCliOptions = {
+  profile?: string;
+  host: string;
+  port: string;
+  cloudflaredBin: string;
+  tunnelProtocol?: "auto" | "http2" | "quic";
+  logLevel?: string;
+  runtimeLogLevel?: string;
+  autoupdate?: boolean;
+  repair?: boolean;
+  dashboard?: boolean;
+  dashboardHost: string;
+  dashboardPort: string;
+  dashboardToken?: string;
+  openDashboard?: boolean;
+};
+
+type LoginCliOptions = {
+  cloud?: boolean;
+  controlUrl: string;
+  profile: string;
+  callbackPort?: string;
+  open?: boolean;
+};
 
 program
-  .command("mcp")
-  .description("Start an MCP server transport.")
-  .option("--stdio", "Start stdio transport")
+  .command("mcp", { hidden: true })
+  .description("Start the Model Context Protocol server.")
+  .option("--stdio", "Use standard input/output transport")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
   .action(async (options: { stdio?: boolean; runtimeLogLevel?: string }) => {
     if (!options.stdio) {
@@ -30,21 +96,37 @@ program
 
 program
   .command("doctor")
-  .description("Check local runtime prerequisites.")
-  .option("--remote <url>", "Check a remote MCP HTTP endpoint instead of local prerequisites")
-  .action(async (options: { remote?: string }) => {
+  .description("Check that your machine is ready to run Vynodea.")
+  .option("--cloud", "Check the saved Vynodea Cloud profile and hosted route")
+  .option("--profile <name>", "Cloud profile name")
+  .option("--host <host>", "Loopback host for the local runtime", "127.0.0.1")
+  .option("--port <port>", "Loopback port for the local runtime", "3939")
+  .option("--remote <url>", "Check a remote HTTP endpoint instead of local prerequisites")
+  .action(async (options: { cloud?: boolean; profile?: string; host: string; port: string; remote?: string }) => {
+    if (options.cloud && options.remote) {
+      throw new Error("Choose either --cloud or --remote, not both.");
+    }
+    if (options.cloud) {
+      await printCloudDoctor({
+        profile: options.profile,
+        localHost: options.host,
+        localPort: parseRequiredPortOption(options.port, "--port")
+      });
+      return;
+    }
     if (options.remote) {
       const checks = await checkRemote(options.remote);
+      printHeader("Remote MCP Check");
       for (const check of checks) {
-        const marker = check.level;
-        const detail = check.detail ? ` - ${check.detail}` : "";
-        console.log(`${marker.padEnd(4)} ${check.label}${detail}`);
+        printCheck(check.level, check.label, check.detail);
       }
+      separator();
       if (checks.some((check) => check.level === "fail")) process.exitCode = 1;
       return;
     }
 
     const config = loadConfig();
+    printHeader("Local Prerequisites");
     const checks = [
       await checkCommand("node", ["--version"], "Node.js"),
       await checkCommand("pnpm", ["--version"], "pnpm"),
@@ -57,22 +139,13 @@ program
     ];
 
     for (const check of checks) {
-      const marker = check.level;
-      const detail = check.detail ? ` - ${check.detail}` : "";
-      console.log(`${marker.padEnd(4)} ${check.label}${detail}`);
+      printCheck(check.level, check.label, check.detail);
     }
-
-    console.log("\nMCP stdio config:");
-    console.log(
-      JSON.stringify(
-        {
-          command: "node",
-          args: [fileURLToPath(import.meta.url), "mcp", "--stdio"]
-        },
-        null,
-        2
-      )
-    );
+    separator();
+    print("");
+    printHeader("MCP stdio config");
+    printCode(`node ${fileURLToPath(import.meta.url)} mcp --stdio`);
+    print("");
 
     if (checks.some((check) => check.level === "fail")) {
       process.exitCode = 1;
@@ -80,54 +153,137 @@ program
   });
 
 program
-  .command("start")
-  .description("Print the local MVP start command.")
-  .action(() => {
-    console.log("Run `vynodea mcp --stdio` from an MCP client, or `pnpm dev:mcp` in this repo.");
+  .command("login")
+  .description("Sign in to Vynodea Cloud and configure this machine.")
+  .option("--cloud", "Use Vynodea Cloud hosted runtime setup")
+  .addOption(hiddenOption("--control-url <url>", "Vynodea control plane URL", "https://vynodea.dev"))
+  .addOption(hiddenOption("--profile <name>", "Local cloud profile name", "default"))
+  .addOption(hiddenOption("--callback-port <port>", "Loopback setup callback port. Defaults to the first free port starting at 3950"))
+  .addOption(new Option("--no-open", "Print the onboarding URL instead of opening a browser").hideHelp())
+  .action(async (options: LoginCliOptions) => {
+    await runCloudLogin(options);
   });
 
 program
-  .command("connect")
+  .command("status")
+  .description("Show local runtime status, or the cloud profile with --cloud.")
+  .option("--cloud", "Show the current Vynodea Cloud connector profile")
+  .option("--profile <name>", "Cloud profile name")
+  .action(async (options: { cloud?: boolean; profile?: string }) => {
+    if (options.cloud) {
+      const profile = await loadCloudProfile(options.profile);
+      printHeader("Cloud Profile");
+      printTable([
+        ["Name", profile.name],
+        ["Control URL", profile.controlUrl],
+        ["Public URL", profile.publicUrl],
+        ["MCP URL", profile.mcpUrl],
+        ["Register URL", profile.registerUrl],
+        ["Connector Token", "<redacted>"],
+        ["Created", profile.createdAt],
+        ["Updated", profile.updatedAt]
+      ]);
+      print("");
+      return;
+    }
+    await printLocalStatus();
+  });
+
+program
+  .command("start")
+  .description("Start the local workspace server. Add --cloud to connect through Vynodea Cloud.")
+  .option("--cloud", "Start the hosted connector from the saved cloud profile")
+  .option("--open-dashboard", "Dashboard: open in the browser")
+  .addOption(new Option("--stdio", "Use standard input/output transport instead of HTTP").hideHelp())
+  .addOption(hiddenOption("--profile <name>", "Cloud only: profile name"))
+  .addOption(hiddenOption("--host <host>", "Loopback bind host for the local runtime", "127.0.0.1"))
+  .addOption(hiddenOption("--port <port>", "Loopback bind port for the local runtime", "3939"))
+  .addOption(hiddenOption("--cloudflared-bin <path>", "Cloud only: cloudflared executable path", "cloudflared"))
+  .addOption(hiddenOption("--tunnel-protocol <protocol>", "Cloud only: cloudflared transport protocol: auto, http2, or quic. Defaults to http2 when Cloudflare WARP is detected"))
+  .addOption(hiddenOption("--log-level <level>", "Cloud only: cloudflared log level"))
+  .addOption(hiddenOption("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose"))
+  .addOption(new Option("--autoupdate", "Cloud only: allow cloudflared to manage its own updates").hideHelp())
+  .addOption(new Option("--no-repair", "Cloud only: skip automatic token refresh when the saved connector token is rejected").hideHelp())
+  .addOption(new Option("--no-dashboard", "Dashboard: do not start the local operator dashboard").hideHelp())
+  .addOption(hiddenOption("--dashboard-host <host>", "Dashboard: bind host", "127.0.0.1"))
+  .addOption(hiddenOption("--dashboard-port <port>", "Dashboard: port", "3941"))
+  .addOption(hiddenOption("--dashboard-token <token>", "Dashboard: access token required for remote/non-loopback access"))
+  .action(
+    async (
+      options: CloudStartCliOptions & {
+        cloud?: boolean;
+        stdio?: boolean;
+      }
+    ) => {
+      if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
+      if (options.stdio) {
+        if (options.cloud) throw new Error("Use either --stdio or --cloud, not both.");
+        await runStdioMcpServer();
+        return;
+      }
+      if (options.cloud) {
+        await runCloudStart(options);
+        return;
+      }
+      await runLocalStart(options);
+    }
+  );
+
+program
+  .command("connect", { hidden: true })
   .argument("<remote-url>", "Remote MCP endpoint, for example https://runtime.example.com/mcp")
-  .description("Authorize and store a remote OAuth MCP connection profile for the local proxy.")
+  .description("Connect to a remote MCP server and save the profile for local proxy use.")
   .option("--name <name>", "Connection profile name", "default")
-  .option("--callback-port <port>", "Loopback OAuth callback port", "3940")
-  .option("--scope <scope...>", "OAuth scopes to request. Defaults to the server advertised scopes.")
+  .option("--callback-port <port>", "Callback port for authorization. Defaults to the first free port starting at 3940")
+  .option("--scope <scope...>", "Scopes to request. Defaults to what the server advertises.")
   .option("--no-open", "Print the authorization URL instead of opening a browser.")
-  .action(async (remoteUrl: string, options: { name: string; callbackPort: string; scope?: string[]; open?: boolean }) => {
+  .action(async (remoteUrl: string, options: { name: string; callbackPort?: string; scope?: string[]; open?: boolean }) => {
     const profile = await connectRemote({
       remoteUrl,
       name: options.name,
-      callbackPort: Number(options.callbackPort),
+      callbackPort: parsePortOption(options.callbackPort, "--callback-port"),
       scopes: options.scope,
       openBrowser: options.open
     });
-    console.log(`Connected profile '${profile.name}' to ${profile.remoteUrl}`);
+    printSuccess(`Connected profile '${profile.name}' to ${profile.remoteUrl}`);
   });
 
-const connection = program.command("connection").description("Manage remote connection profiles.");
+const connection = program.command("connection", { hidden: true }).description("Manage remote connection profiles.");
 
 connection
   .command("current")
   .description("Show the active remote connection profile.")
   .action(async () => {
     const profile = await loadConnectionProfile();
-    console.log(JSON.stringify(redactProfile(profile), null, 2));
+    printHeader("Connection Profile");
+    printTable([
+      ["Name", profile.name],
+      ["Remote URL", profile.remoteUrl],
+      ["Resource", profile.resource],
+      ["Issuer", profile.issuer],
+      ["Client ID", profile.clientId],
+      ["Scopes", profile.scopes.join(", ")],
+      ["Created", profile.createdAt],
+      ["Updated", profile.updatedAt]
+    ]);
+    print("");
   });
 
 program
-  .command("proxy")
-  .description("Start a no-auth localhost MCP proxy to the current remote OAuth connection.")
+  .command("proxy", { hidden: true })
+  .description("Start a local proxy to the current remote MCP connection (no authentication required).")
   .option("--profile <name>", "Connection profile name")
-  .option("--local-host <host>", "Loopback bind host", "127.0.0.1")
-  .option("--local-port <port>", "Loopback bind port", "3939")
+  .option("--local-host <host>", "Local bind host", "127.0.0.1")
+  .option("--local-port <port>", "Local bind port", "3939")
   .action(async (options: { profile?: string; localHost: string; localPort: string }) => {
+    const localPort = parseRequiredPortOption(options.localPort, "--local-port");
     const handle = await startProxy({
       profileName: options.profile,
       localHost: options.localHost,
-      localPort: Number(options.localPort)
+      localPort
     });
-    console.log(`Local MCP proxy listening at ${handle.url}`);
+    printSuccess(`Local MCP proxy listening at ${handle.url}`);
+    printNote("Press Ctrl-C to stop it.");
     await new Promise<void>((resolve) => {
       const shutdown = () => {
         void handle.close().finally(resolve);
@@ -137,102 +293,138 @@ program
     });
   });
 
-const expose = program.command("expose").description("Expose the runtime through a supported public ingress.");
+const expose = program.command("expose", { hidden: true }).description("Expose the runtime to the internet through a supported provider.");
+expose.showHelpAfterError();
+expose.showSuggestionAfterError();
 
-const cloud = program.command("cloud").description("Configure and run Vynodea Cloud hosted runtime connectors.");
+expose
+  .command("expose [provider]", { hidden: true })
+  .allowUnknownOption(true)
+  .allowExcessArguments(true)
+  .action((provider?: string) => {
+    const suffix = provider === "cloudflare" ? " cloudflare" : provider ? ` ${provider}` : "";
+    console.error(`It looks like \`expose\` was typed twice.`);
+    console.error(`Use: vynodea expose${suffix}`);
+    if (provider === "cloudflare") {
+      console.error("For the hosted flow, the friendlier command is: vynodea start --cloud");
+    }
+    process.exitCode = 1;
+  });
+
+const cloud = program.command("cloud", { hidden: true }).description("Compatibility aliases for Vynodea Cloud commands.");
+cloud.showHelpAfterError();
+cloud.showSuggestionAfterError();
 
 cloud
   .command("login")
-  .description("Open Vynodea Cloud onboarding and save the local connector profile.")
-  .option("--control-url <url>", "Vynodea control-plane origin", "https://vynodea.dev")
+  .description("Alias for `vynodea login --cloud`.")
+  .option("--control-url <url>", "Vynodea control plane URL", "https://vynodea.dev")
   .option("--profile <name>", "Local cloud profile name", "default")
-  .option("--callback-port <port>", "Loopback setup callback port", "3950")
+  .option("--callback-port <port>", "Loopback setup callback port. Defaults to the first free port starting at 3950")
   .option("--no-open", "Print the onboarding URL instead of opening a browser")
-  .action(async (options: { controlUrl: string; profile: string; callbackPort: string; open?: boolean }) => {
-    const profile = await startCloudLogin({
-      controlUrl: options.controlUrl,
-      profileName: options.profile,
-      callbackPort: Number(options.callbackPort),
-      openBrowser: options.open
-    });
-    console.log(`Configured Vynodea Cloud profile '${profile.name}'.`);
-    console.log(`Remote MCP URL: ${profile.mcpUrl}`);
+  .action(async (options: LoginCliOptions) => {
+    await runCloudLogin({ ...options, cloud: true });
   });
 
 cloud
   .command("current")
-  .description("Show the current Vynodea Cloud connector profile.")
+  .description("Alias for `vynodea status --cloud`.")
   .option("--profile <name>", "Local cloud profile name")
   .action(async (options: { profile?: string }) => {
     const profile = await loadCloudProfile(options.profile);
-    console.log(JSON.stringify({ ...profile, connectorToken: "<redacted>" }, null, 2));
+    printHeader("Cloud Profile");
+    printTable([
+      ["Name", profile.name],
+      ["Control URL", profile.controlUrl],
+      ["Public URL", profile.publicUrl],
+      ["MCP URL", profile.mcpUrl],
+      ["Register URL", profile.registerUrl],
+      ["Connector Token", "<redacted>"],
+      ["Created", profile.createdAt],
+      ["Updated", profile.updatedAt]
+    ]);
+    print("");
+  });
+
+cloud
+  .command("doctor")
+  .description("Alias for `vynodea doctor --cloud`.")
+  .option("--profile <name>", "Local cloud profile name")
+  .option("--local-host <host>", "Loopback host for the local runtime", "127.0.0.1")
+  .option("--local-port <port>", "Loopback port for the local runtime", "3939")
+  .action(async (options: { profile?: string; localHost: string; localPort: string }) => {
+    await printCloudDoctor({
+      profileName: options.profile,
+      localHost: options.localHost,
+      localPort: parseRequiredPortOption(options.localPort, "--local-port")
+    });
   });
 
 cloud
   .command("start")
-  .description("Start the local MCP runtime, quick tunnel, and hosted connector registration from a saved cloud profile.")
+  .description("Alias for `vynodea start --cloud`.")
   .option("--profile <name>", "Local cloud profile name")
-  .option("--local-host <host>", "Loopback bind host for the local MCP runtime", "127.0.0.1")
-  .option("--local-port <port>", "Loopback bind port for the local MCP runtime", "3939")
+  .option("--local-host <host>", "Loopback bind host for the local runtime", "127.0.0.1")
+  .option("--local-port <port>", "Loopback bind port for the local runtime", "3939")
   .option("--cloudflared-bin <path>", "cloudflared executable path", "cloudflared")
+  .option("--tunnel-protocol <protocol>", "cloudflared transport protocol: auto, http2, or quic. Defaults to http2 when Cloudflare WARP is detected")
   .option("--log-level <level>", "cloudflared log level")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
   .option("--autoupdate", "Allow cloudflared to manage its own updates")
+  .option("--no-repair", "Do not open the browser to refresh a rejected saved connector token")
+  .option("--no-dashboard", "Do not start the local operator dashboard")
+  .option("--dashboard-host <host>", "Local dashboard bind host", "127.0.0.1")
+  .option("--dashboard-port <port>", "Local dashboard port", "3941")
+  .option("--dashboard-token <token>", "Dashboard access token required for remote/non-loopback access")
+  .option("--open-dashboard", "Open the local dashboard in the browser")
   .action(
     async (options: {
       profile?: string;
       localHost: string;
       localPort: string;
       cloudflaredBin: string;
+      tunnelProtocol?: "auto" | "http2" | "quic";
       logLevel?: string;
       runtimeLogLevel?: string;
       autoupdate?: boolean;
+      repair?: boolean;
+      dashboard?: boolean;
+      dashboardHost: string;
+      dashboardPort: string;
+      dashboardToken?: string;
+      openDashboard?: boolean;
     }) => {
-      if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
-      const handle = await startCloudProfile({
-        profileName: options.profile,
-        localHost: options.localHost,
-        localPort: Number(options.localPort),
+      await runCloudStart({
+        profile: options.profile,
+        host: options.localHost,
+        port: options.localPort,
         cloudflaredBin: options.cloudflaredBin,
+        tunnelProtocol: options.tunnelProtocol,
         logLevel: options.logLevel,
-        noAutoupdate: !options.autoupdate
+        runtimeLogLevel: options.runtimeLogLevel,
+        autoupdate: options.autoupdate,
+        repair: options.repair,
+        dashboard: options.dashboard,
+        dashboardHost: options.dashboardHost,
+        dashboardPort: options.dashboardPort,
+        dashboardToken: options.dashboardToken,
+        openDashboard: options.openDashboard
       });
-      console.log(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
-      console.log(`Remote MCP URL: ${handle.publicUrl}/mcp`);
-      console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
-      const stop = async (exitCode = 0) => {
-        process.exitCode = exitCode;
-        process.off("SIGINT", onSigint);
-        process.off("SIGTERM", onSigterm);
-        await handle.close();
-      };
-      const onSigint = () => void stop(0);
-      const onSigterm = () => void stop(0);
-      process.once("SIGINT", onSigint);
-      process.once("SIGTERM", onSigterm);
-      try {
-        await handle.tunnel.exited;
-      } catch (error) {
-        console.error(error instanceof Error ? error.message : String(error));
-        await stop(1);
-        return;
-      }
-      await stop(0);
     }
   );
 
 expose
   .command("cloudflare")
-  .description("Start the local OAuth MCP HTTP runtime and attach a Cloudflare Tunnel replica.")
+  .description("Start the runtime and expose it through a Cloudflare Tunnel.")
   .option("--hostname <hostname>", "Public Cloudflare hostname, for example runtime.example.com")
-  .option("--bootstrap-secret <secret>", "Setup secret required for local OAuth mode")
-  .option("--auth <mode>", "OAuth mode: central or local. Defaults to central for hosted connector/BYO token mode and local otherwise")
-  .option("--central-issuer <url>", "Central OAuth issuer URL", "https://vynodea.dev")
-  .option("--central-jwks-uri <url>", "Central OAuth JWKS URL. Defaults to <issuer>/oauth/jwks")
+  .option("--bootstrap-secret <secret>", "Setup secret for local authentication mode")
+  .option("--auth <mode>", "Authentication mode: central or local. Defaults to central for hosted connector/bring-your-own token mode and local otherwise")
+  .option("--central-issuer <url>", "Central authentication issuer URL", "https://vynodea.dev")
+  .option("--central-jwks-uri <url>", "Public key endpoint for central authentication. Defaults to <issuer>/oauth/jwks")
   .option("--quick", "Use a random trycloudflare.com quick tunnel for temporary trials")
-  .option("--register <url>", "Vynodea control-plane origin used to register a quick tunnel target")
-  .option("--connector-token <token>", "Vynodea runtime connector token from the connection bundle")
-  .option("--token <token>", "Cloudflare Tunnel token for BYO tunnel mode")
+  .option("--register <url>", "Vynodea control plane URL for registering a quick tunnel")
+  .option("--connector-token <token>", "Connector token from your Vynodea connection bundle")
+  .option("--token <token>", "Cloudflare Tunnel token for bring-your-own tunnel mode")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
   .option("--tunnel <nameOrUuid>", "Locally-managed Cloudflare Tunnel name or UUID")
   .option("--project-local", "Create and reuse a project-local .cloudflared/ setup under the current working directory")
@@ -241,9 +433,10 @@ expose
   .option("--config-path <path>", "Existing cloudflared config file to run instead of generating one")
   .option("--credentials-file <path>", "Locally-managed Cloudflare Tunnel credentials JSON path")
   .option("--public-url <url>", "Public runtime origin. Defaults to https://<hostname>")
-  .option("--local-host <host>", "Loopback bind host for the local MCP runtime", "127.0.0.1")
-  .option("--local-port <port>", "Loopback bind port for the local MCP runtime", "3939")
+  .option("--local-host <host>", "Loopback bind host for the local runtime", "127.0.0.1")
+  .option("--local-port <port>", "Loopback bind port for the local runtime", "3939")
   .option("--cloudflared-bin <path>", "cloudflared executable path", "cloudflared")
+  .option("--tunnel-protocol <protocol>", "cloudflared transport protocol: auto, http2, or quic. Defaults to http2 when Cloudflare WARP is detected")
   .option("--log-level <level>", "cloudflared log level")
   .option("--autoupdate", "Allow cloudflared to manage its own updates")
   .action(
@@ -267,11 +460,13 @@ expose
       localHost: string;
       localPort: string;
       cloudflaredBin: string;
+      tunnelProtocol?: "auto" | "http2" | "quic";
       logLevel?: string;
       runtimeLogLevel?: string;
       autoupdate?: boolean;
     }) => {
       if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
+      const localPort = parseRequiredPortOption(options.localPort, "--local-port");
       if (options.quick && options.projectLocal) {
         throw new Error("Choose either --quick or --project-local, not both.");
       }
@@ -287,8 +482,9 @@ expose
             centralIssuer: options.centralIssuer,
             centralJwksUri: options.centralJwksUri,
             localHost: options.localHost,
-            localPort: Number(options.localPort),
+            localPort,
             cloudflaredBin: options.cloudflaredBin,
+            tunnelProtocol: options.tunnelProtocol,
             logLevel: options.logLevel,
             noAutoupdate: !options.autoupdate,
             tunnelName: options.tunnelName,
@@ -299,7 +495,7 @@ expose
             hostname: options.hostname,
             publicUrl: options.publicUrl,
             localHost: options.localHost,
-            localPort: Number(options.localPort),
+            localPort,
             bootstrapSecret: options.bootstrapSecret,
             authMode: options.auth,
             centralIssuer: options.centralIssuer,
@@ -307,6 +503,7 @@ expose
             registerUrl: options.register,
             connectorToken: options.connectorToken,
             cloudflaredBin: options.cloudflaredBin,
+            tunnelProtocol: options.tunnelProtocol,
             logLevel: options.logLevel,
             noAutoupdate: !options.autoupdate,
             token: options.token,
@@ -315,27 +512,24 @@ expose
             credentialsFile: options.credentialsFile
           };
       const handle = await startCloudflareExposure(exposureOptions);
-      console.log(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
-      console.log(`Cloudflare public origin: ${handle.publicUrl}`);
-      console.log(`OAuth metadata: ${handle.publicUrl}/.well-known/oauth-protected-resource`);
-      console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
-      if (options.quick) {
-        console.log(`Cloudflare Tunnel mode: quick tunnel`);
-        if (options.register) console.log(`Registered quick tunnel target with ${options.register}`);
-        else console.log(`This URL is ephemeral and intended for short-lived trials.`);
-      } else if (options.token) {
-        console.log(`Cloudflare Tunnel mode: BYO token`);
-      } else if (options.projectLocal) {
-        console.log(`Cloudflare Tunnel mode: project-local bootstrap`);
-        if (handle.tunnel.configPath) console.log(`Project config: ${handle.tunnel.configPath}`);
-      } else if (options.configPath) {
-        console.log(`Cloudflare Tunnel mode: existing local config`);
-        console.log(`Using config: ${options.configPath}`);
-      } else {
-        console.log(`Cloudflare Tunnel mode: generated local config`);
-        if (handle.tunnel.configPath) console.log(`Generated config: ${handle.tunnel.configPath}`);
-      }
-      console.log(`OAuth mode: ${options.auth ?? (options.register ? "central" : options.token ? "central" : "local")}`);
+      printSuccess(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
+      printPair("Cloudflare public origin", handle.publicUrl, brightCyan);
+      printPair("OAuth metadata", `${handle.publicUrl}/.well-known/oauth-protected-resource`, brightCyan);
+      printPair("Runtime log", loadConfig().runtimeLogPath, gray);
+      const tunnelMode = options.quick
+        ? "quick tunnel"
+        : options.token
+          ? "BYO token"
+          : options.projectLocal
+            ? "project-local bootstrap"
+            : options.configPath
+              ? "existing local config"
+              : "generated local config";
+      printPair("Tunnel mode", tunnelMode, brightWhite);
+      if (options.quick && options.register) printPair("Registered with", options.register, gray);
+      if (options.quick && !options.register) printNote("This URL is ephemeral and intended for short-lived trials.");
+      if (handle.tunnel.configPath) printPair("Config file", handle.tunnel.configPath, gray);
+      printPair("OAuth mode", options.auth ?? (options.register ? "central" : options.token ? "central" : "local"), brightWhite);
       const stop = async (exitCode = 0) => {
         process.exitCode = exitCode;
         process.off("SIGINT", onSigint);
@@ -360,17 +554,26 @@ expose
 
 program
   .command("dashboard")
-  .description("Start the local operator dashboard.")
-  .option("--host <host>", "Loopback bind host", "127.0.0.1")
-  .option("--port <port>", "Dashboard port", "3941")
-  .option("--token <token>", "Dashboard access token required for remote/non-loopback access")
-  .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
-  .action(async (options: { host: string; port: string; token?: string; runtimeLogLevel?: string }) => {
+  .description("Start the local web dashboard.")
+  .option("--open", "Open the dashboard in the browser")
+  .addOption(hiddenOption("--host <host>", "Loopback bind host", "127.0.0.1"))
+  .addOption(hiddenOption("--port <port>", "Dashboard port", "3941"))
+  .addOption(hiddenOption("--token <token>", "Dashboard access token required for remote/non-loopback access"))
+  .addOption(hiddenOption("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose"))
+  .action(async (options: { host: string; port: string; token?: string; runtimeLogLevel?: string; open?: boolean }) => {
     if (options.token) process.env.VYNODEA_DASHBOARD_TOKEN = options.token;
     if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
-    const handle = await runDashboardServer({ host: options.host, port: Number(options.port) });
-    console.log(`Dashboard listening at ${handle.url}`);
-    console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
+    const handle = await startDashboardForCli({
+      enabled: true,
+      host: options.host,
+      port: parseRequiredPortOption(options.port, "--port"),
+      token: options.token,
+      open: options.open
+    });
+    if (!handle) throw new Error("Dashboard was not started.");
+    printInfo(handle.existing ? `Dashboard already running at ${handle.url}` : `Dashboard listening at ${handle.url}`);
+    printPair("Runtime log", loadConfig().runtimeLogPath, gray);
+    if (handle.existing) return;
     await new Promise<void>((resolve) => {
       const shutdown = () => {
         void handle.close().finally(resolve);
@@ -380,7 +583,23 @@ program
     });
   });
 
-const template = program.command("template").description("Manage workspace templates.");
+program
+  .command("advanced")
+  .description("Show advanced automation commands.")
+  .action(() => {
+    printHeader("Advanced Commands");
+    printTable([
+      ["Workspaces", "vynodea workspace ..."],
+      ["GitHub automation", "vynodea github ..."],
+      ["Secrets", "vynodea secrets ..."],
+      ["Templates", "vynodea template ..."],
+      ["MCP stdio", "vynodea mcp --stdio"]
+    ]);
+    print("");
+    printNote("These commands are kept for scripts and power users. Most setup is easier in `vynodea dashboard --open`.");
+  });
+
+const template = program.command("template", { hidden: true }).description("Manage workspace templates.");
 
 template
   .command("list")
@@ -390,7 +609,7 @@ template
     console.log(JSON.stringify(await controller.listTemplates(), null, 2));
   });
 
-const workspace = program.command("workspace").description("Manage local workspaces.");
+const workspace = program.command("workspace", { hidden: true }).description("Manage local workspaces.");
 
 workspace
   .command("list")
@@ -438,7 +657,7 @@ workspace
 
 workspace
   .command("storage")
-  .description("Show active workspace repo usage, snapshot usage, and quota status.")
+  .description("Show storage usage for the active workspace.")
   .action(async () => {
     const controller = createRuntimeController();
     console.log(JSON.stringify(await controller.storageStatus(), null, 2));
@@ -499,9 +718,97 @@ workspace
     await execa("docker", ["exec", "-it", current.containerName ?? `vynodea_${current.id}_dev`, "bash"], { stdio: "inherit" });
   });
 
-const github = program.command("github").description("Manage GitHub-backed repo sources without exposing remotes to agents.");
+const github = program.command("github", { hidden: true }).description("Manage GitHub repositories linked to workspaces.");
 
-const githubRepo = github.command("repo").description("Manage user-approved GitHub repository sources.");
+github
+  .command("connect")
+  .description("Show the GitHub App connection flow.")
+  .option("--cloud", "Use the central Vynodea GitHub App for the saved cloud profile")
+  .option("--self-hosted", "Use a custom GitHub App configured on this machine")
+  .option("--profile <name>", "Local cloud profile name")
+  .action(async (options: { cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
+    if (options.cloud && options.selfHosted) throw new Error("Choose either --cloud or --self-hosted, not both.");
+    if (!options.selfHosted) {
+      const profile = await loadCloudProfile(options.profile).catch((error: unknown) => {
+        if (options.cloud) throw error;
+        return undefined;
+      });
+      if (!profile) {
+        printWarning("No Vynodea Cloud profile is configured on this machine.");
+        printPair("Recommended", "vynodea login --cloud", brightCyan);
+        printPair("Self-hosted", "vynodea github connect --self-hosted", brightWhite);
+        return;
+      }
+      const url = `${profile.controlUrl}/api/github/install/start?returnTo=/`;
+      printSuccess("Use the central Vynodea GitHub App for this account.");
+      printPair("GitHub App", url, brightCyan);
+      printNote("Open the URL and install the app on selected repos. Repositories appear in the dashboard automatically.");
+      return;
+    }
+    printSuccess("Use a custom self-hosted GitHub App on this machine.");
+    printPair("Dashboard", "http://127.0.0.1:3941/#github", brightCyan);
+    printNote("Run `vynodea start` if the dashboard is not already running, then open Self-host or custom GitHub App.");
+  });
+
+github
+  .command("sync", { hidden: true })
+  .description("Advanced: reconcile repositories from a connected GitHub App.")
+  .option("--cloud", "Import repos from the central Vynodea GitHub App for the saved cloud profile")
+  .option("--self-hosted", "Import repos from the custom GitHub App configured on this machine")
+  .option("--profile <name>", "Local cloud profile name")
+  .action(async (options: { cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
+    if (await shouldUseCloudGithub(options)) {
+      await syncCloudGithubRepositories(options.profile);
+      return;
+    }
+    const controller = createRuntimeController();
+    const repos = await controller.listGithubAppRepositories();
+    for (const repo of repos) {
+      await controller.addGithubRepository({
+        fullName: repo.fullName,
+        cloneUrl: repo.cloneUrl,
+        defaultBranch: repo.defaultBranch,
+        installationId: repo.installationId,
+        visibility: repo.private ? "private" : "public"
+      });
+    }
+    printSuccess(`Imported ${repos.length} repo source${repos.length === 1 ? "" : "s"} from the local GitHub App.`);
+  });
+
+github
+  .command("list")
+  .description("List GitHub repo sources.")
+  .action(async () => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.listGithubRepositories(), null, 2));
+  });
+
+github
+  .command("add")
+  .argument("<fullName>", "GitHub repository full name, for example owner/repo")
+  .option("--clone-url <url>", "Clone URL. Defaults to https://github.com/<owner>/<repo>.git")
+  .option("--default-branch <branch>", "Default branch", "main")
+  .option("--target-branch <branch>", "Target branch for prepared workspaces")
+  .option("--installation-id <id>", "GitHub App installation id metadata used for PR publishing")
+  .description("Add or update a repo source that can be turned into a workspace.")
+  .action(async (fullName: string, options: { cloneUrl?: string; defaultBranch?: string; targetBranch?: string; installationId?: string }) => {
+    const controller = createRuntimeController();
+    console.log(
+      JSON.stringify(
+        await controller.addGithubRepository({
+          fullName,
+          cloneUrl: options.cloneUrl,
+          defaultBranch: options.defaultBranch,
+          targetBranch: options.targetBranch,
+          installationId: options.installationId
+        }),
+        null,
+        2
+      )
+    );
+  });
+
+const githubRepo = github.command("repo", { hidden: true }).description("Compatibility aliases for GitHub repository sources.");
 
 githubRepo
   .command("list")
@@ -518,7 +825,7 @@ githubRepo
   .option("--default-branch <branch>", "Default branch", "main")
   .option("--target-branch <branch>", "Target branch for prepared workspaces")
   .option("--installation-id <id>", "GitHub App installation id metadata")
-  .description("Add or update a repo source that agents can prepare as a workspace.")
+  .description("Add or update a repo source that can be turned into a workspace.")
   .action(async (fullName: string, options: { cloneUrl?: string; defaultBranch?: string; targetBranch?: string; installationId?: string }) => {
     const controller = createRuntimeController();
     console.log(
@@ -543,10 +850,14 @@ github
   .option("--project <name>", "Project name")
   .option("--target-branch <branch>", "Target branch")
   .option("--auth-token <token>", "Short-lived app-layer token used for this clone only")
-  .description("Prepare a single-branch workspace from a repo source and strip remotes before agent use.")
-  .action(async (repo: string, options: { workspace?: string; project?: string; targetBranch?: string; authToken?: string }) => {
+  .option("--cloud", "Use a short-lived token from the central Vynodea GitHub App")
+  .option("--self-hosted", "Use custom self-hosted GitHub credentials on this machine")
+  .option("--profile <name>", "Local cloud profile name")
+  .description("Create a workspace from a GitHub repo and remove remote references for safe use.")
+  .action(async (repo: string, options: { workspace?: string; project?: string; targetBranch?: string; authToken?: string; cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
     const controller = createRuntimeController();
     const isFullName = repo.includes("/");
+    const authToken = options.authToken ?? ((await shouldUseCloudGithub(options)) ? await cloudGithubTokenForRepo(controller, repo, options.profile, "clone") : undefined);
     console.log(
       JSON.stringify(
         await controller.prepareGithubWorkspace({
@@ -555,7 +866,7 @@ github
           workspaceName: options.workspace,
           projectName: options.project,
           targetBranch: options.targetBranch,
-          authToken: options.authToken
+          authToken
         }),
         null,
         2
@@ -567,10 +878,14 @@ github
   .command("refresh")
   .option("--workspace <id>", "Workspace id. Defaults to active workspace")
   .option("--auth-token <token>", "Short-lived app-layer token used for this fetch only")
-  .description("Refresh a clean GitHub-backed workspace from its source branch.")
-  .action(async (options: { workspace?: string; authToken?: string }) => {
+  .option("--cloud", "Use a short-lived token from the central Vynodea GitHub App")
+  .option("--self-hosted", "Use custom self-hosted GitHub credentials on this machine")
+  .option("--profile <name>", "Local cloud profile name")
+  .description("Reset a GitHub-backed workspace to the latest source branch.")
+  .action(async (options: { workspace?: string; authToken?: string; cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
     const controller = createRuntimeController();
-    console.log(JSON.stringify(await controller.refreshGithubWorkspace({ workspaceId: options.workspace, authToken: options.authToken }), null, 2));
+    const authToken = options.authToken ?? ((await shouldUseCloudGithub(options)) ? await cloudGithubTokenForWorkspace(controller, options.workspace, options.profile, "clone") : undefined);
+    console.log(JSON.stringify(await controller.refreshGithubWorkspace({ workspaceId: options.workspace, authToken }), null, 2));
   });
 
 github
@@ -578,15 +893,19 @@ github
   .argument("<draftId>", "Internal PR draft id")
   .option("--ready", "Create a normal PR instead of a GitHub draft PR")
   .option("--installation-token <token>", "Short-lived installation token for this publish only")
-  .description("Publish an internal PR draft to GitHub through the app-layer credentials.")
-  .action(async (draftId: string, options: { ready?: boolean; installationToken?: string }) => {
+  .option("--cloud", "Use a short-lived token from the central Vynodea GitHub App")
+  .option("--self-hosted", "Use custom self-hosted GitHub credentials on this machine")
+  .option("--profile <name>", "Local cloud profile name")
+  .description("Publish a PR draft to GitHub using app credentials.")
+  .action(async (draftId: string, options: { ready?: boolean; installationToken?: string; cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
     const controller = createRuntimeController();
+    const installationToken = options.installationToken ?? ((await shouldUseCloudGithub(options)) ? await cloudGithubTokenForPrDraft(controller, draftId, options.profile) : undefined);
     console.log(
       JSON.stringify(
         await controller.publishPullRequestDraft({
           draftId,
           githubDraft: !options.ready,
-          installationToken: options.installationToken
+          installationToken
         }),
         null,
         2
@@ -594,7 +913,7 @@ github
     );
   });
 
-const secrets = program.command("secrets").description("Manage workspace-scoped secrets.");
+const secrets = program.command("secrets", { hidden: true }).description("Manage secrets for the active workspace.");
 
 secrets
   .command("list")
@@ -651,26 +970,26 @@ secrets
   );
 
 program
-  .command("serve")
-  .description("Start HTTP transport.")
-  .option("--http", "Start Streamable HTTP transport")
+  .command("serve", { hidden: true })
+  .description("Start the HTTP server.")
+  .option("--http", "Start the HTTP transport")
   .option("--host <host>", "Bind host")
   .option("--port <port>", "Bind port")
   .option("--token <token>", "Bearer token for HTTP requests")
-  .option("--oauth", "Enable OAuth 2.1-compatible remote auth")
-  .option("--auth <mode>", "OAuth mode: local or central", "local")
-  .option("--public-url <url>", "Public base URL used in OAuth metadata")
-  .option("--issuer <url>", "OAuth issuer URL. Defaults to --public-url")
-  .option("--jwks-uri <url>", "OAuth JWKS URL for central mode. Defaults to <issuer>/oauth/jwks")
-  .option("--resource <url>", "OAuth protected resource/audience. Defaults to <public-url>/mcp")
-  .option("--bootstrap-secret <secret>", "Setup secret required on the OAuth interaction page")
+  .option("--oauth", "Enable remote authentication")
+  .option("--auth <mode>", "Authentication mode: local or central", "local")
+  .option("--public-url <url>", "Public base URL used in authentication metadata")
+  .option("--issuer <url>", "Authentication issuer URL. Defaults to --public-url")
+  .option("--jwks-uri <url>", "Public key endpoint for central mode. Defaults to <issuer>/oauth/jwks")
+  .option("--resource <url>", "Protected resource URL. Defaults to <public-url>/mcp")
+  .option("--bootstrap-secret <secret>", "Setup secret required on the authentication page")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
   .action(async (options: { http?: boolean; host?: string; port?: string; token?: string; oauth?: boolean; auth?: string; publicUrl?: string; issuer?: string; jwksUri?: string; resource?: string; bootstrapSecret?: string; runtimeLogLevel?: string }) => {
     if (!options.http) {
       throw new Error("Use --http to start the Streamable HTTP transport.");
     }
     if (options.host) process.env.VYNODEA_HTTP_HOST = options.host;
-    if (options.port) process.env.VYNODEA_HTTP_PORT = options.port;
+    if (options.port) process.env.VYNODEA_HTTP_PORT = String(parseRequiredPortOption(options.port, "--port"));
     if (options.token) process.env.VYNODEA_HTTP_TOKEN = options.token;
     if (options.oauth) process.env.VYNODEA_OAUTH_ENABLED = "true";
     if (options.auth) process.env.VYNODEA_OAUTH_MODE = options.auth;
@@ -681,12 +1000,12 @@ program
     if (options.bootstrapSecret) process.env.VYNODEA_OAUTH_BOOTSTRAP_SECRET = options.bootstrapSecret;
     if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
     const handle = await runHttpMcpServer();
-    console.log(`MCP Streamable HTTP listening at ${handle.url}`);
-    console.log(`Runtime log: ${loadConfig().runtimeLogPath}`);
+    printSuccess(`MCP Streamable HTTP listening at ${handle.url}`);
+    printPair("Runtime log", loadConfig().runtimeLogPath, gray);
     if (options.oauth) {
       const publicUrl = (process.env.VYNODEA_PUBLIC_URL ?? handle.url.replace(/\/mcp$/, "")).replace(/\/$/, "");
-      console.log(`OAuth metadata: ${publicUrl}/.well-known/oauth-protected-resource`);
-      console.log(`OAuth DCR endpoint: ${publicUrl}/oauth/register`);
+      printPair("OAuth metadata", `${publicUrl}/.well-known/oauth-protected-resource`, brightCyan);
+      printPair("OAuth DCR endpoint", `${publicUrl}/oauth/register`, brightCyan);
     }
     await new Promise<void>((resolve) => {
       const shutdown = () => {
@@ -697,11 +1016,286 @@ program
     });
   });
 
+async function runCloudLogin(options: LoginCliOptions): Promise<void> {
+  if (!options.cloud) {
+    printInfo("Signing in to Vynodea Cloud. Use `vynodea login --cloud` in scripts when you want to be explicit.");
+  }
+  const profile = await startCloudLogin({
+    controlUrl: options.controlUrl,
+    profileName: options.profile,
+    callbackPort: parsePortOption(options.callbackPort, "--callback-port"),
+    openBrowser: options.open
+  });
+  printSuccess(`Configured Vynodea Cloud profile '${profile.name}'.`);
+  printPair("Remote MCP URL", profile.mcpUrl, brightCyan);
+  printNote("Next: run `vynodea start --cloud` to connect this machine.");
+}
+
+async function runLocalStart(options: CloudStartCliOptions): Promise<void> {
+  const localPort = parseRequiredPortOption(options.port, "--port");
+  process.env.VYNODEA_HTTP_HOST = options.host;
+  process.env.VYNODEA_HTTP_PORT = String(localPort);
+
+  const runtime = await runHttpMcpServer();
+  let dashboard: DashboardCliHandle | undefined;
+  try {
+    dashboard = await startDashboardForCli({
+      enabled: options.dashboard !== false,
+      host: options.dashboardHost,
+      port: parseRequiredPortOption(options.dashboardPort, "--dashboard-port"),
+      token: options.dashboardToken,
+      open: options.openDashboard
+    });
+  } catch (error) {
+    await runtime.close();
+    throw error;
+  }
+
+  printSuccess(`MCP runtime listening locally at ${runtime.url}`);
+  if (dashboard) {
+    printInfo(dashboard.existing ? `Dashboard already running at ${dashboard.url}` : `Dashboard listening at ${dashboard.url}`);
+  } else {
+    printNote("Dashboard disabled.");
+  }
+  printPair("Runtime log", loadConfig().runtimeLogPath, gray);
+  printNote("Press Ctrl-C to stop it.");
+
+  await waitForShutdown(async () => {
+    await closeHandles(dashboard, runtime);
+  });
+}
+
+async function runCloudStart(options: CloudStartCliOptions): Promise<void> {
+  if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
+  const localPort = parseRequiredPortOption(options.port, "--port");
+  if (options.repair !== false) await refreshOutdatedRuntimeProfileIfNeeded(options.profile);
+  const startInput = {
+    profileName: options.profile,
+    localHost: options.host,
+    localPort,
+    cloudflaredBin: options.cloudflaredBin,
+    tunnelProtocol: options.tunnelProtocol,
+    logLevel: options.logLevel,
+    noAutoupdate: !options.autoupdate
+  };
+  let handle;
+  try {
+    handle = await startCloudProfile(startInput);
+  } catch (error) {
+    if (!(error instanceof ConnectorTokenRejectedError) || options.repair === false) throw error;
+    const profile = await loadCloudProfile(options.profile);
+    console.error(style(`${error.message}`, brightRed, bold) + "\n");
+    printWarning("Opening Vynodea to refresh this machine. Complete the browser setup, then this command will retry automatically.");
+    await startCloudLogin({
+      controlUrl: profile.controlUrl,
+      profileName: profile.name,
+      runtimeSlug: runtimeSlugFromPublicUrl(profile.publicUrl)
+    });
+    handle = await startCloudProfile(startInput);
+  }
+
+  let dashboard: DashboardCliHandle | undefined;
+  try {
+    dashboard = await startDashboardForCli({
+      enabled: options.dashboard !== false,
+      host: options.dashboardHost,
+      port: parseRequiredPortOption(options.dashboardPort, "--dashboard-port"),
+      token: options.dashboardToken,
+      open: options.openDashboard
+    });
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+
+  printSuccess(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
+  printPair("Remote MCP URL", `${handle.publicUrl}/mcp`, brightCyan);
+  if (dashboard) {
+    printInfo(dashboard.existing ? `Dashboard already running at ${dashboard.url}` : `Dashboard listening at ${dashboard.url}`);
+  } else {
+    printNote("Dashboard disabled.");
+  }
+  printPair("Runtime log", loadConfig().runtimeLogPath, gray);
+  printInfo("Waiting for the remote route to become reachable...");
+  const readiness = await waitForCloudProfileReady({
+    profileName: options.profile,
+    localHost: options.host,
+    localPort
+  });
+  if (readiness.ready) {
+    printSuccess("Connector is reachable. Press Ctrl-C to stop it.");
+  } else {
+    printConnectorReadinessWarning(readiness.checks);
+  }
+
+  let stopped = false;
+  const stop = async (exitCode = 0) => {
+    if (stopped) return;
+    stopped = true;
+    process.exitCode = exitCode;
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
+    await closeHandles(dashboard, handle);
+  };
+  const onSigint = () => void stop(0);
+  const onSigterm = () => void stop(0);
+  process.once("SIGINT", onSigint);
+  process.once("SIGTERM", onSigterm);
+  try {
+    await handle.tunnel.exited;
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    await stop(1);
+    return;
+  }
+  await stop(0);
+}
+
+async function printCloudDoctor(input: { profile?: string; profileName?: string; localHost: string; localPort: number }): Promise<void> {
+  const checks = await doctorCloudProfile({
+    profileName: input.profile ?? input.profileName,
+    localHost: input.localHost,
+    localPort: input.localPort
+  });
+  printHeader("Cloud Connector Check");
+  for (const check of checks) {
+    printCheck(check.level, check.label, check.detail, check.fix?.replaceAll("vynodea cloud start", "vynodea start --cloud"));
+  }
+  separator();
+  if (checks.some((check) => check.level === "fail")) {
+    printWarning("Cloud connector is not fully ready yet. Start it with `vynodea start --cloud`, then run `vynodea doctor --cloud` again.");
+    process.exitCode = 1;
+  } else {
+    printSuccess("Cloud connector looks ready.");
+  }
+  print("");
+}
+
+async function printLocalStatus(): Promise<void> {
+  const config = loadConfig();
+  const controller = createRuntimeController();
+  const [workspaces, approvals, githubRepos] = await Promise.all([
+    controller.listWorkspaces(),
+    controller.listApprovals(),
+    controller.listGithubRepositories()
+  ]);
+  const currentWorkspace = await controller.currentWorkspace().catch(() => undefined);
+  printHeader("Local Runtime Status");
+  printTable([
+    ["Data directory", config.dataDir],
+    ["Runtime log", config.runtimeLogPath],
+    ["Audit log", config.auditLogPath],
+    ["Dashboard", "http://127.0.0.1:3941"]
+  ]);
+  print("");
+  printPair("Workspaces", String(workspaces.length), brightWhite);
+  if (currentWorkspace) {
+    printPair("  Active", currentWorkspace.name, brightGreen);
+    printPair("  Status", currentWorkspace.status, gray);
+    printPair("  Path", currentWorkspace.repoPath, gray);
+  }
+  printPair("Pending approvals", String(approvals.filter((approval) => approval.status === "pending").length), brightYellow);
+  printPair("GitHub repo sources", String(githubRepos.length), brightWhite);
+  print("");
+}
+
+async function startDashboardForCli(input: {
+  enabled?: boolean;
+  host: string;
+  port: number;
+  token?: string;
+  open?: boolean;
+}): Promise<DashboardCliHandle | undefined> {
+  if (input.enabled === false) return undefined;
+  if (input.token) process.env.VYNODEA_DASHBOARD_TOKEN = input.token;
+
+  for (let offset = 0; offset < 20; offset += 1) {
+    const port = input.port + offset;
+    const healthUrl = localDashboardUrl(input.host, port);
+    if (await isDashboardHealthy(healthUrl)) {
+      if (input.open) await openUrl(healthUrl);
+      return {
+        url: healthUrl,
+        existing: true,
+        close: async () => {}
+      };
+    }
+    try {
+      const handle = await runDashboardServer({ host: input.host, port });
+      if (input.open) await openUrl(handle.url);
+      return {
+        ...handle,
+        existing: false
+      };
+    } catch (error) {
+      if (!isAddressInUse(error) || offset === 19) throw error;
+    }
+  }
+  throw new Error(`Could not find an available dashboard port near ${input.port}.`);
+}
+
+async function isDashboardHealthy(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(600) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+function localDashboardUrl(host: string, port: number): string {
+  const connectHost = host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "::1" : host;
+  const displayHost = connectHost.includes(":") && !connectHost.startsWith("[") ? `[${connectHost}]` : connectHost;
+  return `http://${displayHost}:${port}`;
+}
+
+function isAddressInUse(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "EADDRINUSE";
+}
+
+async function waitForShutdown(close: () => Promise<void>): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const shutdown = () => {
+      process.off("SIGINT", shutdown);
+      process.off("SIGTERM", shutdown);
+      void close().finally(resolve);
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+  });
+}
+
+async function closeHandles(...handles: Array<{ close(): Promise<void> } | undefined>): Promise<void> {
+  for (const handle of handles) {
+    if (handle) await handle.close();
+  }
+}
+
+async function openUrl(url: string): Promise<void> {
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  await execa(command, args, { reject: false, detached: true, stdio: "ignore" });
+}
+
 program.parseAsync().catch((error: unknown) => {
   const message = error instanceof Error ? error.message : String(error);
-  console.error(message);
+  console.error(style(`Error: ${message}`, brightRed, bold));
   process.exit(1);
 });
+
+function parsePortOption(value: string | undefined, flag: string): number | undefined {
+  if (value === undefined) return undefined;
+  return parseRequiredPortOption(value, flag);
+}
+
+function parseRequiredPortOption(value: string, flag: string): number {
+  const trimmed = value.trim();
+  const port = Number(trimmed);
+  if (!/^\d+$/u.test(trimmed) || !Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error(`${flag} must be a TCP port number between 1 and 65535.`);
+  }
+  return port;
+}
 
 async function checkCommand(command: string, args: string[], label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
   const result = await execa(command, args, { reject: false, timeout: 10_000 });
@@ -758,6 +1352,17 @@ async function checkRemote(remote: string): Promise<Array<{ level: "ok" | "warn"
   }
 
   return checks;
+}
+
+function printConnectorReadinessWarning(checks: CloudDoctorCheck[]): void {
+  const firstProblem = checks.find((check) => check.level !== "ok");
+  printWarning("Connector is still running locally, but the hosted route is not reachable yet.");
+  if (firstProblem) {
+    printError(`${firstProblem.label}${firstProblem.detail ? ` — ${firstProblem.detail}` : ""}`);
+    if (firstProblem.fix) printNote(`Fix: ${firstProblem.fix}`);
+  }
+  printNote("If this repeats while Cloudflare WARP is enabled, allow outbound TCP 7844 to Cloudflare Tunnel or exclude the Tunnel destinations from WARP Split Tunnels.");
+  printNote("Press Ctrl-C to stop it, or leave it running and retry `vynodea doctor --cloud` in another terminal.");
 }
 
 function normalizeMcpUrl(value: string): string {
@@ -860,4 +1465,155 @@ function redactProfile(profile: Awaited<ReturnType<typeof loadConnectionProfile>
     refreshToken: profile.refreshToken ? "<redacted>" : undefined,
     clientSecret: profile.clientSecret ? "<redacted>" : undefined
   };
+}
+
+async function loadCloudProfileIfPresent(profileName?: string): Promise<Awaited<ReturnType<typeof loadCloudProfile>> | undefined> {
+  try {
+    return await loadCloudProfile(profileName);
+  } catch {
+    return undefined;
+  }
+}
+
+type RuntimeController = ReturnType<typeof createRuntimeController>;
+type GithubRepoSource = Awaited<ReturnType<RuntimeController["listGithubRepositories"]>>[number];
+type CloudGithubTokenPurpose = "clone" | "pull_request";
+
+async function shouldUseCloudGithub(options: { cloud?: boolean; selfHosted?: boolean; profile?: string }): Promise<boolean> {
+  if (options.cloud && options.selfHosted) throw new Error("Choose either --cloud or --self-hosted, not both.");
+  if (options.selfHosted) return false;
+  if (options.cloud) return true;
+  return Boolean(await loadCloudProfileIfPresent(options.profile));
+}
+
+async function syncCloudGithubRepositories(profileName: string | undefined): Promise<void> {
+  const profile = await loadCloudProfile(profileName);
+  const repos = await fetchCloudGithubRepositories(profile);
+  const controller = createRuntimeController();
+  for (const repo of repos) {
+    const fullName = String(repo.fullName ?? "");
+    if (!fullName) continue;
+    await controller.addGithubRepository({
+      fullName,
+      cloneUrl: typeof repo.cloneUrl === "string" ? repo.cloneUrl : undefined,
+      defaultBranch: typeof repo.defaultBranch === "string" ? repo.defaultBranch : undefined,
+      installationId: typeof repo.installationId === "string" ? repo.installationId : undefined,
+      visibility: repo.private === true ? "private" : "public"
+    });
+  }
+  printSuccess(`Imported ${repos.length} repo source${repos.length === 1 ? "" : "s"} from Vynodea Cloud.`);
+  if (repos.length) {
+    printTable(
+      repos.slice(0, 8).map((repo) => [String(repo.fullName ?? "unknown"), String(repo.defaultBranch ?? "main")]),
+      dim,
+      brightWhite
+    );
+    if (repos.length > 8) printNote(`+${repos.length - 8} more`);
+  }
+}
+
+async function cloudGithubTokenForRepo(controller: RuntimeController, repo: string, profileName: string | undefined, purpose: CloudGithubTokenPurpose): Promise<string> {
+  const source = await resolveGithubSource(controller, repo, profileName);
+  return cloudGithubInstallationToken(profileName, source, purpose);
+}
+
+async function cloudGithubTokenForWorkspace(controller: RuntimeController, workspaceId: string | undefined, profileName: string | undefined, purpose: CloudGithubTokenPurpose): Promise<string> {
+  const workspace = await controller.status(workspaceId);
+  const fullName = workspace.source?.fullName;
+  if (!fullName) throw new Error("This workspace is not linked to a GitHub repo.");
+  return cloudGithubTokenForRepo(controller, fullName, profileName, purpose);
+}
+
+async function cloudGithubTokenForPrDraft(controller: RuntimeController, draftId: string, profileName: string | undefined): Promise<string> {
+  const draft = await controller.getPullRequestDraft({ draftId });
+  if (!draft.sourceRepo) throw new Error("This PR draft is not linked to a GitHub repo.");
+  return cloudGithubTokenForRepo(controller, draft.sourceRepo, profileName, "pull_request");
+}
+
+async function resolveGithubSource(controller: RuntimeController, repo: string, profileName: string | undefined): Promise<GithubRepoSource> {
+  const sources = await controller.listGithubRepositories();
+  const local = sources.find((source) => source.id === repo || source.fullName.toLowerCase() === repo.toLowerCase());
+  if (local) return local;
+  if (!repo.includes("/")) throw new Error(`GitHub repo source not found: ${repo}`);
+  const profile = await loadCloudProfile(profileName);
+  const cloudRepos = await fetchCloudGithubRepositories(profile);
+  const cloudRepo = cloudRepos.find((source) => String(source.fullName ?? "").toLowerCase() === repo.toLowerCase());
+  if (!cloudRepo) throw new Error(`Cloud GitHub App does not list ${repo}. Run vynodea github connect --cloud and install the app on that repo.`);
+  return controller.addGithubRepository({
+    fullName: String(cloudRepo.fullName),
+    cloneUrl: typeof cloudRepo.cloneUrl === "string" ? cloudRepo.cloneUrl : undefined,
+    defaultBranch: typeof cloudRepo.defaultBranch === "string" ? cloudRepo.defaultBranch : undefined,
+    installationId: typeof cloudRepo.installationId === "string" ? cloudRepo.installationId : undefined,
+    visibility: cloudRepo.private === true ? "private" : "public"
+  });
+}
+
+async function fetchCloudGithubRepositories(profile: Awaited<ReturnType<typeof loadCloudProfile>>): Promise<Array<Record<string, unknown>>> {
+  const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
+  if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea login --cloud again.`);
+  const response = await fetch(`${profile.controlUrl}/api/connectors/${encodeURIComponent(slug)}/github/repositories`, {
+    headers: { authorization: `Bearer ${profile.connectorToken}` }
+  });
+  const body = (await response.json().catch(() => ({}))) as { repositories?: Array<Record<string, unknown>>; error?: string };
+  if (!response.ok) throw new Error(body.error ?? `GitHub repository sync failed with HTTP ${response.status}`);
+  return Array.isArray(body.repositories) ? body.repositories : [];
+}
+
+async function cloudGithubInstallationToken(profileName: string | undefined, source: GithubRepoSource, purpose: CloudGithubTokenPurpose): Promise<string> {
+  if (!source.installationId) throw new Error(`${source.fullName} does not have a GitHub App installation id. Open the dashboard GitHub screen and reconnect the repository.`);
+  const profile = await loadCloudProfile(profileName);
+  const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
+  if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea login --cloud again.`);
+  const response = await fetch(`${profile.controlUrl}/api/connectors/${encodeURIComponent(slug)}/github/installations/${encodeURIComponent(source.installationId)}/access-token`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${profile.connectorToken}`,
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({ fullName: source.fullName, purpose })
+  });
+  const body = (await response.json().catch(() => ({}))) as { token?: string; error?: string };
+  if (!response.ok || !body.token) throw new Error(body.error ?? `Could not mint GitHub token: HTTP ${response.status}`);
+  return body.token;
+}
+
+function runtimeSlugFromPublicUrl(publicUrl: string): string | undefined {
+  try {
+    const [label] = new URL(publicUrl).hostname.split(".");
+    const slug = label?.endsWith("-rt") ? label.slice(0, -"rt".length - 1) : label?.startsWith("rt-") ? label.slice("rt-".length) : label;
+    return slug || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function refreshOutdatedRuntimeProfileIfNeeded(profileName: string | undefined): Promise<void> {
+  const profile = await loadCloudProfile(profileName);
+  const outdatedSlug = outdatedRuntimeSlugFromProfile(profile.publicUrl, profile.controlUrl);
+  if (!outdatedSlug) return;
+  const controlHost = new URL(profile.controlUrl).hostname;
+  console.error(style(`Vynodea runtime URLs now use https://${outdatedSlug}-rt.${controlHost}/mcp.`, brightYellow));
+  console.error(style("Opening Vynodea to refresh this machine before starting the connector.", dim));
+  await startCloudLogin({
+    controlUrl: profile.controlUrl,
+    profileName: profile.name,
+    runtimeSlug: outdatedSlug
+  });
+}
+
+function outdatedRuntimeSlugFromProfile(publicUrl: string, controlUrl: string): string | undefined {
+  try {
+    const publicHost = new URL(publicUrl).hostname.toLowerCase();
+    const controlHost = new URL(controlUrl).hostname.toLowerCase();
+    const suffix = `.${controlHost}`;
+    if (!publicHost.endsWith(suffix)) return undefined;
+    if (publicHost.endsWith(`-rt${suffix}`) && !publicHost.slice(0, -suffix.length).includes(".")) return undefined;
+    const nestedSuffix = `.rt${suffix}`;
+    const label = publicHost.slice(0, -suffix.length);
+    const slug = publicHost.endsWith(nestedSuffix) ? publicHost.slice(0, -nestedSuffix.length) : label.startsWith("rt-") ? label.slice("rt-".length) : label;
+    if (!slug || slug.includes(".") || slug === "rt" || !/^[a-z0-9-]+$/u.test(slug)) return undefined;
+    return slug;
+  } catch {
+    return undefined;
+  }
 }

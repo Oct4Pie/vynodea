@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import net from "node:net";
 import path from "node:path";
 import { execa } from "execa";
 import { loadConfig } from "@vynodea/server";
-import { startCloudflareExposure, type CloudflareExposeHandle } from "./cloudflare.js";
+import { startCloudflareExposure, type CloudflareExposeHandle, type CloudflaredProtocol } from "./cloudflare.js";
+import { print, printCode, printInfo, printNote, printSuccess } from "./terminal.js";
 
 export interface CloudProfile {
   name: string;
@@ -17,6 +19,18 @@ export interface CloudProfile {
   updatedAt: string;
 }
 
+export interface CloudDoctorCheck {
+  level: "ok" | "warn" | "fail";
+  label: string;
+  detail?: string;
+  fix?: string;
+}
+
+export interface CloudReadinessResult {
+  ready: boolean;
+  checks: CloudDoctorCheck[];
+}
+
 interface CloudProfiles {
   current?: string;
   profiles: Record<string, CloudProfile>;
@@ -27,10 +41,11 @@ export async function startCloudLogin(input: {
   profileName?: string;
   callbackPort?: number;
   openBrowser?: boolean;
+  runtimeSlug?: string;
 } = {}): Promise<CloudProfile> {
   const controlUrl = normalizeOrigin(input.controlUrl ?? "https://vynodea.dev");
   const profileName = input.profileName ?? "default";
-  const callbackPort = input.callbackPort ?? 3950;
+  const callbackPort = input.callbackPort ?? (await findAvailableLoopbackPort(3950));
   const nonce = base64Url(randomBytes(24));
   const setupUrl = `http://127.0.0.1:${callbackPort}/configure`;
 
@@ -44,10 +59,18 @@ export async function startCloudLogin(input: {
   onboardingUrl.searchParams.set("localSetup", setupUrl);
   onboardingUrl.searchParams.set("nonce", nonce);
   onboardingUrl.searchParams.set("profile", profileName);
+  if (input.runtimeSlug) onboardingUrl.searchParams.set("runtime", input.runtimeSlug);
 
-  if (input.openBrowser !== false) await openUrl(onboardingUrl.href);
-  else console.log(`Open this URL to sign in and configure Vynodea:\n${onboardingUrl.href}`);
+  if (input.openBrowser !== false) {
+    await openUrl(onboardingUrl.href);
+    printInfo("Opened Vynodea in your browser.");
+    printCode(onboardingUrl.href);
+  } else {
+    printNote("Open this URL to sign in and configure Vynodea:");
+    printCode(onboardingUrl.href);
+  }
 
+  printInfo("Waiting for the browser setup to finish...");
   const profile = await profilePromise;
   await saveCloudProfile(profile);
   return profile;
@@ -58,6 +81,7 @@ export async function startCloudProfile(input: {
   localHost?: string;
   localPort?: number;
   cloudflaredBin?: string;
+  tunnelProtocol?: CloudflaredProtocol;
   logLevel?: string;
   noAutoupdate?: boolean;
 } = {}): Promise<CloudflareExposeHandle> {
@@ -72,18 +96,177 @@ export async function startCloudProfile(input: {
     localHost: input.localHost,
     localPort: input.localPort,
     cloudflaredBin: input.cloudflaredBin,
+    tunnelProtocol: input.tunnelProtocol,
     logLevel: input.logLevel,
     noAutoupdate: input.noAutoupdate
   });
 }
 
+export async function doctorCloudProfile(input: {
+  profileName?: string;
+  localHost?: string;
+  localPort?: number;
+} = {}): Promise<CloudDoctorCheck[]> {
+  const checks: CloudDoctorCheck[] = [];
+  let profile: CloudProfile;
+  try {
+    profile = await loadCloudProfile(input.profileName);
+    checks.push({ level: "ok", label: "Cloud profile", detail: `${profile.name} -> ${profile.mcpUrl}` });
+  } catch (error) {
+    return [
+      {
+        level: "fail",
+        label: "Cloud profile",
+        detail: error instanceof Error ? error.message : String(error),
+        fix: "Run `vynodea login --cloud`."
+      }
+    ];
+  }
+
+  const localHost = input.localHost ?? "127.0.0.1";
+  const localPort = input.localPort ?? 3939;
+  checks.push(await fetchJsonCheck(`${profile.controlUrl}/health`, "Control plane", (body) => (body?.ok === true ? "healthy" : "unexpected response")));
+  checks.push(await fetchJsonCheck(`${profile.controlUrl}/api/auth/me`, "Control-plane auth", (body) => authMethodsDetail(body)));
+  checks.push(
+    await fetchJsonCheck(`http://${localHost}:${localPort}/health`, "Local runtime", (body) => (body?.ok === true ? `healthy at ${localHost}:${localPort}` : "unexpected response"), {
+      failFix: "Run `vynodea start --cloud` and leave it running."
+    })
+  );
+  checks.push(
+    await fetchJsonCheck(`${profile.publicUrl}/.well-known/oauth-protected-resource`, "Remote runtime route", (body) => {
+      const authServers = Array.isArray(body?.authorization_servers) ? body.authorization_servers.join(", ") : "unknown issuer";
+      return `reachable, auth: ${authServers}`;
+    }, {
+      failFix: "Run `vynodea start --cloud` so this machine registers its current tunnel."
+    })
+  );
+  checks.push(await mcpChallengeCheck(profile.mcpUrl));
+  return checks;
+}
+
+export async function waitForCloudProfileReady(input: {
+  profileName?: string;
+  localHost?: string;
+  localPort?: number;
+  timeoutMs?: number;
+  intervalMs?: number;
+} = {}): Promise<CloudReadinessResult> {
+  const timeoutMs = input.timeoutMs ?? 45_000;
+  const intervalMs = input.intervalMs ?? 2_000;
+  const deadline = Date.now() + timeoutMs;
+  let checks: CloudDoctorCheck[] = [];
+  do {
+    checks = await doctorCloudProfile({
+      profileName: input.profileName,
+      localHost: input.localHost,
+      localPort: input.localPort
+    });
+    if (checks.every((check) => check.level === "ok")) return { ready: true, checks };
+    if (Date.now() >= deadline) break;
+    await sleep(Math.min(intervalMs, Math.max(0, deadline - Date.now())));
+  } while (Date.now() < deadline);
+  return { ready: false, checks };
+}
+
 export async function loadCloudProfile(name?: string): Promise<CloudProfile> {
   const store = await loadCloudProfiles();
   const profileName = name ?? store.current;
-  if (!profileName) throw new Error("No Vynodea cloud profile found. Run `vynodea cloud login` first.");
+  if (!profileName) throw new Error("No Vynodea cloud profile found. Run `vynodea login --cloud` first.");
   const profile = store.profiles[profileName];
   if (!profile) throw new Error(`Vynodea cloud profile not found: ${profileName}`);
   return profile;
+}
+
+async function fetchJsonCheck(
+  url: string,
+  label: string,
+  detail: (body: any) => string,
+  options: { failFix?: string } = {}
+): Promise<CloudDoctorCheck> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    const text = await response.text();
+    const body = parseJson(text);
+    if (!response.ok) {
+      return {
+        level: "fail",
+        label,
+        detail: `HTTP ${response.status}${body?.error ? `: ${body.error}` : text ? `: ${summarizeHttpBody(response.status, text)}` : ""}`,
+        fix: options.failFix
+      };
+    }
+    if (!body && text) {
+      return {
+        level: "fail",
+        label,
+        detail: `Expected JSON, got: ${summarizeText(text)}`,
+        fix: options.failFix
+      };
+    }
+    return { level: "ok", label, detail: detail(body) };
+  } catch (error) {
+    return {
+      level: "fail",
+      label,
+      detail: error instanceof Error ? error.message : String(error),
+      fix: options.failFix
+    };
+  }
+}
+
+function parseJson(text: string): any | undefined {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function summarizeText(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+function summarizeHttpBody(status: number, text: string): string {
+  if (status === 530 || /cloudflare/iu.test(text)) return "Cloudflare cannot reach the registered connector tunnel";
+  return summarizeText(text);
+}
+
+async function mcpChallengeCheck(mcpUrl: string): Promise<CloudDoctorCheck> {
+  try {
+    const response = await fetch(mcpUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(8_000)
+    });
+    const challenge = response.headers.get("www-authenticate") ?? "";
+    if (response.status === 401 && /Bearer/iu.test(challenge)) {
+      return { level: "ok", label: "MCP auth challenge", detail: "remote endpoint asks clients to authorize" };
+    }
+    return {
+      level: "fail",
+      label: "MCP auth challenge",
+      detail: `HTTP ${response.status}${challenge ? ` ${challenge}` : ""}`,
+      fix: "Run `vynodea start --cloud`, then retry `vynodea doctor --cloud`."
+    };
+  } catch (error) {
+    return {
+      level: "fail",
+      label: "MCP auth challenge",
+      detail: error instanceof Error ? error.message : String(error),
+      fix: "Run `vynodea start --cloud`, then retry `vynodea doctor --cloud`."
+    };
+  }
+}
+
+function authMethodsDetail(body: any): string {
+  const methods = body?.authMethods;
+  if (!methods) return "reachable";
+  const enabled = Object.entries(methods)
+    .filter(([, value]) => value)
+    .map(([key]) => key);
+  return enabled.length ? `enabled sign-in: ${enabled.join(", ")}` : "reachable";
 }
 
 async function saveCloudProfile(profile: CloudProfile): Promise<void> {
@@ -133,7 +316,7 @@ async function waitForLocalConfigure(input: {
         };
         if (body.nonce !== input.expectedNonce) throw new Error("Local setup nonce mismatch.");
         const controlUrl = normalizeOrigin(body.controlUrl ?? input.allowedOrigin);
-        if (controlUrl !== input.allowedOrigin) throw new Error("Control-plane origin mismatch.");
+        if (controlUrl !== input.allowedOrigin) throw new Error("Control plane origin mismatch.");
         const publicUrl = normalizeHttpsOrigin(required(body.publicUrl, "publicUrl"));
         const mcpUrl = normalizeMcpUrl(required(body.mcpUrl, "mcpUrl"));
         const registerUrl = normalizeOrigin(body.registerUrl ?? controlUrl);
@@ -228,7 +411,7 @@ async function openUrl(url: string): Promise<void> {
 
 function normalizeOrigin(value: string): string {
   const url = new URL(value);
-  if (!["http:", "https:"].includes(url.protocol)) throw new Error("Control-plane URL must be http or https.");
+  if (!["http:", "https:"].includes(url.protocol)) throw new Error("Control plane URL must be http or https.");
   url.pathname = "";
   url.search = "";
   url.hash = "";
@@ -258,4 +441,25 @@ function required(value: string | undefined, name: string): string {
 
 function base64Url(buffer: Buffer): string {
   return buffer.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function findAvailableLoopbackPort(start: number): Promise<number> {
+  for (let port = start; port < start + 20; port += 1) {
+    if (await canBindLoopbackPort(port)) return port;
+  }
+  throw new Error(`Could not find an available local setup callback port near ${start}.`);
+}
+
+function canBindLoopbackPort(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => {
+      server.close(() => resolve(true));
+    });
+  });
 }

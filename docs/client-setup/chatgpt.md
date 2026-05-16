@@ -5,30 +5,25 @@ Use remote Streamable HTTP with OAuth enabled. Hosted Vynodea Cloud runtimes use
 Hosted Vynodea Cloud setup:
 
 ```bash
-node apps/cli/dist/index.js cloud login
-node apps/cli/dist/index.js cloud start
+node apps/cli/dist/index.js login --cloud
+node apps/cli/dist/index.js start --cloud
 ```
 
-`cloud login` opens the Vynodea dashboard, signs you in, reserves your `https://<slug>.vynodea.dev` runtime URL, and configures the local CLI through a loopback callback. `cloud start` prints the remote MCP URL to paste into ChatGPT.
+`login --cloud` opens the Vynodea dashboard, signs you in, reserves your `https://<slug>-rt.vynodea.dev` runtime URL, and configures the local CLI through a loopback callback. `start --cloud` starts the connector, local operator dashboard, and prints the remote MCP URL to paste into ChatGPT.
 
-Self-hosted local-OAuth command behind HTTPS:
-
-```bash
-VYNODEA_OAUTH_BOOTSTRAP_SECRET=change-me \
-node apps/cli/dist/index.js serve --http --oauth --auth local --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com
-```
+Self-hosted local OAuth is an advanced path for teams running their own HTTPS runtime. Keep hosted setup as the default unless you need to own the public ingress.
 
 Remote MCP URL:
 
 ```txt
-https://alice.vynodea.dev/mcp
+https://alice-rt.vynodea.dev/mcp
 ```
 
 Required public runtime endpoints:
 
 ```txt
-https://alice.vynodea.dev/mcp
-https://alice.vynodea.dev/.well-known/oauth-protected-resource
+https://alice-rt.vynodea.dev/mcp
+https://alice-rt.vynodea.dev/.well-known/oauth-protected-resource
 ```
 
 In central mode, the runtime metadata points ChatGPT to:
@@ -54,7 +49,7 @@ https://runtime.example.com/oauth/jwks
 Before configuring ChatGPT, verify the remote endpoint:
 
 ```bash
-node apps/cli/dist/index.js doctor --remote https://alice.vynodea.dev/mcp
+node apps/cli/dist/index.js doctor --remote https://alice-rt.vynodea.dev/mcp
 ```
 
 Current runtime behavior:

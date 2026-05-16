@@ -88,6 +88,7 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "fs.write": "fs:write",
   "fs.move": "fs:write",
   "fs.patch": "fs:patch",
+  "fs.apply_patch": "fs:patch",
   "fs.delete": "fs:delete",
 
   "exec.run": "exec:run",

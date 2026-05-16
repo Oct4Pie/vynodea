@@ -1,6 +1,6 @@
 import { HttpError, badRequest } from "./controlPlane.js";
 import type { AuthRepository } from "./repository.js";
-import type { AuthenticatedSession, AuthenticatedUser, ControlPlaneRuntimeConfig, ControlPlaneSession, ControlPlaneUser, OAuthState, PasswordCredential } from "./types.js";
+import type { AuthenticatedSession, AuthenticatedUser, ControlPlaneAuthMethods, ControlPlaneAuthMode, ControlPlaneRuntimeConfig, ControlPlaneSession, ControlPlaneUser, OAuthState, PasswordCredential } from "./types.js";
 
 interface GitHubTokenResponse {
   access_token?: string;
@@ -28,17 +28,18 @@ export class ControlPlaneAuthService {
     private readonly repository: AuthRepository
   ) {}
 
-  async status(request: Request): Promise<{ authenticated: boolean; authMode: ControlPlaneRuntimeConfig["auth"]["mode"]; user?: AuthenticatedUser }> {
+  async status(request: Request): Promise<{ authenticated: boolean; authMode: ControlPlaneRuntimeConfig["auth"]["mode"]; authMethods: ControlPlaneAuthMethods; user?: AuthenticatedUser }> {
     const session = await this.authenticate(request);
     return {
       authenticated: Boolean(session),
       authMode: this.config.auth.mode,
+      authMethods: authMethodsForConfig(this.config),
       user: session?.user
     };
   }
 
   async passwordSignup(input: { email: string; password: string; name?: string }): Promise<Response> {
-    if (this.config.auth.mode !== "password") throw new HttpError(404, "Password signup is not enabled.");
+    if (!supportsPasswordAuth(this.config.auth.mode)) throw new HttpError(404, "Password signup is not enabled.");
     const email = normalizeEmail(input.email);
     const passwordCheck = validatePassword({ password: input.password, email, serviceName: "vynodea" });
     if (!passwordCheck.ok) throw badRequest(passwordCheck.reason);
@@ -73,7 +74,7 @@ export class ControlPlaneAuthService {
   }
 
   async passwordLogin(input: { email: string; password: string }): Promise<Response> {
-    if (this.config.auth.mode !== "password") throw new HttpError(404, "Password login is not enabled.");
+    if (!supportsPasswordAuth(this.config.auth.mode)) throw new HttpError(404, "Password login is not enabled.");
     const email = normalizeEmail(input.email);
     const genericError = "Email or password is incorrect.";
     const credential = await this.repository.findPasswordCredentialByEmail(email);
@@ -119,7 +120,8 @@ export class ControlPlaneAuthService {
   }
 
   async startGitHubLogin(origin: string, returnTo: string): Promise<Response> {
-    if (this.config.auth.mode !== "github") throw new HttpError(404, "GitHub login is not enabled.");
+    if (!supportsGitHubAuth(this.config.auth.mode)) throw new HttpError(404, "GitHub login is not enabled.");
+    if (!this.config.auth.githubClientId) throw new HttpError(404, "GitHub login is not configured.");
     const clientId = required(this.config.auth.githubClientId, "GITHUB_OAUTH_CLIENT_ID");
     const state = randomId("oauth");
     const now = new Date();
@@ -140,7 +142,7 @@ export class ControlPlaneAuthService {
   }
 
   async completeGitHubLogin(origin: string, code: string, state: string): Promise<Response> {
-    if (this.config.auth.mode !== "github") throw new HttpError(404, "GitHub login is not enabled.");
+    if (!supportsGitHubAuth(this.config.auth.mode)) throw new HttpError(404, "GitHub login is not enabled.");
     const oauthState = await this.repository.consumeOAuthState(state, "github", new Date().toISOString());
     if (!oauthState) throw badRequest("OAuth state is invalid or expired.");
     const token = await this.exchangeGitHubCode(origin, code);
@@ -157,7 +159,7 @@ export class ControlPlaneAuthService {
   }
 
   async mockLogin(name: string): Promise<Response> {
-    if (this.config.auth.mode !== "mock") throw new HttpError(404, "Mock login is not enabled.");
+    if (!supportsMockAuth(this.config.auth.mode)) throw new HttpError(404, "Mock login is not enabled.");
     const cleanName = name.trim() || "Mock User";
     const user = await this.repository.upsertOAuthUser({
       provider: "mock",
@@ -191,7 +193,7 @@ export class ControlPlaneAuthService {
     return new Response(JSON.stringify({ ok: true }), {
       headers: {
         "content-type": "application/json",
-        "set-cookie": expiredCookie(this.config.auth.sessionCookieName)
+        "set-cookie": expiredCookie(this.config.auth.sessionCookieName, this.config.auth.sessionCookieDomain)
       }
     });
   }
@@ -208,7 +210,7 @@ export class ControlPlaneAuthService {
       lastSeenAt: now.toISOString()
     };
     await this.repository.createSession(session);
-    return sessionCookie(this.config.auth.sessionCookieName, token, this.config.auth.sessionTtlSeconds);
+    return sessionCookie(this.config.auth.sessionCookieName, token, this.config.auth.sessionTtlSeconds, this.config.auth.sessionCookieDomain);
   }
 
   private async exchangeGitHubCode(origin: string, code: string): Promise<string> {
@@ -257,6 +259,34 @@ export function publicUser(user: ControlPlaneUser): AuthenticatedUser {
   };
 }
 
+export function authMethodsForMode(mode: ControlPlaneAuthMode): ControlPlaneAuthMethods {
+  return {
+    password: supportsPasswordAuth(mode),
+    github: supportsGitHubAuth(mode),
+    mock: supportsMockAuth(mode)
+  };
+}
+
+export function authMethodsForConfig(config: ControlPlaneRuntimeConfig): ControlPlaneAuthMethods {
+  return {
+    password: supportsPasswordAuth(config.auth.mode),
+    github: supportsGitHubAuth(config.auth.mode) && Boolean(config.auth.githubClientId),
+    mock: supportsMockAuth(config.auth.mode)
+  };
+}
+
+export function supportsPasswordAuth(mode: ControlPlaneAuthMode): boolean {
+  return mode === "password" || mode === "password+github";
+}
+
+export function supportsGitHubAuth(mode: ControlPlaneAuthMode): boolean {
+  return mode === "github" || mode === "password+github";
+}
+
+export function supportsMockAuth(mode: ControlPlaneAuthMode): boolean {
+  return mode === "mock";
+}
+
 async function githubFetch<T>(url: string, accessToken: string): Promise<T> {
   const response = await fetch(url, {
     headers: {
@@ -274,12 +304,14 @@ function sanitizeReturnTo(input: string): string {
   return input;
 }
 
-function sessionCookie(name: string, value: string, ttlSeconds: number): string {
-  return `${name}=${value}; Path=/; Max-Age=${ttlSeconds}; HttpOnly; Secure; SameSite=Lax`;
+function sessionCookie(name: string, value: string, ttlSeconds: number, domain?: string): string {
+  const domainPart = domain ? `; Domain=${domain}` : "";
+  return `${name}=${value}; Path=/; Max-Age=${ttlSeconds}${domainPart}; HttpOnly; Secure; SameSite=Lax`;
 }
 
-function expiredCookie(name: string): string {
-  return `${name}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+function expiredCookie(name: string, domain?: string): string {
+  const domainPart = domain ? `; Domain=${domain}` : "";
+  return `${name}=; Path=/; Max-Age=0${domainPart}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 function redirectWithCookie(location: string, cookie: string): Response {

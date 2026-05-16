@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createControlPlaneApi } from "../shared/api.js";
 import { ControlPlaneAuthService } from "../shared/auth.js";
+import { ControlPlaneGitHubAppService } from "../shared/githubApp.js";
 import { ControlPlaneMcpOAuthService } from "../shared/mcpOAuth.js";
 import { ControlPlaneService, HttpError } from "./controlPlane.js";
 import { loadControlPlaneConfig } from "./config.js";
@@ -21,7 +22,8 @@ export async function startControlPlaneServer(input: { config?: ControlPlaneConf
   const service = input.service ?? new ControlPlaneService(config, repository);
   const auth = config.auth.mode === "disabled" ? undefined : new ControlPlaneAuthService(config, repository);
   const mcpOAuth = auth ? new ControlPlaneMcpOAuthService(config, auth, repository) : undefined;
-  const api = createControlPlaneApi({ service, auth, mcpOAuth, anonymousUserId: config.defaultUserId ?? "local-dev-user" });
+  const github = new ControlPlaneGitHubAppService(config, repository);
+  const api = createControlPlaneApi({ service, auth, github, mcpOAuth, anonymousUserId: config.defaultUserId ?? "local-dev-user" });
   const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client");
 
   const server = http.createServer(async (req, res) => {

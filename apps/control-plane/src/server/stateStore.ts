@@ -1,20 +1,37 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { publicUser } from "../shared/auth.js";
-import type { AuthRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
-import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, PasswordCredential, RuntimeRegistration } from "../shared/types.js";
+import type { AuthRepository, GitHubConnectionRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
+import type {
+  AuthenticatedSession,
+  ControlPlaneSession,
+  ControlPlaneUser,
+  GitHubAppConnection,
+  GitHubAppConnectionMode,
+  GitHubAppRepository,
+  McpOAuthAuthorizationCode,
+  McpOAuthClient,
+  McpOAuthRefreshToken,
+  OAuthState,
+  PasswordCredential,
+  RuntimeConnectorToken,
+  RuntimeRegistration
+} from "../shared/types.js";
 import type { ControlPlaneState } from "./types.js";
 
 function freshEmptyState(): ControlPlaneState {
   return {
     runtimes: [],
+    runtimeConnectorTokens: [],
     users: [],
     sessions: [],
     oauthStates: [],
     passwordCredentials: [],
     mcpOAuthClients: [],
     mcpOAuthAuthorizationCodes: [],
-    mcpOAuthRefreshTokens: []
+    mcpOAuthRefreshTokens: [],
+    githubAppConnections: [],
+    githubAppRepositories: []
   };
 }
 
@@ -27,13 +44,16 @@ export class ControlPlaneStateStore {
       const parsed = JSON.parse(raw) as Partial<ControlPlaneState>;
       return {
         runtimes: parsed.runtimes ?? [],
+        runtimeConnectorTokens: parsed.runtimeConnectorTokens ?? [],
         users: parsed.users ?? [],
         sessions: parsed.sessions ?? [],
         passwordCredentials: parsed.passwordCredentials ?? [],
         oauthStates: parsed.oauthStates ?? [],
         mcpOAuthClients: parsed.mcpOAuthClients ?? [],
         mcpOAuthAuthorizationCodes: parsed.mcpOAuthAuthorizationCodes ?? [],
-        mcpOAuthRefreshTokens: parsed.mcpOAuthRefreshTokens ?? []
+        mcpOAuthRefreshTokens: parsed.mcpOAuthRefreshTokens ?? [],
+        githubAppConnections: parsed.githubAppConnections ?? [],
+        githubAppRepositories: parsed.githubAppRepositories ?? []
       };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return freshEmptyState();
@@ -49,7 +69,7 @@ export class ControlPlaneStateStore {
   }
 }
 
-export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository {
+export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository, GitHubConnectionRepository {
   private readonly store: ControlPlaneStateStore;
 
   constructor(statePath: string) {
@@ -92,6 +112,31 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     const index = state.runtimes.findIndex((item) => item.id === runtime.id);
     if (index === -1) state.runtimes.push(runtime);
     else state.runtimes[index] = runtime;
+    await this.store.write(state);
+  }
+
+  async createRuntimeConnectorToken(input: RuntimeConnectorToken): Promise<void> {
+    const state = await this.store.read();
+    state.runtimeConnectorTokens.push(input);
+    await this.store.write(state);
+  }
+
+  async findRuntimeConnectorToken(runtimeId: string, tokenHash: string): Promise<RuntimeConnectorToken | undefined> {
+    return (await this.store.read()).runtimeConnectorTokens.find((token) => token.runtimeId === runtimeId && token.tokenHash === tokenHash && !token.revokedAt);
+  }
+
+  async revokeRuntimeConnectorTokens(runtimeId: string, now: string): Promise<void> {
+    const state = await this.store.read();
+    for (const token of state.runtimeConnectorTokens) {
+      if (token.runtimeId === runtimeId && !token.revokedAt) token.revokedAt = now;
+    }
+    await this.store.write(state);
+  }
+
+  async markRuntimeConnectorTokenUsed(tokenHash: string, now: string): Promise<void> {
+    const state = await this.store.read();
+    const token = state.runtimeConnectorTokens.find((item) => item.tokenHash === tokenHash);
+    if (token) token.lastUsedAt = now;
     await this.store.write(state);
   }
 
@@ -227,6 +272,44 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     const state = await this.store.read();
     const token = state.mcpOAuthRefreshTokens.find((item) => item.tokenHash === tokenHash);
     if (token) token.revokedAt = now;
+    await this.store.write(state);
+  }
+
+  async listGithubAppConnectionsForUser(userId: string): Promise<GitHubAppConnection[]> {
+    return (await this.store.read()).githubAppConnections.filter((connection) => connection.userId === userId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async findGithubAppConnectionForUser(userId: string, mode: GitHubAppConnectionMode, installationIdOrConnectionId: string): Promise<GitHubAppConnection | undefined> {
+    return (await this.store.read()).githubAppConnections.find(
+      (connection) =>
+        connection.userId === userId &&
+        connection.mode === mode &&
+        (connection.id === installationIdOrConnectionId || connection.installationId === installationIdOrConnectionId)
+    );
+  }
+
+  async upsertGithubAppConnection(input: GitHubAppConnection): Promise<void> {
+    const state = await this.store.read();
+    const index = state.githubAppConnections.findIndex(
+      (connection) => connection.userId === input.userId && connection.mode === input.mode && connection.installationId === input.installationId
+    );
+    if (index === -1) state.githubAppConnections.push(input);
+    else state.githubAppConnections[index] = input;
+    await this.store.write(state);
+  }
+
+  async listGithubAppRepositoriesForUser(userId: string): Promise<GitHubAppRepository[]> {
+    return (await this.store.read()).githubAppRepositories.filter((repository) => repository.userId === userId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async listGithubAppRepositoriesForConnection(connectionId: string): Promise<GitHubAppRepository[]> {
+    return (await this.store.read()).githubAppRepositories.filter((repository) => repository.connectionId === connectionId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  async replaceGithubAppRepositoriesForConnection(connectionId: string, repositories: GitHubAppRepository[]): Promise<void> {
+    const state = await this.store.read();
+    state.githubAppRepositories = state.githubAppRepositories.filter((repository) => repository.connectionId !== connectionId);
+    state.githubAppRepositories.push(...repositories);
     await this.store.write(state);
   }
 }

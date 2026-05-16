@@ -3,72 +3,420 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Vynodea</title>
+    <title>Vynodea Local</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&family=JetBrains+Mono:wght@400&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
+    <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
+
     <header class="topbar">
-      <div>
-        <h1>Vynodea</h1>
-        <p id="status">Loading runtime state...</p>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">V</span>
+        <div>
+          <h1>Vynodea Local</h1>
+          <p id="status">Checking runtime state...</p>
+        </div>
       </div>
-      <button id="refresh" type="button">Refresh</button>
+      <div class="top-actions">
+        <button id="copy-mcp" type="button" class="btn-primary">Copy Client URL</button>
+        <button id="refresh" type="button">Refresh</button>
+      </div>
     </header>
 
-    <main class="layout">
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Workspaces</h2>
-          <span id="workspace-count" class="badge">0</span>
-        </div>
-        <div id="workspaces" class="list"></div>
-      </section>
+    <main class="page">
+      <!-- Global Sidebar -->
+      <aside class="sidebar" id="global-sidebar" aria-label="Dashboard screens">
+        <a href="#overview" class="nav-link active" data-screen="overview">
+          <span class="nav-icon" aria-hidden="true">&#9679;</span>
+          Overview
+        </a>
+        <a href="#workspaces" class="nav-link" data-screen="workspaces">
+          <span class="nav-icon" aria-hidden="true">&#9638;</span>
+          Workspaces
+        </a>
+        <a href="#github" class="nav-link" data-screen="github">
+          <span class="nav-icon" aria-hidden="true">&#9733;</span>
+          GitHub
+        </a>
+        <a href="#audit" class="nav-link" data-screen="audit">
+          <span class="nav-icon" aria-hidden="true">&#9654;</span>
+          Audit
+        </a>
+        <a href="#settings" class="nav-link" data-screen="settings">
+          <span class="nav-icon" aria-hidden="true">&#9680;</span>
+          System
+        </a>
+      </aside>
 
-      <section class="panel">
-        <div class="panel-header">
-          <h2>Approvals</h2>
-          <span id="approval-count" class="badge">0</span>
+      <!-- Workspace Detail Sidebar (hidden by default) -->
+      <aside class="sidebar workspace-sidebar hidden" id="workspace-sidebar" aria-label="Workspace sections">
+        <a href="#workspaces" class="nav-link back-link">
+          <span class="nav-icon" aria-hidden="true">&#8592;</span>
+          Back to Workspaces
+        </a>
+        <div class="workspace-sidebar-header">
+          <span class="workspace-sidebar-mark" id="ws-detail-mark">W</span>
+          <div>
+            <strong id="ws-detail-name">Workspace</strong>
+            <span class="meta" id="ws-detail-status">loading</span>
+          </div>
         </div>
-        <div id="approvals" class="list"></div>
-      </section>
+        <nav class="workspace-tabs">
+          <a href="#workspace-overview" class="ws-tab active" data-tab="overview">Overview</a>
+          <a href="#workspace-logs" class="ws-tab" data-tab="logs">Services</a>
+          <a href="#workspace-review" class="ws-tab" data-tab="review">Pull Requests</a>
+          <a href="#workspace-connections" class="ws-tab" data-tab="connections">Source</a>
+          <a href="#workspace-git" class="ws-tab" data-tab="git">Git</a>
+        </nav>
+      </aside>
 
-      <section class="panel wide">
-        <div class="panel-header">
-          <h2>GitHub Repos</h2>
-          <span id="github-repo-count" class="badge">0</span>
-        </div>
-        <form id="github-repo-form" class="inline-form">
-          <input id="github-full-name" name="fullName" autocomplete="off" placeholder="owner/repo" required>
-          <input id="github-target-branch" name="targetBranch" autocomplete="off" placeholder="target branch">
-          <input id="github-clone-url" name="cloneUrl" autocomplete="off" placeholder="clone URL (optional)">
-          <button type="submit">Add Repo</button>
-        </form>
-        <div id="github-repos" class="list"></div>
-      </section>
+      <!-- Content Area -->
+      <div class="content" id="screen-content">
 
-      <section class="panel wide">
-        <div class="panel-header">
-          <h2>PR Drafts</h2>
-          <span id="pr-draft-count" class="badge">0</span>
+        <!-- Screen: Overview -->
+        <div class="screen active" id="screen-overview">
+          <section class="stats-grid" id="overview-stats"></section>
+          <div class="grid two">
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Setup Checklist</h2><p class="panel-note">Steps to get this machine running.</p></div>
+                <span id="setup-state" class="badge">checking</span>
+              </div>
+              <div id="setup-list" class="checklist"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Actions</h2><p class="panel-note">Common workflows for this machine.</p></div>
+              </div>
+              <div class="quick-actions home-actions">
+                <button type="button" id="overview-open-workspaces" class="btn-primary">Workspaces</button>
+                <button type="button" id="overview-open-github">Connect GitHub</button>
+                <button type="button" id="load-diff" class="btn-primary">View Changes</button>
+              </div>
+              <details class="manual-add">
+                <summary>Advanced controls</summary>
+                <div class="quick-actions">
+                  <button type="button" id="overview-stop-processes" class="btn-danger">Stop All Processes</button>
+                </div>
+                <div class="command-stack">
+                  <div class="command-box">
+                    <span>Cloud</span>
+                    <code>vynodea login --cloud</code>
+                    <code>vynodea start --cloud</code>
+                  </div>
+                  <div class="command-box">
+                    <span>Local</span>
+                    <code>vynodea start</code>
+                    <code>vynodea dashboard</code>
+                  </div>
+                </div>
+              </details>
+            </section>
+          </div>
+          <section class="panel">
+            <div class="panel-header">
+              <div><h2>Client Setup</h2><p class="panel-note">Copy the right connection value for each client.</p></div>
+              <span id="client-setup-state" class="badge">checking</span>
+            </div>
+            <div id="client-setup-cards" class="client-grid"></div>
+          </section>
+          <div class="grid two">
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Active Workspace</h2><p class="panel-note">Currently selected workspace.</p></div>
+              </div>
+              <div id="active-workspace-card" class="workspace-card-placeholder">
+                <p class="empty">No active workspace.</p>
+              </div>
+            </section>
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Recent Activity</h2><p class="panel-note">Latest audit entries.</p></div>
+                <span id="recent-audit-count" class="badge">0</span>
+              </div>
+              <div id="recent-audit" class="list"></div>
+            </section>
+          </div>
         </div>
-        <div id="pr-drafts" class="list"></div>
-      </section>
 
-      <section class="panel wide">
-        <div class="panel-header">
-          <h2>Current Diff</h2>
-          <button id="load-diff" type="button">Load Diff</button>
+        <!-- Screen: Workspaces -->
+        <div class="screen" id="screen-workspaces">
+          <section class="panel">
+            <div class="panel-header">
+              <div><h2>Workspaces</h2><p class="panel-note">Your project workspaces.</p></div>
+              <span id="workspace-count" class="badge">0</span>
+            </div>
+            <form id="workspace-form" class="form-grid">
+              <div>
+                <label class="field-label" for="ws-name">Name</label>
+                <input id="ws-name" name="name" autocomplete="off" placeholder="my-project" required>
+              </div>
+              <div>
+                <label class="field-label" for="ws-project">Project</label>
+                <input id="ws-project" name="projectName" autocomplete="off" placeholder="project name">
+              </div>
+              <div>
+                <label class="field-label" for="workspace-template">Template</label>
+                <select id="workspace-template" name="template"><option value="">blank template</option></select>
+              </div>
+              <button type="submit" class="btn-primary">Create</button>
+            </form>
+            <div id="workspaces" class="workspace-grid"></div>
+          </section>
         </div>
-        <pre id="diff" class="code"></pre>
-      </section>
 
-      <section class="panel wide">
-        <div class="panel-header">
-          <h2>Audit Log</h2>
-          <span id="audit-count" class="badge">0</span>
+        <!-- Screen: Workspace Detail -->
+        <div class="screen" id="screen-workspace-detail">
+          <div class="workspace-detail-layout">
+            <div class="workspace-detail-main">
+              <!-- Tab: Overview -->
+              <div class="ws-content active" id="ws-tab-overview">
+                <div class="grid two">
+                  <section class="panel">
+                    <div class="panel-header"><div><h2>Workspace Info</h2><p class="panel-note">Metadata and status.</p></div></div>
+                    <div id="ws-info" class="detail-list"></div>
+                  </section>
+                  <section class="panel">
+                    <div class="panel-header"><div><h2>Storage</h2><p class="panel-note">Quota and paths.</p></div><span id="ws-storage-state" class="badge">unknown</span></div>
+                    <div id="ws-storage" class="detail-list"></div>
+                  </section>
+                </div>
+                <section class="panel">
+                  <div class="panel-header"><div><h2>Processes</h2><p class="panel-note">Long-running commands for this workspace.</p></div><span id="ws-process-count" class="badge">0</span></div>
+                  <div id="ws-processes" class="list"></div>
+                </section>
+              </div>
+              <!-- Tab: Services -->
+              <div class="ws-content" id="ws-tab-logs">
+                <div class="grid two">
+                  <section class="panel">
+                    <div class="panel-header"><div><h2>Services</h2><p class="panel-note">Containers and ports.</p></div><span id="ws-service-count" class="badge">0</span></div>
+                    <div id="ws-services" class="list"></div>
+                  </section>
+                  <section class="panel">
+                    <div class="panel-header"><div><h2>Previews</h2><p class="panel-note">Exposed workspace ports as local URLs.</p></div><span id="ws-preview-count" class="badge">0</span></div>
+                    <form id="ws-preview-form" class="inline-form">
+                      <div>
+                        <label class="field-label" for="preview-port">Port</label>
+                        <input id="preview-port" name="port" inputmode="numeric" autocomplete="off" placeholder="3000">
+                      </div>
+                      <button type="submit" class="btn-primary">Open</button>
+                    </form>
+                    <div id="ws-previews" class="list"></div>
+                  </section>
+                </div>
+              </div>
+              <!-- Tab: Review -->
+              <div class="ws-content" id="ws-tab-review">
+                <section class="panel">
+                  <div class="panel-header">
+                    <div><h2>Create PR Draft</h2><p class="panel-note">Capture current workspace changes as a draft PR.</p></div>
+                  </div>
+                  <form id="ws-pr-draft-form" class="repo-form">
+                    <div>
+                      <label class="field-label" for="pr-title">Title</label>
+                      <input id="pr-title" name="title" autocomplete="off" placeholder="PR title" required>
+                    </div>
+                    <div>
+                      <label class="field-label" for="pr-target">Target Branch</label>
+                      <input id="pr-target" name="targetBranch" autocomplete="off" placeholder="e.g. main">
+                    </div>
+                    <div>
+                      <label class="field-label" for="pr-branch">Suggested Branch</label>
+                      <input id="pr-branch" name="branchName" autocomplete="off" placeholder="feature/my-change (optional)">
+                    </div>
+                    <button type="submit" class="btn-primary">Create Draft</button>
+                  </form>
+                </section>
+                <section class="panel">
+                  <div class="panel-header"><div><h2>PR Drafts</h2><p class="panel-note">Drafts for this workspace.</p></div><span id="ws-pr-count" class="badge">0</span></div>
+                  <div id="ws-pr-drafts" class="list"></div>
+                </section>
+              </div>
+              <!-- Tab: Connections -->
+              <div class="ws-content" id="ws-tab-connections">
+                <section class="panel">
+                  <div class="panel-header"><div><h2>GitHub Source</h2><p class="panel-note">Linked repository for this workspace.</p></div></div>
+                  <div id="ws-github-source" class="detail-list"></div>
+                </section>
+              </div>
+              <!-- Tab: Git -->
+              <div class="ws-content" id="ws-tab-git">
+                <div class="grid two">
+                  <section class="panel">
+                    <div class="panel-header"><div><h2>Git Status</h2><p class="panel-note">Branch and file changes.</p></div></div>
+                    <div id="ws-git-info" class="detail-list"></div>
+                    <div id="ws-git-status" class="code">No status loaded.</div>
+                  </section>
+                  <section class="panel">
+                    <div class="panel-header"><div><h2>Commit</h2><p class="panel-note">Stage and commit changes.</p></div></div>
+                    <form id="ws-commit-form" class="form-grid">
+                      <div>
+                        <label class="field-label" for="commit-message">Message</label>
+                        <input id="commit-message" name="message" autocomplete="off" placeholder="describe your changes" required>
+                      </div>
+                      <div>
+                        <label class="field-label" for="commit-paths">Paths (optional)</label>
+                        <input id="commit-paths" name="paths" autocomplete="off" placeholder="file.ts, src/... (comma-separated)">
+                      </div>
+                      <div></div>
+                      <button type="submit" class="btn-primary">Commit</button>
+                    </form>
+                    <div class="quick-actions">
+                      <button type="button" id="ws-commit-all" class="btn-primary">Commit All</button>
+                      <button type="button" id="ws-refresh-origin">Fetch Latest Changes</button>
+                    </div>
+                  </section>
+                </div>
+                <section class="panel output-panel">
+                  <div class="panel-header">
+                    <div><h2>Changes</h2><p class="panel-note">File-by-file diff. Large files open on demand.</p></div>
+                    <button type="button" id="ws-load-diff" class="btn-primary">Show Changes</button>
+                  </div>
+                  <div id="ws-diff-output" class="diff-file-list">
+                    <p class="empty">No changes shown yet.</p>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </div>
         </div>
-        <div id="audit" class="audit"></div>
-      </section>
+
+        <!-- Screen: GitHub -->
+        <div class="screen" id="screen-github">
+          <div class="grid two">
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Step 1 — Connect GitHub</h2><p id="github-app-status" class="panel-note">Use the Vynodea GitHub App for private repo access and PR publishing.</p></div>
+                <span id="github-config-badge" class="badge">not configured</span>
+              </div>
+              <div id="github-cloud-card" class="connection-card"></div>
+              <details class="manual-add github-advanced">
+                <summary>Self-host or use a custom GitHub App</summary>
+                <form id="github-app-form" class="form-grid">
+                  <div>
+                    <label class="field-label" for="github-app-id">App ID</label>
+                    <input id="github-app-id" name="appId" autocomplete="off" placeholder="123456">
+                  </div>
+                  <div>
+                    <label class="field-label" for="github-app-slug">App Slug</label>
+                    <input id="github-app-slug" name="slug" autocomplete="off" placeholder="vynodea-local">
+                  </div>
+                  <div>
+                    <label class="field-label" for="github-installation-token">Install Token (optional)</label>
+                    <input id="github-installation-token" name="installationToken" type="password" autocomplete="off" placeholder="ghs_...">
+                  </div>
+                  <div></div>
+                </form>
+                <div class="config-row">
+                  <label class="field-label" for="github-app-private-key">Private Key</label>
+                  <textarea id="github-app-private-key" name="privateKey" rows="4" placeholder="-----BEGIN RSA PRIVATE KEY----- ..."></textarea>
+                  <p class="field-help">Use this only when you are self-hosting GitHub access. Paste the full PEM private key from your GitHub App settings, or use the one-off install token above.</p>
+                </div>
+                <div class="quick-actions">
+                  <button type="button" id="save-github-app" class="btn-primary">Save Custom App</button>
+                  <button type="button" id="test-github-app">Test Custom App</button>
+                  <a id="github-install-link" class="button-link" href="#" target="_blank" rel="noreferrer" style="display:none">Install Custom App</a>
+                </div>
+              </details>
+            </section>
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Available Repositories</h2><p class="panel-note">Repos from the connected GitHub App appear here automatically.</p></div>
+                <span id="github-app-repo-state" class="badge muted">checking</span>
+              </div>
+              <div id="github-app-repos" class="list"></div>
+            </section>
+          </div>
+          <section class="panel">
+            <div class="panel-header">
+              <div><h2>Repositories Ready for Workspaces</h2><p id="github-status" class="panel-note">Repos you have added to Vynodea.</p></div>
+              <span id="github-repo-count" class="badge">0</span>
+            </div>
+            <details class="manual-add">
+              <summary>Add a repo manually</summary>
+              <form id="github-repo-form" class="manual-repo-form">
+                <div class="repo-form primary-repo-fields">
+                  <div>
+                    <label class="field-label" for="github-full-name">Owner / Repo</label>
+                    <input id="github-full-name" name="fullName" autocomplete="off" placeholder="owner/repo" required>
+                  </div>
+                  <div>
+                    <label class="field-label" for="github-target-branch">Target Branch</label>
+                    <input id="github-target-branch" name="targetBranch" autocomplete="off" placeholder="main">
+                  </div>
+                  <button type="submit" class="btn-primary">Add Repo</button>
+                </div>
+                <details class="advanced-nested">
+                  <summary>Advanced repo fields</summary>
+                  <div class="form-grid">
+                    <div>
+                      <label class="field-label" for="github-installation-id">Installation ID</label>
+                      <input id="github-installation-id" name="installationId" autocomplete="off" placeholder="12345678">
+                    </div>
+                    <div>
+                      <label class="field-label" for="github-clone-url">Clone URL</label>
+                      <input id="github-clone-url" name="cloneUrl" autocomplete="off" placeholder="https://github.com/...">
+                    </div>
+                    <div></div>
+                    <div></div>
+                  </div>
+                </details>
+              </form>
+              <details class="advanced-nested">
+                <summary>One-time private clone token</summary>
+                <form id="github-token-form" class="repo-tools">
+                  <input id="github-auth-token" type="password" autocomplete="off" placeholder="ghp_...">
+                  <span class="meta">Used once when preparing or refreshing a private workspace without a GitHub App token.</span>
+                </form>
+              </details>
+            </details>
+            <div id="github-repos" class="list"></div>
+          </section>
+        </div>
+
+        <!-- Screen: Audit -->
+        <div class="screen" id="screen-audit">
+          <section class="panel">
+            <div class="panel-header">
+              <div><h2>Audit Log</h2><p class="panel-note">Recent actions and outcomes across all workspaces.</p></div>
+              <span id="audit-count" class="badge">0</span>
+            </div>
+            <div id="audit" class="audit"></div>
+          </section>
+        </div>
+
+        <!-- Screen: Settings -->
+        <div class="screen" id="screen-settings">
+          <div class="grid two">
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Approvals</h2><p class="panel-note">Actions waiting for your approval.</p></div>
+                <span id="approval-count" class="badge">0</span>
+              </div>
+              <form id="approval-secret-form" class="secret-row">
+                <div>
+                  <label class="field-label" for="approval-secret">Approval Password</label>
+                  <input id="approval-secret" type="password" autocomplete="new-password" placeholder="choose a local approval password">
+                  <p class="field-help">Stored on this machine and used to approve or deny sensitive actions from the dashboard.</p>
+                </div>
+                <button id="save-approval-secret" type="submit" class="btn-primary">Set Password</button>
+              </form>
+              <div id="approvals" class="list"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Output Console</h2><p id="output-subtitle" class="panel-note">Select a log or diff button anywhere to view output here.</p></div>
+                <button type="button" id="settings-load-diff" class="btn-primary">View Changes</button>
+              </div>
+              <pre id="output" class="code"></pre>
+            </section>
+          </div>
+        </div>
+      </div>
     </main>
 
     <script type="module" src="/app.js"></script>

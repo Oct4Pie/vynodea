@@ -15,10 +15,10 @@ Add an MCP server entry pointing at the built CLI:
 }
 ```
 
-## Local HTTP
+## Local Runtime
 
 ```bash
-node apps/cli/dist/index.js serve --http --port 3939
+node apps/cli/dist/index.js start
 ```
 
 Use:
@@ -28,6 +28,8 @@ http://127.0.0.1:3939/mcp
 ```
 
 ## Remote OAuth via sidecar
+
+This is an advanced compatibility path for clients that cannot connect directly to the hosted OAuth runtime.
 
 ```bash
 node apps/cli/dist/index.js connect https://runtime.example.com/mcp

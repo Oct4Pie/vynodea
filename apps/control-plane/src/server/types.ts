@@ -10,6 +10,7 @@ export interface ControlPlaneConfig extends ControlPlaneRuntimeConfig {
 
 export interface ControlPlaneState {
   runtimes: import("../shared/types.js").RuntimeRegistration[];
+  runtimeConnectorTokens: import("../shared/types.js").RuntimeConnectorToken[];
   users: import("../shared/types.js").ControlPlaneUser[];
   sessions: import("../shared/types.js").ControlPlaneSession[];
   passwordCredentials: import("../shared/types.js").PasswordCredential[];
@@ -17,4 +18,6 @@ export interface ControlPlaneState {
   mcpOAuthClients: import("../shared/types.js").McpOAuthClient[];
   mcpOAuthAuthorizationCodes: import("../shared/types.js").McpOAuthAuthorizationCode[];
   mcpOAuthRefreshTokens: import("../shared/types.js").McpOAuthRefreshToken[];
+  githubAppConnections: import("../shared/types.js").GitHubAppConnection[];
+  githubAppRepositories: import("../shared/types.js").GitHubAppRepository[];
 }

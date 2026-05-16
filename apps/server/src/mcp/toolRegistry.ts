@@ -223,7 +223,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     server,
     audit,
     "fs.attach",
-    "Attach a workspace file as MCP content. Images and audio are returned inline when supported; other files are returned as embedded resources.",
+    "Attach a workspace file as content. Images and audio are returned inline when supported; other files are returned as embedded resources.",
     {
       path: z.string().min(1),
       maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000)
@@ -255,6 +255,18 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       newText: z.string()
     },
     async (args) => json(diffResult("fs.patch", args.path, await controller.patchFile(args))),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "fs.apply_patch",
+    "Apply a unified diff patch inside the active workspace and return the resulting diff.",
+    {
+      patch: z.string().min(1).max(5_000_000)
+    },
+    async (args) => json(diffResult("fs.apply_patch", "unified diff", await controller.applyPatch(args))),
     () => "medium"
   );
 
@@ -564,7 +576,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     server,
     audit,
     "browser.screenshot",
-    "Capture a PNG screenshot of the current browser page and optionally attach it as MCP image content. Set saveToRepo to also copy it into the repo so fs.attach/read/stat and git tools can access it.",
+    "Capture a PNG screenshot of the current browser page and optionally attach it as image content. Set saveToRepo to also copy it into the repo so fs.attach/read/stat and git tools can access it.",
     {
       fullPage: z.boolean().default(false),
       attach: z.boolean().default(true),
@@ -887,15 +899,16 @@ function registerCompactTools(
     server,
     audit,
     "fs.manage",
-    "Read, search, attach, and edit files in the active workspace. All paths are workspace-relative and are checked against traversal and symlink escapes. Prefer search/tree before reading many files; write/patch/move/delete return bounded diffs when they change files.",
+    "Read, search, attach, and edit files in the active workspace. All paths are workspace-relative and are checked against traversal and symlink escapes. Prefer search/tree before reading many files; write/patch/apply_patch/move/delete return bounded diffs when they change files.",
     {
-      action: z.enum(["tree", "read", "attach", "write", "patch", "move", "delete", "stat", "search"]).describe("Filesystem operation to perform."),
+      action: z.enum(["tree", "read", "attach", "write", "patch", "apply_patch", "move", "delete", "stat", "search"]).describe("Filesystem operation to perform."),
       path: z.string().optional().describe("Workspace-relative path. Absolute host paths and parent-directory escapes are rejected."),
       from: z.string().optional(),
       to: z.string().optional(),
       content: z.string().max(5_000_000).optional(),
       oldText: z.string().optional(),
       newText: z.string().optional(),
+      patch: z.string().max(5_000_000).optional().describe("Unified diff patch for apply_patch."),
       query: z.string().max(500).optional(),
       maxBytes: z.number().int().min(1).max(20_000_000).optional(),
       maxEntries: z.number().int().min(1).max(1000).optional(),
@@ -923,6 +936,9 @@ function registerCompactTools(
         case "patch":
           requireScope("fs:patch");
           return json(diffResult("fs.patch", required(args.path, "path"), await controller.patchFile({ path: required(args.path, "path"), oldText: required(args.oldText, "oldText"), newText: args.newText ?? "" })));
+        case "apply_patch":
+          requireScope("fs:patch");
+          return json(diffResult("fs.apply_patch", "unified diff", await controller.applyPatch({ patch: required(args.patch, "patch") })));
         case "move":
           requireScope("fs:write");
           return json(diffResult("fs.move", `${required(args.from, "from")} -> ${required(args.to, "to")}`, await controller.moveFile({ from: required(args.from, "from"), to: required(args.to, "to") })));
@@ -938,7 +954,7 @@ function registerCompactTools(
       }
       throw new PolicyDeniedError(`Unsupported fs.manage action: ${args.action}`);
     },
-    (args) => (args.action === "delete" && args.recursive ? "high" : ["write", "patch", "move", "delete"].includes(args.action) ? "medium" : "safe")
+    (args) => (args.action === "delete" && args.recursive ? "high" : ["write", "patch", "apply_patch", "move", "delete"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(
@@ -1059,7 +1075,7 @@ function registerCompactTools(
     server,
     audit,
     "browser.manage",
-    "Inspect and interact with a runtime-managed Playwright browser for local workspace previews. Use open with a preview URL or port, then snapshot/console/network/screenshot to verify UI state. Set saveToRepo on screenshot when the image should also be accessible through fs.manage attach. Navigation is restricted to local preview URLs; click and type mutate only the browser/app session and are audited.",
+    "Inspect and interact with a runtime-managed Playwright browser for local workspace previews. Use open with a preview URL or port, then snapshot/console/network/screenshot to verify UI state. Set saveToRepo on screenshot when the image should also be accessible through fs_manage attach. Navigation is restricted to local preview URLs; click and type mutate only the browser/app session and are audited.",
     {
       action: z.enum(["open", "navigate", "snapshot", "screenshot", "console", "network", "click", "type", "close"]).describe("Browser operation to perform."),
       url: z.string().url().optional().describe("Local preview URL to open or navigate to."),
@@ -1397,17 +1413,19 @@ function registerTool(
   const authContext = (server as unknown as { authContext?: McpAuthContext }).authContext ?? { scopes: [...ALL_SCOPES] };
   const authorized = requiredScope ? hasScope(authContext.scopes, requiredScope) : false;
   const outputSchema = outputSchemaForTool(name);
+  const publicName = publicToolName(name);
+  const publicInputSchema = Object.keys(inputSchema).length ? inputSchema : z.object({}).strict();
 
   const registeredTool = server.registerTool(
-    name,
+    publicName,
     {
       title: titleForTool(name),
       description,
-      inputSchema,
+      inputSchema: publicInputSchema as any,
       outputSchema,
       annotations: annotationsForTool(name)
     },
-    async (args) => {
+    async (args: any): Promise<ToolResult> => {
       const computedRisk = risk(args);
       logger?.info("MCP tool call", { tool: name, risk: computedRisk });
       logger?.verbose("MCP tool args", { tool: name, args });
@@ -1429,15 +1447,23 @@ function registerTool(
         logger?.warn("MCP tool error", { tool: name, risk: computedRisk, message });
         return {
           isError: true,
-          content: [{ type: "text", text: message }]
+          content: [{ type: "text" as const, text: message }]
         };
       }
     }
   );
   if (!authorized) {
-    logger?.debug("Disabling MCP tool for scope mismatch", { tool: name, requiredScope, grantedScopes: authContext.scopes });
+    logger?.debug("Disabling MCP tool for scope mismatch", { tool: name, publicTool: publicName, requiredScope, grantedScopes: authContext.scopes });
     registeredTool.disable();
   }
+}
+
+function publicToolName(name: string): string {
+  const publicName = name.replaceAll(".", "_");
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(publicName)) {
+    throw new Error(`Invalid tool name after normalization: ${name}`);
+  }
+  return publicName;
 }
 
 function titleForTool(name: string): string {
@@ -1493,7 +1519,7 @@ function annotationsForTool(name: string): ToolAnnotations {
   }
 
   if (name.startsWith("fs.")) {
-    return { title, readOnlyHint: false, destructiveHint: ["fs.write", "fs.move", "fs.patch", "fs.delete"].includes(name), idempotentHint: false, openWorldHint: false };
+    return { title, readOnlyHint: false, destructiveHint: ["fs.write", "fs.move", "fs.patch", "fs.apply_patch", "fs.delete"].includes(name), idempotentHint: false, openWorldHint: false };
   }
 
   if (name.startsWith("workspace.")) {
@@ -1596,7 +1622,7 @@ function outputSchemaForTool(name: string): z.ZodObject<any> | undefined {
     .passthrough();
 
   if (name === "exec.manage" || name.startsWith("exec.") || name === "deps.manage" || name.startsWith("deps.") || name === "secrets.use") return commandOutput;
-  if (name.startsWith("fs.write") || name.startsWith("fs.patch") || name.startsWith("fs.move") || name.startsWith("fs.delete") || name === "git.restore") return mutationOutput;
+  if (name.startsWith("fs.write") || name.startsWith("fs.patch") || name === "fs.apply_patch" || name.startsWith("fs.move") || name.startsWith("fs.delete") || name === "git.restore") return mutationOutput;
   if (name === "workspace.manage" || name.startsWith("workspace.") || name === "template.list") return workspaceOutput;
   if (name === "preview.manage" || name.startsWith("preview.") || name === "port.status" || name === "service.manage" || name.startsWith("service.") || name === "devserver.detect") return previewOutput;
   if (name === "browser.manage" || name.startsWith("browser.") || name === "fs.attach") return browserOutput;

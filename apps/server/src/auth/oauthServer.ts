@@ -317,15 +317,15 @@ async function handleInteraction(input: {
     return;
   }
 
-  sendText(input.res, 501, "Unsupported OAuth interaction");
+  sendText(input.res, 501, "Unsupported authorization interaction");
 }
 
 function renderInteractionForm(input: { details: Record<string, any>; clientName: string; hasBootstrapSecret: boolean }): string {
   const prompt = input.details.prompt?.name;
   if (prompt === "login") {
     return page(
-      "Connect MCP client",
-      `<p>${escapeHtml(input.clientName)} is requesting access to this MCP runtime.</p>
+      "Connect client",
+      `<p>${escapeHtml(input.clientName)} is requesting access to this runtime.</p>
       <form method="post">
         ${input.hasBootstrapSecret ? '<label>Bootstrap secret <input required type="password" name="bootstrap_secret" autocomplete="current-password"></label>' : ""}
         <button type="submit">Continue</button>
@@ -340,13 +340,13 @@ function renderInteractionForm(input: { details: Record<string, any>; clientName
     ];
     const scopeList = scopes.length ? `<ul>${scopes.map((scope) => `<li>${escapeHtml(String(scope))}</li>`).join("")}</ul>` : "<p>No additional scopes requested.</p>";
     return page(
-      "Authorize MCP client",
+      "Authorize client",
       `<p>${escapeHtml(input.clientName)} is requesting these permissions.</p>
       ${scopeList}
       <form method="post"><button type="submit">Authorize</button></form>`
     );
   }
-  return page("OAuth interaction", "<p>Unsupported OAuth interaction.</p>");
+  return page("Authorization", "<p>Unsupported authorization interaction.</p>");
 }
 
 function page(title: string, body: string): string {

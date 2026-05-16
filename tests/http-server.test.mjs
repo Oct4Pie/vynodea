@@ -52,36 +52,38 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
     const transport = new StreamableHTTPClientTransport(new URL(url));
     await client.connect(transport);
     const tools = await client.listTools();
+    assert.ok(tools.tools.every((tool) => /^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)));
     assert.deepEqual(
       tools.tools.map((tool) => tool.name).sort(),
       [
-        "approval.manage",
-        "audit.list",
-        "browser.manage",
-        "deps.manage",
-        "exec.manage",
-        "fs.manage",
-        "git.manage",
-        "github.manage",
-        "network.manage",
-        "preview.manage",
-        "runtime.status",
-        "secrets.manage",
-        "service.manage",
-        "workspace.manage"
+        "approval_manage",
+        "audit_list",
+        "browser_manage",
+        "deps_manage",
+        "exec_manage",
+        "fs_manage",
+        "git_manage",
+        "github_manage",
+        "network_manage",
+        "preview_manage",
+        "runtime_status",
+        "secrets_manage",
+        "service_manage",
+        "workspace_manage"
       ]
     );
-    assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
-    assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));
-    assert.equal(tools.tools.find((tool) => tool.name === "audit.list")?.annotations?.readOnlyHint, true);
-    assert.equal(tools.tools.find((tool) => tool.name === "fs.manage")?.annotations?.destructiveHint, true);
-    assert.equal(tools.tools.find((tool) => tool.name === "exec.manage")?.annotations?.openWorldHint, true);
-    assert.ok(tools.tools.find((tool) => tool.name === "workspace.manage")?.outputSchema);
-    assert.ok(!tools.tools.some((tool) => tool.name === "template.list"));
-    const templates = await client.callTool({ name: "workspace.manage", arguments: { action: "templates" } });
+    assert.ok(tools.tools.some((tool) => tool.name === "workspace_manage"));
+    assert.ok(tools.tools.some((tool) => tool.name === "fs_manage"));
+    assert.ok(tools.tools.find((tool) => tool.name === "fs_manage")?.inputSchema?.properties?.action?.enum?.includes("apply_patch"));
+    assert.equal(tools.tools.find((tool) => tool.name === "audit_list")?.annotations?.readOnlyHint, true);
+    assert.equal(tools.tools.find((tool) => tool.name === "fs_manage")?.annotations?.destructiveHint, true);
+    assert.equal(tools.tools.find((tool) => tool.name === "exec_manage")?.annotations?.openWorldHint, true);
+    assert.ok(tools.tools.find((tool) => tool.name === "workspace_manage")?.outputSchema);
+    assert.ok(!tools.tools.some((tool) => tool.name === "template_list"));
+    const templates = await client.callTool({ name: "workspace_manage", arguments: { action: "templates" } });
     assert.match(templates.content[0].text, /blank-node/);
     assert.ok(Array.isArray(templates.structuredContent?.result));
-    const status = await client.callTool({ name: "runtime.status", arguments: {} });
+    const status = await client.callTool({ name: "runtime_status", arguments: {} });
     assert.equal(status.structuredContent?.audit, "enabled");
     await transport.close();
   });
@@ -96,9 +98,11 @@ test("full tool profile also exposes legacy granular tools", async () => {
       const transport = new StreamableHTTPClientTransport(new URL(url));
       await client.connect(transport);
       const tools = await client.listTools();
-      assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
-      assert.ok(tools.tools.some((tool) => tool.name === "workspace.create"));
-      assert.ok(tools.tools.some((tool) => tool.name === "fs.write"));
+      assert.ok(tools.tools.every((tool) => /^[a-zA-Z0-9_-]{1,64}$/.test(tool.name)));
+      assert.ok(tools.tools.some((tool) => tool.name === "workspace_manage"));
+      assert.ok(tools.tools.some((tool) => tool.name === "workspace_create"));
+      assert.ok(tools.tools.some((tool) => tool.name === "fs_write"));
+      assert.ok(tools.tools.some((tool) => tool.name === "fs_apply_patch"));
       await transport.close();
     });
   } finally {
@@ -152,6 +156,7 @@ test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer 
       assert.match(missingToken.headers.get("www-authenticate") ?? "", /Bearer/);
 
       const metadataBaseUrl = url.replace(/\/mcp$/, "");
+      assert.equal(missingToken.headers.get("www-authenticate"), `Bearer resource_metadata="${config.publicUrl}/.well-known/oauth-protected-resource"`);
       const resourceMetadata = await fetch(`${metadataBaseUrl}/.well-known/oauth-protected-resource`).then((response) => response.json());
       assert.equal(resourceMetadata.resource, config.mcpResource);
       assert.deepEqual(resourceMetadata.authorization_servers, [config.oauthIssuer]);
@@ -226,10 +231,10 @@ test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer 
       });
       await client.connect(transport);
       const tools = await client.listTools();
-      assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
-      assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));
-      assert.ok(!tools.tools.some((tool) => tool.name === "fs.write"));
-      const writeResult = await client.callTool({ name: "fs.manage", arguments: { action: "write", path: "blocked.txt", content: "nope" } });
+      assert.ok(tools.tools.some((tool) => tool.name === "workspace_manage"));
+      assert.ok(tools.tools.some((tool) => tool.name === "fs_manage"));
+      assert.ok(!tools.tools.some((tool) => tool.name === "fs_write"));
+      const writeResult = await client.callTool({ name: "fs_manage", arguments: { action: "write", path: "blocked.txt", content: "nope" } });
       assert.equal(writeResult.isError, true);
       assert.match(writeResult.content[0].text, /fs:write/);
       await transport.close();
@@ -268,6 +273,7 @@ test("central OAuth mode delegates authorization endpoints and accepts central J
           body: "{}"
         });
         assert.equal(missingToken.status, 401);
+        assert.equal(missingToken.headers.get("www-authenticate"), `Bearer resource_metadata="${config.publicUrl}/.well-known/oauth-protected-resource"`);
 
         const invalidToken = await fetch(url, {
           method: "POST",
@@ -278,6 +284,7 @@ test("central OAuth mode delegates authorization endpoints and accepts central J
           body: "{}"
         });
         assert.equal(invalidToken.status, 401);
+        assert.equal(invalidToken.headers.get("www-authenticate"), `Bearer resource_metadata="${config.publicUrl}/.well-known/oauth-protected-resource"`);
 
         const accessToken = await new SignJWT({
           client_id: "client_central_test",
@@ -297,9 +304,9 @@ test("central OAuth mode delegates authorization endpoints and accepts central J
         });
         await client.connect(transport);
         const tools = await client.listTools();
-        assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
-        assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));
-        const writeResult = await client.callTool({ name: "fs.manage", arguments: { action: "write", path: "blocked.txt", content: "nope" } });
+        assert.ok(tools.tools.some((tool) => tool.name === "workspace_manage"));
+        assert.ok(tools.tools.some((tool) => tool.name === "fs_manage"));
+        const writeResult = await client.callTool({ name: "fs_manage", arguments: { action: "write", path: "blocked.txt", content: "nope" } });
         assert.equal(writeResult.isError, true);
         assert.match(writeResult.content[0].text, /fs:write/);
         await transport.close();

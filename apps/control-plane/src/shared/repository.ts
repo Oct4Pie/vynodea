@@ -1,4 +1,18 @@
-import type { AuthenticatedSession, ControlPlaneSession, ControlPlaneUser, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, OAuthState, PasswordCredential, RuntimeRegistration } from "./types.js";
+import type {
+  AuthenticatedSession,
+  ControlPlaneSession,
+  ControlPlaneUser,
+  GitHubAppConnection,
+  GitHubAppConnectionMode,
+  GitHubAppRepository,
+  McpOAuthAuthorizationCode,
+  McpOAuthClient,
+  McpOAuthRefreshToken,
+  OAuthState,
+  PasswordCredential,
+  RuntimeConnectorToken,
+  RuntimeRegistration
+} from "./types.js";
 
 export interface OAuthUserInput {
   provider: "github" | "mock";
@@ -17,6 +31,10 @@ export interface RuntimeRepository {
   findRuntimeByPublicHostname(hostname: string): Promise<RuntimeRegistration | undefined>;
   createRuntime(runtime: RuntimeRegistration): Promise<void>;
   updateRuntime(runtime: RuntimeRegistration): Promise<void>;
+  createRuntimeConnectorToken(input: RuntimeConnectorToken): Promise<void>;
+  findRuntimeConnectorToken(runtimeId: string, tokenHash: string): Promise<RuntimeConnectorToken | undefined>;
+  revokeRuntimeConnectorTokens(runtimeId: string, now: string): Promise<void>;
+  markRuntimeConnectorTokenUsed(tokenHash: string, now: string): Promise<void>;
 }
 
 export interface AuthRepository {
@@ -40,4 +58,13 @@ export interface McpOAuthRepository {
   createMcpOAuthRefreshToken(input: McpOAuthRefreshToken): Promise<void>;
   findMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<McpOAuthRefreshToken | undefined>;
   revokeMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<void>;
+}
+
+export interface GitHubConnectionRepository {
+  listGithubAppConnectionsForUser(userId: string): Promise<GitHubAppConnection[]>;
+  findGithubAppConnectionForUser(userId: string, mode: GitHubAppConnectionMode, installationIdOrConnectionId: string): Promise<GitHubAppConnection | undefined>;
+  upsertGithubAppConnection(input: GitHubAppConnection): Promise<void>;
+  listGithubAppRepositoriesForUser(userId: string): Promise<GitHubAppRepository[]>;
+  listGithubAppRepositoriesForConnection(connectionId: string): Promise<GitHubAppRepository[]>;
+  replaceGithubAppRepositoriesForConnection(connectionId: string, repositories: GitHubAppRepository[]): Promise<void>;
 }

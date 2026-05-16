@@ -1,9 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import net from "node:net";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
 import { loadConfig } from "@vynodea/server";
+import { printCode, printInfo, printNote } from "./terminal.js";
 
 export interface ConnectionProfile {
   name: string;
@@ -57,13 +59,13 @@ export async function connectRemote(input: {
   const remoteUrl = normalizeRemoteUrl(input.remoteUrl);
   const resourceMetadata = await discoverProtectedResource(remoteUrl);
   const issuer = resourceMetadata.authorization_servers?.[0];
-  if (!issuer) throw new Error("Remote MCP server did not advertise an authorization server.");
+  if (!issuer) throw new Error("Remote server did not advertise an authorization server.");
   const authMetadata = await discoverAuthorizationServer(issuer);
   if (!authMetadata.authorization_endpoint || !authMetadata.token_endpoint) {
     throw new Error("Authorization server metadata is missing required endpoints.");
   }
 
-  const callbackPort = input.callbackPort ?? 3940;
+  const callbackPort = input.callbackPort ?? (await findAvailableLoopbackPort(3940));
   const redirectUri = `http://127.0.0.1:${callbackPort}/oauth/callback`;
   const client = await registerClient(authMetadata, redirectUri);
   const verifier = base64Url(randomBytes(32));
@@ -83,9 +85,13 @@ export async function connectRemote(input: {
   const codePromise = waitForAuthorizationCode({ port: callbackPort, expectedState: state });
   if (input.openBrowser !== false) {
     await openUrl(authorizationUrl.href);
+    printInfo("Opened the authorization page in your browser.");
+    printCode(authorizationUrl.href);
   } else {
-    console.log(`Open this URL to authorize the proxy:\n${authorizationUrl.href}`);
+    printNote("Open this URL to authorize the proxy:");
+    printCode(authorizationUrl.href);
   }
+  printInfo("Waiting for browser authorization to finish...");
   const code = await codePromise;
   const token = await exchangeCode({
     tokenEndpoint: authMetadata.token_endpoint,
@@ -229,7 +235,7 @@ function responseHeaders(headers: Headers): Record<string, string> {
 
 async function ensureFreshToken(profile: ConnectionProfile): Promise<ConnectionProfile> {
   if (!profile.expiresAt || profile.expiresAt > Math.floor(Date.now() / 1000) + 60) return profile;
-  if (!profile.refreshToken) throw new Error("OAuth access token expired and no refresh token is available.");
+  if (!profile.refreshToken) throw new Error("Access token expired and no refresh token is available.");
   const token = await refreshAccessToken(profile);
   const updated = {
     ...profile,
@@ -268,7 +274,7 @@ async function discoverProtectedResource(remoteUrl: string): Promise<OAuthProtec
     const response = await fetch(candidate);
     if (response.ok) return response.json() as Promise<OAuthProtectedResourceMetadata>;
   }
-  throw new Error("Could not discover OAuth protected resource metadata.");
+  throw new Error("Could not discover protected resource metadata.");
 }
 
 async function discoverAuthorizationServer(issuer: string): Promise<AuthorizationServerMetadata> {
@@ -340,9 +346,9 @@ async function waitForAuthorizationCode(input: { port: number; expectedState: st
         }
         const error = url.searchParams.get("error");
         if (error) throw new Error(error);
-        if (url.searchParams.get("state") !== input.expectedState) throw new Error("OAuth state mismatch.");
+        if (url.searchParams.get("state") !== input.expectedState) throw new Error("Authorization state mismatch.");
         const code = url.searchParams.get("code");
-        if (!code) throw new Error("OAuth callback missing code.");
+        if (!code) throw new Error("Authorization callback missing code.");
         sendText(res, 200, "Authorization complete. You can close this window.");
         server.close();
         resolve(code);
@@ -417,4 +423,21 @@ function isLoopbackHost(host: string): boolean {
 
 function base64Url(buffer: Buffer): string {
   return buffer.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+async function findAvailableLoopbackPort(start: number): Promise<number> {
+  for (let port = start; port < start + 20; port += 1) {
+    if (await canBindLoopbackPort(port)) return port;
+  }
+  throw new Error(`Could not find an available callback port near ${start}.`);
+}
+
+function canBindLoopbackPort(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once("error", () => resolve(false));
+    server.listen(port, "127.0.0.1", () => {
+      server.close(() => resolve(true));
+    });
+  });
 }

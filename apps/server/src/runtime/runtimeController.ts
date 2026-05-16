@@ -36,6 +36,17 @@ import { writeWorkspaceTemplateMetadata, type TemplateMetadata } from "./templat
 import type { RuntimeProvider } from "./types.js";
 import { BrowserSessionManager } from "./browserSession.js";
 
+function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let amount = bytes;
+  let unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) {
+    amount /= 1024;
+    unit += 1;
+  }
+  return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
 export class RuntimeController {
   private readonly store: StateStore;
   private readonly secrets: SecretsStore;
@@ -59,7 +70,7 @@ export class RuntimeController {
   async currentWorkspace(): Promise<Workspace> {
     const state = await this.store.read();
     const workspace = state.workspaces.find((item) => item.id === state.currentWorkspaceId);
-    if (!workspace) throw new NotFoundError("No active workspace. Create or switch to a workspace first.");
+    if (!workspace) throw new NotFoundError("No workspace is active. Create or switch to one first.");
     return attachWorkspaceSource(workspace, state);
   }
 
@@ -133,6 +144,23 @@ export class RuntimeController {
     return templates;
   }
 
+  private async githubAppConfig(): Promise<{ appId?: string; privateKey?: string; slug?: string; apiBaseUrl: string; webBaseUrl: string; installationToken?: string }> {
+    const [appId, privateKey, slug, installationToken] = await Promise.all([
+      this.store.getSetting("github_app_id"),
+      this.store.getSetting("github_app_private_key"),
+      this.store.getSetting("github_app_slug"),
+      this.store.getSetting("github_installation_token")
+    ]);
+    return {
+      appId: appId || this.config.githubAppId,
+      privateKey: privateKey || this.config.githubAppPrivateKey,
+      slug: slug || this.config.githubAppSlug,
+      apiBaseUrl: this.config.githubApiBaseUrl,
+      webBaseUrl: this.config.githubWebBaseUrl,
+      installationToken: installationToken || this.config.githubInstallationToken
+    };
+  }
+
   async githubStatus(): Promise<{
     enabled: boolean;
     mode: string;
@@ -146,13 +174,15 @@ export class RuntimeController {
     workspaceBranchPrefix: string;
   }> {
     const state = await this.store.read();
+    const appConfig = await this.githubAppConfig();
+    const hasAppCreds = Boolean(appConfig.installationToken || (appConfig.appId && appConfig.privateKey));
     return {
       enabled: true,
       mode: "repo_sources_and_pr_drafts",
-      createsRemotePr: Boolean(this.config.githubInstallationToken || (this.config.githubAppId && (this.config.githubAppPrivateKey || this.config.githubAppPrivateKeyPath))),
+      createsRemotePr: hasAppCreds,
       remoteCredentialsExposed: false,
-      appConfigured: Boolean(this.config.githubInstallationToken || (this.config.githubAppId && (this.config.githubAppPrivateKey || this.config.githubAppPrivateKeyPath))),
-      installUrl: this.config.githubAppSlug ? `${this.config.githubWebBaseUrl}/apps/${this.config.githubAppSlug}/installations/new` : undefined,
+      appConfigured: hasAppCreds,
+      installUrl: appConfig.slug ? `${appConfig.webBaseUrl}/apps/${appConfig.slug}/installations/new` : undefined,
       repoSources: state.githubRepoSources.length,
       preparedWorkspaces: state.gitWorkspaceSources.length,
       branchPrefix: "vynodea/",
@@ -262,7 +292,8 @@ export class RuntimeController {
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });
     await fs.mkdir(path.dirname(mirrorPath), { recursive: true });
     try {
-      await this.cloneMirror(source.cloneUrl, mirrorPath, input.authToken);
+      const authToken = input.authToken ?? (usesHttpGitRemote(source.cloneUrl) ? await this.githubInstallationTokenForRepo(source, "clone") : undefined);
+      await this.cloneMirror(source.cloneUrl, mirrorPath, authToken);
       await this.cloneWorktreeFromMirror({ mirrorPath, repoPath, targetBranch });
       const workBranch = workspaceWorkBranch(workspace, targetBranch);
       await execa("git", ["branch", "-m", workBranch], { cwd: repoPath });
@@ -306,11 +337,12 @@ export class RuntimeController {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
-    if (!workspaceSource) throw new NotFoundError("Active workspace is not backed by a GitHub repo source.");
+    if (!workspaceSource) throw new NotFoundError("This workspace is not linked to a GitHub repo. Link one in the GitHub screen first.");
     const source = state.githubRepoSources.find((item) => item.id === workspaceSource.repoSourceId);
-    if (!source) throw new NotFoundError("GitHub repo source not found for workspace.");
+    if (!source) throw new NotFoundError("GitHub repo source not found for this workspace.");
     await assertGitClean(workspace.repoPath);
-    await this.refreshMirror(source.cloneUrl, workspaceSource.mirrorPath, input.authToken);
+    const authToken = input.authToken ?? (usesHttpGitRemote(source.cloneUrl) ? await this.githubInstallationTokenForRepo(source, "clone") : undefined);
+    await this.refreshMirror(source.cloneUrl, workspaceSource.mirrorPath, authToken);
     const sourceHeadSha = await gitRevParseMirror(workspaceSource.mirrorPath, workspaceSource.targetBranch);
     const currentSha = await this.gitHeadSha(workspace);
     let refreshed = false;
@@ -338,7 +370,7 @@ export class RuntimeController {
   async switchWorkspace(workspaceIdOrName: string): Promise<Workspace> {
     const state = await this.store.read();
     const workspace = state.workspaces.find((item) => item.id === workspaceIdOrName || item.name === workspaceIdOrName || item.slug === workspaceIdOrName);
-    if (!workspace) throw new NotFoundError(`Workspace not found: ${workspaceIdOrName}`);
+    if (!workspace) throw new NotFoundError(`Workspace "${workspaceIdOrName}" not found.`);
     workspace.lastUsedAt = new Date().toISOString();
     state.currentWorkspaceId = workspace.id;
     await this.store.write(state);
@@ -372,7 +404,7 @@ export class RuntimeController {
     const workspace = this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
     workspace.status = await this.provider.getWorkspaceStatus(workspace);
     await this.store.write(state);
-    return workspace;
+    return attachWorkspaceSource(workspace, state);
   }
 
   async networkStatus(workspaceId?: string): Promise<{ workspaceId: string; policy: Workspace["networkPolicy"]; status: Workspace["status"] }> {
@@ -469,13 +501,13 @@ export class RuntimeController {
     });
     const snapshots = await listWorkspaceSnapshots(workspace);
     const snapshot = input.snapshotId ? snapshots.find((item) => item.id === input.snapshotId) : snapshots[0];
-    if (!snapshot) throw new NotFoundError(input.snapshotId ? `Snapshot not found: ${input.snapshotId}` : "No snapshots found for this workspace.");
+    if (!snapshot) throw new NotFoundError(input.snapshotId ? `Snapshot not found: ${input.snapshotId}` : "No snapshots found. Create one first.");
     const snapshotStorage = await measureWorkspaceStorage(
       { ...workspace, repoPath: snapshotRepoPath(workspace, snapshot.id) },
       this.config.workspaceQuotaBytes
     );
     if (snapshotStorage.repoBytes > this.config.workspaceQuotaBytes) {
-      throw new PolicyDeniedError(`Snapshot ${snapshot.id} exceeds the workspace quota (${snapshotStorage.repoBytes} > ${this.config.workspaceQuotaBytes}).`);
+      throw new PolicyDeniedError(`Snapshot ${snapshot.id} exceeds the workspace quota (${formatBytes(snapshotStorage.repoBytes)} > ${formatBytes(this.config.workspaceQuotaBytes)}).`);
     }
 
     const wasRunning = (await this.provider.getWorkspaceStatus(workspace)) === "running";
@@ -539,10 +571,22 @@ export class RuntimeController {
     const workspace = await this.currentWorkspace();
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.stat(resolved);
-    if (!stat.isFile()) throw new PolicyDeniedError("Only regular files can be read.");
-    if (stat.size > input.maxBytes) throw new PolicyDeniedError(`File exceeds maxBytes (${input.maxBytes}).`);
+    if (!stat.isFile()) throw new PolicyDeniedError("Folders cannot be read — select a file instead.");
+    if (stat.size > input.maxBytes) throw new PolicyDeniedError(`File is too large (${formatBytes(input.maxBytes)} limit).`);
     const buffer = await fs.readFile(resolved);
-    if (buffer.includes(0)) throw new PolicyDeniedError("Binary files are not returned through fs.read.");
+    if (buffer.includes(0)) throw new PolicyDeniedError("Binary files cannot be read as text.");
+    return buffer.toString("utf8");
+  }
+
+  async readWorkspaceFile(workspaceId: string, filePath: string, maxBytes = 500_000): Promise<string> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, workspaceId);
+    const resolved = await resolveWorkspacePath(workspace.repoPath, filePath, { mustExist: true });
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile()) throw new PolicyDeniedError("Folders cannot be read — select a file instead.");
+    if (stat.size > maxBytes) throw new PolicyDeniedError(`File is too large (${formatBytes(maxBytes)} limit).`);
+    const buffer = await fs.readFile(resolved);
+    if (buffer.includes(0)) throw new PolicyDeniedError("Binary files cannot be read as text.");
     return buffer.toString("utf8");
   }
 
@@ -550,9 +594,9 @@ export class RuntimeController {
     const workspace = await this.currentWorkspace();
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.stat(resolved);
-    if (!stat.isFile()) throw new PolicyDeniedError("Only regular files can be attached.");
+    if (!stat.isFile()) throw new PolicyDeniedError("Folders cannot be attached — select a file instead.");
     const maxBytes = input.maxBytes ?? 5_000_000;
-    if (stat.size > maxBytes) throw new PolicyDeniedError(`File exceeds maxBytes (${maxBytes}).`);
+    if (stat.size > maxBytes) throw new PolicyDeniedError(`File is too large (${formatBytes(maxBytes)} limit).`);
 
     const buffer = await fs.readFile(resolved);
     const mimeType = detectMimeType(input.path, buffer);
@@ -597,9 +641,35 @@ export class RuntimeController {
   async patchFile(input: { path: string; oldText: string; newText: string }): Promise<string> {
     const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
     if (!current.includes(input.oldText)) {
-      throw new NotFoundError("oldText was not found in the target file.");
+      throw new NotFoundError("The text to replace was not found in the file.");
     }
     return this.writeFile({ path: input.path, content: current.replace(input.oldText, input.newText) });
+  }
+
+  async applyPatch(input: { patch: string }): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    if (!input.patch.trim()) throw new PolicyDeniedError("Patch cannot be empty.");
+    const paths = extractUnifiedDiffPaths(input.patch);
+    if (!paths.length) throw new PolicyDeniedError("Patch must include file changes in standard diff format.");
+    const backups = await backupPatchPaths(workspace.repoPath, paths);
+    const before = await this.gitDiff(workspace);
+    const patchPath = path.join(workspace.rootPath, ".runtime", `patch-${Date.now()}-${crypto.randomUUID()}.diff`);
+    await fs.mkdir(path.dirname(patchPath), { recursive: true });
+    await fs.writeFile(patchPath, input.patch, "utf8");
+    try {
+      const check = await execa("git", ["apply", "--check", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
+      if (check.exitCode !== 0) throw new PolicyDeniedError(check.stderr || check.stdout || "The patch conflicts with the current file contents.");
+      const applied = await execa("git", ["apply", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
+      if (applied.exitCode !== 0) throw new PolicyDeniedError(applied.stderr || applied.stdout || "The patch could not be applied to the current file.");
+      await this.assertWorkspaceQuota(workspace);
+    } catch (error) {
+      await restorePatchBackups(backups);
+      throw error;
+    } finally {
+      await fs.rm(patchPath, { force: true }).catch(() => undefined);
+    }
+    const after = await this.gitDiff(workspace);
+    return diffDelta(before, after);
   }
 
   async moveFile(input: { from: string; to: string }): Promise<string> {
@@ -628,7 +698,7 @@ export class RuntimeController {
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.lstat(resolved);
     if (stat.isDirectory() && !input.recursive) {
-      throw new PolicyDeniedError("Deleting a directory requires recursive=true.");
+      throw new PolicyDeniedError("Turn on recursive mode to delete folders.");
     }
     if (stat.isDirectory()) {
       await this.assertApproved({
@@ -723,7 +793,7 @@ export class RuntimeController {
     }
     const running = await this.provider.getWorkspaceStatus(workspace);
     if (running !== "running") {
-      throw new PolicyDeniedError("Workspace container is not running. Call workspace.start first.");
+      throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
     this.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd: input.cmd, cwd: input.cwd ?? ".", risk });
     const result = await this.provider.exec({ workspaceId: workspace.id, ...input }, workspace);
@@ -745,7 +815,7 @@ export class RuntimeController {
     }
     const running = await this.provider.getWorkspaceStatus(workspace);
     if (running !== "running") {
-      throw new PolicyDeniedError("Workspace container is not running. Call workspace.start first.");
+      throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
 
     const processId = id("proc");
@@ -838,7 +908,7 @@ export class RuntimeController {
         (processRecord.status === "running" || processRecord.status === "unknown")
     );
     if (input.processId && targetProcesses.length === 0) {
-      throw new NotFoundError(`Process not found or already settled: ${input.processId}`);
+      throw new NotFoundError(`Process not found or already stopped: ${input.processId}`);
     }
 
     const stoppedProcessIds: string[] = [];
@@ -942,14 +1012,14 @@ export class RuntimeController {
 
   async openPreview(input: { port: number }): Promise<Preview> {
     if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535) {
-      throw new PolicyDeniedError("Preview port must be between 1 and 65535.");
+      throw new PolicyDeniedError("Port must be a number between 1 and 65535.");
     }
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, state.currentWorkspaceId);
     assertPreviewAllowedByNetworkPolicy(workspace.networkPolicy);
     const running = await this.provider.getWorkspaceStatus(workspace);
     if (running !== "running") {
-      throw new PolicyDeniedError("Workspace container is not running. Call workspace.start first.");
+      throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
 
     await this.syncPreviewMappings(state, workspace);
@@ -1325,7 +1395,7 @@ export class RuntimeController {
 
   async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; secret?: string }): Promise<Approval> {
     if (!this.config.approvalSecret || input.secret !== this.config.approvalSecret) {
-      throw new PolicyDeniedError("approval.respond requires VYNODEA_APPROVAL_SECRET.");
+      throw new PolicyDeniedError("Approval password is not set for this runtime. Set it in the dashboard System screen or set VYNODEA_APPROVAL_SECRET.");
     }
     const state = await this.store.read();
     const approval = state.approvals.find((item) => item.id === input.approvalId);
@@ -1418,18 +1488,16 @@ export class RuntimeController {
     }
     const workspace = this.findWorkspace(state, draft.workspaceId);
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
-    if (!workspaceSource) throw new PolicyDeniedError("Only GitHub-backed workspaces can publish PR drafts.");
+    if (!workspaceSource) throw new PolicyDeniedError("Only workspaces linked to a GitHub repo can publish PR drafts.");
     const repoSource = state.githubRepoSources.find((source) => source.id === workspaceSource.repoSourceId);
     if (!repoSource) throw new NotFoundError("GitHub repo source not found for PR draft.");
-    if (!repoSource.installationId && !input.installationToken && !this.config.githubInstallationToken) {
-      throw new PolicyDeniedError("GitHub App installation id is required before publishing this PR draft.");
-    }
     const diff = await fs.readFile(draft.diffPath, "utf8").catch(() => "");
     if (!diff.trim()) {
-      throw new PolicyDeniedError("Cannot publish a PR draft with an empty stored diff.");
+      throw new PolicyDeniedError("This PR draft has no changes to publish.");
     }
 
-    const token = input.installationToken ?? this.config.githubInstallationToken ?? (await this.createGithubInstallationToken(repoSource));
+    const token = input.installationToken ?? (await this.githubInstallationTokenForRepo(repoSource, "pull_request"));
+    if (!token) throw new PolicyDeniedError("GitHub App credentials or a short-lived installation token are required to publish this PR draft.");
     const publishDir = path.join(workspace.rootPath, ".runtime", "pr-publish", `${draft.id}-${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`);
     const repoPath = path.join(publishDir, "repo");
     const diffPath = path.join(publishDir, "draft.diff");
@@ -1439,7 +1507,7 @@ export class RuntimeController {
       await execa("git", ["checkout", "-b", draft.branchName], { cwd: repoPath });
       await fs.writeFile(diffPath, diff, "utf8");
       const apply = await execa("git", ["apply", "--index", "--whitespace=nowarn", diffPath], { cwd: repoPath, reject: false });
-      if (apply.exitCode !== 0) throw new PolicyDeniedError(apply.stderr || apply.stdout || "Could not apply stored PR draft diff.");
+      if (apply.exitCode !== 0) throw new PolicyDeniedError(apply.stderr || apply.stdout || "Could not apply the stored changes to the workspace.");
       await execa("git", ["commit", "-m", draft.title], {
         cwd: repoPath,
         env: gitIdentityEnv()
@@ -1471,32 +1539,162 @@ export class RuntimeController {
     }
   }
 
-  private async createGithubInstallationToken(repoSource: GitHubRepoSource): Promise<string> {
-    if (!this.config.githubAppId) throw new PolicyDeniedError("VYNODEA_GITHUB_APP_ID is required to generate GitHub installation tokens.");
-    if (!repoSource.installationId) throw new PolicyDeniedError("GitHub repo source has no installation id.");
+  private async githubInstallationTokenForRepo(repoSource: GitHubRepoSource, purpose: "clone" | "pull_request"): Promise<string | undefined> {
+    const appConfig = await this.githubAppConfig();
+    if (appConfig.installationToken) return appConfig.installationToken;
+    if (!appConfig.appId || !repoSource.installationId) return undefined;
+    if (!appConfig.privateKey && !this.config.githubAppPrivateKeyPath) return undefined;
+    return this.createGithubInstallationToken(repoSource, purpose);
+  }
+
+  private async createGithubInstallationToken(repoSource: GitHubRepoSource, purpose: "clone" | "pull_request"): Promise<string> {
+    const appConfig = await this.githubAppConfig();
+    if (!appConfig.appId) throw new PolicyDeniedError("GitHub App ID is required. Configure it in the GitHub screen.");
+    if (!repoSource.installationId) throw new PolicyDeniedError("This repo source needs a GitHub App installation ID.");
     const privateKey = await this.githubPrivateKey();
-    const jwt = createGithubAppJwt(this.config.githubAppId, privateKey);
-    const response = await githubJson(this.config.githubApiBaseUrl, `/app/installations/${repoSource.installationId}/access_tokens`, {
+    const jwt = createGithubAppJwt(appConfig.appId, privateKey);
+    const response = await githubJson(appConfig.apiBaseUrl, `/app/installations/${repoSource.installationId}/access_tokens`, {
       method: "POST",
       token: jwt,
       body: {
         repositories: [repoSource.repo],
-        permissions: {
-          contents: "write",
-          pull_requests: "write"
-        }
+        permissions:
+          purpose === "pull_request"
+            ? { contents: "write", pull_requests: "write", metadata: "read" }
+            : { contents: "read", metadata: "read" }
       }
     });
     if (typeof response.token !== "string" || !response.token) {
-      throw new PolicyDeniedError("GitHub installation token response did not include a token.");
+      throw new PolicyDeniedError("GitHub did not return an installation token. Check your app credentials.");
     }
     return response.token;
   }
 
   private async githubPrivateKey(): Promise<string> {
-    if (this.config.githubAppPrivateKey) return this.config.githubAppPrivateKey;
+    const appConfig = await this.githubAppConfig();
+    if (appConfig.privateKey) return appConfig.privateKey;
     if (this.config.githubAppPrivateKeyPath) return fs.readFile(this.config.githubAppPrivateKeyPath, "utf8");
-    throw new PolicyDeniedError("VYNODEA_GITHUB_APP_PRIVATE_KEY or VYNODEA_GITHUB_APP_PRIVATE_KEY_PATH is required.");
+    throw new PolicyDeniedError("GitHub App private key is required. Paste it in the GitHub screen.");
+  }
+
+  async saveGithubAppConfig(input: { appId?: string; privateKey?: string; slug?: string; installationToken?: string }): Promise<{ appId?: string; slug?: string }> {
+    await this.store.setSetting("github_app_id", input.appId);
+    await this.store.setSetting("github_app_private_key", input.privateKey);
+    await this.store.setSetting("github_app_slug", input.slug);
+    await this.store.setSetting("github_installation_token", input.installationToken);
+    this.logger.info("GitHub App config saved via dashboard");
+    return { appId: input.appId, slug: input.slug };
+  }
+
+  async testGithubAppConnection(): Promise<{ ok: boolean; appName?: string; appUrl?: string; error?: string }> {
+    try {
+      const appConfig = await this.githubAppConfig();
+      if (!appConfig.appId) return { ok: false, error: "GitHub App ID is not configured." };
+      const privateKey = await this.githubPrivateKey();
+      const jwt = createGithubAppJwt(appConfig.appId, privateKey);
+      const response = await githubJson(appConfig.apiBaseUrl, "/app", { method: "GET", token: jwt });
+      return { ok: true, appName: response.name, appUrl: response.html_url };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, error: message };
+    }
+  }
+
+  async listGithubAppRepositories(): Promise<Array<{ fullName: string; cloneUrl: string; defaultBranch: string; installationId: string; private: boolean }>> {
+    const appConfig = await this.githubAppConfig();
+    if (!appConfig.appId) throw new PolicyDeniedError("GitHub App is not configured. Add your App ID and private key in the GitHub screen.");
+    const privateKey = await this.githubPrivateKey();
+    const jwt = createGithubAppJwt(appConfig.appId, privateKey);
+
+    const installations: Array<{ id: number; account: { login: string } }> = (await githubJson(appConfig.apiBaseUrl, "/app/installations", { method: "GET", token: jwt })) as any;
+    const repos: Array<{ fullName: string; cloneUrl: string; defaultBranch: string; installationId: string; private: boolean }> = [];
+
+    for (const inst of installations ?? []) {
+      const instToken = await githubJson(appConfig.apiBaseUrl, `/app/installations/${inst.id}/access_tokens`, {
+        method: "POST",
+        token: jwt,
+        body: { permissions: { contents: "read", metadata: "read" } }
+      });
+      if (typeof instToken.token !== "string") continue;
+
+      let page = 1;
+      while (true) {
+        const pageRepos: Array<{ full_name: string; clone_url: string; default_branch: string; private: boolean }> = (await githubJson(
+          appConfig.apiBaseUrl,
+          `/installations/${inst.id}/repositories?per_page=100&page=${page}`,
+          { method: "GET", token: instToken.token }
+        )) as any;
+        if (!pageRepos?.length) break;
+        for (const repo of pageRepos) {
+          repos.push({
+            fullName: repo.full_name,
+            cloneUrl: repo.clone_url,
+            defaultBranch: repo.default_branch,
+            installationId: String(inst.id),
+            private: repo.private
+          });
+        }
+        if (pageRepos.length < 100) break;
+        page++;
+      }
+    }
+    return repos;
+  }
+
+  async removeGithubRepository(repoSourceId: string): Promise<void> {
+    const state = await this.store.read();
+    const index = state.githubRepoSources.findIndex((s) => s.id === repoSourceId);
+    if (index === -1) throw new NotFoundError("GitHub repo source not found.");
+    state.githubRepoSources.splice(index, 1);
+    await this.store.write(state);
+    this.logger.info("GitHub repo source removed", { repoSourceId });
+  }
+
+  async createPullRequestDraft(input: {
+    workspaceId: string;
+    title: string;
+    description?: string;
+    branchName?: string;
+    targetBranch?: string;
+  }): Promise<PullRequestDraft & { diff: string; warnings: string[] }> {
+    return this.draftPullRequest({
+      workspaceId: input.workspaceId,
+      title: input.title,
+      description: input.description ?? "",
+      branchName: input.branchName,
+      targetBranch: input.targetBranch
+    });
+  }
+
+  async gitStatusForWorkspace(workspaceId: string): Promise<string> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, workspaceId);
+    const result = await execa("git", ["status", "--short"], { cwd: workspace.repoPath, reject: false });
+    return result.stdout;
+  }
+
+  async gitBranchForWorkspace(workspaceId: string): Promise<{ current: string | null; branches: string[]; detached: boolean }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, workspaceId);
+    const current = (await execa("git", ["branch", "--show-current"], { cwd: workspace.repoPath, reject: false })).stdout.trim() || null;
+    const branches = (await execa("git", ["branch", "--list"], { cwd: workspace.repoPath, reject: false })).stdout
+      .split("\n")
+      .map((b) => b.replace(/^\*?\s+/, "").trim())
+      .filter(Boolean);
+    const detached = current === null && branches.some((b) => b.startsWith("(HEAD detached"));
+    return { current, branches, detached };
+  }
+
+  async gitCommitForWorkspace(workspaceId: string, message: string, paths?: string[]): Promise<string> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, workspaceId);
+    if (paths?.length) {
+      await execa("git", ["add", "--", ...paths.map(normalizeWorkspaceRelativePath)], { cwd: workspace.repoPath });
+    } else {
+      await execa("git", ["add", "."], { cwd: workspace.repoPath });
+    }
+    const result = await execa("git", ["commit", "-m", message], { cwd: workspace.repoPath, env: gitIdentityEnv() });
+    return result.stdout;
   }
 
   private async createGithubPullRequest(
@@ -1516,7 +1714,7 @@ export class RuntimeController {
       }
     });
     if (typeof response.html_url !== "string" || typeof response.number !== "number") {
-      throw new PolicyDeniedError("GitHub pull request response was missing html_url or number.");
+      throw new PolicyDeniedError("GitHub did not return a valid pull request link.");
     }
     return { url: response.html_url, number: response.number };
   }
@@ -1546,13 +1744,13 @@ export class RuntimeController {
     const workspace = await this.currentWorkspace();
     const args = input.create ? ["checkout", "-b", input.branch] : ["checkout", input.branch];
     const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git checkout failed");
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "Git checkout failed");
     return result.stdout || result.stderr;
   }
 
   async gitCommit(input: { message: string; paths?: string[] }): Promise<string> {
     const workspace = await this.currentWorkspace();
-    if (!input.message.trim()) throw new PolicyDeniedError("Commit message cannot be empty.");
+    if (!input.message.trim()) throw new PolicyDeniedError("Please enter a commit message.");
     if (input.paths?.length) {
       for (const filePath of input.paths) {
         await resolveWorkspacePath(workspace.repoPath, filePath, { mustExist: true });
@@ -1572,7 +1770,7 @@ export class RuntimeController {
         GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "vynodea.local@example.invalid"
       }
     });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git commit failed");
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "Git commit failed");
     return result.stdout || result.stderr;
   }
 
@@ -1737,7 +1935,7 @@ export class RuntimeController {
   private async assertWorkspaceQuota(workspace: Workspace): Promise<void> {
     const storage = await measureWorkspaceStorage(workspace, this.config.workspaceQuotaBytes);
     if (storage.repoBytes > storage.quotaBytes) {
-      throw new PolicyDeniedError(`Workspace quota exceeded (${storage.repoBytes} > ${storage.quotaBytes}).`);
+      throw new PolicyDeniedError(`Workspace quota exceeded (${formatBytes(storage.repoBytes)} > ${formatBytes(storage.quotaBytes)}).`);
     }
   }
 
@@ -1776,7 +1974,7 @@ export class RuntimeController {
   private async resolvePreviewUrl(port?: number, timeoutMs?: number): Promise<string> {
     const preview = await this.verifyPreview({ port, timeoutMs });
     if (typeof preview.url !== "string" || !preview.url) {
-      throw new PolicyDeniedError("No published preview URL is available. Start the app and call preview.open or devserver.detect first.");
+      throw new PolicyDeniedError("No preview URL is available. Open a preview port or detect the dev server first.");
     }
     return preview.url;
   }
@@ -1989,6 +2187,108 @@ function diffDelta(before: string, after: string): string {
   if (!before) return after;
   if (after.startsWith(before)) return after.slice(before.length).trimStart();
   return after;
+}
+
+function extractUnifiedDiffPaths(patch: string): string[] {
+  const paths = new Set<string>();
+  for (const line of patch.split(/\r?\n/)) {
+    if (line.startsWith("diff --git ")) {
+      for (const rawPath of splitPatchHeaderArgs(line.slice("diff --git ".length)).slice(0, 2)) {
+        const normalized = normalizePatchPath(rawPath);
+        if (normalized) paths.add(normalized);
+      }
+      continue;
+    }
+    if (line.startsWith("--- ") || line.startsWith("+++ ")) {
+      const normalized = normalizePatchPath(line.slice(4));
+      if (normalized) paths.add(normalized);
+    }
+  }
+  if (paths.size > 200) throw new PolicyDeniedError("Patch touches too many files.");
+  return [...paths];
+}
+
+function normalizePatchPath(inputPath: string): string | undefined {
+  let value = stripPatchTimestamp(inputPath.trim());
+  if (!value || value === "/dev/null") return undefined;
+  if (value.startsWith("a/") || value.startsWith("b/")) value = value.slice(2);
+  return normalizeWorkspaceRelativePath(value);
+}
+
+function stripPatchTimestamp(inputPath: string): string {
+  if (!inputPath.startsWith('"')) return inputPath.split("\t")[0] ?? inputPath;
+  const [first] = splitPatchHeaderArgs(inputPath);
+  return first ?? inputPath;
+}
+
+function splitPatchHeaderArgs(input: string): string[] {
+  const args: string[] = [];
+  let i = 0;
+  while (i < input.length) {
+    while (/\s/.test(input[i] ?? "")) i += 1;
+    if (i >= input.length) break;
+    if (input[i] === '"') {
+      let value = "";
+      i += 1;
+      while (i < input.length) {
+        const char = input[i++];
+        if (char === '"') break;
+        if (char === "\\" && i < input.length) {
+          const escaped = input[i++];
+          value += escaped === "n" ? "\n" : escaped === "t" ? "\t" : escaped;
+        } else {
+          value += char;
+        }
+      }
+      args.push(value);
+      continue;
+    }
+    const start = i;
+    while (i < input.length && !/\s/.test(input[i] ?? "")) i += 1;
+    args.push(input.slice(start, i));
+  }
+  return args;
+}
+
+type PatchBackup =
+  | { resolved: string; kind: "missing" }
+  | { resolved: string; kind: "file"; data: Buffer }
+  | { resolved: string; kind: "symlink"; target: string }
+  | { resolved: string; kind: "directory" };
+
+async function backupPatchPaths(repoPath: string, paths: string[]): Promise<PatchBackup[]> {
+  const backups: PatchBackup[] = [];
+  for (const filePath of paths) {
+    const resolved = await resolveWorkspacePath(repoPath, filePath);
+    const stat = await fs.lstat(resolved).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!stat) {
+      backups.push({ resolved, kind: "missing" });
+    } else if (stat.isSymbolicLink()) {
+      backups.push({ resolved, kind: "symlink", target: await fs.readlink(resolved) });
+    } else if (stat.isDirectory()) {
+      backups.push({ resolved, kind: "directory" });
+    } else {
+      backups.push({ resolved, kind: "file", data: await fs.readFile(resolved) });
+    }
+  }
+  return backups;
+}
+
+async function restorePatchBackups(backups: PatchBackup[]): Promise<void> {
+  for (const backup of backups.reverse()) {
+    if (backup.kind === "missing") {
+      await fs.rm(backup.resolved, { recursive: true, force: true }).catch(() => undefined);
+      continue;
+    }
+    await fs.rm(backup.resolved, { recursive: true, force: true }).catch(() => undefined);
+    await fs.mkdir(path.dirname(backup.resolved), { recursive: true });
+    if (backup.kind === "file") await fs.writeFile(backup.resolved, backup.data);
+    if (backup.kind === "symlink") await fs.symlink(backup.target, backup.resolved);
+    if (backup.kind === "directory") await fs.mkdir(backup.resolved, { recursive: true });
+  }
 }
 
 function defaultIgnoreArgs(includeIgnored: boolean): string[] {
@@ -2244,6 +2544,10 @@ function detectMimeType(filePath: string, buffer: Buffer): string {
     default:
       return buffer.includes(0) ? "application/octet-stream" : "text/plain";
   }
+}
+
+function usesHttpGitRemote(cloneUrl: string): boolean {
+  return /^https?:\/\//iu.test(cloneUrl);
 }
 
 function installCommand(packageManager: string): string {

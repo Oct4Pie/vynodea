@@ -1,14 +1,27 @@
-import { exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
+import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
 import { DEFAULT_AI_SCOPES } from "@vynodea/shared";
+import { supportsGitHubAuth, supportsPasswordAuth } from "./auth.js";
 import { HttpError, badRequest } from "./controlPlane.js";
 import type { ControlPlaneAuthService } from "./auth.js";
 import type { McpOAuthRepository, RuntimeRepository } from "./repository.js";
-import type { AuthenticatedUser, ControlPlaneRuntimeConfig, McpOAuthAuthorizationCode, McpOAuthRefreshToken, RuntimeRegistration } from "./types.js";
+import type { AuthenticatedUser, ControlPlaneRuntimeConfig, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, RuntimeRegistration } from "./types.js";
 
 interface SigningMaterial {
   privateKey: CryptoKey;
   publicJwk: JWK;
   kid: string;
+}
+
+interface ValidatedAuthorizationRequest {
+  client: McpOAuthClient;
+  runtime: RuntimeRegistration;
+  clientId: string;
+  redirectUri: string;
+  resource: string;
+  scope: string;
+  codeChallenge: string;
+  codeChallengeMethod: string;
+  state?: string;
 }
 
 export class ControlPlaneMcpOAuthService {
@@ -75,41 +88,39 @@ export class ControlPlaneMcpOAuthService {
   async authorize(request: Request): Promise<Response> {
     const user = await this.requireInteractiveUser(request);
     const url = new URL(request.url);
-    const params = url.searchParams;
-    const clientId = requiredParam(params, "client_id");
-    const redirectUri = requiredParam(params, "redirect_uri");
-    const responseType = requiredParam(params, "response_type");
-    const resource = requiredParam(params, "resource");
-    const codeChallenge = requiredParam(params, "code_challenge");
-    const codeChallengeMethod = params.get("code_challenge_method") ?? "plain";
-    if (responseType !== "code") throw badRequest("Only response_type=code is supported.");
-    if (codeChallengeMethod !== "S256") throw badRequest("PKCE S256 is required.");
-    const client = await this.repository.findMcpOAuthClient(clientId);
-    if (!client) throw badRequest("Unknown OAuth client.");
-    const redirectUris = JSON.parse(client.redirectUrisJson) as string[];
-    if (!redirectUris.includes(redirectUri)) throw badRequest("redirect_uri is not registered for this client.");
-    const runtime = await this.authorizedRuntime(user, resource);
-    const scope = normalizeScope(params.get("scope"));
+    const authorization = await this.validateAuthorizationRequest(user, url.searchParams);
+    return html(renderConsentPage(user, authorization));
+  }
+
+  async approve(request: Request): Promise<Response> {
+    const user = await this.requireInteractiveUser(request);
+    const form = await request.formData();
+    const authorization = await this.validateAuthorizationRequest(user, authorizationParamsFromForm(form));
+    const decision = stringForm(form, "decision");
+    if (decision !== "approve") return authorizationErrorRedirect(authorization.redirectUri, authorization.state, "access_denied");
+    return this.issueAuthorizationRedirect(user, authorization);
+  }
+
+  private async issueAuthorizationRedirect(user: AuthenticatedUser, authorization: ValidatedAuthorizationRequest): Promise<Response> {
     const code = randomToken();
     const now = new Date();
     const authCode: McpOAuthAuthorizationCode = {
       codeHash: await sha256(code),
-      clientId,
+      clientId: authorization.clientId,
       userId: user.id,
-      runtimeId: runtime.id,
-      resource,
-      redirectUri,
-      scope,
-      codeChallenge,
-      codeChallengeMethod,
+      runtimeId: authorization.runtime.id,
+      resource: authorization.resource,
+      redirectUri: authorization.redirectUri,
+      scope: authorization.scope,
+      codeChallenge: authorization.codeChallenge,
+      codeChallengeMethod: authorization.codeChallengeMethod,
       createdAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + 10 * 60_000).toISOString()
     };
     await this.repository.createMcpOAuthAuthorizationCode(authCode);
-    const redirect = new URL(redirectUri);
+    const redirect = new URL(authorization.redirectUri);
     redirect.searchParams.set("code", code);
-    const state = params.get("state");
-    if (state) redirect.searchParams.set("state", state);
+    if (authorization.state) redirect.searchParams.set("state", authorization.state);
     return Response.redirect(redirect.href, 302);
   }
 
@@ -191,18 +202,45 @@ export class ControlPlaneMcpOAuthService {
 
   private async authorizedRuntime(user: AuthenticatedUser, resource: string): Promise<RuntimeRegistration> {
     const runtime = await this.repository.findRuntimeByResourceForUser(user.id, resource);
-    if (!runtime) throw new HttpError(403, "You do not have access to this MCP runtime resource.");
-    return runtime;
+    if (runtime) return runtime;
+    throw new HttpError(403, "You do not have access to this MCP runtime resource.");
+  }
+
+  private async validateAuthorizationRequest(user: AuthenticatedUser, params: URLSearchParams): Promise<ValidatedAuthorizationRequest> {
+    const clientId = requiredParam(params, "client_id");
+    const redirectUri = requiredParam(params, "redirect_uri");
+    const responseType = requiredParam(params, "response_type");
+    const resource = requiredParam(params, "resource");
+    const codeChallenge = requiredParam(params, "code_challenge");
+    const codeChallengeMethod = params.get("code_challenge_method") ?? "plain";
+    if (responseType !== "code") throw badRequest("Only response_type=code is supported.");
+    if (codeChallengeMethod !== "S256") throw badRequest("PKCE S256 is required.");
+    const client = await this.repository.findMcpOAuthClient(clientId);
+    if (!client) throw badRequest("Unknown OAuth client.");
+    const redirectUris = JSON.parse(client.redirectUrisJson) as string[];
+    if (!redirectUris.includes(redirectUri)) throw badRequest("redirect_uri is not registered for this client.");
+    const runtime = await this.authorizedRuntime(user, resource);
+    return {
+      client,
+      runtime,
+      clientId,
+      redirectUri,
+      resource,
+      scope: normalizeScope(params.get("scope")),
+      codeChallenge,
+      codeChallengeMethod,
+      state: params.get("state") ?? undefined
+    };
   }
 
   private async requireInteractiveUser(request: Request): Promise<AuthenticatedUser> {
     const session = await this.auth.authenticate(request);
     if (session) return session.user;
     const returnTo = new URL(request.url).pathname + new URL(request.url).search;
-    if (this.config.auth.mode === "github") {
+    if (supportsGitHubAuth(this.config.auth.mode) && Boolean(this.config.auth.githubClientId) && !supportsPasswordAuth(this.config.auth.mode)) {
       throw new RedirectError(`/api/auth/github/start?returnTo=${encodeURIComponent(returnTo)}`);
     }
-    throw new HttpError(401, "Sign in to Vynodea before authorizing this MCP client.");
+    throw new RedirectError(`/?returnTo=${encodeURIComponent(returnTo)}`);
   }
 
   private signing(): Promise<SigningMaterial> {
@@ -222,14 +260,23 @@ async function loadSigningMaterial(config: ControlPlaneRuntimeConfig): Promise<S
     throw new HttpError(500, "CENTRAL_OAUTH_PRIVATE_JWK is required for central OAuth signing.");
   }
   const jwk = config.mcpOAuth.privateJwk ? (JSON.parse(config.mcpOAuth.privateJwk) as JWK) : await generatedPrivateJwk();
-  jwk.kid ??= randomId("jwk");
   jwk.alg ??= "RS256";
   jwk.use ??= "sig";
+  const publicKey = publicJwk(jwk);
+  jwk.kid = await stableKeyId(publicKey, jwk.kid);
+  publicKey.kid = jwk.kid;
+  publicKey.alg = jwk.alg;
+  publicKey.use = jwk.use;
   return {
     privateKey: (await importJWK(jwk, "RS256")) as CryptoKey,
-    publicJwk: publicJwk(jwk),
+    publicJwk: publicKey,
     kid: String(jwk.kid)
   };
+}
+
+async function stableKeyId(jwk: JWK, existingKid: unknown): Promise<string> {
+  if (typeof existingKid === "string" && existingKid.trim()) return existingKid;
+  return `jwk_${await calculateJwkThumbprint(jwk)}`;
 }
 
 async function generatedPrivateJwk(): Promise<JWK> {
@@ -254,6 +301,104 @@ function normalizeScope(input: string | null): string {
 function validateRedirectUri(input: string): void {
   const url = new URL(input);
   if (!["http:", "https:"].includes(url.protocol)) throw badRequest("redirect_uris must be http or https URLs.");
+}
+
+function authorizationParamsFromForm(form: FormData): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const name of ["response_type", "client_id", "redirect_uri", "resource", "scope", "code_challenge", "code_challenge_method", "state"]) {
+    const value = stringForm(form, name);
+    if (value) params.set(name, value);
+  }
+  return params;
+}
+
+function authorizationErrorRedirect(redirectUri: string, state: string | undefined, error: string): Response {
+  const redirect = new URL(redirectUri);
+  redirect.searchParams.set("error", error);
+  if (state) redirect.searchParams.set("state", state);
+  return Response.redirect(redirect.href, 302);
+}
+
+function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuthorizationRequest): string {
+  const redirect = new URL(authorization.redirectUri);
+  const resource = new URL(authorization.resource);
+  const scopes = authorization.scope.split(/\s+/u).filter(Boolean);
+  const scopePreview = scopes.slice(0, 12);
+  const remainingScopes = Math.max(0, scopes.length - scopePreview.length);
+  const hiddenInputs = [
+    ["response_type", "code"],
+    ["client_id", authorization.clientId],
+    ["redirect_uri", authorization.redirectUri],
+    ["resource", authorization.resource],
+    ["scope", authorization.scope],
+    ["code_challenge", authorization.codeChallenge],
+    ["code_challenge_method", authorization.codeChallengeMethod],
+    ["state", authorization.state ?? ""]
+  ]
+    .filter(([, value]) => value)
+    .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`)
+    .join("\n");
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Authorize MCP Client · Vynodea</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #17201c; background: #f7f8f5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; }
+    main { width: min(720px, 100%); }
+    .eyebrow { margin: 0 0 8px; color: #5a6b61; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
+    .panel { background: #ffffff; border: 1px solid #dce3dd; border-radius: 8px; padding: 28px; box-shadow: 0 18px 60px rgba(31, 43, 36, .10); }
+    h1 { margin: 0; font-size: 30px; line-height: 1.15; letter-spacing: 0; }
+    p { color: #4c5c53; line-height: 1.55; }
+    dl { display: grid; grid-template-columns: 150px 1fr; gap: 12px 18px; margin: 24px 0; padding: 18px; border: 1px solid #e4e9e5; border-radius: 8px; background: #fbfcfa; }
+    dt { color: #637269; font-size: 13px; font-weight: 700; }
+    dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+    .scopes { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 24px; }
+    .scope { border: 1px solid #dbe4dc; border-radius: 999px; padding: 6px 10px; background: #f4f7f4; font-size: 13px; color: #25342c; }
+    form { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+    button, a.button { border: 0; border-radius: 6px; padding: 11px 16px; font: inherit; font-weight: 700; cursor: pointer; text-decoration: none; }
+    button[name="decision"][value="approve"] { background: #193f2b; color: #ffffff; }
+    button[name="decision"][value="cancel"] { background: #e7ece8; color: #213027; }
+    .meta { font-size: 13px; color: #637269; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: .95em; }
+    @media (max-width: 620px) { .panel { padding: 22px; } dl { grid-template-columns: 1fr; } h1 { font-size: 25px; } form { flex-direction: column; } button { width: 100%; } }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="panel">
+      <p class="eyebrow">Vynodea Cloud</p>
+      <h1>Authorize ${escapeHtml(authorization.client.clientName)}</h1>
+      <p>${escapeHtml(authorization.client.clientName)} is asking to connect to your Vynodea MCP runtime.</p>
+      <dl>
+        <dt>Signed in as</dt>
+        <dd>${escapeHtml(user.email ?? user.name)}</dd>
+        <dt>Runtime</dt>
+        <dd><code>${escapeHtml(authorization.runtime.publicUrl)}</code></dd>
+        <dt>Client callback</dt>
+        <dd><code>${escapeHtml(redirect.hostname)}</code></dd>
+        <dt>Resource</dt>
+        <dd><code>${escapeHtml(resource.hostname + resource.pathname)}</code></dd>
+      </dl>
+      <p class="meta">Requested access</p>
+      <div class="scopes">
+        ${scopePreview.map((scope) => `<span class="scope">${escapeHtml(scope)}</span>`).join("")}
+        ${remainingScopes ? `<span class="scope">+${remainingScopes} more</span>` : ""}
+      </div>
+      <form method="post" action="/oauth/authorize">
+        ${hiddenInputs}
+        <button type="submit" name="decision" value="approve">Approve</button>
+        <button type="submit" name="decision" value="cancel">Cancel</button>
+      </form>
+      <p class="meta">You will return to <code>${escapeHtml(redirect.hostname)}</code> after approving.</p>
+    </section>
+  </main>
+</body>
+</html>`;
 }
 
 function arrayOfStrings(input: unknown): string[] {
@@ -308,4 +453,15 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { "content-type": "application/json" }
   });
+}
+
+function html(body: string, status = 200): Response {
+  return new Response(body, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8" }
+  });
+}
+
+function escapeHtml(input: string): string {
+  return input.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }

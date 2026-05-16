@@ -1,8 +1,29 @@
-import type { McpOAuthAuthorizationCodeRecord, McpOAuthClientRecord, McpOAuthRefreshTokenRecord, OAuthStateRecord, PasswordCredentialRecord, RuntimeRegistrationRecord, SessionRecord, UserRecord } from "./schema.js";
+import type {
+  GitHubAppConnectionRecord,
+  GitHubAppRepositoryRecord,
+  McpOAuthAuthorizationCodeRecord,
+  McpOAuthClientRecord,
+  McpOAuthRefreshTokenRecord,
+  OAuthStateRecord,
+  PasswordCredentialRecord,
+  RuntimeConnectorTokenRecord,
+  RuntimeRegistrationRecord,
+  SessionRecord,
+  UserRecord
+} from "./schema.js";
+
+export type ControlPlaneAuthMode = "disabled" | "github" | "password" | "password+github" | "mock";
+
+export interface ControlPlaneAuthMethods {
+  password: boolean;
+  github: boolean;
+  mock: boolean;
+}
 
 export interface ControlPlaneRuntimeConfig {
   publicBaseUrl: string;
   rootDomain: string;
+  runtimeSubdomain?: string;
   runtimeLocalService: string;
   defaultUserId?: string;
   maxRuntimesPerUser: number;
@@ -13,10 +34,11 @@ export interface ControlPlaneRuntimeConfig {
     refreshTokenTtlSeconds: number;
   };
   auth: {
-    mode: "disabled" | "github" | "password" | "mock";
+    mode: ControlPlaneAuthMode;
     githubClientId?: string;
     githubClientSecret?: string;
     sessionCookieName: string;
+    sessionCookieDomain?: string;
     sessionTtlSeconds: number;
   };
   cloudflare: {
@@ -26,9 +48,18 @@ export interface ControlPlaneRuntimeConfig {
     accountId?: string;
     zoneId?: string;
   };
+  githubApp: {
+    centralAppId?: string;
+    centralAppSlug?: string;
+    centralAppPrivateKey?: string;
+    apiBaseUrl: string;
+    webBaseUrl: string;
+    customAppMode: "disabled" | "local-only";
+  };
 }
 
 export type RuntimeStatus = RuntimeRegistrationRecord["status"];
+export type RuntimeConnectorToken = RuntimeConnectorTokenRecord;
 
 export type RuntimeRegistration = Omit<RuntimeRegistrationRecord, "targetUrl" | "targetUpdatedAt" | "lastError"> & {
   targetUrl?: string;
@@ -45,6 +76,17 @@ export type PasswordCredential = PasswordCredentialRecord;
 export type McpOAuthClient = McpOAuthClientRecord;
 export type McpOAuthAuthorizationCode = McpOAuthAuthorizationCodeRecord;
 export type McpOAuthRefreshToken = McpOAuthRefreshTokenRecord;
+export type GitHubAppConnectionMode = GitHubAppConnectionRecord["mode"];
+export type GitHubAppConnectionStatus = GitHubAppConnectionRecord["status"];
+export type GitHubAppConnection = Omit<GitHubAppConnectionRecord, "accountAvatarUrl" | "lastSyncedAt" | "lastError"> & {
+  accountAvatarUrl?: string;
+  lastSyncedAt?: string;
+  lastError?: string;
+};
+export type GitHubAppRepository = Omit<GitHubAppRepositoryRecord, "private" | "selected"> & {
+  private: boolean;
+  selected: boolean;
+};
 
 export interface AuthenticatedUser {
   id: string;
@@ -73,9 +115,28 @@ export interface ControlPlaneSummary {
   runtimes: RuntimeRegistration[];
 }
 
+export interface GitHubAppStatus {
+  mode: "disabled" | "vynodea" | "vynodea+custom" | "custom";
+  central: {
+    configured: boolean;
+    appSlug?: string;
+    installUrl?: string;
+    appUrl?: string;
+    setupCallbackUrl: string;
+  };
+  custom: {
+    enabled: boolean;
+    mode: ControlPlaneRuntimeConfig["githubApp"]["customAppMode"];
+    storage: "local-machine";
+  };
+  connections: GitHubAppConnection[];
+  repositories: GitHubAppRepository[];
+}
+
 export interface AuthStatus {
   authenticated: boolean;
   authMode: ControlPlaneRuntimeConfig["auth"]["mode"];
+  authMethods: ControlPlaneAuthMethods;
   user?: AuthenticatedUser;
 }
 
