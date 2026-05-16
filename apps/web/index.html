@@ -325,7 +325,7 @@
             </section>
             <section class="panel">
               <div class="panel-header">
-                <div><h2>Available Repositories</h2><p class="panel-note">Repos from the connected GitHub App appear here automatically.</p></div>
+                <div><h2>Choose Repositories</h2><p class="panel-note">Select which GitHub App repositories this runtime exposes to MCP clients.</p></div>
                 <span id="github-app-repo-state" class="badge muted">checking</span>
               </div>
               <div id="github-app-repos" class="list"></div>
@@ -333,11 +333,11 @@
           </div>
           <section class="panel">
             <div class="panel-header">
-              <div><h2>Repositories Ready for Workspaces</h2><p id="github-status" class="panel-note">Repos you have added to Vynodea.</p></div>
+              <div><h2>Included in This Runtime</h2><p id="github-status" class="panel-note">Repos visible to MCP GitHub tools and available for isolated workspaces.</p></div>
               <span id="github-repo-count" class="badge">0</span>
             </div>
             <details class="manual-add">
-              <summary>Add a repo manually</summary>
+              <summary>Add by owner/repo</summary>
               <form id="github-repo-form" class="manual-repo-form">
                 <div class="repo-form primary-repo-fields">
                   <div>

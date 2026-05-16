@@ -1205,12 +1205,12 @@ function registerCompactTools(
     server,
     audit,
     "github.manage",
-    "Use GitHub-connected repository sources without exposing remotes or GitHub credentials to the agent. List user-approved repos, prepare a single-branch local workspace from one, refresh it when clean, and draft PR metadata/diffs for dashboard review. This tool does not create remote branches or GitHub PRs.",
+    "Use GitHub-connected repository sources without exposing remotes or GitHub credentials to the agent. List dashboard-included repos, inspect remote branches read-only, prepare a single-branch local workspace from one, refresh it when clean, and draft PR metadata/diffs for dashboard review. This tool does not create remote branches or GitHub PRs.",
     {
       action: z
-        .enum(["status", "list_repos", "add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "list_pr_drafts", "get_pr_draft"])
+        .enum(["status", "list_repos", "list_branches", "add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "list_pr_drafts", "get_pr_draft"])
         .describe("GitHub integration operation to perform."),
-      repoSourceId: z.string().optional().describe("Runtime id for a user-approved GitHub repo source."),
+      repoSourceId: z.string().optional().describe("ID of a GitHub repository included in this runtime."),
       workspaceId: z.string().optional(),
       fullName: z.string().max(200).optional().describe("GitHub repository full name, for example owner/repo."),
       cloneUrl: z.string().max(500).optional().describe("Admin-only clone URL. Usually https://github.com/owner/repo.git; local/file URLs are accepted for tests and imports."),
@@ -1233,6 +1233,9 @@ function registerCompactTools(
         case "list_repos":
           requireScope("github:read");
           return json(await controller.listGithubRepositories());
+        case "list_branches":
+          requireScope("github:read");
+          return json(await controller.listGithubBranches({ repoSourceId: args.repoSourceId, fullName: args.fullName }));
         case "add_repo":
           requireScope("github:admin");
           return json(

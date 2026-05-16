@@ -714,6 +714,13 @@ test("github repo sources prepare single-branch workspaces without remotes", asy
         cloneUrl: sourceDir,
         defaultBranch: "main"
       });
+      const branches = await controller.listGithubBranches({ repoSourceId: source.id });
+      assert.deepEqual(
+        branches.branches.map((branch) => branch.name),
+        ["feature/read-only", "main"]
+      );
+      assert.equal(branches.readOnly, true);
+
       const workspace = await controller.prepareGithubWorkspace({ repoSourceId: source.id, workspaceName: "acme-main" });
 
       assert.equal(workspace.source?.kind, "github");

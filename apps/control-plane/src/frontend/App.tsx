@@ -524,7 +524,7 @@ export function App() {
                     </span>
                   </div>
                   <p className="meta">
-                    Install the official app on selected repositories. Vynodea stores the installation, then mints short-lived tokens only when this runtime needs GitHub access.
+                    Install the official app on the repositories you want runtimes to be allowed to include. Vynodea stores the installation, then mints short-lived tokens only when a runtime needs GitHub access.
                   </p>
                   <div className="button-row">
                     {githubStatus?.central.appUrl || githubStatus?.central.installUrl ? (
@@ -570,7 +570,7 @@ export function App() {
                 </div>
                 <div>
                   <div className="row list-heading">
-                    <strong>Repositories</strong>
+                    <strong>GitHub App Repositories</strong>
                     <span className="badge">{githubStatus?.repositories.length ?? 0}</span>
                   </div>
                   <div className="list compact-list">
@@ -584,7 +584,7 @@ export function App() {
                       </article>
                     ))}
                     {githubStatus && githubStatus.repositories.length > 6 ? <p className="meta list-tail">+{githubStatus.repositories.length - 6} more repositories</p> : null}
-                    {!githubStatus?.repositories.length ? <p className="empty">Connected repositories appear here after the app is installed.</p> : null}
+                    {!githubStatus?.repositories.length ? <p className="empty">Install the GitHub App on selected repositories, then include them from the local runtime dashboard.</p> : null}
                   </div>
                 </div>
               </div>

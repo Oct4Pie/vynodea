@@ -4,7 +4,8 @@ const state = {
   currentScreen: "overview",
   currentWorkspaceId: null,
   currentTab: "overview",
-  githubAppConfig: null
+  githubAppConfig: null,
+  githubRepoSelection: new Set()
 };
 
 let cloudSetupPoll = null;
@@ -850,11 +851,11 @@ function approvalActions(approval) {
 function renderGithub(repos, githubStatus) {
   refs.githubRepoCount.textContent = String(repos.length);
   refs.githubStatus.textContent = githubStatus?.createsRemotePr
-    ? "PR publishing can use a connected GitHub App."
+    ? "MCP clients can list these repos, inspect branches read-only, prepare workspaces, and draft PRs."
     : githubStatus?.cloud?.configured
-      ? "Connected GitHub repositories appear automatically."
+      ? "Choose repositories above to make them visible to this runtime."
       : githubStatus?.installUrl
-        ? "Custom GitHub App is configured. Install it to enable PR publishing."
+        ? "Custom GitHub App is configured. Choose repositories above after installation."
         : "Connect Vynodea Cloud or configure a self-hosted GitHub App.";
   refs.githubRepos.replaceChildren(
     ...repos.map((repo) =>
@@ -862,17 +863,17 @@ function renderGithub(repos, githubStatus) {
         row([
           titleLine(repo.fullName, [badge(repo.status, repo.status === "available" ? "ok" : "danger"), badge(repo.visibility ?? "unknown")]),
           div("actions", [
-            actionButton("Create Workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(repo.id))),
-            actionButton("Delete", (e) => withLoading(e.currentTarget, () => deleteGithubRepo(repo.id)), "danger")
+            actionButton("Prepare Workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(repo.id)), "primary"),
+            actionButton("Remove from Runtime", (e) => withLoading(e.currentTarget, () => deleteGithubRepo(repo.id)), "danger")
           ])
         ]),
-        meta(`${repo.targetBranch || repo.defaultBranch} / ${repo.installationId ? `installation ${repo.installationId}` : "no installation id"}`),
+        meta(`Default branch: ${repo.targetBranch || repo.defaultBranch}. Branches are discoverable read-only through MCP.`),
         code(repo.cloneUrl),
         repo.lastError ? meta(repo.lastError) : meta(repo.lastFetchedAt ? `last fetched ${formatDate(repo.lastFetchedAt)}` : "not fetched yet")
       ])
     )
   );
-  if (!repos.length) refs.githubRepos.append(empty("Connected repositories appear above. You can also add one manually."));
+  if (!repos.length) refs.githubRepos.append(empty("Select repositories above to include them in this runtime."));
 }
 
 function renderGithubApp() {
@@ -999,35 +1000,102 @@ function renderAvailableGithubRepos(repos, options) {
     refs.githubAppRepoState.textContent = options.state === "ok" ? `${repos.length}` : options.state === "checking" ? "checking" : options.state === "error" ? "error" : "none";
     refs.githubAppRepoState.className = `badge ${tone}`;
   }
+  const included = includedGithubReposByName();
+  const includeable = repos.filter((repo) => !included.has(repo.fullName.toLowerCase()));
+  const selected = includeable.filter((repo) => state.githubRepoSelection.has(repo.fullName.toLowerCase()));
+  const visibleIncludedCount = repos.filter((repo) => included.has(repo.fullName.toLowerCase())).length;
+  const toolbar = div("repo-picker-toolbar", [
+    meta(
+      repos.length
+        ? `${visibleIncludedCount} included in this runtime. ${selected.length} selected.`
+        : options.message
+    ),
+    repos.length
+      ? div("actions", [
+          actionButton("Select All", () => {
+            for (const repo of includeable) state.githubRepoSelection.add(repo.fullName.toLowerCase());
+            renderAvailableGithubRepos(repos, options);
+          }),
+          actionButton("Clear", () => {
+            state.githubRepoSelection.clear();
+            renderAvailableGithubRepos(repos, options);
+          }),
+          batchIncludeButton(selected)
+        ])
+      : span("meta", "")
+  ]);
   refs.githubAppRepos.replaceChildren(
+    toolbar,
     ...repos.map((repo) =>
-      item([
-        row([
-          titleLine(repo.fullName, [badge(repo.private ? "private" : "public"), badge(repo.source === "vynodea-cloud" ? "vynodea app" : "custom app", repo.source === "vynodea-cloud" ? "ok" : "info")]),
-          div("actions", [
-            actionButton("Use This Repo", () => addAppRepo(repo)),
-            linkButton("View on GitHub", repo.htmlUrl ?? `https://github.com/${repo.fullName}`)
-          ])
-        ]),
-        meta(`default: ${repo.defaultBranch} / installation: ${repo.installationId}`),
-        code(repo.cloneUrl)
-      ])
+      availableGithubRepoItem(repo, included, repos, options)
     )
   );
   if (!repos.length) refs.githubAppRepos.append(empty(options.message));
 }
 
-async function addAppRepo(repo) {
+function availableGithubRepoItem(repo, included, allRepos, options) {
+  const key = repo.fullName.toLowerCase();
+  const includedRepo = included.get(key);
+  const checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.checked = Boolean(includedRepo) || state.githubRepoSelection.has(key);
+  checkbox.disabled = Boolean(includedRepo);
+  checkbox.setAttribute("aria-label", `${includedRepo ? "Included" : "Select"} ${repo.fullName}`);
+  checkbox.addEventListener("change", () => {
+    if (checkbox.checked) state.githubRepoSelection.add(key);
+    else state.githubRepoSelection.delete(key);
+    renderAvailableGithubRepos(allRepos, options);
+  });
+
+  return item([
+    row([
+      div("repo-select-line", [
+        checkbox,
+        titleLine(repo.fullName, [
+          badge(repo.private ? "private" : "public"),
+          badge(repo.source === "vynodea-cloud" ? "vynodea app" : "custom app", repo.source === "vynodea-cloud" ? "ok" : "info"),
+          includedRepo ? badge("included", "ok") : badge("not included", "muted")
+        ])
+      ]),
+      div("actions", [
+        includedRepo
+          ? actionButton("Prepare Workspace", (e) => withLoading(e.currentTarget, () => prepareGithubWorkspace(includedRepo.id)), "primary")
+          : actionButton("Include in Runtime", (e) => withLoading(e.currentTarget, () => includeGithubRepos([repo])), "primary"),
+        linkButton("GitHub", repo.htmlUrl ?? `https://github.com/${repo.fullName}`)
+      ])
+    ]),
+    meta(`Default branch: ${repo.defaultBranch}. Agents only see repos included in this runtime.`),
+    code(repo.cloneUrl)
+  ]);
+}
+
+function batchIncludeButton(selected) {
+  const button = actionButton(selected.length ? `Include ${selected.length}` : "Include Selected", (e) => withLoading(e.currentTarget, () => includeGithubRepos(selected)), "primary");
+  button.disabled = selected.length === 0;
+  return button;
+}
+
+function includedGithubReposByName() {
+  return new Map((state.summary?.githubRepos ?? []).map((repo) => [repo.fullName.toLowerCase(), repo]));
+}
+
+async function includeGithubRepos(repos) {
+  const uniqueRepos = repos.filter((repo, index, all) => all.findIndex((item) => item.fullName.toLowerCase() === repo.fullName.toLowerCase()) === index);
+  if (!uniqueRepos.length) return;
   try {
-    await postJson("/admin/github/repos", {
-      fullName: repo.fullName,
-      cloneUrl: repo.cloneUrl,
-      defaultBranch: repo.defaultBranch,
-      installationId: repo.installationId,
-      visibility: repo.private ? "private" : "public"
-    });
-    toast(`Added ${repo.fullName}.`, "success");
+    for (const repo of uniqueRepos) {
+      await postJson("/admin/github/repos", {
+        fullName: repo.fullName,
+        cloneUrl: repo.cloneUrl,
+        defaultBranch: repo.defaultBranch,
+        installationId: repo.installationId,
+        visibility: repo.private ? "private" : "public"
+      });
+      state.githubRepoSelection.delete(repo.fullName.toLowerCase());
+    }
+    toast(`Included ${uniqueRepos.length} repositor${uniqueRepos.length === 1 ? "y" : "ies"} in this runtime.`, "success");
     await loadSummary();
+    await discoverGithubRepos();
   } catch (error) {
     toast(errorMessage(error), "error");
   }
@@ -1073,11 +1141,12 @@ async function testGithubAppConfig() {
 }
 
 async function deleteGithubRepo(repoSourceId) {
-  if (!confirm("Remove this repo source? Workspaces linked to it will remain but cannot be refreshed.")) return;
+  if (!confirm("Remove this repository from this runtime? Existing workspaces stay on disk, but agents will no longer see this repo as an available source.")) return;
   try {
     await fetchJsonDelete(`/admin/github/repos/${encodeURIComponent(repoSourceId)}`);
-    toast("Repo source removed.", "success");
+    toast("Repository removed from this runtime.", "success");
     await loadSummary();
+    await discoverGithubRepos();
   } catch (error) {
     toast(errorMessage(error), "error");
   }

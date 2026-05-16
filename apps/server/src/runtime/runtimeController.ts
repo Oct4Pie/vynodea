@@ -195,6 +195,25 @@ export class RuntimeController {
     return state.githubRepoSources;
   }
 
+  async listGithubBranches(input: { repoSourceId?: string; fullName?: string; authToken?: string }): Promise<{
+    repoSourceId: string;
+    fullName: string;
+    defaultBranch: string;
+    readOnly: true;
+    branches: Array<{ name: string; commitSha: string }>;
+  }> {
+    const state = await this.store.read();
+    const source = this.findGithubSource(state, input.repoSourceId, input.fullName);
+    const authToken = input.authToken ?? (usesHttpGitRemote(source.cloneUrl) ? await this.githubInstallationTokenForRepo(source, "clone") : undefined);
+    return {
+      repoSourceId: source.id,
+      fullName: source.fullName,
+      defaultBranch: source.targetBranch || source.defaultBranch,
+      readOnly: true,
+      branches: await this.listRemoteBranches(source.cloneUrl, authToken)
+    };
+  }
+
   async addGithubRepository(input: {
     fullName: string;
     cloneUrl?: string;
@@ -1542,9 +1561,34 @@ export class RuntimeController {
   private async githubInstallationTokenForRepo(repoSource: GitHubRepoSource, purpose: "clone" | "pull_request"): Promise<string | undefined> {
     const appConfig = await this.githubAppConfig();
     if (appConfig.installationToken) return appConfig.installationToken;
-    if (!appConfig.appId || !repoSource.installationId) return undefined;
-    if (!appConfig.privateKey && !this.config.githubAppPrivateKeyPath) return undefined;
+    if (!repoSource.installationId) return undefined;
+    if (!appConfig.appId) return this.cloudGithubInstallationTokenForRepo(repoSource, purpose);
+    if (!appConfig.privateKey && !this.config.githubAppPrivateKeyPath) return this.cloudGithubInstallationTokenForRepo(repoSource, purpose);
     return this.createGithubInstallationToken(repoSource, purpose);
+  }
+
+  private async cloudGithubInstallationTokenForRepo(repoSource: GitHubRepoSource, purpose: "clone" | "pull_request"): Promise<string | undefined> {
+    if (!repoSource.installationId) return undefined;
+    const profile = await loadSavedCloudProfile(this.config);
+    if (!profile) return undefined;
+    const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
+    if (!slug) throw new PolicyDeniedError(`Could not infer the runtime slug from ${profile.publicUrl}. Reconnect Vynodea Cloud from the GitHub screen.`);
+    const url = new URL(`/api/connectors/${encodeURIComponent(slug)}/github/installations/${encodeURIComponent(repoSource.installationId)}/access-token`, profile.controlUrl);
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${profile.connectorToken}`,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ fullName: repoSource.fullName, purpose }),
+      signal: AbortSignal.timeout(10_000)
+    });
+    const body = await responseJson(response);
+    if (!response.ok || typeof body.token !== "string") {
+      const detail = typeof body.error === "string" && body.error ? body.error : `HTTP ${response.status}`;
+      throw new PolicyDeniedError(`Could not create a Vynodea Cloud GitHub token for ${repoSource.fullName}: ${detail}`);
+    }
+    return body.token;
   }
 
   private async createGithubInstallationToken(repoSource: GitHubRepoSource, purpose: "clone" | "pull_request"): Promise<string> {
@@ -1845,6 +1889,22 @@ export class RuntimeController {
   private async cloneMirror(cloneUrl: string, mirrorPath: string, authToken?: string): Promise<void> {
     await withGitAskpass(path.dirname(path.dirname(mirrorPath)), authToken, async (env) => {
       await execa("git", ["clone", "--mirror", cloneUrl, mirrorPath], { env });
+    });
+  }
+
+  private async listRemoteBranches(cloneUrl: string, authToken?: string): Promise<Array<{ name: string; commitSha: string }>> {
+    return withGitAskpass(path.join(this.config.dataDir, "runtime"), authToken, async (env) => {
+      const result = await execa("git", ["ls-remote", "--heads", cloneUrl], { env });
+      return result.stdout
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [commitSha, ref] = line.split(/\s+/u);
+          return { name: ref.replace(/^refs\/heads\//u, ""), commitSha };
+        })
+        .filter((branch) => branch.name && branch.commitSha)
+        .sort((left, right) => left.name.localeCompare(right.name));
     });
   }
 
@@ -2548,6 +2608,71 @@ function detectMimeType(filePath: string, buffer: Buffer): string {
 
 function usesHttpGitRemote(cloneUrl: string): boolean {
   return /^https?:\/\//iu.test(cloneUrl);
+}
+
+interface RuntimeCloudProfile {
+  name: string;
+  controlUrl: string;
+  publicUrl: string;
+  mcpUrl: string;
+  registerUrl: string;
+  connectorToken: string;
+}
+
+async function loadSavedCloudProfile(config: RuntimeConfig): Promise<RuntimeCloudProfile | undefined> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await fs.readFile(path.join(config.dataDir, "cloud.json"), "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+  if (!isRecord(parsed)) return undefined;
+  const profiles = isRecord(parsed.profiles) ? parsed.profiles : {};
+  const current = typeof parsed.current === "string" && parsed.current ? parsed.current : Object.keys(profiles)[0];
+  return current ? cloudProfileFromRecord(profiles[current]) : undefined;
+}
+
+function cloudProfileFromRecord(input: unknown): RuntimeCloudProfile | undefined {
+  if (!isRecord(input)) return undefined;
+  const name = stringField(input, "name");
+  const controlUrl = stringField(input, "controlUrl");
+  const publicUrl = stringField(input, "publicUrl");
+  const mcpUrl = stringField(input, "mcpUrl");
+  const registerUrl = stringField(input, "registerUrl");
+  const connectorToken = stringField(input, "connectorToken");
+  if (!name || !controlUrl || !publicUrl || !mcpUrl || !registerUrl || !connectorToken) return undefined;
+  return { name, controlUrl, publicUrl, mcpUrl, registerUrl, connectorToken };
+}
+
+function runtimeSlugFromPublicUrl(publicUrl: string): string | undefined {
+  try {
+    const [label] = new URL(publicUrl).hostname.split(".");
+    const slug = label?.endsWith("-rt") ? label.slice(0, -"rt".length - 1) : label?.startsWith("rt-") ? label.slice("rt-".length) : label;
+    return slug || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function responseJson(response: Response): Promise<Record<string, unknown>> {
+  const text = await response.text();
+  if (!text) return {};
+  try {
+    const parsed = JSON.parse(text);
+    return isRecord(parsed) ? parsed : {};
+  } catch {
+    return { error: text.slice(0, 300) };
+  }
+}
+
+function stringField(input: Record<string, unknown>, key: string): string | undefined {
+  const value = input[key];
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function isRecord(input: unknown): input is Record<string, unknown> {
+  return typeof input === "object" && input !== null && !Array.isArray(input);
 }
 
 function installCommand(packageManager: string): string {
