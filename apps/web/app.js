@@ -1016,7 +1016,7 @@ function renderAvailableGithubRepos(repos, options) {
             for (const repo of includeable) state.githubRepoSelection.add(repo.fullName.toLowerCase());
             renderAvailableGithubRepos(repos, options);
           }),
-          actionButton("Clear", () => {
+          actionButton("Clear Selection", () => {
             state.githubRepoSelection.clear();
             renderAvailableGithubRepos(repos, options);
           }),
@@ -1039,9 +1039,19 @@ function availableGithubRepoItem(repo, included, allRepos, options) {
   const checkbox = document.createElement("input");
   checkbox.type = "checkbox";
   checkbox.checked = Boolean(includedRepo) || state.githubRepoSelection.has(key);
-  checkbox.disabled = Boolean(includedRepo);
-  checkbox.setAttribute("aria-label", `${includedRepo ? "Included" : "Select"} ${repo.fullName}`);
-  checkbox.addEventListener("change", () => {
+  checkbox.setAttribute("aria-label", `${includedRepo ? "Remove" : "Select"} ${repo.fullName}`);
+  checkbox.addEventListener("change", async () => {
+    if (includedRepo) {
+      if (checkbox.checked) return;
+      checkbox.disabled = true;
+      try {
+        await removeGithubRepoFromRuntime(includedRepo.id, { confirmRemoval: false });
+      } catch (error) {
+        checkbox.checked = true;
+        checkbox.disabled = false;
+      }
+      return;
+    }
     if (checkbox.checked) state.githubRepoSelection.add(key);
     else state.githubRepoSelection.delete(key);
     renderAvailableGithubRepos(allRepos, options);
@@ -1141,7 +1151,12 @@ async function testGithubAppConfig() {
 }
 
 async function deleteGithubRepo(repoSourceId) {
-  if (!confirm("Remove this repository from this runtime? Existing workspaces stay on disk, but agents will no longer see this repo as an available source.")) return;
+  await removeGithubRepoFromRuntime(repoSourceId, { confirmRemoval: true });
+}
+
+async function removeGithubRepoFromRuntime(repoSourceId, options = {}) {
+  const confirmRemoval = options.confirmRemoval !== false;
+  if (confirmRemoval && !confirm("Remove this repository from this runtime? Existing workspaces stay on disk, but agents will no longer see this repo as an available source.")) return;
   try {
     await fetchJsonDelete(`/admin/github/repos/${encodeURIComponent(repoSourceId)}`);
     toast("Repository removed from this runtime.", "success");
@@ -1149,6 +1164,7 @@ async function deleteGithubRepo(repoSourceId) {
     await discoverGithubRepos();
   } catch (error) {
     toast(errorMessage(error), "error");
+    throw error;
   }
 }
 
