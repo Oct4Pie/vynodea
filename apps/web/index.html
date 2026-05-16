@@ -328,6 +328,10 @@
                 <div><h2>Choose Repositories</h2><p class="panel-note">Select which GitHub App repositories this runtime exposes to MCP clients.</p></div>
                 <span id="github-app-repo-state" class="badge muted">checking</span>
               </div>
+              <div class="repo-search">
+                <label class="field-label" for="github-app-repo-search">Search</label>
+                <input id="github-app-repo-search" type="search" autocomplete="off" placeholder="owner, repo, branch">
+              </div>
               <div id="github-app-repos" class="list"></div>
             </section>
           </div>
@@ -335,6 +339,10 @@
             <div class="panel-header">
               <div><h2>Included in This Runtime</h2><p id="github-status" class="panel-note">Repos visible to MCP GitHub tools and available for isolated workspaces.</p></div>
               <span id="github-repo-count" class="badge">0</span>
+            </div>
+            <div class="repo-search repo-search-inline">
+              <label class="field-label" for="github-included-repo-search">Search</label>
+              <input id="github-included-repo-search" type="search" autocomplete="off" placeholder="included repositories">
             </div>
             <details class="manual-add">
               <summary>Add by owner/repo</summary>

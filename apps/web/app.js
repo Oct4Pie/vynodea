@@ -5,7 +5,11 @@ const state = {
   currentWorkspaceId: null,
   currentTab: "overview",
   githubAppConfig: null,
-  githubRepoSelection: new Set()
+  githubRepoSelection: new Set(),
+  githubAppRepos: [],
+  githubAppRepoOptions: { state: "idle", message: "" },
+  githubAppRepoQuery: "",
+  githubIncludedRepoQuery: ""
 };
 
 let cloudSetupPoll = null;
@@ -69,8 +73,10 @@ const refs = {
   saveGithubApp: byId("save-github-app"),
   testGithubApp: byId("test-github-app"),
   githubInstallLink: byId("github-install-link"),
+  githubAppRepoSearch: byId("github-app-repo-search"),
   githubAppRepoState: byId("github-app-repo-state"),
   githubAppRepos: byId("github-app-repos"),
+  githubIncludedRepoSearch: byId("github-included-repo-search"),
   auditCount: byId("audit-count"),
   audit: byId("audit"),
   approvalCount: byId("approval-count"),
@@ -89,6 +95,14 @@ refs.copyMcp.addEventListener("click", () => void copyMcpUrl());
 refs.workspaceForm.addEventListener("submit", (event) => void createWorkspace(event));
 refs.githubRepoForm.addEventListener("submit", (event) => void addGithubRepo(event));
 refs.githubTokenForm.addEventListener("submit", (event) => event.preventDefault());
+refs.githubAppRepoSearch?.addEventListener("input", () => {
+  state.githubAppRepoQuery = refs.githubAppRepoSearch.value;
+  renderAvailableGithubRepos(state.githubAppRepos, state.githubAppRepoOptions);
+});
+refs.githubIncludedRepoSearch?.addEventListener("input", () => {
+  state.githubIncludedRepoQuery = refs.githubIncludedRepoSearch.value;
+  renderGithub(state.summary?.githubRepos ?? [], state.summary?.githubStatus);
+});
 refs.wsPreviewForm.addEventListener("submit", (event) => void openPreview(event));
 refs.approvalSecretForm.addEventListener("submit", (event) => void saveApprovalSecret(event));
 refs.approvalSecret.value = state.approvalSecret;
@@ -849,7 +863,9 @@ function approvalActions(approval) {
 }
 
 function renderGithub(repos, githubStatus) {
-  refs.githubRepoCount.textContent = String(repos.length);
+  const query = normalizeSearchQuery(state.githubIncludedRepoQuery);
+  const visibleRepos = filterGithubRepos(repos, query);
+  refs.githubRepoCount.textContent = query ? `${visibleRepos.length}/${repos.length}` : String(repos.length);
   refs.githubStatus.textContent = githubStatus?.createsRemotePr
     ? "MCP clients can list these repos, inspect branches read-only, prepare workspaces, and draft PRs."
     : githubStatus?.cloud?.configured
@@ -858,7 +874,7 @@ function renderGithub(repos, githubStatus) {
         ? "Custom GitHub App is configured. Choose repositories above after installation."
         : "Connect Vynodea Cloud or configure a self-hosted GitHub App.";
   refs.githubRepos.replaceChildren(
-    ...repos.map((repo) =>
+    ...visibleRepos.map((repo) =>
       item([
         row([
           titleLine(repo.fullName, [badge(repo.status, repo.status === "available" ? "ok" : "danger"), badge(repo.visibility ?? "unknown")]),
@@ -874,6 +890,7 @@ function renderGithub(repos, githubStatus) {
     )
   );
   if (!repos.length) refs.githubRepos.append(empty("Select repositories above to include them in this runtime."));
+  else if (!visibleRepos.length) refs.githubRepos.append(empty(`No included repositories match "${state.githubIncludedRepoQuery.trim()}".`));
 }
 
 function renderGithubApp() {
@@ -995,25 +1012,30 @@ async function discoverGithubRepos() {
 }
 
 function renderAvailableGithubRepos(repos, options) {
+  state.githubAppRepos = repos;
+  state.githubAppRepoOptions = options;
+  const query = normalizeSearchQuery(state.githubAppRepoQuery);
+  const visibleRepos = filterGithubRepos(repos, query);
   if (refs.githubAppRepoState) {
     const tone = options.state === "ok" ? "ok" : options.state === "error" ? "danger" : options.state === "checking" ? "info" : "muted";
-    refs.githubAppRepoState.textContent = options.state === "ok" ? `${repos.length}` : options.state === "checking" ? "checking" : options.state === "error" ? "error" : "none";
+    refs.githubAppRepoState.textContent = options.state === "ok" ? (query ? `${visibleRepos.length}/${repos.length}` : `${repos.length}`) : options.state === "checking" ? "checking" : options.state === "error" ? "error" : "none";
     refs.githubAppRepoState.className = `badge ${tone}`;
   }
   const included = includedGithubReposByName();
   const includeable = repos.filter((repo) => !included.has(repo.fullName.toLowerCase()));
+  const visibleIncludeable = visibleRepos.filter((repo) => !included.has(repo.fullName.toLowerCase()));
   const selected = includeable.filter((repo) => state.githubRepoSelection.has(repo.fullName.toLowerCase()));
-  const visibleIncludedCount = repos.filter((repo) => included.has(repo.fullName.toLowerCase())).length;
+  const visibleIncludedCount = visibleRepos.filter((repo) => included.has(repo.fullName.toLowerCase())).length;
   const toolbar = div("repo-picker-toolbar", [
     meta(
       repos.length
-        ? `${visibleIncludedCount} included in this runtime. ${selected.length} selected.`
+        ? `${visibleRepos.length} shown · ${visibleIncludedCount} included · ${selected.length} selected`
         : options.message
     ),
     repos.length
       ? div("actions", [
           actionButton("Select All", () => {
-            for (const repo of includeable) state.githubRepoSelection.add(repo.fullName.toLowerCase());
+            for (const repo of visibleIncludeable) state.githubRepoSelection.add(repo.fullName.toLowerCase());
             renderAvailableGithubRepos(repos, options);
           }),
           actionButton("Clear Selection", () => {
@@ -1026,11 +1048,12 @@ function renderAvailableGithubRepos(repos, options) {
   ]);
   refs.githubAppRepos.replaceChildren(
     toolbar,
-    ...repos.map((repo) =>
+    ...visibleRepos.map((repo) =>
       availableGithubRepoItem(repo, included, repos, options)
     )
   );
   if (!repos.length) refs.githubAppRepos.append(empty(options.message));
+  else if (!visibleRepos.length) refs.githubAppRepos.append(empty(`No repositories match "${state.githubAppRepoQuery.trim()}".`));
 }
 
 function availableGithubRepoItem(repo, included, allRepos, options) {
@@ -1087,6 +1110,37 @@ function batchIncludeButton(selected) {
 
 function includedGithubReposByName() {
   return new Map((state.summary?.githubRepos ?? []).map((repo) => [repo.fullName.toLowerCase(), repo]));
+}
+
+function normalizeSearchQuery(value) {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function filterGithubRepos(repos, query) {
+  if (!query.length) return repos;
+  return repos.filter((repo) => {
+    const haystack = [
+      repo.fullName,
+      repo.owner,
+      repo.repo,
+      repo.cloneUrl,
+      repo.htmlUrl,
+      repo.defaultBranch,
+      repo.targetBranch,
+      repo.visibility,
+      repo.private ? "private" : "public",
+      repo.source,
+      repo.status
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return query.every((part) => haystack.includes(part));
+  });
 }
 
 async function includeGithubRepos(repos) {

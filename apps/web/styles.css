@@ -770,6 +770,29 @@ select:focus {
   align-items: end;
   padding-top: 0;
 }
+.repo-search {
+  display: grid;
+  grid-template-columns: auto minmax(12rem, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md) 0;
+}
+.repo-search-inline {
+  padding-top: var(--space-md);
+}
+.repo-search .field-label {
+  margin: 0;
+}
+.repo-search input[type="search"] {
+  min-width: 0;
+  padding-left: 2.1rem;
+  background-image:
+    linear-gradient(45deg, transparent 0, transparent 47%, var(--text-tertiary) 48%, var(--text-tertiary) 52%, transparent 53%),
+    radial-gradient(circle at 42% 42%, transparent 0, transparent 31%, var(--text-tertiary) 32%, var(--text-tertiary) 44%, transparent 45%);
+  background-position: 1rem 55%, 0.7rem center;
+  background-repeat: no-repeat;
+  background-size: 0.55rem 0.55rem, 0.9rem 0.9rem;
+}
 .repo-picker-toolbar {
   display: flex;
   align-items: center;
@@ -779,6 +802,10 @@ select:focus {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--surface-raised);
+}
+.repo-picker-toolbar > .meta {
+  flex: 1 1 auto;
+  min-width: 8rem;
 }
 .repo-select-line {
   display: flex;
@@ -1400,6 +1427,9 @@ code {
   .repo-picker-toolbar {
     align-items: stretch;
     flex-direction: column;
+  }
+  .repo-search {
+    grid-template-columns: 1fr;
   }
   .actions {
     justify-content: flex-start;
