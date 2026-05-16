@@ -722,6 +722,9 @@ test("github repo sources prepare single-branch workspaces without remotes", asy
       assert.equal(branches.readOnly, true);
 
       const workspace = await controller.prepareGithubWorkspace({ repoSourceId: source.id, workspaceName: "acme-main" });
+      const sameWorkspace = await controller.prepareGithubWorkspace({ repoSourceId: source.id, workspaceName: "acme-main-again" });
+      assert.equal(sameWorkspace.id, workspace.id);
+      assert.equal((await controller.listWorkspaces()).filter((item) => item.source?.repoSourceId === source.id).length, 1);
 
       assert.equal(workspace.source?.kind, "github");
       assert.equal(workspace.source?.fullName, "acme/app");

@@ -275,6 +275,15 @@ export class RuntimeController {
     const source = this.findGithubSource(state, input.repoSourceId, input.fullName);
     const targetBranch = normalizeTargetBranch(input.targetBranch ?? source.targetBranch ?? source.defaultBranch);
     const now = new Date().toISOString();
+    const existingWorkspaceSource = state.gitWorkspaceSources.find((item) => item.repoSourceId === source.id && item.targetBranch === targetBranch);
+    const existingWorkspace = existingWorkspaceSource ? state.workspaces.find((workspace) => workspace.id === existingWorkspaceSource.workspaceId) : undefined;
+    if (existingWorkspace) {
+      existingWorkspace.lastUsedAt = now;
+      state.currentWorkspaceId = existingWorkspace.id;
+      await this.store.write(state);
+      this.logger.info("GitHub workspace already prepared", { workspaceId: existingWorkspace.id, repoSourceId: source.id, targetBranch });
+      return attachWorkspaceSource(existingWorkspace, state);
+    }
     const projectName = input.projectName ?? source.fullName;
     const projectSlug = slugify(projectName);
     let project = state.projects.find((item) => item.slug === projectSlug);
