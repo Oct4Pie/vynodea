@@ -239,7 +239,7 @@
               <!-- Tab: Connections -->
               <div class="ws-content" id="ws-tab-connections">
                 <section class="panel">
-                  <div class="panel-header"><div><h2>GitHub Source</h2><p class="panel-note">Linked repository for this workspace.</p></div></div>
+                  <div class="panel-header"><div><h2>Workspace Source</h2><p class="panel-note">Shows whether this workspace is local, template-created, or connected to a source repository.</p></div></div>
                   <div id="ws-github-source" class="detail-list"></div>
                 </section>
               </div>
@@ -267,7 +267,7 @@
                     </form>
                     <div class="quick-actions">
                       <button type="button" id="ws-commit-all" class="btn-primary">Commit All</button>
-                      <button type="button" id="ws-refresh-origin">Fetch Latest Changes</button>
+                      <button type="button" id="ws-refresh-origin">Refresh GitHub Source</button>
                     </div>
                   </section>
                 </div>
@@ -290,7 +290,7 @@
           <div class="grid two">
             <section class="panel">
               <div class="panel-header">
-                <div><h2>Step 1 — Connect GitHub</h2><p id="github-app-status" class="panel-note">Enable private repository access and PR publishing.</p></div>
+                <div><h2>GitHub Integration</h2><p id="github-app-status" class="panel-note">GitHub is optional. Use it to import repositories, refresh source-backed workspaces, and publish PRs.</p></div>
                 <span id="github-config-badge" class="badge">not configured</span>
               </div>
               <div id="github-cloud-card" class="connection-card"></div>
@@ -409,7 +409,7 @@
                 <div>
                   <label class="field-label" for="approval-secret">Approval Password</label>
                   <input id="approval-secret" type="password" autocomplete="new-password" placeholder="choose a local approval password">
-                  <p class="field-help">Stored on this machine and used to approve or deny sensitive actions from the dashboard.</p>
+                  <p class="field-help">Saved for this browser session and used to approve or deny sensitive actions from the dashboard.</p>
                 </div>
                 <button id="save-approval-secret" type="submit" class="btn-primary">Set Password</button>
               </form>

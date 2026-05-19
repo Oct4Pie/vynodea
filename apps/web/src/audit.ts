@@ -1,0 +1,37 @@
+import { badge, code, empty, item, meta, row, titleLine } from "./dom.js";
+import { formatDate, riskTone } from "./format.js";
+import type { JsonRecord } from "./types.js";
+
+export interface AuditRenderDeps {
+  refs: JsonRecord;
+}
+
+export function renderRecentAudit(entries: JsonRecord[], deps: AuditRenderDeps): void {
+  const recent = entries.slice(0, 6);
+  deps.refs.recentAuditCount.textContent = String(recent.length);
+  renderAuditEntries(recent, deps.refs.recentAudit);
+}
+
+export function renderAudit(entries: JsonRecord[], deps: AuditRenderDeps): void {
+  deps.refs.auditCount.textContent = String(entries.length);
+  renderAuditEntries(entries, deps.refs.audit);
+}
+
+function renderAuditEntries(entries: JsonRecord[], target: HTMLElement): void {
+  target.replaceChildren(
+    ...entries.map((entry) =>
+      item([
+        row([
+          titleLine(entry.tool, [
+            badge(entry.result, entry.result === "success" ? "ok" : "danger"),
+            badge(entry.risk, riskTone(entry.risk))
+          ]),
+          meta(formatDate(entry.timestamp))
+        ]),
+        entry.error ? meta(entry.error) : code(entry.argsHash),
+        meta(entry.clientId)
+      ])
+    )
+  );
+  if (!entries.length) target.append(empty("No activity yet. Actions performed by clients will appear here."));
+}

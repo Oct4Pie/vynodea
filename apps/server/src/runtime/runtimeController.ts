@@ -1557,9 +1557,9 @@ export class RuntimeController {
     const branchName = normalizePrBranchName(input.branchName || title, workspace.id);
     const targetBranch = normalizeTargetBranch(input.targetBranch ?? workspaceSource?.targetBranch ?? "main");
     const paths = input.paths?.length ? input.paths.map(normalizeWorkspaceRelativePath) : undefined;
-    const baseSha = await this.gitHeadSha(workspace);
+    const baseSha = workspaceSource?.baseSha ?? (await this.gitHeadSha(workspace));
     const workRef = await this.gitCurrentBranch(workspace);
-    const diff = await this.diffForDraft(workspace, paths);
+    const diff = await this.diffForDraft(workspace, paths, baseSha);
     const draftId = id("prdraft");
     const diffPath = path.join(workspace.rootPath, ".runtime", "pr-drafts", `${draftId}.diff`);
     await fs.mkdir(path.dirname(diffPath), { recursive: true });
@@ -1956,10 +1956,11 @@ export class RuntimeController {
     return diffDelta(before, after);
   }
 
-  async gitDiff(workspace = undefined as Workspace | undefined, input: { path?: string } = {}): Promise<string> {
+  async gitDiff(workspace = undefined as Workspace | undefined, input: { path?: string; baseRef?: string } = {}): Promise<string> {
     const current = workspace ?? (await this.currentWorkspace());
     const pathspec = input.path ? normalizeWorkspaceRelativePath(input.path) : ".";
-    const result = await execa("git", ["diff", "--", pathspec], { cwd: current.repoPath, reject: false });
+    const diffArgs = input.baseRef ? ["diff", input.baseRef, "--", pathspec] : ["diff", "--", pathspec];
+    const result = await execa("git", diffArgs, { cwd: current.repoPath, reject: false });
     const untracked = await execa("git", ["ls-files", "--others", "--exclude-standard", "--", pathspec], { cwd: current.repoPath, reject: false });
     if (!untracked.stdout.trim()) return result.stdout;
     const fileDiffs: string[] = [result.stdout].filter(Boolean);
@@ -1983,11 +1984,11 @@ export class RuntimeController {
     return result.stdout.trim() || undefined;
   }
 
-  private async diffForDraft(workspace: Workspace, paths?: string[]): Promise<string> {
-    if (!paths?.length) return this.gitDiff(workspace);
+  private async diffForDraft(workspace: Workspace, paths?: string[], baseRef?: string): Promise<string> {
+    if (!paths?.length) return this.gitDiff(workspace, { baseRef });
     const chunks: string[] = [];
     for (const filePath of paths) {
-      chunks.push(await this.gitDiff(workspace, { path: filePath }));
+      chunks.push(await this.gitDiff(workspace, { path: filePath, baseRef }));
     }
     return chunks.filter(Boolean).join("\n");
   }

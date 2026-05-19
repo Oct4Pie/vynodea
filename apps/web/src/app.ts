@@ -1,0 +1,856 @@
+import { fetchJson, fetchJsonDelete, fetchText, postJson } from "./api.js";
+import { localMcpUrl, preferredClientUrl, remoteMcpUrl } from "./clientUrls.js";
+import { renderAudit, renderRecentAudit } from "./audit.js";
+import { renderApprovals } from "./approvals.js";
+import { renderWorkspaceDiff } from "./diffViewer.js";
+import { actionButton, badge, byId, checkIcon, code, detail, div, empty, escapeHtml, eventElement, formString, item, linkButton, meta, option, p, row, span, stat, strong, titleLine } from "./dom.js";
+import { errorMessage, formatBytes, formatDate, riskTone, statusBadgeClass, statusTone } from "./format.js";
+import { renderGithubAppConfig } from "./githubAppConfig.js";
+import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
+import { renderAvailableGithubRepos as renderGithubAvailableRepoPicker } from "./githubAvailableRepos.js";
+import * as githubRepoActions from "./githubRepoActions.js";
+import { renderGithubIncludedRepos } from "./githubIncludedRepos.js";
+import { filterGithubRepos, normalizeSearchQuery } from "./githubFilters.js";
+import { renderGitTab as renderWorkspaceGitTab } from "./gitTab.js";
+import * as workspaceGitActions from "./workspaceGitActions.js";
+import { copyText as copyTextValue, setOutput as setOutputValue, setStatus as setStatusValue, toast as showToast, withLoading as runWithLoading } from "./uiState.js";
+import { createWorkspacePrDraft as createWorkspacePrDraftAction, loadPrDraftDiff as loadPrDraftDiffAction, prefillPrDraftForm as prefillPrDraftFormAction, publishPrDraft as publishPrDraftAction } from "./prDraftActions.js";
+import { renderClientSetup, renderOverviewActions, renderSetup, renderStats } from "./overview.js";
+import { activateWorkspaceTab, navigate, parseHash, populateWorkspaceSidebar, updateGlobalSidebarActive } from "./router.js";
+import type { OverviewRenderDeps } from "./overview.js";
+import { closePreview as closePreviewAction, loadProcessLogs as loadProcessLogsAction, loadServiceLogs as loadServiceLogsAction, openPreview as openPreviewAction, serviceAction as serviceActionCommand, stopProcess as stopProcessAction } from "./workspaceActions.js";
+import { renderActiveWorkspaceCard, renderTemplates, renderWorkspaces } from "./workspaces.js";
+import { findExistingWorkspace } from "./workspaceIdentity.js";
+import { renderWsGithubSource, renderWsPrDrafts, renderWsPreviews, renderWsProcesses, renderWsServices } from "./workspacePanels.js";
+import type { ButtonLike, DomChild, JsonRecord, LoadingTarget, RouteScreen } from "./types.js";
+
+const state: JsonRecord = {
+  summary: null,
+  approvalSecret: sessionStorage.getItem("vynodea.approvalSecret") ?? "",
+  currentScreen: "overview",
+  currentWorkspaceId: null,
+  currentTab: "overview",
+  githubAppConfig: null,
+  githubRepoSelection: new Set(),
+  workspaceSearch: "",
+  githubAppRepos: [],
+  githubAppRepoOptions: { state: "idle", message: "" },
+  githubAppRepoQuery: "",
+  githubIncludedRepoQuery: "",
+  pendingActions: new Set()
+};
+
+
+const SCREENS = ["overview", "workspaces", "workspace-detail", "github", "audit", "settings"];
+const WORKSPACE_TABS = ["overview", "logs", "review", "connections", "git"];
+
+const refs: JsonRecord = {
+  status: byId("status"),
+  refresh: byId("refresh"),
+  copyMcp: byId("copy-mcp"),
+  globalSidebar: byId("global-sidebar"),
+  workspaceSidebar: byId("workspace-sidebar"),
+  wsDetailName: byId("ws-detail-name"),
+  wsDetailStatus: byId("ws-detail-status"),
+  wsDetailMark: byId("ws-detail-mark"),
+  overviewStats: byId("overview-stats"),
+  overviewActions: byId("overview-actions"),
+  setupState: byId("setup-state"),
+  setupList: byId("setup-list"),
+  clientSetupState: byId("client-setup-state"),
+  clientSetupCards: byId("client-setup-cards"),
+  activeWorkspaceCard: byId("active-workspace-card"),
+  recentAudit: byId("recent-audit"),
+  recentAuditCount: byId("recent-audit-count"),
+  workspaceCount: byId("workspace-count"),
+  workspaces: byId("workspaces"),
+  workspaceForm: byId("workspace-form"),
+  workspaceTemplate: byId("workspace-template"),
+  wsInfo: byId("ws-info"),
+  wsStorage: byId("ws-storage"),
+  wsStorageState: byId("ws-storage-state"),
+  wsProcessCount: byId("ws-process-count"),
+  wsProcesses: byId("ws-processes"),
+  wsServiceCount: byId("ws-service-count"),
+  wsServices: byId("ws-services"),
+  wsPreviewCount: byId("ws-preview-count"),
+  wsPreviews: byId("ws-previews"),
+  wsPreviewForm: byId("ws-preview-form"),
+  wsPrCount: byId("ws-pr-count"),
+  wsPrDrafts: byId("ws-pr-drafts"),
+  wsGithubSource: byId("ws-github-source"),
+  wsDiffOutput: byId("ws-diff-output"),
+  wsLoadDiff: byId("ws-load-diff"),
+  wsGitInfo: byId("ws-git-info"),
+  wsGitStatus: byId("ws-git-status"),
+  wsCommitForm: byId("ws-commit-form"),
+  githubStatus: byId("github-status"),
+  githubRepoCount: byId("github-repo-count"),
+  githubRepos: byId("github-repos"),
+  githubRepoForm: byId("github-repo-form"),
+  githubTokenForm: byId("github-token-form"),
+  githubAuthToken: byId("github-auth-token"),
+  githubAppStatus: byId("github-app-status"),
+  githubConfigBadge: byId("github-config-badge"),
+  githubCloudCard: byId("github-cloud-card"),
+  githubAppForm: byId("github-app-form"),
+  githubAppId: byId("github-app-id"),
+  githubAppSlug: byId("github-app-slug"),
+  githubAppPrivateKey: byId("github-app-private-key"),
+  githubInstallationToken: byId("github-installation-token"),
+  saveGithubApp: byId("save-github-app"),
+  testGithubApp: byId("test-github-app"),
+  githubInstallLink: byId("github-install-link"),
+  githubAppRepoSearch: byId("github-app-repo-search"),
+  githubAppRepoState: byId("github-app-repo-state"),
+  githubAppRepos: byId("github-app-repos"),
+  githubIncludedRepoSearch: byId("github-included-repo-search"),
+  workspaceSearch: byId("workspace-search"),
+  auditCount: byId("audit-count"),
+  audit: byId("audit"),
+  approvalCount: byId("approval-count"),
+  approvals: byId("approvals"),
+  approvalSecretForm: byId("approval-secret-form"),
+  approvalSecret: byId("approval-secret"),
+  saveApprovalSecret: byId("save-approval-secret"),
+  output: byId("output"),
+  outputSubtitle: byId("output-subtitle"),
+  settingsLoadDiff: byId("settings-load-diff")
+};
+
+function actionLockKey(action, ...parts) {
+  return `${action}:${parts
+    .map((part) => String(part ?? "").trim())
+    .filter(Boolean)
+    .join("|")}`;
+}
+
+function pluralize(count, singular, plural) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function overviewDeps(): OverviewRenderDeps {
+  return { refs, navigate, preferredClientUrl, localMcpUrl, remoteMcpUrl, pluralize, copyText, toast };
+}
+
+function workspaceRenderDeps() {
+  return {
+    refs,
+    workspaceSearch: state.workspaceSearch,
+    navigate,
+    withLoading,
+    actionLockKey,
+    postAndRefresh,
+    refreshGithubWorkspace
+  };
+}
+
+function approvalRenderDeps() {
+  return {
+    refs,
+    passwordReady: Boolean(state.summary?.runtime?.approvalRespondEnabled),
+    navigate,
+    withLoading,
+    actionLockKey,
+    respondApproval
+  };
+}
+
+function workspacePanelDeps() {
+  return {
+    refs,
+    workspaceId: state.currentWorkspaceId,
+    withLoading,
+    actionLockKey,
+    loadProcessLogs,
+    stopProcess,
+    serviceAction,
+    loadServiceLogs,
+    closePreview,
+    loadPrDraftDiff,
+    publishPrDraft
+  };
+}
+
+function workspaceActionDeps() {
+  return { postAndRefresh, setOutput, navigate, withLoading, actionLockKey };
+}
+
+function prDraftActionDeps() {
+  return {
+    currentWorkspaceId: state.currentWorkspaceId,
+    withLoading,
+    toast,
+    loadSummary,
+    renderWorkspaceDetail,
+    setOutput,
+    navigate
+  };
+}
+
+function workspaceGitActionDeps() {
+  return {
+    currentWorkspaceId: state.currentWorkspaceId,
+    refs,
+    withLoading,
+    actionLockKey,
+    postAndRefresh,
+    toast,
+    renderGitTab,
+    renderWorkspaceDiff: (text) => renderWorkspaceDiff(text, {
+      target: refs.wsDiffOutput,
+      workspaceId: state.currentWorkspaceId,
+      copyText,
+      fetchText,
+      toast
+    })
+  };
+}
+
+function githubIncludedRepoDeps() {
+  return {
+    refs,
+    queryText: state.githubIncludedRepoQuery,
+    navigate,
+    withLoading,
+    actionLockKey,
+    workspaceForRepo: githubWorkspaceForRepo,
+    prepareWorkspace: prepareGithubWorkspace,
+    deleteRepo: deleteGithubRepo
+  };
+}
+
+function githubRepoActionDeps() {
+  return {
+    selection: state.githubRepoSelection,
+    loadSummary,
+    discoverGithubRepos,
+    postAndRefresh,
+    toast,
+    navigate,
+    confirm: window.confirm.bind(window)
+  };
+}
+
+function githubAvailableRepoDeps() {
+  return {
+    refs,
+    includedReposByName: includedGithubReposByName,
+    workspaceForRepo: githubWorkspaceForRepo,
+    navigate,
+    withLoading,
+    actionLockKey,
+    includeRepos: includeGithubRepos,
+    prepareWorkspace: prepareGithubWorkspace,
+    deleteRepo: deleteGithubRepo,
+    rerender: () => renderAvailableGithubRepos(state.githubAppRepos, state.githubAppRepoOptions)
+  };
+}
+
+// Global event listeners
+refs.refresh.addEventListener("click", () => void loadSummary());
+refs.copyMcp.addEventListener("click", () => void copyMcpUrl());
+refs.workspaceForm.addEventListener("submit", (event) => void createWorkspace(event));
+refs.workspaceSearch?.addEventListener("input", () => {
+  state.workspaceSearch = (refs.workspaceSearch as HTMLInputElement).value;
+  renderWorkspaces(state.summary?.workspaces ?? [], state.summary?.activeWorkspace, workspaceRenderDeps());
+});
+refs.githubRepoForm.addEventListener("submit", (event) => void addGithubRepo(event));
+refs.githubTokenForm.addEventListener("submit", (event) => event.preventDefault());
+refs.githubAppRepoSearch?.addEventListener("input", () => {
+  state.githubAppRepoQuery = (refs.githubAppRepoSearch as HTMLInputElement).value;
+  renderAvailableGithubRepos(state.githubAppRepos, state.githubAppRepoOptions);
+});
+refs.githubIncludedRepoSearch?.addEventListener("input", () => {
+  state.githubIncludedRepoQuery = (refs.githubIncludedRepoSearch as HTMLInputElement).value;
+  renderGithubIncludedRepos(state.summary?.githubRepos ?? [], state.summary?.githubStatus, githubIncludedRepoDeps());
+});
+refs.wsPreviewForm.addEventListener("submit", (event) => void openPreview(event));
+refs.approvalSecretForm.addEventListener("submit", (event) => void saveApprovalSecret(event));
+refs.approvalSecret.value = state.approvalSecret;
+refs.settingsLoadDiff?.addEventListener("click", () => void loadDiff());
+refs.wsLoadDiff?.addEventListener("click", () => void loadWorkspaceDiff());
+
+// Git tab actions
+refs.wsCommitForm?.addEventListener("submit", (event) => void commitWorkspace(event));
+byId("ws-commit-all")?.addEventListener("click", () => void commitAllWorkspace());
+byId("ws-refresh-origin")?.addEventListener("click", () => void refreshOriginWorkspace());
+
+// GitHub App config
+refs.saveGithubApp?.addEventListener("click", () => void saveGithubAppConfig());
+refs.testGithubApp?.addEventListener("click", () => void testGithubAppConfig());
+
+// Workspace PR Draft form
+byId("ws-pr-draft-form")?.addEventListener("submit", (event) => void createWorkspacePrDraft(event));
+
+byId("overview-stop-processes")?.addEventListener("click", async () => {
+  const running = state.summary?.processes?.filter((p) => p.status === "running") ?? [];
+  if (!running.length) {
+    toast("No running processes.", "info");
+    return;
+  }
+  for (const p of running) {
+    try {
+      await postJson(`/admin/processes/${encodeURIComponent(p.id)}/stop`, {});
+    } catch {
+      // ignore individual failures
+    }
+  }
+  toast(`Stopped ${running.length} process(es).`, "success");
+  await loadSummary();
+});
+
+// Sidebar navigation
+document.querySelectorAll<HTMLElement>("#global-sidebar .nav-link").forEach((link) => {
+  link.addEventListener("click", (e) => {
+    const screen = link.dataset.screen;
+    if (screen && SCREENS.includes(screen)) {
+      e.preventDefault();
+      navigate(screen);
+    }
+  });
+});
+
+// Workspace tabs
+document.querySelector(".workspace-tabs")?.addEventListener("click", (e) => {
+  const tab = eventElement(e)?.closest<HTMLElement>(".ws-tab");
+  if (!tab) return;
+  e.preventDefault();
+  if (state.currentWorkspaceId) {
+    navigate("workspace-detail", state.currentWorkspaceId, tab.dataset.tab);
+  }
+});
+
+// Back link in workspace sidebar
+document.querySelector(".back-link")?.addEventListener("click", (e) => {
+  e.preventDefault();
+  navigate("workspaces");
+});
+
+// Command box copy
+for (const box of document.querySelectorAll<HTMLElement>(".command-box code")) {
+  box.addEventListener("click", async () => {
+    const text = box.textContent ?? "";
+    await copyText(text);
+    toast("Copied to clipboard", "success");
+  });
+}
+
+// Hash routing
+window.addEventListener("hashchange", () => applyRoute());
+window.addEventListener("focus", () => {
+  if (state.currentScreen === "github") {
+    void refreshGithubScreen();
+  }
+});
+
+
+function applyRoute() {
+  const route = parseHash(SCREENS, WORKSPACE_TABS);
+  state.currentScreen = route.screen;
+  state.currentWorkspaceId = route.workspaceId;
+  state.currentTab = route.tab || "overview";
+
+  for (const screen of SCREENS) {
+    const el = document.getElementById(`screen-${screen}`);
+    if (el) el.classList.toggle("active", screen === route.screen);
+  }
+
+  if (route.screen === "workspace-detail") {
+    refs.globalSidebar.classList.add("hidden");
+    refs.workspaceSidebar.classList.remove("hidden");
+    populateWorkspaceSidebar(findWorkspace(state.currentWorkspaceId), {
+      wsDetailName: refs.wsDetailName,
+      wsDetailStatus: refs.wsDetailStatus,
+      wsDetailMark: refs.wsDetailMark
+    });
+    activateWorkspaceTab(state.currentTab);
+    renderWorkspaceDetail();
+  } else {
+    refs.globalSidebar.classList.remove("hidden");
+    refs.workspaceSidebar.classList.add("hidden");
+    updateGlobalSidebarActive(route.screen);
+  }
+}
+
+
+function findWorkspace(id) {
+  return state.summary?.workspaces?.find((w) => w.id === id);
+}
+
+// Boot
+applyRoute();
+await loadSummary();
+await loadGithubAppConfig();
+
+async function loadSummary() {
+  setStatus("Checking runtime state...");
+  try {
+    const summary = await fetchJson("/admin/summary");
+    state.summary = summary;
+    renderAll(summary);
+    const workspaceCount = summary.workspaces?.length ?? 0;
+    const repoCount = summary.githubRepos?.length ?? 0;
+    const pending = summary.pendingApprovals ?? 0;
+    setStatus(
+      `${pluralize(workspaceCount, "workspace", "workspaces")} · ${pluralize(pending, "pending approval", "pending approvals")}`
+    );
+    updateCopyMcpButton();
+  } catch (error) {
+    setStatus(errorMessage(error));
+    toast(errorMessage(error), "error");
+  }
+}
+
+async function loadGithubAppConfig() {
+  try {
+    state.githubAppConfig = await fetchJson("/admin/github/app-config");
+    renderGithubApp();
+    await discoverGithubRepos();
+  } catch {
+    state.githubAppConfig = null;
+    renderAvailableGithubRepos([], { state: "error", message: "GitHub status could not be checked." });
+  }
+}
+
+async function refreshGithubScreen() {
+  await Promise.all([loadSummary(), loadGithubAppConfig()]);
+}
+
+function renderAll(summary) {
+  const overview = overviewDeps();
+  renderStats(summary, overview);
+  renderOverviewActions(summary, overview);
+  renderSetup(summary, overview);
+  renderClientSetup(summary, overview);
+  renderTemplates(summary.templates ?? [], { refs });
+  renderWorkspaces(summary.workspaces ?? [], summary.activeWorkspace, workspaceRenderDeps());
+  renderActiveWorkspaceCard(summary.activeWorkspace, workspaceRenderDeps());
+  renderRecentAudit(summary.audit ?? [], { refs });
+  renderApprovals(summary.approvals ?? [], approvalRenderDeps());
+  renderGithubIncludedRepos(summary.githubRepos ?? [], summary.githubStatus, githubIncludedRepoDeps());
+  renderAudit(summary.audit ?? [], { refs });
+
+  if (state.currentScreen === "workspace-detail") {
+    renderWorkspaceDetail();
+  }
+}
+
+
+function renderWorkspaceDetail() {
+  const workspace = findWorkspace(state.currentWorkspaceId);
+  if (!workspace) {
+    refs.wsInfo.innerHTML = `<div class="empty">Workspace not found.</div>`;
+    return;
+  }
+
+  // Overview tab: info
+  const infoRows = [];
+  infoRows.push(detail("Name", workspace.name));
+  infoRows.push(detail("ID", workspace.id));
+  infoRows.push(detail("Status", workspace.status));
+  infoRows.push(detail("Provider", workspace.runtimeProvider === "docker" ? "Docker" : workspace.runtimeProvider));
+  infoRows.push(detail("Network", workspace.networkPolicy === "dev" ? "Development" : workspace.networkPolicy === "deps" ? "Dependencies only" : workspace.networkPolicy === "open" ? "Open" : workspace.networkPolicy === "offline" ? "Offline" : workspace.networkPolicy));
+  if (workspace.source) {
+    infoRows.push(detail("Repo", workspace.source.fullName));
+    infoRows.push(detail("Branch", `${workspace.source.targetBranch} -> ${workspace.source.workBranch}`));
+  }
+  refs.wsInfo.replaceChildren(...infoRows);
+
+  // Overview tab: storage
+  const storage = state.summary?.storage;
+  const runtime = state.summary?.runtime;
+  refs.wsStorageState.textContent = storage ? `${formatBytes(storage.remainingBytes)} free` : "no workspace";
+  refs.wsStorageState.className = `badge ${storage ? "ok" : "muted"}`;
+  const storageRows = [];
+  if (storage) {
+    storageRows.push(detail("Repo", formatBytes(storage.repoBytes)));
+    storageRows.push(detail("Snapshots", `${formatBytes(storage.snapshotBytes)} / ${storage.snapshotCount}`));
+    storageRows.push(detail("Quota", formatBytes(storage.quotaBytes)));
+    storageRows.push(detail("Remaining", formatBytes(storage.remainingBytes)));
+  }
+  if (runtime) {
+    storageRows.push(detail("Runtime log", runtime.runtimeLogPath));
+    storageRows.push(detail("Audit log", runtime.auditLogPath));
+    storageRows.push(detail("Workspace root", runtime.workspaceRoot));
+  }
+  refs.wsStorage.replaceChildren(...storageRows);
+
+  // Processes, Services, Previews (global from summary)
+  renderWsProcesses(state.summary?.processes ?? [], workspacePanelDeps());
+  renderWsServices(state.summary?.services ?? [], workspacePanelDeps());
+  renderWsPreviews(state.summary?.previews ?? [], workspacePanelDeps());
+
+  // Review tab: PR drafts filtered by workspace
+  const drafts = (state.summary?.prDrafts ?? []).filter((d) => d.workspaceId === workspace.id);
+  renderWsPrDrafts(drafts, workspacePanelDeps());
+  prefillPrDraftForm(workspace);
+
+  // Connections tab: GitHub source
+  renderWsGithubSource(workspace, workspacePanelDeps());
+
+  // Git tab
+  renderGitTab(workspace.id);
+}
+
+async function renderGitTab(workspaceId) {
+  return renderWorkspaceGitTab(String(workspaceId), { currentTab: state.currentTab, refs });
+}
+
+function prefillPrDraftForm(workspace) {
+  prefillPrDraftFormAction(workspace);
+}
+
+async function commitWorkspace(event) {
+  return workspaceGitActions.commitWorkspace(event, workspaceGitActionDeps());
+}
+
+async function commitAllWorkspace() {
+  return workspaceGitActions.commitAllWorkspace(workspaceGitActionDeps());
+}
+
+async function refreshOriginWorkspace() {
+  return workspaceGitActions.refreshOriginWorkspace(workspaceGitActionDeps());
+}
+
+
+
+function renderGithubApp() {
+  renderGithubAppConfig(state.githubAppConfig, { refs, setupCloud: setupCloudFromDashboard });
+}
+
+
+function setupCloudFromDashboard() {
+  return runGithubCloudSetup({
+    getConfig: () => state.githubAppConfig,
+    loadGithubAppConfig,
+    loadSummary,
+    toast,
+    setStatus
+  });
+}
+
+function githubRepoProvider() {
+  const cfg = state.githubAppConfig;
+  if (cfg?.cloud?.configured) return "default";
+  if (cfg?.configured) return "custom";
+  return null;
+}
+
+async function discoverGithubRepos() {
+  const provider = githubRepoProvider();
+  if (!provider) {
+    renderAvailableGithubRepos([], {
+      state: "idle",
+      message: "Connect GitHub and repositories will appear here."
+    });
+    return;
+  }
+  try {
+    renderAvailableGithubRepos([], { state: "checking", message: "Checking GitHub repositories..." });
+    const repos = await fetchJson(provider === "custom" ? "/admin/github/app-repos?provider=custom" : "/admin/github/app-repos");
+    renderAvailableGithubRepos(repos, {
+      state: repos.length ? "ok" : "empty",
+      message: provider === "custom"
+        ? "No repositories found for the custom GitHub App installation."
+        : "No repositories yet. Open the GitHub App, choose repositories, then return here."
+    });
+  } catch (error) {
+    setStatus(errorMessage(error));
+    renderAvailableGithubRepos([], { state: "error", message: errorMessage(error) });
+  }
+}
+
+function renderAvailableGithubRepos(repos, options) {
+  state.githubAppRepos = repos;
+  state.githubAppRepoOptions = options;
+  renderGithubAvailableRepoPicker({ repos, options, selection: state.githubRepoSelection, queryText: state.githubAppRepoQuery }, githubAvailableRepoDeps());
+}
+
+function includedGithubReposByName(): Map<string, JsonRecord> {
+  return new Map<string, JsonRecord>((state.summary?.githubRepos ?? []).map((repo: JsonRecord) => [String(repo.fullName).toLowerCase(), repo]));
+}
+
+function githubWorkspaceForRepo(repo) {
+  const workspaces = state.summary?.workspaces ?? [];
+  const matches = workspaces.filter((workspace) => workspace.source?.repoSourceId === repo.id);
+  if (!matches.length) return null;
+  const activeId = state.summary?.activeWorkspace?.id;
+  return matches.find((workspace) => workspace.id === activeId) ?? matches[0];
+}
+
+async function includeGithubRepos(repos) {
+  const uniqueRepos = repos.filter((repo, index, all) => all.findIndex((item) => item.fullName.toLowerCase() === repo.fullName.toLowerCase()) === index);
+  if (!uniqueRepos.length) return;
+  try {
+    for (const repo of uniqueRepos) {
+      await postJson("/admin/github/repos", {
+        fullName: repo.fullName,
+        cloneUrl: repo.cloneUrl,
+        defaultBranch: repo.defaultBranch,
+        installationId: repo.installationId,
+        visibility: repo.private ? "private" : "public"
+      });
+      state.githubRepoSelection.delete(repo.fullName.toLowerCase());
+    }
+    toast(`Included ${uniqueRepos.length} repositor${uniqueRepos.length === 1 ? "y" : "ies"} in this runtime.`, "success");
+    await loadSummary();
+    await discoverGithubRepos();
+  } catch (error) {
+    toast(errorMessage(error), "error");
+  }
+}
+
+async function saveGithubAppConfig() {
+  try {
+    await withLoading(refs.saveGithubApp, async () => {
+      await postJson("/admin/github/app-config", {
+        appId: refs.githubAppId.value || undefined,
+        slug: refs.githubAppSlug.value || undefined,
+        privateKey: refs.githubAppPrivateKey.value || undefined,
+        installationToken: refs.githubInstallationToken.value || undefined
+      });
+      toast("GitHub App config saved.", "success");
+      state.githubAppConfig = await fetchJson("/admin/github/app-config");
+      renderGithubApp();
+      await discoverGithubRepos();
+      await loadSummary();
+    }, actionLockKey("github-app-save"));
+  } catch (error) {
+    toast(errorMessage(error), "error");
+  }
+}
+
+async function testGithubAppConfig() {
+  try {
+    await withLoading(refs.testGithubApp, async () => {
+      setStatus("Testing GitHub App connection...");
+      const result = await postJson("/admin/github/app-config/test", {});
+      if (result.ok) {
+        toast(`Connection OK: ${result.appName ?? "GitHub App"}`, "success");
+      } else {
+        toast(`Connection failed: ${result.error}`, "error");
+      }
+      if (result.ok) await discoverGithubRepos();
+      setStatus(result.ok ? `GitHub App connected: ${result.appName ?? ""}` : `GitHub App test failed: ${result.error ?? ""}`);
+    }, actionLockKey("github-app-test"));
+  } catch (error) {
+    setStatus(errorMessage(error));
+    toast(errorMessage(error), "error");
+  }
+}
+
+async function deleteGithubRepo(repoSourceId) {
+  await removeGithubRepoFromRuntime(repoSourceId, { confirmRemoval: true });
+}
+
+async function removeGithubRepoFromRuntime(repoSourceId: string, options: { confirmRemoval?: boolean } = {}) {
+  const confirmRemoval = options.confirmRemoval !== false;
+  if (confirmRemoval && !confirm("Remove this repository from this runtime? Existing workspaces stay on disk, but agents will no longer see this repo as an available source.")) return;
+  try {
+    await fetchJsonDelete(`/admin/github/repos/${encodeURIComponent(repoSourceId)}`);
+    toast("Repository removed from this runtime.", "success");
+    await loadSummary();
+    await discoverGithubRepos();
+  } catch (error) {
+    toast(errorMessage(error), "error");
+    throw error;
+  }
+}
+
+async function createWorkspacePrDraft(event) {
+  return createWorkspacePrDraftAction(event, prDraftActionDeps());
+}
+
+async function publishPrDraft(draftId) {
+  return publishPrDraftAction(String(draftId), prDraftActionDeps());
+}
+
+async function createWorkspace(event) {
+  event.preventDefault();
+  const button = event.submitter;
+  const form = event.currentTarget;
+  const formData = new FormData(form);
+  const name = formString(formData, "name");
+  const projectName = formString(formData, "projectName") || undefined;
+  const desiredTemplate = formString(formData, "template") || undefined;
+  const existing = findExistingWorkspace(state.summary?.workspaces ?? [], name);
+  if (existing) {
+    await withLoading(button, async () => {
+      await switchWorkspace(existing.id, `Workspace "${existing.name}" already exists.`);
+      navigate("workspace-detail", existing.id);
+      form.reset();
+      setStatus(`Opened existing workspace "${existing.name}".`);
+      toast(`Workspace "${existing.name}" is already set up.`, "info");
+    }, actionLockKey("workspace-open-existing", existing.id));
+    return;
+  }
+  await withLoading(button, async () => {
+    await postAndRefresh(
+      "/admin/workspaces",
+      {
+        name,
+        projectName,
+        template: desiredTemplate
+      },
+      "Workspace created."
+    );
+  }, actionLockKey("workspace-create", name || "untitled"));
+  form.reset();
+}
+
+async function switchWorkspace(workspaceId, message) {
+  await postJson(`/admin/workspaces/${encodeURIComponent(workspaceId)}/switch`, {});
+  await loadSummary();
+  if (message) toast(message, "info");
+}
+
+async function addGithubRepo(event) {
+  event.preventDefault();
+  const button = event.submitter;
+  const form = event.currentTarget;
+  const formData = new FormData(form);
+  const fullName = formString(formData, "fullName");
+  await withLoading(
+    button,
+    async () => {
+      await postAndRefresh(
+        "/admin/github/repos",
+        {
+          fullName,
+          targetBranch: formString(formData, "targetBranch") || undefined,
+          installationId: formString(formData, "installationId") || undefined,
+          cloneUrl: formString(formData, "cloneUrl") || undefined
+        },
+        "GitHub repo source added."
+      );
+    },
+    actionLockKey("github-repo-add", fullName)
+  );
+  form.reset();
+}
+
+async function prepareGithubWorkspace(repoSourceId) {
+  const workspace = await postJson(`/admin/github/repos/${encodeURIComponent(repoSourceId)}/workspace`, { authToken: refs.githubAuthToken.value || undefined });
+  refs.githubAuthToken.value = "";
+  toast("Workspace ready.", "success");
+  await loadSummary();
+  if (workspace?.id) navigate("workspace-detail", workspace.id);
+}
+
+async function refreshGithubWorkspace(workspaceId) {
+  await postAndRefresh(
+    `/admin/github/workspaces/${encodeURIComponent(workspaceId)}/refresh`,
+    { authToken: refs.githubAuthToken.value || undefined },
+    "GitHub workspace refreshed."
+  );
+  refs.githubAuthToken.value = "";
+}
+
+async function respondApproval(approvalId, decision) {
+  await postAndRefresh(`/admin/approvals/${encodeURIComponent(approvalId)}/respond`, { decision, secret: refs.approvalSecret.value }, `Approval ${decision}.`);
+}
+
+async function saveApprovalSecret(event) {
+  event?.preventDefault();
+  const secret = refs.approvalSecret.value.trim();
+  if (!secret) {
+    toast("Choose an approval password first.", "warning");
+    return;
+  }
+  await withLoading(refs.saveApprovalSecret, async () => {
+    await postJson("/admin/approval-secret", { secret });
+    state.approvalSecret = secret;
+    refs.approvalSecret.value = secret;
+    sessionStorage.setItem("vynodea.approvalSecret", state.approvalSecret);
+    toast("Approval password saved for this browser session.", "success");
+    await loadSummary();
+  }, actionLockKey("approval-secret-save"));
+}
+
+async function serviceAction(service, action) {
+  return serviceActionCommand(service, action, workspaceActionDeps());
+}
+
+async function loadServiceLogs(service) {
+  return loadServiceLogsAction(service, workspaceActionDeps());
+}
+
+async function loadProcessLogs(processId) {
+  return loadProcessLogsAction(processId, workspaceActionDeps());
+}
+
+async function stopProcess(processId) {
+  return stopProcessAction(processId, workspaceActionDeps());
+}
+
+async function openPreview(event) {
+  return openPreviewAction(event, workspaceActionDeps());
+}
+
+async function closePreview(previewId) {
+  return closePreviewAction(previewId, workspaceActionDeps());
+}
+
+async function loadDiff() {
+  await withLoading(byId("load-diff"), async () => {
+    const text = await fetchText("/admin/diff");
+    setOutput("Active workspace git diff.", text || "No diff in the active workspace.");
+  });
+}
+
+async function loadWorkspaceDiff() {
+  return workspaceGitActions.loadWorkspaceDiff(workspaceGitActionDeps());
+}
+
+async function loadPrDraftDiff(draftId) {
+  return loadPrDraftDiffAction(String(draftId), prDraftActionDeps());
+}
+
+async function postAndRefresh(url, body, successMessage) {
+  try {
+    await postJson(url, body);
+    toast(successMessage, "success");
+    await loadSummary();
+  } catch (error) {
+    setStatus(errorMessage(error));
+    toast(errorMessage(error), "error");
+  }
+}
+
+async function copyMcpUrl() {
+  const url = preferredClientUrl(state.summary);
+  if (!url) {
+    toast("The runtime is not running. Start it with vynodea start.", "warning");
+    return;
+  }
+  await copyText(url);
+  toast(`Copied ${remoteMcpUrl(state.summary) ? "public" : "local"} client URL.`, "success");
+}
+
+function updateCopyMcpButton() {
+  const url = preferredClientUrl(state.summary);
+  refs.copyMcp.disabled = !url;
+  refs.copyMcp.title = url ? "Copy the client URL to clipboard" : "Start the runtime to get a URL";
+}
+
+
+async function copyText(value) {
+  return copyTextValue(String(value));
+}
+
+function setOutput(subtitle: unknown, content: unknown) {
+  setOutputValue({ outputSubtitle: refs.outputSubtitle, output: refs.output }, subtitle, content);
+}
+
+function setStatus(text) {
+  setStatusValue({ status: refs.status }, text);
+}
+
+function toast(message: string, type = "info") {
+  showToast(message, type);
+}
+
+async function withLoading(target: LoadingTarget, asyncFn: () => Promise<unknown>, actionKey?: string) {
+  return runWithLoading(state.pendingActions, target, asyncFn, actionKey);
+}

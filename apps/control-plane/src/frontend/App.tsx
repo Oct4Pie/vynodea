@@ -543,7 +543,7 @@ export function App() {
           <section className="band">
             <div className="panel github-panel">
               <div className="panel-header">
-                <h2>GitHub</h2>
+                <h2>GitHub Integration</h2>
                 <span className={`badge ${githubStatus?.connections.length ? "badge-ok" : githubStatus?.central.configured ? "badge-info" : "badge-warn"}`}>
                   {githubConnectionLabel(githubStatus)}
                 </span>
@@ -557,7 +557,7 @@ export function App() {
                     </span>
                   </div>
                   <p className="meta">
-                    Install the official app on the repositories you want runtimes to be allowed to include. Vynodea stores the installation, then mints short-lived tokens only when a runtime needs GitHub access.
+                    Install the official app to let runtimes import repositories, refresh source-backed workspaces, or publish pull requests. Vynodea stores the installation, then mints short-lived tokens only when GitHub access is needed.
                   </p>
                   <div className="button-row">
                     {githubStatus?.central.appUrl || githubStatus?.central.installUrl ? (
@@ -577,7 +577,7 @@ export function App() {
                     </span>
                   </div>
                   <p className="meta">
-                    Advanced users can configure their own GitHub App in the local runtime dashboard. The private key stays on that machine.
+                    Advanced users who need GitHub can configure their own app in the local runtime dashboard. The private key stays on that machine.
                   </p>
                   <code>http://127.0.0.1:3941/#github</code>
                 </div>
@@ -603,7 +603,7 @@ export function App() {
                 </div>
                 <div>
                   <div className="row list-heading">
-                    <strong>GitHub App Repositories</strong>
+                    <strong>GitHub Repositories</strong>
                     <span className="badge">{githubStatus?.repositories.length ?? 0}</span>
                   </div>
                   <div className="list compact-list">
@@ -617,7 +617,7 @@ export function App() {
                       </article>
                     ))}
                     {githubStatus && githubStatus.repositories.length > 6 ? <p className="meta list-tail">+{githubStatus.repositories.length - 6} more repositories</p> : null}
-                    {!githubStatus?.repositories.length ? <p className="empty">Install the GitHub App on selected repositories, then include them from the local runtime dashboard.</p> : null}
+                    {!githubStatus?.repositories.length ? <p className="empty">No GitHub repositories connected. Local and template workspaces still work without GitHub.</p> : null}
                   </div>
                 </div>
               </div>

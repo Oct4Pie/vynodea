@@ -8,7 +8,7 @@ export function assertCommandAllowed(command: string, risk: RiskLevel): void {
     throw new PolicyDeniedError(`Blocked command: ${command}.${hint}`);
   }
   if (risk === "high") {
-    throw new PolicyDeniedError("High-risk command requires approval. Approval persistence is not enabled in this MVP.");
+    throw new PolicyDeniedError("High-risk command requires approval. Request approval, then rerun with the approved approvalId.");
   }
 }
 
