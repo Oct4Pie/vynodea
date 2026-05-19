@@ -1557,7 +1557,7 @@ export class RuntimeController {
     const branchName = normalizePrBranchName(input.branchName || title, workspace.id);
     const targetBranch = normalizeTargetBranch(input.targetBranch ?? workspaceSource?.targetBranch ?? "main");
     const paths = input.paths?.length ? input.paths.map(normalizeWorkspaceRelativePath) : undefined;
-    const baseSha = workspaceSource?.baseSha ?? (await this.gitHeadSha(workspace));
+    const baseSha = workspaceSource ? await this.draftBaseShaForWorkspace(workspace, workspaceSource) : await this.gitHeadSha(workspace);
     const workRef = await this.gitCurrentBranch(workspace);
     const diff = await this.diffForDraft(workspace, paths, baseSha);
     const draftId = id("prdraft");
@@ -1635,7 +1635,8 @@ export class RuntimeController {
     await fs.mkdir(publishDir, { recursive: true });
     try {
       await execa("git", ["clone", "--single-branch", "--branch", draft.targetBranch, workspaceSource.mirrorPath, repoPath]);
-      await execa("git", ["checkout", "-b", draft.branchName], { cwd: repoPath });
+      const checkout = await execa("git", ["checkout", "-b", draft.branchName, draft.baseSha], { cwd: repoPath, reject: false });
+      if (checkout.exitCode !== 0) throw new PolicyDeniedError(checkout.stderr || checkout.stdout || "Could not checkout the stored PR draft base.");
       await fs.writeFile(diffPath, diff, "utf8");
       const apply = await execa("git", ["apply", "--index", "--whitespace=nowarn", diffPath], { cwd: repoPath, reject: false });
       if (apply.exitCode !== 0) throw new PolicyDeniedError(apply.stderr || apply.stdout || "Could not apply the stored changes to the workspace.");
@@ -1960,7 +1961,7 @@ export class RuntimeController {
     const current = workspace ?? (await this.currentWorkspace());
     const pathspec = input.path ? normalizeWorkspaceRelativePath(input.path) : ".";
     const diffArgs = input.baseRef ? ["diff", input.baseRef, "--", pathspec] : ["diff", "--", pathspec];
-    const result = await execa("git", diffArgs, { cwd: current.repoPath, reject: false });
+    const result = await execa("git", diffArgs, { cwd: current.repoPath, reject: false, stripFinalNewline: false });
     const untracked = await execa("git", ["ls-files", "--others", "--exclude-standard", "--", pathspec], { cwd: current.repoPath, reject: false });
     if (!untracked.stdout.trim()) return result.stdout;
     const fileDiffs: string[] = [result.stdout].filter(Boolean);
@@ -1982,6 +1983,18 @@ export class RuntimeController {
   private async gitCurrentBranch(workspace: Workspace): Promise<string | undefined> {
     const result = await execa("git", ["branch", "--show-current"], { cwd: workspace.repoPath, reject: false });
     return result.stdout.trim() || undefined;
+  }
+
+  private async draftBaseShaForWorkspace(workspace: Workspace, workspaceSource: GitWorkspaceSource): Promise<string> {
+    for (const candidate of [workspaceSource.sourceHeadSha, workspaceSource.baseSha]) {
+      if (candidate && (await this.gitHasCommit(workspace, candidate))) return candidate;
+    }
+    throw new PolicyDeniedError("The workspace source base is missing from the local checkout. Refresh or recreate the GitHub-backed workspace before drafting a PR.");
+  }
+
+  private async gitHasCommit(workspace: Workspace, ref: string): Promise<boolean> {
+    const result = await execa("git", ["rev-parse", "--verify", `${ref}^{commit}`], { cwd: workspace.repoPath, reject: false });
+    return result.exitCode === 0;
   }
 
   private async diffForDraft(workspace: Workspace, paths?: string[], baseRef?: string): Promise<string> {

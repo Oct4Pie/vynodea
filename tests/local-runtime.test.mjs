@@ -784,12 +784,19 @@ test("github pr drafts publish through app-layer installation token and create a
             installationId: "123"
           });
           const workspace = await controller.prepareGithubWorkspace({ repoSourceId: source.id });
-          await controller.writeFile({ path: "src/feature.txt", content: "publish me\n" });
+          await controller.writeFile({ path: "README.md", content: "publish me\n" });
           const draft = await controller.draftPullRequest({
             title: "Add publish feature",
             description: "Created through app-layer publishing.",
             branchName: "publish feature"
           });
+          assert.equal(draft.baseSha, workspace.source.sourceHeadSha);
+
+          await fs.writeFile(path.join(sourceDir, "README.md"), "remote moved\n");
+          git(["add", "README.md"], sourceDir);
+          git(["commit", "-m", "move target branch"], sourceDir);
+          git(["push", bareDir, "main"], sourceDir);
+          git(["--git-dir", path.join(workspace.rootPath, ".runtime", "git", "mirror.git"), "fetch", bareDir, "refs/heads/main:refs/heads/main"], path.dirname(bareDir));
 
           const published = await controller.publishPullRequestDraft({ draftId: draft.id });
           assert.equal(published.status, "published");
@@ -797,6 +804,7 @@ test("github pr drafts publish through app-layer installation token and create a
           assert.equal(published.url, "https://github.test/acme/app/pull/7");
           assert.equal(published.branchName, "vynodea/publish-feature");
           assert.match(git(["--git-dir", bareDir, "rev-parse", "refs/heads/vynodea/publish-feature"], path.dirname(bareDir)), /^[0-9a-f]{40}$/);
+          assert.equal(git(["--git-dir", bareDir, "show", "refs/heads/vynodea/publish-feature:README.md"], path.dirname(bareDir)), "publish me");
 
           const detail = await controller.getPullRequestDraft({ draftId: draft.id });
           assert.equal(detail.publishedUrl, "https://github.test/acme/app/pull/7");
@@ -828,6 +836,52 @@ test("github pr drafts publish through app-layer installation token and create a
   } finally {
     await api.close();
   }
+});
+
+test("pull request drafts after restart use the source head when persisted base drifts", async () => {
+  await withController(async (controller, config, provider) => {
+    const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-pr-restart-source-"));
+    const bareDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-pr-restart-bare-"));
+    await fs.rm(bareDir, { recursive: true, force: true });
+    try {
+      git(["init"], sourceDir);
+      git(["checkout", "-b", "main"], sourceDir);
+      await fs.writeFile(path.join(sourceDir, "README.md"), "source\n");
+      git(["add", "README.md"], sourceDir);
+      git(["commit", "-m", "initial"], sourceDir);
+      git(["clone", "--bare", sourceDir, bareDir], path.dirname(bareDir));
+
+      const source = await controller.addGithubRepository({
+        fullName: "acme/app",
+        cloneUrl: bareDir,
+        defaultBranch: "main",
+        installationId: "123"
+      });
+      const workspace = await controller.prepareGithubWorkspace({ repoSourceId: source.id });
+      const sourceHeadSha = workspace.source.sourceHeadSha;
+
+      await fs.writeFile(path.join(workspace.repoPath, "README.md"), "workspace change\n");
+      git(["add", "README.md"], workspace.repoPath);
+      git(["commit", "-m", "workspace change"], workspace.repoPath);
+      const workspaceHeadSha = git(["rev-parse", "HEAD"], workspace.repoPath);
+      assert.notEqual(workspaceHeadSha, sourceHeadSha);
+
+      await updateWorkspaceSourceBaseSha(config.dbPath, workspace.id, workspaceHeadSha);
+      const restarted = new RuntimeController(config, provider);
+      const draft = await restarted.draftPullRequest({
+        workspaceId: workspace.id,
+        title: "Restarted full draft",
+        description: "Capture the full workspace change."
+      });
+
+      assert.equal(draft.baseSha, sourceHeadSha);
+      assert.deepEqual(draft.warnings, []);
+      assert.match(draft.diff, /workspace change/);
+    } finally {
+      await fs.rm(sourceDir, { recursive: true, force: true });
+      await fs.rm(bareDir, { recursive: true, force: true });
+    }
+  });
 });
 
 test("pull request drafts capture normalized branch metadata and workspace diff", async () => {
@@ -931,6 +985,16 @@ function git(args, cwd) {
     throw new Error(`git ${args.join(" ")} failed: ${result.stderr || result.stdout}`);
   }
   return result.stdout.trim();
+}
+
+async function updateWorkspaceSourceBaseSha(dbPath, workspaceId, baseSha) {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.prepare("update git_workspace_sources set base_sha = ? where workspace_id = ?").run(baseSha, workspaceId);
+  } finally {
+    db.close();
+  }
 }
 
 function startFakeGithubApi() {

@@ -146,7 +146,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
     assert.equal(bundle.env.VYNODEA_OAUTH_MODE, "central");
     assert.equal(bundle.env.VYNODEA_OAUTH_ISSUER, config.mcpOAuth.issuer);
     assert.equal(bundle.env.VYNODEA_MCP_RESOURCE, "https://user-2738-rt.vynodea.dev/mcp");
-    assert.deepEqual(bundle.vynodeaCommand.slice(0, 5), ["vynodea", "expose", "cloudflare", "--quick", "--auth"]);
+    assert.deepEqual(bundle.vynodeaCommand, ["vynodea", "start", "--cloud"]);
 
     const rejected = await fetch(`${handle.url}/api/connectors/${created.slug}/target`, {
       method: "POST",
