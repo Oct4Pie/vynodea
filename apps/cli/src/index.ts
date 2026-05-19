@@ -81,6 +81,14 @@ type LoginCliOptions = {
   open?: boolean;
 };
 
+type CliWorkspace = Awaited<ReturnType<ReturnType<typeof createRuntimeController>["status"]>>;
+type CliService = Awaited<ReturnType<ReturnType<typeof createRuntimeController>["listServices"]>>[number];
+
+function createCliRuntimeController(): ReturnType<typeof createRuntimeController> {
+  process.env.VYNODEA_LOG_LEVEL ??= "error";
+  return createRuntimeController();
+}
+
 program
   .command("mcp", { hidden: true })
   .description("Start the Model Context Protocol server.")
@@ -589,6 +597,7 @@ program
   .action(() => {
     printHeader("Advanced Commands");
     printTable([
+      ["Runtime controls", "vynodea runtime ..."],
       ["Workspaces", "vynodea workspace ..."],
       ["GitHub automation", "vynodea github ..."],
       ["Secrets", "vynodea secrets ..."],
@@ -597,6 +606,203 @@ program
     ]);
     print("");
     printNote("These commands are kept for scripts and power users. Most setup is easier in `vynodea dashboard --open`.");
+  });
+
+const runtime = program.command("runtime").alias("rt").description("Manage local workspace runtimes and services.");
+
+runtime
+  .command("list")
+  .aliases(["ls", "ps"])
+  .description("List local workspace runtimes.")
+  .option("--json", "Print JSON output")
+  .action(async (options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaces = await Promise.all((await controller.listWorkspaces()).map((workspace) => controller.status(workspace.id).catch(() => workspace)));
+    if (options.json) {
+      console.log(JSON.stringify(workspaces, null, 2));
+      return;
+    }
+    printRuntimeTable(workspaces);
+  });
+
+runtime
+  .command("status")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Show runtime and service status.")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const workspace = await controller.status(workspaceId);
+    const services = await controller.listServices({ workspaceId: workspace.id });
+    if (options.json) {
+      console.log(JSON.stringify({ workspace, services }, null, 2));
+      return;
+    }
+    printRuntimeStatus(workspace, services);
+  });
+
+runtime
+  .command("start")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Start a workspace runtime.")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const workspace = await controller.startWorkspace(workspaceId);
+    if (options.json) console.log(JSON.stringify(workspace, null, 2));
+    else printSuccess(`Started ${workspace.name} (${workspace.id}).`);
+  });
+
+runtime
+  .command("stop")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Stop a workspace runtime.")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const workspace = await controller.stopWorkspace(workspaceId);
+    if (options.json) console.log(JSON.stringify(workspace, null, 2));
+    else printSuccess(`Stopped ${workspace.name} (${workspace.id}).`);
+  });
+
+runtime
+  .command("restart")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Restart a workspace runtime.")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    await controller.stopWorkspace(workspaceId);
+    const workspace = await controller.startWorkspace(workspaceId);
+    if (options.json) console.log(JSON.stringify(workspace, null, 2));
+    else printSuccess(`Restarted ${workspace.name} (${workspace.id}).`);
+  });
+
+runtime
+  .command("services")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("List services for a workspace runtime.")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const services = await controller.listServices({ workspaceId });
+    if (options.json) {
+      console.log(JSON.stringify(services, null, 2));
+      return;
+    }
+    printServiceTable(services);
+  });
+
+const runtimeService = runtime.command("service").description("Manage a service inside a workspace runtime.");
+
+runtimeService
+  .command("start")
+  .argument("[service]", "Service name", "dev")
+  .description("Start a runtime service.")
+  .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+  .option("--json", "Print JSON output")
+  .action(async (service: string, options: { workspace?: string; json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+    const services = await controller.startService({ workspaceId, service });
+    if (options.json) console.log(JSON.stringify(services, null, 2));
+    else printServiceTable(services);
+  });
+
+runtimeService
+  .command("stop")
+  .argument("[service]", "Service name", "dev")
+  .description("Stop a runtime service.")
+  .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+  .option("--json", "Print JSON output")
+  .action(async (service: string, options: { workspace?: string; json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+    const services = await controller.stopService({ workspaceId, service });
+    if (options.json) console.log(JSON.stringify(services, null, 2));
+    else printServiceTable(services);
+  });
+
+runtimeService
+  .command("restart")
+  .argument("[service]", "Service name", "dev")
+  .description("Restart a runtime service.")
+  .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+  .option("--json", "Print JSON output")
+  .action(async (service: string, options: { workspace?: string; json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+    const services = await controller.restartService({ workspaceId, service });
+    if (options.json) console.log(JSON.stringify(services, null, 2));
+    else printServiceTable(services);
+  });
+
+runtime
+  .command("logs")
+  .argument("[service]", "Service name", "dev")
+  .description("Show runtime service logs.")
+  .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+  .option("--tail <lines>", "Number of log lines to show", "200")
+  .action(async (service: string, options: { workspace?: string; tail: string }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+    const tail = parsePositiveIntegerOption(options.tail, "--tail");
+    console.log(await controller.serviceLogs({ workspaceId, service, tail }));
+  });
+
+runtime
+  .command("exec")
+  .argument("<cmd...>", "Command to run inside the runtime. Use -- before commands with flags.")
+  .description("Run a command inside a runtime service container.")
+  .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+  .option("--service <service>", "Service name", "dev")
+  .option("--cwd <path>", "Workspace-relative working directory")
+  .option("--timeout-ms <ms>", "Command timeout in milliseconds", "120000")
+  .option("--max-output-bytes <bytes>", "Maximum captured output bytes", "200000")
+  .option("--approval-id <approvalId>", "Approved exec.run approval id for high-risk commands")
+  .option("--json", "Print JSON output")
+  .action(async (cmdParts: string[], options: { workspace?: string; service: string; cwd?: string; timeoutMs: string; maxOutputBytes: string; approvalId?: string; json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+    const result = await controller.exec({
+      workspaceId,
+      cmd: cmdParts.join(" "),
+      cwd: options.cwd,
+      service: options.service,
+      timeoutMs: parsePositiveIntegerOption(options.timeoutMs, "--timeout-ms"),
+      maxOutputBytes: parsePositiveIntegerOption(options.maxOutputBytes, "--max-output-bytes"),
+      approvalId: options.approvalId
+    });
+    if (options.json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      if (result.stdout) process.stdout.write(result.stdout.endsWith("\n") ? result.stdout : `${result.stdout}\n`);
+      if (result.stderr) process.stderr.write(result.stderr.endsWith("\n") ? result.stderr : `${result.stderr}\n`);
+      if (result.timedOut) printWarning("Command timed out.");
+    }
+    process.exitCode = result.exitCode;
+  });
+
+runtime
+  .command("shell")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Open an interactive shell in a runtime service container.")
+  .option("--service <service>", "Service name", "dev")
+  .action(async (workspaceSelector: string | undefined, options: { service: string }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const workspace = await controller.status(workspaceId);
+    if (workspace.status !== "running" && options.service === "dev") {
+      await controller.startWorkspace(workspace.id);
+    } else if (workspace.status !== "running") {
+      throw new Error("Workspace is not running. Start it before opening a sidecar service shell.");
+    }
+    await execa("docker", ["exec", "-it", runtimeContainerName(workspace, options.service), "bash"], { stdio: "inherit" });
   });
 
 const template = program.command("template", { hidden: true }).description("Manage workspace templates.");
@@ -1199,6 +1405,85 @@ async function printLocalStatus(): Promise<void> {
   print("");
 }
 
+async function resolveWorkspaceId(controller: ReturnType<typeof createRuntimeController>, selector: string | undefined): Promise<string | undefined> {
+  if (!selector) return undefined;
+  const workspaces = await controller.listWorkspaces();
+  const workspace = workspaces.find((item) => item.id === selector || item.name === selector || item.slug === selector);
+  if (!workspace) throw new Error(`Workspace not found: ${selector}`);
+  return workspace.id;
+}
+
+function printRuntimeStatus(workspace: CliWorkspace, services: CliService[]): void {
+  printHeader("Runtime Status");
+  printTable([
+    ["Name", workspace.name],
+    ["ID", workspace.id],
+    ["Status", workspace.status],
+    ["Provider", workspace.runtimeProvider],
+    ["Network policy", workspace.networkPolicy],
+    ["Path", workspace.repoPath]
+  ]);
+  if (workspace.source) {
+    print("");
+    printTable([
+      ["GitHub source", workspace.source.fullName],
+      ["Target branch", workspace.source.targetBranch],
+      ["Work branch", workspace.source.workBranch]
+    ]);
+  }
+  print("");
+  printServiceTable(services);
+}
+
+function printRuntimeTable(workspaces: CliWorkspace[]): void {
+  if (!workspaces.length) {
+    printNote("No workspaces yet. Create one with `vynodea workspace create <name>`.");
+    return;
+  }
+  printColumnTable(
+    ["NAME", "ID", "STATUS", "NETWORK", "PROVIDER", "PATH"],
+    workspaces.map((workspace) => [
+      workspace.name,
+      workspace.id,
+      workspace.status,
+      workspace.networkPolicy,
+      workspace.runtimeProvider,
+      workspace.repoPath
+    ])
+  );
+}
+
+function printServiceTable(services: CliService[]): void {
+  if (!services.length) {
+    printNote("No services found for this runtime.");
+    return;
+  }
+  printColumnTable(
+    ["NAME", "ROLE", "STATUS", "IMAGE", "PORTS"],
+    services.map((service) => [service.name, service.role, service.status, service.image, formatServicePorts(service)])
+  );
+}
+
+function printColumnTable(headers: string[], rows: string[][]): void {
+  const widths = headers.map((header, index) => Math.max(header.length, ...rows.map((row) => row[index]?.length ?? 0)));
+  const render = (values: string[]) => values.map((value, index) => value.padEnd(widths[index])).join("  ");
+  console.log(`  ${style(render(headers), dim, bold)}`);
+  for (const row of rows) {
+    console.log(`  ${render(row)}`);
+  }
+}
+
+function formatServicePorts(service: CliService): string {
+  if (!service.ports.length) return "-";
+  return service.ports
+    .map((port) => (port.host && port.hostPort ? `${port.host}:${port.hostPort}->${port.containerPort}` : String(port.containerPort)))
+    .join(", ");
+}
+
+function runtimeContainerName(workspace: CliWorkspace, service: string): string {
+  return service === "dev" ? workspace.containerName ?? `vynodea_${workspace.id}_dev` : `vynodea_${workspace.id}_${service}`;
+}
+
 async function startDashboardForCli(input: {
   enabled?: boolean;
   host: string;
@@ -1295,6 +1580,15 @@ function parseRequiredPortOption(value: string, flag: string): number {
     throw new Error(`${flag} must be a TCP port number between 1 and 65535.`);
   }
   return port;
+}
+
+function parsePositiveIntegerOption(value: string, flag: string): number {
+  const trimmed = value.trim();
+  const parsed = Number(trimmed);
+  if (!/^\d+$/u.test(trimmed) || !Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`${flag} must be a positive integer.`);
+  }
+  return parsed;
 }
 
 async function checkCommand(command: string, args: string[], label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {

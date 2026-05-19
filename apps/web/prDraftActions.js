@@ -1,4 +1,4 @@
-import { fetchJson, postJson } from "./api.js";
+import { postJson } from "./api.js";
 import { byId, formString } from "./dom.js";
 import { errorMessage } from "./format.js";
 export function prefillPrDraftForm(workspace) {
@@ -50,10 +50,5 @@ export async function publishPrDraft(draftId, deps) {
     catch (error) {
         deps.toast(errorMessage(error), "error");
     }
-}
-export async function loadPrDraftDiff(draftId, deps) {
-    const draft = await fetchJson(`/admin/pr-drafts/${encodeURIComponent(draftId)}`);
-    deps.setOutput(draft.id, draft.diff || "No diff captured for this draft.");
-    deps.navigate("settings");
 }
 //# sourceMappingURL=prDraftActions.js.map

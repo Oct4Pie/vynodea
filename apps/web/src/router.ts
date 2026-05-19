@@ -4,6 +4,7 @@ export interface RouteState {
   screen: RouteScreen;
   workspaceId: string | null;
   tab: string | null;
+  detailId: string | null;
 }
 
 export interface WorkspaceSidebarRefs {
@@ -19,17 +20,24 @@ export function parseHash(screens: string[], workspaceTabs: string[]): RouteStat
     const workspaceId = parts[1] ? decodeURIComponent(parts[1]) : null;
     let tab = parts[2] && workspaceTabs.includes(parts[2]) ? parts[2] : "overview";
     if (parts[2] === "diff") tab = "git";
-    return { screen: "workspace-detail", workspaceId, tab };
+    return { screen: "workspace-detail", workspaceId, tab, detailId: null };
   }
-  if (screens.includes(hash)) return { screen: hash, workspaceId: null, tab: null };
-  return { screen: "overview", workspaceId: null, tab: null };
+  if (hash.startsWith("pr-draft/")) {
+    const parts = hash.split("/");
+    const detailId = parts[1] ? decodeURIComponent(parts[1]) : null;
+    return { screen: "pr-draft-detail", workspaceId: null, tab: null, detailId };
+  }
+  if (screens.includes(hash)) return { screen: hash, workspaceId: null, tab: null, detailId: null };
+  return { screen: "overview", workspaceId: null, tab: null, detailId: null };
 }
 
-export function navigate(screen: RouteScreen, workspaceId?: string | null, tab?: string | null): void {
+export function navigate(screen: RouteScreen, workspaceId?: string | null, tab?: string | null, detailId?: string | null): void {
   if (screen === "workspace-detail" && workspaceId) {
     let hash = `workspace/${encodeURIComponent(workspaceId)}`;
     if (tab && tab !== "overview") hash += `/${tab}`;
     window.location.hash = hash;
+  } else if (screen === "pr-draft-detail" && detailId) {
+    window.location.hash = `pr-draft/${encodeURIComponent(detailId)}`;
   } else {
     window.location.hash = screen;
   }

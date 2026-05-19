@@ -61,6 +61,12 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+.hidden {
+  display: none !important;
+}
+[hidden] {
+  display: none !important;
+}
 
 ::-webkit-scrollbar {
   width: 6px;
@@ -919,6 +925,42 @@ select:focus {
   border-color: var(--border);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
+}
+.interactive-item {
+  cursor: default;
+}
+.pr-draft-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pr-draft-main:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.interactive-item.active {
+  border-color: var(--primary);
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--primary-soft), var(--shadow-sm);
+}
+.pr-draft-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.pr-draft-detail-list,
+.pr-draft-diff {
+  padding: 0;
 }
 .row {
   display: flex;

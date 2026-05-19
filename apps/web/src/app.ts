@@ -3,8 +3,8 @@ import { localMcpUrl, preferredClientUrl, remoteMcpUrl } from "./clientUrls.js";
 import { renderAudit, renderRecentAudit } from "./audit.js";
 import { renderApprovals } from "./approvals.js";
 import { renderWorkspaceDiff } from "./diffViewer.js";
-import { actionButton, badge, byId, checkIcon, code, detail, div, empty, escapeHtml, eventElement, formString, item, linkButton, meta, option, p, row, span, stat, strong, titleLine } from "./dom.js";
-import { errorMessage, formatBytes, formatDate, riskTone, statusBadgeClass, statusTone } from "./format.js";
+import { actionButton, badge, byId, checkIcon, code, detail, div, escapeHtml, eventElement, formString, item, linkButton, meta, option, p, row, span, stat, strong, titleLine } from "./dom.js";
+import { errorMessage, formatBytes, riskTone, statusBadgeClass, statusTone } from "./format.js";
 import { renderGithubAppConfig } from "./githubAppConfig.js";
 import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
 import { renderAvailableGithubRepos as renderGithubAvailableRepoPicker } from "./githubAvailableRepos.js";
@@ -14,14 +14,14 @@ import { filterGithubRepos, normalizeSearchQuery } from "./githubFilters.js";
 import { renderGitTab as renderWorkspaceGitTab } from "./gitTab.js";
 import * as workspaceGitActions from "./workspaceGitActions.js";
 import { copyText as copyTextValue, setOutput as setOutputValue, setStatus as setStatusValue, toast as showToast, withLoading as runWithLoading } from "./uiState.js";
-import { createWorkspacePrDraft as createWorkspacePrDraftAction, loadPrDraftDiff as loadPrDraftDiffAction, prefillPrDraftForm as prefillPrDraftFormAction, publishPrDraft as publishPrDraftAction } from "./prDraftActions.js";
+import { createWorkspacePrDraft as createWorkspacePrDraftAction, prefillPrDraftForm as prefillPrDraftFormAction, publishPrDraft as publishPrDraftAction } from "./prDraftActions.js";
 import { renderClientSetup, renderOverviewActions, renderSetup, renderStats } from "./overview.js";
 import { activateWorkspaceTab, navigate, parseHash, populateWorkspaceSidebar, updateGlobalSidebarActive } from "./router.js";
 import type { OverviewRenderDeps } from "./overview.js";
 import { closePreview as closePreviewAction, loadProcessLogs as loadProcessLogsAction, loadServiceLogs as loadServiceLogsAction, openPreview as openPreviewAction, serviceAction as serviceActionCommand, stopProcess as stopProcessAction } from "./workspaceActions.js";
 import { renderActiveWorkspaceCard, renderTemplates, renderWorkspaces } from "./workspaces.js";
 import { findExistingWorkspace } from "./workspaceIdentity.js";
-import { renderWsGithubSource, renderWsPrDrafts, renderWsPreviews, renderWsProcesses, renderWsServices } from "./workspacePanels.js";
+import { renderWsGithubSource, renderWsPrDraftDetail, renderWsPrDrafts, renderWsPreviews, renderWsProcesses, renderWsServices } from "./workspacePanels.js";
 import type { ButtonLike, DomChild, JsonRecord, LoadingTarget, RouteScreen } from "./types.js";
 
 const state: JsonRecord = {
@@ -30,6 +30,9 @@ const state: JsonRecord = {
   currentScreen: "overview",
   currentWorkspaceId: null,
   currentTab: "overview",
+  selectedPrDraftId: null,
+  selectedPrDraft: null,
+  selectedPrDraftLoadingId: null,
   githubAppConfig: null,
   githubRepoSelection: new Set(),
   workspaceSearch: "",
@@ -41,7 +44,7 @@ const state: JsonRecord = {
 };
 
 
-const SCREENS = ["overview", "workspaces", "workspace-detail", "github", "audit", "settings"];
+const SCREENS = ["overview", "workspaces", "workspace-detail", "pr-draft-detail", "github", "audit", "settings"];
 const WORKSPACE_TABS = ["overview", "logs", "review", "connections", "git"];
 
 const refs: JsonRecord = {
@@ -76,6 +79,7 @@ const refs: JsonRecord = {
   wsPreviewCount: byId("ws-preview-count"),
   wsPreviews: byId("ws-previews"),
   wsPreviewForm: byId("ws-preview-form"),
+  wsPrDetail: byId("pr-draft-detail"),
   wsPrCount: byId("ws-pr-count"),
   wsPrDrafts: byId("ws-pr-drafts"),
   wsGithubSource: byId("ws-github-source"),
@@ -167,8 +171,20 @@ function workspacePanelDeps() {
     serviceAction,
     loadServiceLogs,
     closePreview,
-    loadPrDraftDiff,
-    publishPrDraft
+    openPrDraftDetails,
+    publishPrDraft,
+    deletePrDraft,
+    openPrDraftList,
+    selectedPrDraftId: state.selectedPrDraftId,
+    selectedPrDraft: state.selectedPrDraft,
+    selectedPrDraftLoadingId: state.selectedPrDraftLoadingId,
+    renderPrDraftDiff: (draft, target) => renderWorkspaceDiff(String(draft.diff ?? ""), {
+      target,
+      workspaceId: draft.workspaceId ?? state.currentWorkspaceId,
+      copyText,
+      fetchText,
+      toast
+    })
   };
 }
 
@@ -182,9 +198,7 @@ function prDraftActionDeps() {
     withLoading,
     toast,
     loadSummary,
-    renderWorkspaceDetail,
-    setOutput,
-    navigate
+    renderWorkspaceDetail
   };
 }
 
@@ -347,9 +361,20 @@ window.addEventListener("focus", () => {
 
 function applyRoute() {
   const route = parseHash(SCREENS, WORKSPACE_TABS);
+  const previousPrDraftId = state.selectedPrDraftId;
   state.currentScreen = route.screen;
   state.currentWorkspaceId = route.workspaceId;
   state.currentTab = route.tab || "overview";
+  if (route.screen === "pr-draft-detail") {
+    state.selectedPrDraftId = route.detailId;
+    if (route.detailId !== previousPrDraftId) {
+      state.selectedPrDraft = null;
+      state.selectedPrDraftLoadingId = null;
+    }
+    if (!route.detailId) clearPrDraftDetails();
+  } else {
+    clearPrDraftDetails();
+  }
 
   for (const screen of SCREENS) {
     const el = document.getElementById(`screen-${screen}`);
@@ -359,13 +384,14 @@ function applyRoute() {
   if (route.screen === "workspace-detail") {
     refs.globalSidebar.classList.add("hidden");
     refs.workspaceSidebar.classList.remove("hidden");
-    populateWorkspaceSidebar(findWorkspace(state.currentWorkspaceId), {
-      wsDetailName: refs.wsDetailName,
-      wsDetailStatus: refs.wsDetailStatus,
-      wsDetailMark: refs.wsDetailMark
-    });
+    renderWorkspaceSidebar();
     activateWorkspaceTab(state.currentTab);
     renderWorkspaceDetail();
+  } else if (route.screen === "pr-draft-detail") {
+    refs.globalSidebar.classList.remove("hidden");
+    refs.workspaceSidebar.classList.add("hidden");
+    updateGlobalSidebarActive(route.screen);
+    renderPrDraftDetailPage();
   } else {
     refs.globalSidebar.classList.remove("hidden");
     refs.workspaceSidebar.classList.add("hidden");
@@ -373,6 +399,13 @@ function applyRoute() {
   }
 }
 
+function renderWorkspaceSidebar() {
+  populateWorkspaceSidebar(findWorkspace(state.currentWorkspaceId), {
+    wsDetailName: refs.wsDetailName,
+    wsDetailStatus: refs.wsDetailStatus,
+    wsDetailMark: refs.wsDetailMark
+  });
+}
 
 function findWorkspace(id) {
   return state.summary?.workspaces?.find((w) => w.id === id);
@@ -432,7 +465,10 @@ function renderAll(summary) {
   renderAudit(summary.audit ?? [], { refs });
 
   if (state.currentScreen === "workspace-detail") {
+    renderWorkspaceSidebar();
     renderWorkspaceDetail();
+  } else if (state.currentScreen === "pr-draft-detail") {
+    renderPrDraftDetailPage();
   }
 }
 
@@ -803,8 +839,82 @@ async function loadWorkspaceDiff() {
   return workspaceGitActions.loadWorkspaceDiff(workspaceGitActionDeps());
 }
 
-async function loadPrDraftDiff(draftId) {
-  return loadPrDraftDiffAction(String(draftId), prDraftActionDeps());
+async function openPrDraftDetails(draftId) {
+  navigate("pr-draft-detail", null, null, String(draftId));
+}
+
+async function deletePrDraft(draftId, target) {
+  const draft = state.selectedPrDraft ?? (state.summary?.prDrafts ?? []).find((item) => item.id === draftId);
+  const workspaceId = draft?.workspaceId ?? state.currentWorkspaceId;
+  const title = draft?.title ? ` "${draft.title}"` : "";
+  if (!window.confirm(`Delete PR draft${title}? This removes the local draft and stored diff.`)) {
+    return;
+  }
+  await withLoading(target, async () => {
+    await fetchJsonDelete(`/admin/pr-drafts/${encodeURIComponent(String(draftId))}`);
+    toast("PR draft deleted.", "success");
+    if (state.selectedPrDraftId === draftId) {
+      clearPrDraftDetails();
+    }
+    await loadSummary();
+    if (state.currentScreen === "pr-draft-detail") {
+      if (workspaceId) {
+        navigate("workspace-detail", workspaceId, "review");
+      } else {
+        navigate("workspaces");
+      }
+    } else if (state.currentScreen === "workspace-detail") {
+      renderWorkspaceDetail();
+    }
+  }, actionLockKey("delete-pr", draftId));
+}
+
+function renderPrDraftDetailPage() {
+  const draftId = String(state.selectedPrDraftId);
+  if (!state.selectedPrDraftId) {
+    refs.wsPrDetail.replaceChildren(p("empty", "PR draft not found."));
+    return;
+  }
+  const summaryDraft = (state.summary?.prDrafts ?? []).find((draft) => draft.id === draftId) ?? { id: draftId };
+  renderWsPrDraftDetail(summaryDraft, workspacePanelDeps());
+  void ensurePrDraftDetails(draftId);
+}
+
+async function ensurePrDraftDetails(draftId) {
+  if (state.selectedPrDraft?.id === draftId || state.selectedPrDraftLoadingId === draftId) {
+    return;
+  }
+  state.selectedPrDraftLoadingId = draftId;
+  renderPrDraftDetailPage();
+  try {
+    const draft = await fetchJson(`/admin/pr-drafts/${encodeURIComponent(draftId)}`);
+    if (state.selectedPrDraftId !== draftId) return;
+    state.selectedPrDraft = draft;
+    state.selectedPrDraftLoadingId = null;
+    renderPrDraftDetailPage();
+  } catch (error) {
+    if (state.selectedPrDraftId !== draftId) return;
+    state.selectedPrDraft = { id: draftId, loadError: errorMessage(error) };
+    state.selectedPrDraftLoadingId = null;
+    renderPrDraftDetailPage();
+    toast(errorMessage(error), "error");
+  }
+}
+
+function clearPrDraftDetails() {
+  state.selectedPrDraftId = null;
+  state.selectedPrDraft = null;
+  state.selectedPrDraftLoadingId = null;
+}
+
+function openPrDraftList() {
+  const draft = state.selectedPrDraft ?? (state.summary?.prDrafts ?? []).find((item) => item.id === state.selectedPrDraftId);
+  const workspaceId = draft?.workspaceId ?? state.currentWorkspaceId;
+  if (workspaceId) {
+    navigate("workspace-detail", workspaceId, "review");
+  } else {
+    navigate("workspaces");
+  }
 }
 
 async function postAndRefresh(url, body, successMessage) {

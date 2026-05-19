@@ -911,8 +911,9 @@ export class RuntimeController {
     return JSON.stringify(parseGrepMatches(result.stdout || result.stderr || "", workspace.repoPath), null, 2);
   }
 
-  async exec(input: Omit<ExecInput, "workspaceId">): Promise<ExecResult> {
-    const workspace = await this.currentWorkspace();
+  async exec(input: Omit<ExecInput, "workspaceId"> & { workspaceId?: string }): Promise<ExecResult> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertExecAllowedByNetworkPolicy(workspace.networkPolicy, input.cmd);
     const risk = classifyCommandRisk(input.cmd);
     if (risk === "blocked") assertCommandAllowed(input.cmd, risk);
@@ -1089,45 +1090,47 @@ export class RuntimeController {
     };
   }
 
-  async listServices(): Promise<Service[]> {
-    const workspace = await this.currentWorkspace();
+  async listServices(input: { workspaceId?: string } = {}): Promise<Service[]> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     return this.provider.listServices(workspace);
   }
 
-  async startService(input: { service?: string }): Promise<Service[]> {
-    const workspace = await this.currentWorkspace();
+  async startService(input: { workspaceId?: string; service?: string }): Promise<Service[]> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     await this.provider.startService({ workspace, service: input.service ?? "dev" });
     if ((input.service ?? "dev") === "dev") {
-      const state = await this.store.read();
       await this.syncPreviewMappings(state, workspace);
     }
     this.logger.info("Workspace service started", { workspaceId: workspace.id, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
   }
 
-  async stopService(input: { service?: string }): Promise<Service[]> {
-    const workspace = await this.currentWorkspace();
+  async stopService(input: { workspaceId?: string; service?: string }): Promise<Service[]> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     await this.provider.stopService({ workspace, service: input.service ?? "dev" });
     if ((input.service ?? "dev") === "dev") {
-      const state = await this.store.read();
       await this.syncPreviewMappings(state, workspace, { closeUnmapped: true });
     }
     this.logger.info("Workspace service stopped", { workspaceId: workspace.id, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
   }
 
-  async serviceLogs(input: { service?: string; tail?: number }): Promise<string> {
-    const workspace = await this.currentWorkspace();
+  async serviceLogs(input: { workspaceId?: string; service?: string; tail?: number }): Promise<string> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     return this.provider.getServiceLogs({ workspace, service: input.service ?? "dev", tail: input.tail });
   }
 
-  async restartService(input: { service?: string }): Promise<Service[]> {
-    const workspace = await this.currentWorkspace();
+  async restartService(input: { workspaceId?: string; service?: string }): Promise<Service[]> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     await this.provider.restartService({ workspace, service: input.service ?? "dev" });
     if ((input.service ?? "dev") === "dev") {
-      const state = await this.store.read();
       await this.syncPreviewMappings(state, workspace, { closeUnmapped: true });
     }
     this.logger.info("Workspace service restarted", { workspaceId: workspace.id, service: input.service ?? "dev" });
@@ -1601,6 +1604,17 @@ export class RuntimeController {
     if (!draft) throw new NotFoundError(`PR draft not found: ${input.draftId}`);
     const diff = await fs.readFile(draft.diffPath, "utf8").catch(() => "");
     return { ...draft, diff };
+  }
+
+  async deletePullRequestDraft(input: { draftId: string }): Promise<{ ok: true; draftId: string; workspaceId: string }> {
+    const state = await this.store.read();
+    const draftIndex = state.pullRequestDrafts.findIndex((item) => item.id === input.draftId);
+    if (draftIndex === -1) throw new NotFoundError(`PR draft not found: ${input.draftId}`);
+    const [draft] = state.pullRequestDrafts.splice(draftIndex, 1);
+    await this.store.write(state);
+    await fs.rm(draft.diffPath, { force: true });
+    this.logger.info("Pull request draft deleted", { draftId: draft.id, workspaceId: draft.workspaceId });
+    return { ok: true, draftId: draft.id, workspaceId: draft.workspaceId };
   }
 
   async publishPullRequestDraft(input: { draftId: string; installationToken?: string; githubDraft?: boolean }):

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { GitHubRepoSource, PullRequestDraft } from "@vynodea/shared";
+import { RuntimeError, type GitHubRepoSource, type PullRequestDraft } from "@vynodea/shared";
 import { AuditLogger } from "../audit/auditLogger.js";
 import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
@@ -127,7 +127,7 @@ export async function startDashboardServer(
 
       await serveStatic({ res, url, staticRoot });
     } catch (error) {
-      if (!res.headersSent) sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
+      if (!res.headersSent) sendJson(res, statusForError(error), { error: error instanceof Error ? error.message : String(error) });
     }
   });
 
@@ -424,6 +424,10 @@ async function handleAdminRequest(input: {
   const prDraftMatch = input.url.pathname.match(/^\/admin\/pr-drafts\/([^/]+)$/);
   if (input.req.method === "GET" && prDraftMatch) {
     sendJson(input.res, 200, await input.controller.getPullRequestDraft({ draftId: decodeURIComponent(prDraftMatch[1]) }));
+    return;
+  }
+  if (input.req.method === "DELETE" && prDraftMatch) {
+    sendJson(input.res, 200, await input.controller.deletePullRequestDraft({ draftId: decodeURIComponent(prDraftMatch[1]) }));
     return;
   }
 
@@ -999,6 +1003,14 @@ async function readBody(req: IncomingMessage, maxBytes: number): Promise<string>
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   res.writeHead(status, { "content-type": "application/json", ...headers });
   res.end(JSON.stringify(body));
+}
+
+function statusForError(error: unknown): number {
+  if (error instanceof RuntimeError) {
+    if (error.code === "NOT_FOUND") return 404;
+    if (error.code === "POLICY_DENIED") return 403;
+  }
+  return 500;
 }
 
 function sendText(res: ServerResponse, status: number, body: string, contentTypeValue = "text/plain; charset=utf-8", headers: Record<string, string> = {}): void {

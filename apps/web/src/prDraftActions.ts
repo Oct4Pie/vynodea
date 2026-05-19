@@ -1,4 +1,4 @@
-import { fetchJson, postJson } from "./api.js";
+import { postJson } from "./api.js";
 import { byId, formString } from "./dom.js";
 import { errorMessage } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
@@ -9,8 +9,6 @@ export interface PrDraftActionDeps {
   toast: (message: string, type?: string) => void;
   loadSummary: () => Promise<unknown>;
   renderWorkspaceDetail: () => void;
-  setOutput: (subtitle: unknown, content: unknown) => void;
-  navigate: (screen: string) => void;
 }
 
 export function prefillPrDraftForm(workspace: JsonRecord): void {
@@ -62,10 +60,4 @@ export async function publishPrDraft(draftId: string, deps: PrDraftActionDeps): 
   } catch (error) {
     deps.toast(errorMessage(error), "error");
   }
-}
-
-export async function loadPrDraftDiff(draftId: string, deps: PrDraftActionDeps): Promise<void> {
-  const draft = await fetchJson<JsonRecord>(`/admin/pr-drafts/${encodeURIComponent(draftId)}`);
-  deps.setOutput(draft.id, draft.diff || "No diff captured for this draft.");
-  deps.navigate("settings");
 }

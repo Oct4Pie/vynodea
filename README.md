@@ -74,6 +74,18 @@ Advanced automation commands still exist for scripts and local development:
 node apps/cli/dist/index.js advanced
 ```
 
+Local runtime controls are available from the CLI when you want Docker-like operations without opening the dashboard:
+
+```bash
+vynodea runtime ps
+vynodea runtime status
+vynodea runtime restart
+vynodea runtime services
+vynodea runtime logs dev --tail 100
+vynodea runtime exec -- pnpm test
+vynodea runtime shell
+```
+
 ## MCP Runtime
 
 The default MCP tool surface is compact and action-oriented:

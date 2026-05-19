@@ -12,8 +12,14 @@ export interface WorkspacePanelDeps {
   serviceAction: (service: string, action: string) => Promise<unknown>;
   loadServiceLogs: (service: string) => Promise<unknown>;
   closePreview: (previewId: string) => Promise<unknown>;
-  loadPrDraftDiff: (draftId: string) => Promise<unknown>;
+  openPrDraftDetails: (draftId: string) => Promise<unknown>;
   publishPrDraft: (draftId: string) => Promise<unknown>;
+  deletePrDraft: (draftId: string, target?: LoadingTarget) => Promise<unknown>;
+  openPrDraftList: () => void;
+  selectedPrDraftId?: string | null;
+  selectedPrDraft?: JsonRecord | null;
+  selectedPrDraftLoadingId?: string | null;
+  renderPrDraftDiff: (draft: JsonRecord, target: HTMLElement) => void;
 }
 
 export function renderWsProcesses(processes: JsonRecord[], deps: WorkspacePanelDeps): void {
@@ -85,24 +91,93 @@ export function renderWsPreviews(previews: JsonRecord[], deps: WorkspacePanelDep
 export function renderWsPrDrafts(drafts: JsonRecord[], deps: WorkspacePanelDeps): void {
   deps.refs.wsPrCount.textContent = String(drafts.length);
   deps.refs.wsPrDrafts.replaceChildren(
-    ...drafts.map((draft) =>
-      item([
-        row([
-          titleLine(draft.title, [badge(draft.status, draft.status === "draft" ? "warn" : "ok")]),
-          div("actions", [
-            actionButton("Diff", () => void deps.loadPrDraftDiff(String(draft.id))),
-            draft.status === "draft"
-              ? actionButton("Publish", (event) => void deps.withLoading(event.currentTarget, () => deps.publishPrDraft(String(draft.id)), deps.actionLockKey("publish-pr", draft.id)), "primary")
-              : linkButton("Open PR", draft.publishedUrl)
-          ])
-        ]),
+    ...drafts.map((draft) => {
+      const draftId = String(draft.id);
+      const openDraft = () => void deps.openPrDraftDetails(draftId);
+      const main = document.createElement("button");
+      main.type = "button";
+      main.className = "pr-draft-main";
+      main.setAttribute("aria-label", `Open PR draft ${String(draft.title ?? draft.id)}`);
+      main.append(
+        titleLine(draft.title, [badge(draft.status, draft.status === "draft" ? "warn" : "ok")]),
         meta(`${draft.sourceRepo ?? "unlinked repo"} / ${draft.targetBranch} <- ${draft.branchName}`),
         meta(`${draft.id} / workspace ${draft.workspaceId}`),
         draft.description ? meta(String(draft.description).slice(0, 220)) : meta("No description provided.")
-      ])
-    )
+      );
+      main.addEventListener("click", openDraft);
+      const card = item([
+        row([
+          main,
+          div("actions", [
+            draft.status === "draft"
+              ? actionButton("Publish", (event) => void deps.withLoading(event.currentTarget, () => deps.publishPrDraft(draftId), deps.actionLockKey("publish-pr", draft.id)), "primary")
+              : linkButton("Open PR", draft.publishedUrl),
+            actionButton("Delete", (event) => void deps.deletePrDraft(draftId, event.currentTarget), "danger")
+          ])
+        ])
+      ]);
+      card.classList.add("interactive-item");
+      return card;
+    })
   );
   if (!drafts.length) deps.refs.wsPrDrafts.append(empty("No drafts yet. Fill out the form above to create one."));
+}
+
+export function renderWsPrDraftDetail(summary: JsonRecord, deps: WorkspacePanelDeps): void {
+  const draftId = String(summary.id);
+  const draft = deps.selectedPrDraft?.id === draftId ? deps.selectedPrDraft : summary;
+  const view = div("pr-draft-view", [
+    row([
+      actionButton("Back to drafts", () => deps.openPrDraftList()),
+      div("actions", [
+        draft.status === "draft"
+          ? actionButton("Publish", (event) => void deps.withLoading(event.currentTarget, () => deps.publishPrDraft(draftId), deps.actionLockKey("publish-pr", draftId)), "primary")
+          : draft.publishedUrl
+            ? linkButton("Open PR", draft.publishedUrl)
+            : null,
+        actionButton("Delete", (event) => void deps.deletePrDraft(draftId, event.currentTarget), "danger")
+      ])
+    ]),
+    titleLine(draft.title ?? "PR draft", [badge(draft.status ?? "loading", draft.status === "draft" ? "warn" : draft.status === "published" ? "ok" : "muted")]),
+    meta(`${draft.sourceRepo ?? "unlinked repo"} / ${draft.targetBranch ?? "unknown target"} <- ${draft.branchName ?? "unknown branch"}`),
+    meta(`${draft.id} / workspace ${draft.workspaceId ?? deps.workspaceId ?? "unknown"}`)
+  ]);
+  if (deps.selectedPrDraftLoadingId === draftId) {
+    view.append(empty("Loading PR draft..."));
+    deps.refs.wsPrDetail.replaceChildren(view);
+    return;
+  }
+  if (draft.loadError) {
+    view.append(empty(draft.loadError));
+    deps.refs.wsPrDetail.replaceChildren(view);
+    return;
+  }
+  const details = div("detail-list pr-draft-detail-list", [
+    detail("Title", draft.title),
+    detail("Status", draft.status),
+    detail("Repository", draft.sourceRepo ?? "unlinked repo"),
+    detail("Target", draft.targetBranch),
+    detail("Branch", draft.branchName),
+    detail("Work Ref", draft.workRef ?? "unknown"),
+    detail("Base SHA", draft.baseSha),
+    detail("Draft ID", draft.id),
+    detail("Path Scope", draft.paths?.length ? draft.paths.join(", ") : "entire workspace diff"),
+    detail("Created", draft.createdAt ? formatDate(draft.createdAt) : "unknown"),
+    detail("Updated", draft.updatedAt ? formatDate(draft.updatedAt) : "unknown"),
+    detail("Published PR", draft.publishedUrl ?? "not published"),
+    detail("Published Number", draft.publishedNumber ?? "not published"),
+    detail("Published Branch", draft.publishedBranch ?? "not published"),
+    detail("Published Head", draft.publishedHeadSha ?? "not published"),
+    detail("Published At", draft.publishedAt ? formatDate(draft.publishedAt) : "not published"),
+    detail("Description", draft.description || "No description provided.")
+  ]);
+  view.append(details);
+  if ("diff" in draft) {
+    const diffTarget = div("diff-file-list pr-draft-diff", []);
+    deps.renderPrDraftDiff(draft, diffTarget);
+    view.append(diffTarget);
+  }
+  deps.refs.wsPrDetail.replaceChildren(view);
 }
 
 export function renderWsGithubSource(workspace: JsonRecord, deps: WorkspacePanelDeps): void {

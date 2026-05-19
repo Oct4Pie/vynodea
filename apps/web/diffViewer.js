@@ -43,7 +43,8 @@ function diffFileCard(file, deps) {
     const container = document.createElement("div");
     container.className = "diff-file";
     const totalLines = file.lines.length;
-    const isLarge = totalLines > 10;
+    const totalChars = file.lines.reduce((sum, line) => sum + line.length + 1, 0);
+    const isLarge = totalLines > 10 || totalChars > 2000 || file.path.endsWith(".map");
     const header = document.createElement("div");
     header.className = "diff-file-header";
     const statusClass = file.mode === "added" ? "ok" : file.mode === "deleted" ? "danger" : "warn";
@@ -57,7 +58,7 @@ function diffFileCard(file, deps) {
   `;
     const body = document.createElement("div");
     body.className = `diff-file-body${isLarge && !file.visible ? " collapsed" : ""}`;
-    const renderContent = () => renderDiffContent(body, file, isLarge, totalLines, renderContent);
+    const renderContent = () => renderDiffContent(body, file, isLarge, totalLines, totalChars, renderContent);
     header.querySelector(".diff-menu-btn")?.addEventListener("click", (event) => {
         event.stopPropagation();
         showDiffFileMenu(event.currentTarget, file, deps);
@@ -76,11 +77,12 @@ function diffFileCard(file, deps) {
     renderContent();
     return container;
 }
-function renderDiffContent(body, file, isLarge, totalLines, renderContent) {
+function renderDiffContent(body, file, isLarge, totalLines, totalChars, renderContent) {
     if (isLarge && !file.visible) {
+        const sizeLabel = totalChars > 2000 ? `${totalLines} lines / ${Math.ceil(totalChars / 1024)} KB` : `${totalLines} lines`;
         body.innerHTML = `
       <div class="diff-file-placeholder">
-        <div><strong>${totalLines} lines</strong></div>
+        <div><strong>${sizeLabel}</strong></div>
         <button type="button" class="btn-primary">Show diff</button>
       </div>
     `;

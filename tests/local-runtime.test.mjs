@@ -912,6 +912,14 @@ test("pull request drafts capture normalized branch metadata and workspace diff"
 
     const detail = await controller.getPullRequestDraft({ draftId: draft.id });
     assert.match(detail.diff, /new feature/);
+
+    const deleted = await controller.deletePullRequestDraft({ draftId: draft.id });
+    assert.equal(deleted.ok, true);
+    assert.equal(deleted.draftId, draft.id);
+    assert.equal((await controller.listPullRequestDrafts()).length, 0);
+    await assert.rejects(() => controller.getPullRequestDraft({ draftId: draft.id }), /PR draft not found/);
+    await assert.rejects(() => fs.access(draft.diffPath));
+
     await assert.rejects(() => controller.draftPullRequest({ title: "Bad", description: "", paths: ["../outside"] }), /Path traversal/);
   });
 });

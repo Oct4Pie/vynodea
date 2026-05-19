@@ -76,6 +76,12 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(draftDetail.branchName, "vynodea/dashboard-draft");
     assert.match(draftDetail.diff, /DASHBOARD.md/);
 
+    const deletedDraft = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`, { method: "DELETE" }).then((response) => response.json());
+    assert.equal(deletedDraft.ok, true);
+    assert.equal(deletedDraft.draftId, draft.id);
+    const missingDraft = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`);
+    assert.equal(missingDraft.status, 404);
+
     const storage = await fetch(`${handle.url}/admin/storage`).then((response) => response.json());
     assert.equal(storage.workspaceId, workspace.id);
     assert.match(JSON.stringify(storage), /quotaBytes/);
