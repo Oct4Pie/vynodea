@@ -1,4 +1,4 @@
-import { badge, empty, escapeHtml, eventElement, option } from "./dom.js";
+import { badge, empty, emptyState, escapeHtml, eventElement, option } from "./dom.js";
 import { statusTone } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
@@ -38,7 +38,7 @@ export function renderWorkspaces(workspaces: JsonRecord[], activeWorkspace: Json
   deps.refs.workspaceCount.textContent = String(sorted.length);
   deps.refs.workspaces.replaceChildren(...sorted.map((w) => workspaceCard(w, activeId === w.id, deps)));
   if (!workspaces.length) {
-    deps.refs.workspaces.append(empty("No workspaces yet. Create a local workspace from a template to get started."));
+    deps.refs.workspaces.append(emptyState("No workspaces yet", "Create a local workspace from a template or connect a GitHub repository to get started."));
     return;
   }
   if (!sorted.length) deps.refs.workspaces.append(empty(`No workspaces match "${query.join(" ")}".`));
@@ -116,7 +116,7 @@ function normalizeSearchQuery(value: unknown): string[] {
 
 export function renderActiveWorkspaceCard(workspace: JsonRecord | null | undefined, deps: WorkspaceRenderDeps): void {
   if (!workspace) {
-    deps.refs.activeWorkspaceCard.innerHTML = `<p class="empty">No active workspace.</p>`;
+    deps.refs.activeWorkspaceCard.innerHTML = `<div class="empty-state"><strong>No workspace selected yet.</strong><p>Create a workspace or connect a GitHub repository to get started.</p><a href="#workspaces" class="button-link">Open Workspaces</a></div>`;
     return;
   }
   const source = workspace.source;

@@ -1,4 +1,4 @@
-import { actionButton, badge, code, div, empty, item, linkButton, meta, row, span, titleLine } from "./dom.js";
+import { actionButton, badge, code, div, empty, emptyState, item, linkButton, meta, row, span, titleLine } from "./dom.js";
 import { filterGithubRepos, normalizeSearchQuery } from "./githubFilters.js";
 export function renderAvailableGithubRepos(state, deps) {
     const { repos, options, selection, queryText } = state;
@@ -35,7 +35,7 @@ export function renderAvailableGithubRepos(state, deps) {
     ]);
     deps.refs.githubAppRepos.replaceChildren(toolbar, ...visibleRepos.map((repo) => availableGithubRepoItem(repo, included, state, deps)));
     if (!repos.length)
-        deps.refs.githubAppRepos.append(empty(String(options.message ?? "No repositories found.")));
+        deps.refs.githubAppRepos.append(emptyState("No repositories found", String(options.message ?? "Connect GitHub or adjust repository access to continue.")));
     else if (!visibleRepos.length)
         deps.refs.githubAppRepos.append(empty(`No repositories match "${queryText.trim()}".`));
 }

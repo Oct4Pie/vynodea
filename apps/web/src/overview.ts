@@ -16,28 +16,33 @@ export function renderOverviewActions(summary: JsonRecord, deps: OverviewRenderD
   const { refs, navigate } = deps;
   if (!refs.overviewActions) return;
   const active = summary.activeWorkspace;
+  const pendingApprovals = (summary.approvals ?? []).filter((approval: JsonRecord) => approval.status === "pending").length;
+  const expiredApprovals = (summary.approvals ?? []).filter((approval: JsonRecord) => approval.status === "expired").length;
+  const approvalButton = actionButton(pendingApprovals ? `Review ${pendingApprovals} approval${pendingApprovals === 1 ? "" : "s"}` : expiredApprovals ? "View expired approvals" : "Approvals", () => navigate("settings"), pendingApprovals ? "primary" : expiredApprovals ? "danger" : "");
   const workspaceButton = actionButton(active ? "Open active workspace" : "Go to workspaces", () => {
     if (active) navigate("workspace-detail", active.id);
     else navigate("workspaces");
-  }, "primary");
+  }, pendingApprovals ? "" : "primary");
   const githubReady = (summary.githubRepos?.length ?? 0) > 0 || Boolean(summary.githubStatus?.cloud?.configured || summary.githubStatus?.installUrl);
   const githubButton = actionButton(githubReady ? "Manage GitHub" : "Connect GitHub", () => navigate("github"));
   const changesButton = actionButton("Review Changes", () => {
     if (active) navigate("workspace-detail", active.id, "git");
-  }, active ? "primary" : "");
+  }, active && !pendingApprovals ? "primary" : "");
   changesButton.disabled = !active;
-  refs.overviewActions.replaceChildren(workspaceButton, githubButton, changesButton);
+  refs.overviewActions.replaceChildren(approvalButton, workspaceButton, githubButton, changesButton);
 }
 
 export function renderStats(summary: JsonRecord, deps: OverviewRenderDeps): void {
   const { refs, preferredClientUrl, remoteMcpUrl, pluralize } = deps;
   const runningProcesses = (summary.processes ?? []).filter((p: JsonRecord) => p.status === "running").length;
+  const pendingApprovals = (summary.approvals ?? []).filter((approval: JsonRecord) => approval.status === "pending").length;
+  const expiredApprovals = (summary.approvals ?? []).filter((approval: JsonRecord) => approval.status === "expired").length;
   const active = summary.activeWorkspace;
   const clientUrl = preferredClientUrl(summary);
   refs.overviewStats.replaceChildren(
-    stat("Client URL", clientUrl ?? "not running", remoteMcpUrl(summary) ? "Public URL for hosted clients." : "Local URL for clients on this machine."),
+    stat("Agent URL", clientUrl ?? "Not running yet", remoteMcpUrl(summary) ? "Public connection URL for hosted clients." : "Local connection URL for clients on this machine."),
     stat("Active Workspace", active ? active.name : "none", active ? active.status : "Create or select a workspace."),
-    stat("Approvals", String(summary.pendingApprovals ?? 0), summary.runtime?.approvalRespondEnabled ? "Approval password ready." : "Set an approval password in System."),
+    stat("Approvals", pendingApprovals ? String(pendingApprovals) : expiredApprovals ? `${expiredApprovals} expired` : "0", approvalStatusDetail(summary, pendingApprovals, expiredApprovals)),
     stat(
       "Processes",
       String(runningProcesses),
@@ -46,14 +51,20 @@ export function renderStats(summary: JsonRecord, deps: OverviewRenderDeps): void
   );
 }
 
+function approvalStatusDetail(summary: JsonRecord, pending: number, expired: number): string {
+  if (pending) return "Action needed: review pending approvals in Settings.";
+  if (expired) return "Some approvals expired. Run the blocked action again if still needed.";
+  return summary.runtime?.approvalRespondEnabled ? "Approval password ready." : "Set an approval password in Settings.";
+}
+
 export function renderSetup(summary: JsonRecord, deps: OverviewRenderDeps): void {
   const { refs, preferredClientUrl } = deps;
   const clientUrl = preferredClientUrl(summary);
   const items = [
     { label: "Dashboard", state: "done", detail: window.location.origin },
-    { label: "Runtime", state: summary.runtime?.mcpUrl ? "done" : "todo", detail: summary.runtime?.mcpUrl ?? "Run vynodea start or vynodea start --cloud." },
+    { label: "Local environment", state: summary.runtime?.mcpUrl ? "done" : "todo", detail: summary.runtime?.mcpUrl ?? "Run vynodea start or vynodea start --cloud." },
     { label: "Workspace", state: (summary.workspaces?.length ?? 0) > 0 ? "done" : "todo", detail: summary.activeWorkspace ? `${summary.activeWorkspace.name} is active.` : "Create a local workspace from a template to get started." },
-    { label: "Client setup", state: clientUrl ? "done" : "todo", detail: clientUrl ? "Copy the client URL below into your MCP client." : "Start the runtime to reveal the client URL." }
+    { label: "Agent setup", state: clientUrl ? "done" : "todo", detail: clientUrl ? "Copy the agent URL below into your MCP client." : "Start the runtime to reveal the agent URL." }
   ];
   const done = items.filter((i) => i.state === "done").length;
   refs.setupState.textContent = `${done}/${items.length}`;

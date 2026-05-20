@@ -1,4 +1,4 @@
-import { actionButton, badge, code, detail, div, empty, item, linkButton, meta, row, titleLine } from "./dom.js";
+import { actionButton, badge, code, detail, div, empty, emptyState, item, linkButton, meta, row, titleLine } from "./dom.js";
 import { formatDate, riskTone, statusTone } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
@@ -41,7 +41,7 @@ export function renderWsProcesses(processes: JsonRecord[], deps: WorkspacePanelD
       ])
     )
   );
-  if (!processes.length) deps.refs.wsProcesses.append(empty("No processes running. Start the workspace to see activity."));
+  if (!processes.length) deps.refs.wsProcesses.append(emptyState("No running commands", "Start a command or service in this workspace to see activity here."));
 }
 
 export function renderWsServices(services: JsonRecord[], deps: WorkspacePanelDeps): void {
@@ -63,7 +63,7 @@ export function renderWsServices(services: JsonRecord[], deps: WorkspacePanelDep
       ])
     )
   );
-  if (!services.length) deps.refs.wsServices.append(empty("No services running. Start the workspace first."));
+  if (!services.length) deps.refs.wsServices.append(emptyState("No services running", "Start the workspace to see containers, ports, and logs here."));
 }
 
 export function renderWsPreviews(previews: JsonRecord[], deps: WorkspacePanelDeps): void {
@@ -85,7 +85,7 @@ export function renderWsPreviews(previews: JsonRecord[], deps: WorkspacePanelDep
       ])
     )
   );
-  if (!previews.length) deps.refs.wsPreviews.append(empty("No previews open. Enter a port above to create one."));
+  if (!previews.length) deps.refs.wsPreviews.append(emptyState("No previews open", "Enter a port above to open a browser preview for this workspace."));
 }
 
 export function renderWsPrDrafts(drafts: JsonRecord[], deps: WorkspacePanelDeps): void {
@@ -100,7 +100,7 @@ export function renderWsPrDrafts(drafts: JsonRecord[], deps: WorkspacePanelDeps)
       main.setAttribute("aria-label", `Open PR draft ${String(draft.title ?? draft.id)}`);
       main.append(
         titleLine(draft.title, [badge(draft.status, draft.status === "draft" ? "warn" : "ok")]),
-        meta(`${draft.sourceRepo ?? "unlinked repo"} / ${draft.targetBranch} <- ${draft.branchName}`),
+        meta(`${draft.sourceRepo ?? "No linked repository"} / ${draft.targetBranch} <- ${draft.branchName}`),
         meta(`${draft.id} / workspace ${draft.workspaceId}`),
         draft.description ? meta(String(draft.description).slice(0, 220)) : meta("No description provided.")
       );
@@ -120,7 +120,7 @@ export function renderWsPrDrafts(drafts: JsonRecord[], deps: WorkspacePanelDeps)
       return card;
     })
   );
-  if (!drafts.length) deps.refs.wsPrDrafts.append(empty("No drafts yet. Fill out the form above to create one."));
+  if (!drafts.length) deps.refs.wsPrDrafts.append(emptyState("No pull request drafts yet", "Create a draft from the current workspace changes when you are ready to review or publish."));
 }
 
 export function renderWsPrDraftDetail(summary: JsonRecord, deps: WorkspacePanelDeps): void {
@@ -139,8 +139,8 @@ export function renderWsPrDraftDetail(summary: JsonRecord, deps: WorkspacePanelD
       ])
     ]),
     titleLine(draft.title ?? "PR draft", [badge(draft.status ?? "loading", draft.status === "draft" ? "warn" : draft.status === "published" ? "ok" : "muted")]),
-    meta(`${draft.sourceRepo ?? "unlinked repo"} / ${draft.targetBranch ?? "unknown target"} <- ${draft.branchName ?? "unknown branch"}`),
-    meta(`${draft.id} / workspace ${draft.workspaceId ?? deps.workspaceId ?? "unknown"}`)
+    meta(`${draft.sourceRepo ?? "No linked repository"} / ${draft.targetBranch ?? "No target branch"} <- ${draft.branchName ?? "No working branch"}`),
+    meta(`${draft.id} / workspace ${draft.workspaceId ?? deps.workspaceId ?? "Not available yet"}`)
   ]);
   if (deps.selectedPrDraftLoadingId === draftId) {
     view.append(empty("Loading PR draft..."));
@@ -155,15 +155,15 @@ export function renderWsPrDraftDetail(summary: JsonRecord, deps: WorkspacePanelD
   const details = div("detail-list pr-draft-detail-list", [
     detail("Title", draft.title),
     detail("Status", draft.status),
-    detail("Repository", draft.sourceRepo ?? "unlinked repo"),
+    detail("Repository", draft.sourceRepo ?? "No linked repository"),
     detail("Target", draft.targetBranch),
     detail("Branch", draft.branchName),
-    detail("Work Ref", draft.workRef ?? "unknown"),
+    detail("Working branch", draft.workRef ?? "Not available yet"),
     detail("Base SHA", draft.baseSha),
     detail("Draft ID", draft.id),
     detail("Path Scope", draft.paths?.length ? draft.paths.join(", ") : "entire workspace diff"),
-    detail("Created", draft.createdAt ? formatDate(draft.createdAt) : "unknown"),
-    detail("Updated", draft.updatedAt ? formatDate(draft.updatedAt) : "unknown"),
+    detail("Created", draft.createdAt ? formatDate(draft.createdAt) : "Not available yet"),
+    detail("Updated", draft.updatedAt ? formatDate(draft.updatedAt) : "Not available yet"),
     detail("Published PR", draft.publishedUrl ?? "not published"),
     detail("Published Number", draft.publishedNumber ?? "not published"),
     detail("Published Branch", draft.publishedBranch ?? "not published"),

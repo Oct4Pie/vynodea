@@ -70,6 +70,19 @@ export function option(value, label) {
     node.textContent = label;
     return node;
 }
+export function emptyState(title, detailText, action) {
+    const children = [strong(title)];
+    if (detailText)
+        children.push(p("", detailText));
+    if (action) {
+        const link = document.createElement("a");
+        link.className = "button-link";
+        link.href = action.href;
+        link.textContent = action.label;
+        children.push(link);
+    }
+    return div("empty-state", children);
+}
 export function empty(text) {
     return p("empty", text);
 }

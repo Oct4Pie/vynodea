@@ -18,7 +18,7 @@ export function riskTone(risk) {
 }
 export function formatDate(value) {
     if (!value)
-        return "unknown";
+        return "Not available yet";
     const date = new Date(String(value));
     if (Number.isNaN(date.getTime()))
         return String(value);

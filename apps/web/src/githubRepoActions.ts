@@ -11,7 +11,7 @@ export interface GithubRepoActionDeps {
   postAndRefresh: (url: string, body?: unknown, successMessage?: string) => Promise<unknown>;
   toast: (message: string, type?: string) => void;
   navigate: (screen: string, workspaceId?: string, tab?: string) => void;
-  confirm: (message: string) => boolean;
+  confirm: (...args: any[]) => Promise<boolean>;
 }
 
 export async function includeGithubRepos(repos: JsonRecord[], deps: GithubRepoActionDeps): Promise<void> {
@@ -42,7 +42,7 @@ export async function deleteGithubRepo(repoSourceId: string, deps: GithubRepoAct
 
 export async function removeGithubRepoFromRuntime(repoSourceId: string, options: { confirmRemoval?: boolean }, deps: GithubRepoActionDeps): Promise<void> {
   const confirmRemoval = options.confirmRemoval !== false;
-  if (confirmRemoval && !deps.confirm("Remove this repository from this runtime? Existing workspaces stay on disk, but agents will no longer see this repo as an available source.")) return;
+  if (confirmRemoval && !(await deps.confirm({ title: "Remove repository?", message: "This removes it from the repository picker. Existing workspaces stay on disk.", confirmLabel: "Remove repository", tone: "danger" }))) return;
   try {
     await fetchJsonDelete(`/admin/github/repos/${encodeURIComponent(repoSourceId)}`);
     deps.toast("Repository removed from this runtime.", "success");

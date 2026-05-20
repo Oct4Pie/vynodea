@@ -13,7 +13,7 @@ export function riskTone(risk: string): string {
 }
 
 export function formatDate(value: unknown): string {
-  if (!value) return "unknown";
+  if (!value) return "Not available yet";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return String(value);
   return date.toLocaleString();

@@ -66,6 +66,6 @@ export function populateWorkspaceSidebar(workspace: JsonRecord | null | undefine
     return;
   }
   refs.wsDetailName.textContent = String(workspace.name ?? "Workspace");
-  refs.wsDetailStatus.textContent = String(workspace.status ?? "unknown");
+  refs.wsDetailStatus.textContent = String(workspace.status ?? "Not available yet");
   refs.wsDetailMark.textContent = String(workspace.name ?? "W").slice(0, 1).toUpperCase();
 }

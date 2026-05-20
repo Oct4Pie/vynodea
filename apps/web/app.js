@@ -11,7 +11,7 @@ import { renderAvailableGithubRepos as renderGithubAvailableRepoPicker } from ".
 import { renderGithubIncludedRepos } from "./githubIncludedRepos.js";
 import { renderGitTab as renderWorkspaceGitTab } from "./gitTab.js";
 import * as workspaceGitActions from "./workspaceGitActions.js";
-import { copyText as copyTextValue, setOutput as setOutputValue, setStatus as setStatusValue, toast as showToast, withLoading as runWithLoading } from "./uiState.js";
+import { confirmAction, copyText as copyTextValue, setOutput as setOutputValue, setStatus as setStatusValue, toast as showToast, withLoading as runWithLoading } from "./uiState.js";
 import { createWorkspacePrDraft as createWorkspacePrDraftAction, prefillPrDraftForm as prefillPrDraftFormAction, publishPrDraft as publishPrDraftAction } from "./prDraftActions.js";
 import { renderClientSetup, renderOverviewActions, renderSetup, renderStats } from "./overview.js";
 import { activateWorkspaceTab, navigate, parseHash, populateWorkspaceSidebar, updateGlobalSidebarActive } from "./router.js";
@@ -223,7 +223,7 @@ function githubRepoActionDeps() {
         postAndRefresh,
         toast,
         navigate,
-        confirm: window.confirm.bind(window)
+        confirm: confirmAction
     };
 }
 function githubAvailableRepoDeps() {
@@ -630,7 +630,7 @@ async function deleteGithubRepo(repoSourceId) {
 }
 async function removeGithubRepoFromRuntime(repoSourceId, options = {}) {
     const confirmRemoval = options.confirmRemoval !== false;
-    if (confirmRemoval && !confirm("Remove this repository from this runtime? Existing workspaces stay on disk, but agents will no longer see this repo as an available source."))
+    if (confirmRemoval && !(await confirmAction({ title: "Remove repository?", message: "This removes it from the repositories agents can choose from. Existing workspaces stay on disk.", confirmLabel: "Remove repository", tone: "danger" })))
         return;
     try {
         await fetchJsonDelete(`/admin/github/repos/${encodeURIComponent(repoSourceId)}`);
@@ -764,7 +764,7 @@ async function deletePrDraft(draftId, target) {
     const draft = state.selectedPrDraft ?? (state.summary?.prDrafts ?? []).find((item) => item.id === draftId);
     const workspaceId = draft?.workspaceId ?? state.currentWorkspaceId;
     const title = draft?.title ? ` "${draft.title}"` : "";
-    if (!window.confirm(`Delete PR draft${title}? This removes the local draft and stored diff.`)) {
+    if (!(await confirmAction({ title: `Delete PR draft${title}?`, message: "This removes the local draft and stored diff. Published pull requests are not affected.", confirmLabel: "Delete draft", tone: "danger" }))) {
         return;
     }
     await withLoading(target, async () => {

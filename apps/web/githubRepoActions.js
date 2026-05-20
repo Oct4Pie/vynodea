@@ -28,7 +28,7 @@ export async function deleteGithubRepo(repoSourceId, deps) {
 }
 export async function removeGithubRepoFromRuntime(repoSourceId, options, deps) {
     const confirmRemoval = options.confirmRemoval !== false;
-    if (confirmRemoval && !deps.confirm("Remove this repository from this runtime? Existing workspaces stay on disk, but agents will no longer see this repo as an available source."))
+    if (confirmRemoval && !(await deps.confirm({ title: "Remove repository?", message: "This removes it from the repository picker. Existing workspaces stay on disk.", confirmLabel: "Remove repository", tone: "danger" })))
         return;
     try {
         await fetchJsonDelete(`/admin/github/repos/${encodeURIComponent(repoSourceId)}`);

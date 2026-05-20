@@ -49,6 +49,75 @@ export function toast(message: string, type = "info"): void {
   }, duration);
 }
 
+
+export interface ConfirmOptions {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: "danger" | "primary";
+}
+
+export function confirmAction(options: ConfirmOptions): Promise<boolean> {
+  return new Promise((resolve) => {
+    const previousActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const overlay = document.createElement("div");
+    overlay.className = "confirm-overlay";
+    overlay.setAttribute("role", "presentation");
+
+    const dialog = document.createElement("section");
+    dialog.className = "confirm-dialog";
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "confirm-dialog-title");
+    dialog.setAttribute("aria-describedby", "confirm-dialog-message");
+
+    const title = document.createElement("h2");
+    title.id = "confirm-dialog-title";
+    title.textContent = options.title;
+
+    const message = document.createElement("p");
+    message.id = "confirm-dialog-message";
+    message.textContent = options.message;
+
+    const actions = document.createElement("div");
+    actions.className = "confirm-actions";
+
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = options.cancelLabel ?? "Cancel";
+
+    const confirm = document.createElement("button");
+    confirm.type = "button";
+    confirm.className = options.tone === "danger" ? "btn-danger" : "btn-primary";
+    confirm.textContent = options.confirmLabel ?? "Confirm";
+
+    actions.append(cancel, confirm);
+    dialog.append(title, message, actions);
+    overlay.append(dialog);
+
+    function close(result: boolean): void {
+      document.removeEventListener("keydown", onKeyDown);
+      overlay.remove();
+      previousActive?.focus();
+      resolve(result);
+    }
+
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key === "Escape") close(false);
+    }
+
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay) close(false);
+    });
+    cancel.addEventListener("click", () => close(false));
+    confirm.addEventListener("click", () => close(true));
+    document.addEventListener("keydown", onKeyDown);
+    document.body.append(overlay);
+    cancel.focus();
+  });
+}
+
 export async function withLoading(
   pendingActions: Set<string>,
   target: LoadingTarget,
