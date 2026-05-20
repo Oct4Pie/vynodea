@@ -93,6 +93,9 @@ export interface ManagedProcess {
   endedAt?: string;
   exitCode?: number | null;
   logPath: string;
+  portHint?: number;
+  urlHint?: string;
+  startNote?: string;
   stopToolCall?: { tool: "exec.manage"; arguments: { action: "stop"; processId: string } };
   logsToolCall?: { tool: "exec.manage"; arguments: { action: "logs"; processId: string } };
 }

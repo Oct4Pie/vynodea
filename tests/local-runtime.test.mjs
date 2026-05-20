@@ -446,6 +446,28 @@ test("blocked-classified commands run by default", async () => {
   });
 });
 
+test("workspace commands provide package-manager shims on PATH", async () => {
+  await withController(async (controller, _config, provider) => {
+    const workspace = await controller.createWorkspace({ name: "package-shims" });
+    await controller.exec({ cmd: "echo ok" });
+    assert.match(provider.execCalls.at(-1).env.PATH, /\/workspace\/repo\/\.runtime\/bin/);
+    const pnpmShim = await fs.readFile(path.join(workspace.repoPath, ".runtime", "bin", "pnpm"), "utf8");
+    assert.match(pnpmShim, /corepack pnpm/);
+  });
+});
+
+test("runtime artifacts are ignored by workspace git status", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "runtime-ignore" });
+    await fs.writeFile(path.join(workspace.repoPath, ".runtime", "probe.txt"), "local-only\n");
+    assert.equal(git(["status", "--porcelain"], workspace.repoPath), "");
+    assert.equal(await controller.gitStatusForWorkspace(workspace.id), "");
+    const sourceStatus = await controller.sourceStatus({ workspaceId: workspace.id });
+    assert.equal(sourceStatus.runtimeArtifactsIgnored, true);
+    assert.deepEqual(sourceStatus.untrackedFiles, []);
+  });
+});
+
 test("configured approval risk threshold gates commands", async () => {
   await withController(
     async (controller) => {
@@ -467,6 +489,19 @@ test("long-running process tracking writes logs", async () => {
     assert.equal(processRecord.status, "running");
     const logs = await waitForLogs(controller, processRecord.id, /process-log/);
     assert.match(logs, /process-log/);
+  });
+});
+
+test("process records include port and dashboard lifecycle hints", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "process-hints" });
+    const processRecord = await controller.startProcess({ cmd: "node -e \"setInterval(() => {}, 1000)\" dashboard --host 0.0.0.0 --port 3000 --token preview-token" });
+    assert.equal(processRecord.portHint, 3000);
+    assert.equal(processRecord.urlHint, "http://127.0.0.1:3000");
+    assert.match(processRecord.startNote, /already owns this port/);
+    const [listed] = await controller.listProcesses();
+    assert.equal(listed.portHint, 3000);
+    await controller.cleanupProcesses({ processId: processRecord.id });
   });
 });
 
@@ -562,6 +597,21 @@ test("service and preview tools use provider boundary and persist preview record
 
     const closed = await restarted.closePreview({ port: 3000 });
     assert.equal(closed.status, "closed");
+  });
+});
+
+test("dashboard previews report token auth requirements", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "dashboard-auth-preview" });
+    const processRecord = await controller.startProcess({ cmd: "node -e \"setInterval(() => {}, 1000)\" dashboard --host 0.0.0.0 --port 3000 --token preview-token" });
+    const preview = await controller.openPreview({ port: 3000 });
+    assert.equal(preview.authRequired, true);
+    assert.equal(preview.tokenParamSupported, false);
+    assert.match(preview.authHint, /Dashboard token required/);
+    assert.equal(preview.loginSelector, "input[name=\"token\"]");
+    const [listed] = await controller.listPreviews();
+    assert.equal(listed.authRequired, true);
+    await controller.cleanupProcesses({ processId: processRecord.id });
   });
 });
 
