@@ -188,6 +188,10 @@
                   <div class="panel-header"><div><h2>Processes</h2><p class="panel-note">Long-running commands for this workspace.</p></div><span id="ws-process-count" class="badge">0</span></div>
                   <div id="ws-processes" class="list"></div>
                 </section>
+                <section class="panel">
+                  <div class="panel-header"><div><h2>Source Status</h2><p class="panel-note">Branch, refresh safety, drafts, stashes, and local-only runtime artifacts.</p></div></div>
+                  <div id="ws-source-summary" class="detail-list"></div>
+                </section>
               </div>
               <!-- Tab: Services -->
               <div class="ws-content" id="ws-tab-logs">
@@ -267,6 +271,12 @@
                     </form>
                     <div class="quick-actions">
                       <button type="button" id="ws-commit-all" class="btn-primary">Commit All</button>
+                      <select id="ws-refresh-local-changes" aria-label="Refresh local changes handling">
+                        <option value="fail">Fail on local changes</option>
+                        <option value="stash">Stash then refresh</option>
+                        <option value="draft">Draft then refresh</option>
+                        <option value="discard">Discard then refresh</option>
+                      </select>
                       <button type="button" id="ws-refresh-origin">Refresh GitHub Source</button>
                     </div>
                   </section>
@@ -399,6 +409,17 @@
             <div class="panel-header">
               <div><h2>Audit Log</h2><p class="panel-note">Recent actions and outcomes across all workspaces.</p></div>
               <span id="audit-count" class="badge">0</span>
+            </div>
+            <div class="repo-search repo-search-inline">
+              <label class="field-label" for="audit-result-filter">Result</label>
+              <select id="audit-result-filter">
+                <option value="">All results</option>
+                <option value="error">Errors</option>
+                <option value="denied">Denied</option>
+                <option value="success">Success</option>
+              </select>
+              <label class="field-label" for="audit-tool-filter">Tool</label>
+              <input id="audit-tool-filter" type="search" autocomplete="off" placeholder="git, fs, approval, pr">
             </div>
             <div id="audit" class="audit"></div>
           </section>

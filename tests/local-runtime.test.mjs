@@ -120,6 +120,13 @@ async function withController(fn, configOverrides = {}) {
   }
 }
 
+function assertDependencyDetails(actual, expected) {
+  assert.equal(actual.packageManager, expected.packageManager);
+  assert.deepEqual(actual.evidence, expected.evidence);
+  assert.equal(typeof actual.availableOnPath, "boolean");
+  assert.ok(Array.isArray(actual.scripts));
+}
+
 test("filesystem policy blocks traversal, symlink escape, and binary reads", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "policy" });
@@ -211,6 +218,15 @@ test("deps network policy allows dependency tools but blocks direct network comm
   });
 });
 
+test("exec normalizes pinned package manager commands through corepack", async () => {
+  await withController(async (controller, _config, provider) => {
+    await controller.createWorkspace({ name: "corepack" });
+    const result = await controller.exec({ cmd: "pnpm test" });
+    assert.equal(result.stdout, "ran:corepack pnpm test");
+    assert.equal(provider.execCalls.at(-1).cmd, "corepack pnpm test");
+  });
+});
+
 test("open network policy requires approval and applies provider policy", async () => {
   await withController(
     async (controller, _config, provider) => {
@@ -233,7 +249,7 @@ test("dependency detection respects lockfiles", async () => {
     await controller.createWorkspace({ name: "deps" });
     await controller.writeFile({ path: "package.json", content: "{\"scripts\":{}}\n" });
     await controller.writeFile({ path: "pnpm-lock.yaml", content: "lockfileVersion: '9.0'\n" });
-    assert.deepEqual(await controller.detectDependencies(), {
+    assertDependencyDetails(await controller.detectDependencies(), {
       packageManager: "pnpm",
       evidence: ["pnpm-lock.yaml", "package.json"]
     });
@@ -280,7 +296,7 @@ test("templates can seed new workspaces", async () => {
     const packageJson = await controller.readFile({ path: "package.json", maxBytes: 10_000 });
     assert.match(packageJson, /blank-node/);
     assert.match(await controller.readFile({ path: ".gitignore", maxBytes: 10_000 }), /node_modules/);
-    assert.deepEqual(await controller.detectDependencies(), {
+    assertDependencyDetails(await controller.detectDependencies(), {
       packageManager: "npm",
       evidence: ["package.json"]
     });
@@ -511,7 +527,7 @@ test("sqlite state persists across controller instances", async () => {
     assert.equal((await restarted.currentWorkspace()).id, workspace.id);
     assert.equal((await restarted.listWorkspaces()).length, 1);
     assert.equal((await restarted.listApprovals()).length, 1);
-    assert.deepEqual(await restarted.detectDependencies(), {
+    assertDependencyDetails(await restarted.detectDependencies(), {
       packageManager: "npm",
       evidence: ["package.json"]
     });
@@ -528,6 +544,8 @@ test("service and preview tools use provider boundary and persist preview record
     const preview = await controller.openPreview({ port: 3000 });
     assert.equal(preview.status, "open");
     assert.match(preview.url, /^http:\/\/127\.0\.0\.1:/);
+    assert.equal(preview.authRequired, false);
+    assert.match(preview.authHint, /Browser tools/);
     assert.equal((await controller.listPreviews()).length, 1);
     const verified = await controller.verifyPreview({ port: 3000, timeoutMs: 50 });
     assert.equal(verified.port, 3000);
@@ -710,12 +728,29 @@ test("unified diff patches apply inside the workspace and reject escapes", async
   });
 });
 
+test("safer file edit helpers support line range regex and anchored inserts", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "safe-edits" });
+    await controller.writeFile({ path: "src/app.ts", content: "one\ntwo\nthree\n" });
+
+    await controller.replaceLines({ path: "src/app.ts", startLine: 2, endLine: 2, content: "TWO\n" });
+    assert.equal(await controller.readFile({ path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\nthree\n");
+
+    await controller.patchRegex({ path: "src/app.ts", pattern: "^three$", replacement: "THREE", flags: "m" });
+    assert.equal(await controller.readFile({ path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\nTHREE\n");
+
+    await controller.insertAround({ path: "src/app.ts", pattern: "TWO\n", content: "inserted\n", position: "after" });
+    assert.equal(await controller.readFile({ path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\ninserted\nTHREE\n");
+    await assert.rejects(() => controller.replaceLines({ path: "src/app.ts", startLine: 10, endLine: 10, content: "" }), /Line range/);
+  });
+});
+
 test("git diff can be scoped to a workspace-relative path", async () => {
   await withController(async (controller) => {
     await controller.createWorkspace({ name: "git-diff-scope" });
     await controller.writeFile({ path: "src/a.txt", content: "a\n" });
     await controller.writeFile({ path: "src/b.txt", content: "b\n" });
-    await controller.gitCommit({ message: "initial" });
+    await controller.gitCommit({ message: "initial", includeUntracked: true });
 
     await controller.writeFile({ path: "src/a.txt", content: "changed a\n" });
     await controller.writeFile({ path: "src/b.txt", content: "changed b\n" });
@@ -787,6 +822,18 @@ test("github repo sources prepare single-branch workspaces without remotes", asy
 
       await fs.writeFile(path.join(workspace.repoPath, "LOCAL.md"), "local change\n");
       await assert.rejects(() => controller.refreshGithubWorkspace({ workspaceId: workspace.id }), /uncommitted changes/);
+      const status = await controller.sourceStatus({ workspaceId: workspace.id });
+      assert.equal(status.safeToRefresh, false);
+      assert.deepEqual(status.untrackedFiles, ["LOCAL.md"]);
+      assert.equal(typeof status.runtimeArtifactsIgnored, "boolean");
+      assert.ok(Array.isArray(status.generatedArtifactGroups));
+      const stashed = await controller.refreshGithubWorkspace({ workspaceId: workspace.id, localChanges: "stash" });
+      assert.equal(stashed.localChangesAction, "stashed");
+      assert.match(stashed.stashRef ?? "", /^stash@\{0\}$/);
+      const stashes = await controller.gitStashList();
+      assert.equal(stashes.length, 1);
+      assert.equal(stashes[0].ref, "stash@{0}");
+      assert.match(stashes[0].message, /vynodea refresh/);
     } finally {
       await fs.rm(sourceDir, { recursive: true, force: true });
     }
@@ -962,7 +1009,7 @@ test("git branch checkout commit and restore approval flow", async () => {
     async (controller) => {
       await controller.createWorkspace({ name: "git" });
       await controller.writeFile({ path: "one.txt", content: "one\n" });
-      const commit = await controller.gitCommit({ message: "initial" });
+      const commit = await controller.gitCommit({ message: "initial", includeUntracked: true });
       assert.match(commit, /initial|root-commit|\[.+\]/);
 
       await controller.gitCheckout({ branch: "feature/test", create: true });

@@ -169,6 +169,9 @@ export function renderWsPrDraftDetail(summary: JsonRecord, deps: WorkspacePanelD
     detail("Published Branch", draft.publishedBranch ?? "not published"),
     detail("Published Head", draft.publishedHeadSha ?? "not published"),
     detail("Published At", draft.publishedAt ? formatDate(draft.publishedAt) : "not published"),
+    detail("Base Outdated", draft.baseOutdated === undefined ? "not checked" : draft.baseOutdated ? "yes" : "no"),
+    detail("Conflict Check", draft.conflictCheck ?? "not checked"),
+    detail("Generated Groups", draft.generatedArtifactGroups?.length ? String(draft.generatedArtifactGroups.length) : "none"),
     detail("Description", draft.description || "No description provided.")
   ]);
   view.append(details);
@@ -180,16 +183,31 @@ export function renderWsPrDraftDetail(summary: JsonRecord, deps: WorkspacePanelD
   deps.refs.wsPrDetail.replaceChildren(view);
 }
 
-export function renderWsGithubSource(workspace: JsonRecord, deps: WorkspacePanelDeps): void {
+export function renderWsGithubSource(workspace: JsonRecord, deps: WorkspacePanelDeps, sourceStatus?: JsonRecord | null): void {
   const source = workspace.source;
   if (!source) {
     deps.refs.wsGithubSource.innerHTML = `<div class="empty">This workspace has no external source. You can connect a source repository later for managed refresh or PR publishing.</div>`;
     return;
   }
+  const localChanges = [
+    ...(sourceStatus?.uncommittedTrackedFiles ?? []),
+    ...(sourceStatus?.untrackedFiles ?? [])
+  ];
   deps.refs.wsGithubSource.replaceChildren(
     detail("Repository", source.fullName),
     detail("Target Branch", source.targetBranch || source.defaultBranch || "main"),
     detail("Work Branch", source.workBranch),
+    detail("Local HEAD", sourceStatus?.localHead ?? "checking"),
+    detail("Source Base", sourceStatus?.sourceBaseSha ?? source.baseSha ?? "unknown"),
+    detail("Latest Source", sourceStatus?.remoteHeadSha ?? sourceStatus?.sourceHeadSha ?? source.sourceHeadSha ?? "unknown"),
+    detail("Ahead / Behind", sourceStatus ? `${sourceStatus.aheadBy ?? 0} / ${sourceStatus.behindBy ?? 0}` : "checking"),
+    detail("Local Changes", sourceStatus ? String(localChanges.length) : "checking"),
+    detail("Runtime Artifacts", sourceStatus ? (sourceStatus.runtimeArtifactsIgnored ? "local-only and ignored" : "warning: visible to Git") : "checking"),
+    detail("Stashes", sourceStatus ? String(sourceStatus.stashes?.length ?? 0) : "checking"),
+    detail("PR Drafts", sourceStatus ? `${sourceStatus.draftPRs?.length ?? 0} local / ${sourceStatus.publishedPRs?.length ?? 0} published` : "checking"),
+    detail("Generated Artifacts", sourceStatus ? String(sourceStatus.generatedArtifactGroups?.length ?? 0) : "checking"),
+    detail("Refresh", sourceStatus ? (sourceStatus.safeToRefresh ? "safe now" : "needs commit, stash, draft, or discard") : "checking"),
+    detail("Next Action", sourceStatus?.recommendedNextAction ?? "checking source status"),
     detail("Installation", source.installationId ? String(source.installationId) : "none"),
     detail("Clone URL", source.cloneUrl),
     detail("Last Fetched", source.lastFetchedAt ? formatDate(source.lastFetchedAt) : "not fetched yet")

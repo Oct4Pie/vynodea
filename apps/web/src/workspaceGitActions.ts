@@ -12,6 +12,7 @@ export interface WorkspaceGitActionDeps {
   toast: (message: string, type?: string) => void;
   renderGitTab: (workspaceId: string | null | undefined) => Promise<unknown>;
   renderWorkspaceDiff: (text: string) => void;
+  clearSourceStatus?: (workspaceId: string | null | undefined) => void;
 }
 
 export async function commitWorkspace(event: SubmitEvent, deps: WorkspaceGitActionDeps): Promise<void> {
@@ -25,6 +26,7 @@ export async function commitWorkspace(event: SubmitEvent, deps: WorkspaceGitActi
   try {
     await deps.withLoading(button, async () => {
       await postJson(`/admin/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/git-commit`, { message, paths });
+      deps.clearSourceStatus?.(deps.currentWorkspaceId);
       deps.toast("Changes committed.", "success");
       form.reset();
       await deps.renderGitTab(deps.currentWorkspaceId);
@@ -44,7 +46,8 @@ export async function commitAllWorkspace(deps: WorkspaceGitActionDeps): Promise<
     await deps.withLoading(
       byId("ws-commit-all"),
       async () => {
-        await postJson(`/admin/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/git-commit`, { message: message.trim() });
+        await postJson(`/admin/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/git-commit`, { message: message.trim(), includeUntracked: true });
+        deps.clearSourceStatus?.(deps.currentWorkspaceId);
         deps.toast("All changes committed.", "success");
         await deps.renderGitTab(deps.currentWorkspaceId);
       },
@@ -57,11 +60,14 @@ export async function commitAllWorkspace(deps: WorkspaceGitActionDeps): Promise<
 
 export async function refreshOriginWorkspace(deps: WorkspaceGitActionDeps): Promise<void> {
   try {
+    const select = deps.refs.wsRefreshLocalChanges as HTMLSelectElement | undefined;
+    const localChanges = select?.value || "fail";
     await deps.postAndRefresh(
       `/admin/github/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/refresh`,
-      {},
+      { localChanges },
       "Refreshed from the connected GitHub source. Raw git remotes stay unavailable in the workspace."
     );
+    deps.clearSourceStatus?.(deps.currentWorkspaceId);
     await deps.renderGitTab(deps.currentWorkspaceId);
   } catch (error) {
     deps.toast(errorMessage(error), "error");

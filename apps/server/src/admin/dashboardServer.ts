@@ -281,7 +281,13 @@ async function handleAdminRequest(input: {
 
   if (input.req.method === "GET" && input.url.pathname === "/admin/audit") {
     const limit = Number(input.url.searchParams.get("limit") ?? "100");
-    sendJson(input.res, 200, await input.audit.list({ limit: Number.isFinite(limit) ? limit : 100 }));
+    sendJson(input.res, 200, await input.audit.list({
+      limit: Number.isFinite(limit) ? limit : 100,
+      result: optionalAuditResult(input.url.searchParams.get("result")),
+      risk: optionalRisk(input.url.searchParams.get("risk")),
+      tool: optionalString(input.url.searchParams.get("tool")),
+      workspaceId: optionalString(input.url.searchParams.get("workspaceId"))
+    }));
     return;
   }
 
@@ -352,13 +358,14 @@ async function handleAdminRequest(input: {
     sendJson(
       input.res,
       200,
-      await input.controller.refreshGithubWorkspace({
-        workspaceId,
-        authToken
-      })
-    );
-    return;
-  }
+    await input.controller.refreshGithubWorkspace({
+      workspaceId,
+      authToken,
+      localChanges: optionalLocalChangesMode(body.localChanges)
+    })
+  );
+  return;
+}
 
   if (input.req.method === "GET" && input.url.pathname === "/admin/github/app-config") {
     const status = await input.controller.githubStatus();
@@ -463,6 +470,12 @@ async function handleAdminRequest(input: {
     return;
   }
 
+  const workspaceSourceStatusMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/source-status$/);
+  if (input.req.method === "GET" && workspaceSourceStatusMatch) {
+    sendJson(input.res, 200, await input.controller.sourceStatus({ workspaceId: decodeURIComponent(workspaceSourceStatusMatch[1]) }));
+    return;
+  }
+
   const workspaceGitBranchMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-branch$/);
   if (input.req.method === "GET" && workspaceGitBranchMatch) {
     sendJson(input.res, 200, await input.controller.gitBranchForWorkspace(decodeURIComponent(workspaceGitBranchMatch[1])));
@@ -478,7 +491,9 @@ async function handleAdminRequest(input: {
       await input.controller.gitCommitForWorkspace(
         decodeURIComponent(workspaceGitCommitMatch[1]),
         requiredString(body.message, "message"),
-        Array.isArray(body.paths) ? body.paths.filter((p: unknown) => typeof p === "string") : undefined
+        Array.isArray(body.paths) ? body.paths.filter((p: unknown) => typeof p === "string") : undefined,
+        body.includeUntracked === true,
+        body.forceRuntimeArtifacts === true
       )
     );
     return;
@@ -955,6 +970,18 @@ function requiredPort(input: unknown, name: string): number {
 
 function optionalGithubVisibility(input: unknown): GitHubRepoSource["visibility"] | undefined {
   return input === "public" || input === "private" || input === "internal" || input === "unknown" ? input : undefined;
+}
+
+function optionalLocalChangesMode(input: unknown): "fail" | "stash" | "discard" | "draft" | undefined {
+  return input === "fail" || input === "stash" || input === "discard" || input === "draft" ? input : undefined;
+}
+
+function optionalAuditResult(input: unknown): "success" | "error" | "denied" | undefined {
+  return input === "success" || input === "error" || input === "denied" ? input : undefined;
+}
+
+function optionalRisk(input: unknown): "safe" | "medium" | "high" | "blocked" | undefined {
+  return input === "safe" || input === "medium" || input === "high" || input === "blocked" ? input : undefined;
 }
 
 async function optionalValue<T>(fn: () => Promise<T>, fallback: T): Promise<T> {

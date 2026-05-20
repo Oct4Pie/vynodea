@@ -19,7 +19,11 @@ function renderAuditEntries(entries, target) {
             meta(formatDate(entry.timestamp))
         ]),
         entry.error ? meta(entry.error) : code(entry.argsHash),
-        meta(entry.clientId)
+        meta([
+            entry.clientId,
+            entry.workspaceId ? `workspace ${entry.workspaceId}` : null,
+            entry.approvalId ? `approval ${entry.approvalId}` : null
+        ].filter(Boolean).join(" / "))
     ])));
     if (!entries.length)
         target.append(emptyState("No activity yet", "Actions performed by connected agents and clients will appear here."));

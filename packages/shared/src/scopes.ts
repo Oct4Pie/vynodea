@@ -101,6 +101,7 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "deps.detect": "deps:read",
   "deps.install": "deps:install",
   "deps.add": "deps:add",
+  "deps.run_script": "exec:run",
 
   "service.list": "service:read",
   "service.logs": "service:read",

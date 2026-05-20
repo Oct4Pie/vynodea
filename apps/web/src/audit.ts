@@ -29,7 +29,11 @@ function renderAuditEntries(entries: JsonRecord[], target: HTMLElement): void {
           meta(formatDate(entry.timestamp))
         ]),
         entry.error ? meta(entry.error) : code(entry.argsHash),
-        meta(entry.clientId)
+        meta([
+          entry.clientId,
+          entry.workspaceId ? `workspace ${entry.workspaceId}` : null,
+          entry.approvalId ? `approval ${entry.approvalId}` : null
+        ].filter(Boolean).join(" / "))
       ])
     )
   );

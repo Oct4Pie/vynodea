@@ -564,8 +564,8 @@ program
   .command("dashboard")
   .description("Start the local web dashboard.")
   .option("--open", "Open the dashboard in the browser")
-  .addOption(hiddenOption("--host <host>", "Loopback bind host", "127.0.0.1"))
-  .addOption(hiddenOption("--port <port>", "Dashboard port", "3941"))
+  .option("--host <host>", "Loopback bind host", "127.0.0.1")
+  .option("--port <port>", "Dashboard port", "3941")
   .addOption(hiddenOption("--token <token>", "Dashboard access token required for remote/non-loopback access"))
   .addOption(hiddenOption("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose"))
   .action(async (options: { host: string; port: string; token?: string; runtimeLogLevel?: string; open?: boolean }) => {

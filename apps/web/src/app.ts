@@ -40,6 +40,9 @@ const state: JsonRecord = {
   githubAppRepoOptions: { state: "idle", message: "" },
   githubAppRepoQuery: "",
   githubIncludedRepoQuery: "",
+  workspaceSourceStatuses: {},
+  auditResultFilter: "",
+  auditToolFilter: "",
   pendingActions: new Set()
 };
 
@@ -83,11 +86,13 @@ const refs: JsonRecord = {
   wsPrCount: byId("ws-pr-count"),
   wsPrDrafts: byId("ws-pr-drafts"),
   wsGithubSource: byId("ws-github-source"),
+  wsSourceSummary: byId("ws-source-summary"),
   wsDiffOutput: byId("ws-diff-output"),
   wsLoadDiff: byId("ws-load-diff"),
   wsGitInfo: byId("ws-git-info"),
   wsGitStatus: byId("ws-git-status"),
   wsCommitForm: byId("ws-commit-form"),
+  wsRefreshLocalChanges: byId("ws-refresh-local-changes"),
   githubStatus: byId("github-status"),
   githubRepoCount: byId("github-repo-count"),
   githubRepos: byId("github-repos"),
@@ -112,6 +117,8 @@ const refs: JsonRecord = {
   workspaceSearch: byId("workspace-search"),
   auditCount: byId("audit-count"),
   audit: byId("audit"),
+  auditResultFilter: byId("audit-result-filter"),
+  auditToolFilter: byId("audit-tool-filter"),
   approvalCount: byId("approval-count"),
   approvals: byId("approvals"),
   approvalSecretForm: byId("approval-secret-form"),
@@ -220,7 +227,8 @@ function workspaceGitActionDeps() {
       copyText,
       fetchText,
       toast
-    })
+    }),
+    clearSourceStatus
   };
 }
 
@@ -281,6 +289,14 @@ refs.githubAppRepoSearch?.addEventListener("input", () => {
 refs.githubIncludedRepoSearch?.addEventListener("input", () => {
   state.githubIncludedRepoQuery = (refs.githubIncludedRepoSearch as HTMLInputElement).value;
   renderGithubIncludedRepos(state.summary?.githubRepos ?? [], state.summary?.githubStatus, githubIncludedRepoDeps());
+});
+refs.auditResultFilter?.addEventListener("change", () => {
+  state.auditResultFilter = (refs.auditResultFilter as HTMLSelectElement).value;
+  renderAudit(filteredAuditEntries(state.summary?.audit ?? []), { refs });
+});
+refs.auditToolFilter?.addEventListener("input", () => {
+  state.auditToolFilter = (refs.auditToolFilter as HTMLInputElement).value;
+  renderAudit(filteredAuditEntries(state.summary?.audit ?? []), { refs });
 });
 refs.wsPreviewForm.addEventListener("submit", (event) => void openPreview(event));
 refs.approvalSecretForm.addEventListener("submit", (event) => void saveApprovalSecret(event));
@@ -467,7 +483,7 @@ function renderAll(summary) {
   renderApprovals(summary.approvals ?? [], approvalRenderDeps());
   refs.approvalRiskThreshold.value = String(summary.runtime?.approvalRiskThreshold ?? "never");
   renderGithubIncludedRepos(summary.githubRepos ?? [], summary.githubStatus, githubIncludedRepoDeps());
-  renderAudit(summary.audit ?? [], { refs });
+  renderAudit(filteredAuditEntries(summary.audit ?? []), { refs });
 
   if (state.currentScreen === "workspace-detail") {
     renderWorkspaceSidebar();
@@ -475,6 +491,14 @@ function renderAll(summary) {
   } else if (state.currentScreen === "pr-draft-detail") {
     renderPrDraftDetailPage();
   }
+}
+
+function filteredAuditEntries(entries) {
+  const result = String(state.auditResultFilter ?? "");
+  const tool = String(state.auditToolFilter ?? "").trim().toLowerCase();
+  return entries
+    .filter((entry) => (result ? entry.result === result : true))
+    .filter((entry) => (tool ? String(entry.tool ?? "").toLowerCase().includes(tool) || String(entry.error ?? "").toLowerCase().includes(tool) : true));
 }
 
 
@@ -528,7 +552,9 @@ function renderWorkspaceDetail() {
   prefillPrDraftForm(workspace);
 
   // Connections tab: GitHub source
-  renderWsGithubSource(workspace, workspacePanelDeps());
+  renderWsGithubSource(workspace, workspacePanelDeps(), state.workspaceSourceStatuses?.[workspace.id]);
+  renderWsGithubSource({ ...workspace }, { ...workspacePanelDeps(), refs: { ...refs, wsGithubSource: refs.wsSourceSummary } }, state.workspaceSourceStatuses?.[workspace.id]);
+  void ensureWorkspaceSourceStatus(workspace.id);
 
   // Git tab
   renderGitTab(workspace.id);
@@ -536,6 +562,26 @@ function renderWorkspaceDetail() {
 
 async function renderGitTab(workspaceId) {
   return renderWorkspaceGitTab(String(workspaceId), { currentTab: state.currentTab, refs });
+}
+
+async function ensureWorkspaceSourceStatus(workspaceId) {
+  const workspace = findWorkspace(workspaceId);
+  if (!workspace?.source) return;
+  try {
+    const status = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/source-status`);
+    state.workspaceSourceStatuses[workspaceId] = status;
+    if (state.currentWorkspaceId === workspaceId) {
+      renderWsGithubSource(workspace, workspacePanelDeps(), status);
+      renderWsGithubSource({ ...workspace }, { ...workspacePanelDeps(), refs: { ...refs, wsGithubSource: refs.wsSourceSummary } }, status);
+    }
+  } catch (error) {
+    state.workspaceSourceStatuses[workspaceId] = { recommendedNextAction: errorMessage(error) };
+  }
+}
+
+function clearSourceStatus(workspaceId) {
+  if (!workspaceId) return;
+  delete state.workspaceSourceStatuses[String(workspaceId)];
 }
 
 function prefillPrDraftForm(workspace) {
@@ -780,6 +826,7 @@ async function prepareGithubWorkspace(repoSourceId) {
 }
 
 async function refreshGithubWorkspace(workspaceId) {
+  clearSourceStatus(workspaceId);
   await postAndRefresh(
     `/admin/github/workspaces/${encodeURIComponent(workspaceId)}/refresh`,
     { authToken: refs.githubAuthToken.value || undefined },

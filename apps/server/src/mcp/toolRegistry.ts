@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { accessSync, constants as fsConstants } from "node:fs";
 import { z } from "zod";
 import { PolicyDeniedError, type RiskLevel } from "@vynodea/shared";
 import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
@@ -557,6 +558,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "Open a headless browser session against the active workspace preview or a local preview URL.",
     {
       url: z.string().url().optional(),
+      previewId: z.string().optional(),
       port: z.number().int().min(1).max(65535).optional(),
       width: z.number().int().min(320).max(3840).default(1280),
       height: z.number().int().min(240).max(2160).default(800),
@@ -741,6 +743,21 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     () => "medium"
   );
 
+  registerTool(
+    server,
+    audit,
+    "deps.run_script",
+    "Run a package-manager script using the detected or specified package manager.",
+    {
+      script: z.string().min(1).max(120),
+      args: z.array(z.string()).default([]),
+      packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => commandResult(controller, await controller.runPackageScript(args)),
+    () => "medium"
+  );
+
   registerTool(server, audit, "git.status", "Return git status for the active workspace.", {}, async () => text(await controller.gitStatus()));
   registerTool(
     server,
@@ -861,7 +878,7 @@ function registerCompactTools(
     "workspace.manage",
     "Manage workspace lifecycle and recovery. Use this for creating or switching workspaces, checking the current workspace, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["list", "current", "create", "switch", "status", "storage", "start", "stop", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
+      action: z.enum(["list", "current", "create", "switch", "status", "source_status", "storage", "start", "stop", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
@@ -888,6 +905,9 @@ function registerCompactTools(
         case "status":
           requireScope("workspace:read");
           return json(await controller.status(args.workspaceId));
+        case "source_status":
+          requireScope("github:read");
+          return json(await controller.sourceStatus({ workspaceId: args.workspaceId }));
         case "storage":
           requireScope("workspace:read");
           return json(await controller.storageStatus({ workspaceId: args.workspaceId }));
@@ -925,15 +945,18 @@ function registerCompactTools(
     server,
     audit,
     "fs.manage",
-    "Read, search, attach, and edit files in the active workspace. All paths are workspace-relative and are checked against traversal and symlink escapes. Prefer search/tree before reading many files; write/patch/apply_patch/move/delete return bounded diffs when they change files.",
+    "Read, search, attach, and edit files in the active workspace. All paths are workspace-relative and are checked against traversal and symlink escapes. Prefer search/tree before reading many files; write/patch/apply_patch/replace_lines/patch_regex/insert_before/insert_after/move/delete return bounded diffs when they change files.",
     {
-      action: z.enum(["tree", "read", "attach", "write", "patch", "apply_patch", "move", "delete", "stat", "search"]).describe("Filesystem operation to perform."),
+      action: z.enum(["tree", "read", "attach", "write", "patch", "apply_patch", "replace_lines", "patch_regex", "insert_before", "insert_after", "move", "delete", "stat", "search"]).describe("Filesystem operation to perform."),
       path: z.string().optional().describe("Workspace-relative path. Absolute host paths and parent-directory escapes are rejected."),
       from: z.string().optional(),
       to: z.string().optional(),
       content: z.string().optional(),
       oldText: z.string().optional(),
       newText: z.string().optional(),
+      pattern: z.string().optional(),
+      replacement: z.string().optional(),
+      flags: z.string().optional(),
       patch: z.string().optional().describe("Unified diff patch for apply_patch."),
       query: z.string().optional(),
       maxBytes: z.number().int().min(1).optional(),
@@ -968,6 +991,18 @@ function registerCompactTools(
         case "apply_patch":
           requireScope("fs:patch");
           return json(diffResult("fs.apply_patch", "unified diff", await controller.applyPatch({ patch: required(args.patch, "patch") })));
+        case "replace_lines":
+          requireScope("fs:patch");
+          return json(diffResult("fs.replace_lines", required(args.path, "path"), await controller.replaceLines({ path: required(args.path, "path"), startLine: requiredNumber(args.startLine, "startLine"), endLine: requiredNumber(args.endLine, "endLine"), content: args.content ?? "" })));
+        case "patch_regex":
+          requireScope("fs:patch");
+          return json(diffResult("fs.patch_regex", required(args.path, "path"), await controller.patchRegex({ path: required(args.path, "path"), pattern: required(args.pattern, "pattern"), replacement: args.replacement ?? "", flags: args.flags })));
+        case "insert_before":
+          requireScope("fs:patch");
+          return json(diffResult("fs.insert_before", required(args.path, "path"), await controller.insertAround({ path: required(args.path, "path"), pattern: required(args.pattern, "pattern"), content: args.content ?? "", position: "before", literal: args.literal })));
+        case "insert_after":
+          requireScope("fs:patch");
+          return json(diffResult("fs.insert_after", required(args.path, "path"), await controller.insertAround({ path: required(args.path, "path"), pattern: required(args.pattern, "pattern"), content: args.content ?? "", position: "after", literal: args.literal })));
         case "move":
           requireScope("fs:write");
           return json(diffResult("fs.move", `${required(args.from, "from")} -> ${required(args.to, "to")}`, await controller.moveFile({ from: required(args.from, "from"), to: required(args.to, "to") })));
@@ -983,7 +1018,7 @@ function registerCompactTools(
       }
       throw new PolicyDeniedError(`Unsupported fs.manage action: ${args.action}`);
     },
-    (args) => (args.action === "delete" && args.recursive ? "high" : ["write", "patch", "apply_patch", "move", "delete"].includes(args.action) ? "medium" : "safe")
+    (args) => (args.action === "delete" && args.recursive ? "high" : ["write", "patch", "apply_patch", "replace_lines", "patch_regex", "insert_before", "insert_after", "move", "delete"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(
@@ -1027,7 +1062,7 @@ function registerCompactTools(
       }
       throw new PolicyDeniedError(`Unsupported exec.manage action: ${args.action}`);
     },
-    (args) => (args.action === "run" || args.action === "start" ? classifyCommandRisk(args.cmd ?? "") : ["stop", "cleanup"].includes(args.action) ? "medium" : "safe")
+    (args) => (args.action === "run" || args.action === "start" ? classifyCommandRisk(args.cmd ?? "") : "safe")
   );
 
   registerTool(
@@ -1107,10 +1142,11 @@ function registerCompactTools(
     server,
     audit,
     "browser.manage",
-    "Inspect and interact with a runtime-managed Playwright browser for local workspace previews. Use open with a preview URL or port, then snapshot/console/network/screenshot to verify UI state. Set saveToRepo on screenshot when the image should also be accessible through fs_manage attach. Navigation is restricted to local preview URLs; click and type mutate only the browser/app session and are audited.",
+    "Inspect and interact with a runtime-managed Playwright browser for local workspace previews. Use open with a previewId, preview URL, or port, then snapshot/console/network/screenshot to verify UI state. Set saveToRepo on screenshot when the image should also be accessible through fs_manage attach. Navigation is restricted to local preview URLs; click and type mutate only the browser/app session and are audited.",
     {
       action: z.enum(["open", "navigate", "snapshot", "screenshot", "console", "network", "click", "type", "close"]).describe("Browser operation to perform."),
       url: z.string().url().optional().describe("Local preview URL to open or navigate to."),
+      previewId: z.string().optional().describe("Preview id returned by preview.manage open/list."),
       port: z.number().int().min(1).max(65535).optional(),
       width: z.number().int().min(320).max(3840).default(1280),
       height: z.number().int().min(240).max(2160).default(800),
@@ -1168,11 +1204,13 @@ function registerCompactTools(
     server,
     audit,
     "deps.manage",
-    "Detect, install, or add dependencies using the workspace package manager. The runtime prefers lockfiles, uses writable cache defaults, audits package changes, and returns command status separately from tool status. Use this instead of raw shell installs when you want dependency-aware behavior and consistent cache/network policy handling.",
+    "Detect, install, add dependencies, or run package scripts using the workspace package manager. The runtime prefers lockfiles, uses writable cache defaults, audits package changes, and returns command status separately from tool status. Use this instead of raw shell installs when you want dependency-aware behavior and consistent cache/network policy handling.",
     {
-      action: z.enum(["detect", "install", "add"]).describe("Dependency operation to perform."),
+      action: z.enum(["detect", "install", "add", "run_script"]).describe("Dependency operation to perform."),
       packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional().describe("Override detected package manager when needed."),
       name: z.string().optional().describe("Package name for add."),
+      script: z.string().optional().describe("Package script name for run_script."),
+      args: z.array(z.string()).default([]),
       dev: z.boolean().default(false),
       approvalId: z.string().optional()
     },
@@ -1187,10 +1225,13 @@ function registerCompactTools(
         case "add":
           requireScope("deps:add");
           return commandResult(controller, await controller.addDependency({ name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager as any, approvalId: args.approvalId }));
+        case "run_script":
+          requireScope("exec:run");
+          return commandResult(controller, await controller.runPackageScript({ script: required(args.script, "script"), packageManager: args.packageManager, args: args.args, approvalId: args.approvalId }));
       }
       throw new PolicyDeniedError(`Unsupported deps.manage action: ${args.action}`);
     },
-    (args) => (["install", "add"].includes(args.action) ? "medium" : "safe")
+    (args) => (["install", "add", "run_script"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(
@@ -1199,13 +1240,18 @@ function registerCompactTools(
     "git.manage",
     "Inspect and make local git changes inside the active workspace. Use status/diff/branch for read-only context and commit for local commits. Restore is destructive and high risk; push and remote-changing operations are intentionally not exposed here.",
     {
-      action: z.enum(["status", "diff", "branch", "checkout", "commit", "restore"]).describe("Git operation to perform."),
+      action: z.enum(["status", "diff", "branch", "checkout", "commit", "restore", "stash", "stash_list", "stash_show", "stash_pop", "stash_drop", "log", "show"]).describe("Git operation to perform."),
       branch: z.string().optional().describe("Local branch name for checkout."),
       create: z.boolean().default(false),
       message: z.string().optional(),
       paths: z.array(z.string()).max(100).optional(),
       path: z.string().optional().describe("Optional workspace-relative path for diff or required path for restore."),
       staged: z.boolean().default(false),
+      includeUntracked: z.boolean().default(false),
+      forceRuntimeArtifacts: z.boolean().default(false),
+      ref: z.string().optional(),
+      maxCount: z.number().int().min(1).max(100).optional(),
+      maxBytes: z.number().int().min(1).optional(),
       maxOutputChars: z.number().int().min(1).optional(),
       approvalId: z.string().optional()
     },
@@ -1225,24 +1271,45 @@ function registerCompactTools(
           return text(await controller.gitCheckout({ branch: required(args.branch, "branch"), create: args.create }));
         case "commit":
           requireScope("git:commit");
-          return text(await controller.gitCommit({ message: required(args.message, "message"), paths: args.paths }));
+          return text(await controller.gitCommit({ message: required(args.message, "message"), paths: args.paths, includeUntracked: args.includeUntracked, forceRuntimeArtifacts: args.forceRuntimeArtifacts }));
         case "restore":
           requireScope("git:write");
           return json(diffResult("git.restore", required(args.path, "path"), await controller.gitRestore({ path: required(args.path, "path"), staged: args.staged, approvalId: args.approvalId })));
+        case "stash":
+          requireScope("git:write");
+          return json(await controller.gitStash({ message: args.message, includeUntracked: args.includeUntracked }));
+        case "stash_list":
+          requireScope("git:read");
+          return json(await controller.gitStashList());
+        case "stash_show":
+          requireScope("git:read");
+          return boundedText(controller, await controller.gitStashShow({ ref: args.ref, maxBytes: args.maxBytes }), { maxOutputChars: args.maxOutputChars, prefix: "git-stash-show", extension: "diff" });
+        case "stash_pop":
+          requireScope("git:write");
+          return text(await controller.gitStashPop({ ref: args.ref }));
+        case "stash_drop":
+          requireScope("git:write");
+          return text(await controller.gitStashDrop({ ref: args.ref }));
+        case "log":
+          requireScope("git:read");
+          return json(await controller.gitLog({ maxCount: args.maxCount }));
+        case "show":
+          requireScope("git:read");
+          return boundedText(controller, await controller.gitShow({ ref: required(args.ref, "ref"), maxBytes: args.maxBytes }), { maxOutputChars: args.maxOutputChars, prefix: "git-show", extension: "diff" });
       }
       throw new PolicyDeniedError(`Unsupported git.manage action: ${args.action}`);
     },
-    (args) => (args.action === "restore" ? "high" : ["checkout", "commit"].includes(args.action) ? "medium" : "safe")
+    (args) => (["restore", "stash_pop", "stash_drop"].includes(args.action) ? "high" : ["checkout", "commit", "stash"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(
     server,
     audit,
     "github.manage",
-    "Use GitHub-connected repository sources without exposing remotes or GitHub credentials to the agent. List dashboard-included repos, inspect remote branches read-only, prepare a single-branch local workspace from one, refresh it when clean, and draft PR metadata/diffs for dashboard review. This tool does not create remote branches or GitHub PRs.",
+    "Use GitHub-connected repository sources without exposing remotes or GitHub credentials to the agent. List dashboard-included repos, inspect remote branches read-only, prepare or refresh a single-branch local workspace, and manage local PR draft metadata/diffs. Publishing a draft to GitHub is a separate dashboard/API action.",
     {
       action: z
-        .enum(["status", "list_repos", "list_branches", "add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "list_pr_drafts", "get_pr_draft"])
+        .enum(["status", "source_status", "list_repos", "list_branches", "add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "list_pr_drafts", "get_pr_draft", "delete_pr_draft"])
         .describe("GitHub integration operation to perform."),
       repoSourceId: z.string().optional().describe("ID of a GitHub repository included in this runtime."),
       workspaceId: z.string().optional(),
@@ -1257,6 +1324,7 @@ function registerCompactTools(
       targetBranch: z.string().max(160).optional().describe("Target branch for the future PR, usually main or develop."),
       sourceRepo: z.string().max(300).optional().describe("Optional GitHub repo label such as owner/repo until source metadata is connected."),
       paths: z.array(z.string()).optional().describe("Optional workspace-relative paths to include in the draft diff."),
+      localChanges: z.enum(["fail", "stash", "discard", "draft"]).default("fail").describe("How refresh_workspace should handle local changes."),
       draftId: z.string().optional()
     },
     async (args) => {
@@ -1264,6 +1332,9 @@ function registerCompactTools(
         case "status":
           requireScope("github:read");
           return json(await controller.githubStatus());
+        case "source_status":
+          requireScope("github:read");
+          return json(await controller.sourceStatus({ workspaceId: args.workspaceId }));
         case "list_repos":
           requireScope("github:read");
           return json(await controller.listGithubRepositories());
@@ -1294,11 +1365,12 @@ function registerCompactTools(
           );
         case "refresh_workspace":
           requireScope("github:workspace");
-          return json(await controller.refreshGithubWorkspace({ workspaceId: args.workspaceId }));
+          return json(await controller.refreshGithubWorkspace({ workspaceId: args.workspaceId, localChanges: args.localChanges }));
         case "draft_pr":
           requireScope("github:pr_draft");
           return json(
             await controller.draftPullRequest({
+              workspaceId: args.workspaceId,
               title: required(args.title, "title"),
               description: args.description ?? "",
               branchName: args.branchName,
@@ -1313,10 +1385,13 @@ function registerCompactTools(
         case "get_pr_draft":
           requireScope("github:read");
           return json(await controller.getPullRequestDraft({ draftId: required(args.draftId, "draftId") }));
+        case "delete_pr_draft":
+          requireScope("github:pr_draft");
+          return json(await controller.deletePullRequestDraft({ draftId: required(args.draftId, "draftId") }));
       }
       throw new PolicyDeniedError(`Unsupported github.manage action: ${args.action}`);
     },
-    (args) => (["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr"].includes(args.action) ? "medium" : "safe")
+    (args) => (["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "delete_pr_draft"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(
@@ -1419,7 +1494,11 @@ function registerCompactTools(
     "audit.list",
     "List recent audit log entries for tool calls. Use this to inspect what clients did, which tools ran, their risk classification, whether they succeeded, and any approval linkage. Results are bounded by limit to avoid flooding context.",
     {
-      limit: z.number().int().min(1).max(500).default(100).describe("Maximum audit entries to return.")
+      limit: z.number().int().min(1).max(500).default(100).describe("Maximum audit entries to return."),
+      result: z.enum(["success", "error", "denied"]).optional(),
+      risk: z.enum(["safe", "medium", "high", "blocked"]).optional(),
+      tool: z.string().optional(),
+      workspaceId: z.string().optional()
     },
     async (args) => {
       requireScope("audit:read");
@@ -1483,6 +1562,7 @@ function registerTool(
         await audit.record({
           tool: name,
           args,
+          workspaceId: typeof args?.workspaceId === "string" ? args.workspaceId : undefined,
           risk: computedRisk,
           result: normalized.auditResult ?? "success",
           error: normalized.auditError
@@ -1491,11 +1571,13 @@ function registerTool(
         return outputSchema ? ensureStructuredContent(normalized.toolResult) : normalized.toolResult;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        await audit.record({ tool: name, args, risk: computedRisk, result: "error", error: message });
-        logger?.warn("MCP tool error", { tool: name, risk: computedRisk, message });
+        const envelope = toolErrorEnvelope(error, name);
+        await audit.record({ tool: name, args, workspaceId: typeof args?.workspaceId === "string" ? args.workspaceId : undefined, risk: computedRisk, result: "error", error: message });
+        logger?.warn("MCP tool error", { tool: name, risk: computedRisk, message, blockedBy: envelope.blockedBy });
         return {
           isError: true,
-          content: [{ type: "text" as const, text: message }]
+          content: [{ type: "text" as const, text: JSON.stringify(envelope, null, 2) }],
+          structuredContent: envelope
         };
       }
     }
@@ -1504,6 +1586,35 @@ function registerTool(
     logger?.debug("Disabling MCP tool for scope mismatch", { tool: name, publicTool: publicName, requiredScope, grantedScopes: authContext.scopes });
     registeredTool.disable();
   }
+}
+
+function toolErrorEnvelope(error: unknown, tool: string): Record<string, unknown> {
+  const message = error instanceof Error ? error.message : String(error);
+  const blockedBy =
+    message.includes("Approval required") || message.includes("Approval ") ? "vynodea_policy" :
+    message.includes("Network policy") || message.includes("Path traversal") || message.includes("Unsafe") || error instanceof PolicyDeniedError ? "vynodea_policy" :
+    message.includes("ENOENT") || message.includes("no such file") || message.includes("not found") ? "runtime_os" :
+    message.toLowerCase().includes("git ") || tool.startsWith("git.") || tool === "git.manage" ? "git" :
+    "command";
+  const retryable = blockedBy === "runtime_os" || message.includes("Approval required") || message.includes("not found");
+  return {
+    toolStatus: "error",
+    blockedBy,
+    retryable,
+    tool,
+    error: message,
+    nextAction: nextActionForError(message, String(blockedBy))
+  };
+}
+
+function nextActionForError(message: string, blockedBy: string): string {
+  if (message.includes("Approval required")) return "Submit the returned approvalId, or lower the runtime approval threshold in settings if appropriate.";
+  if (message.includes("Cannot refresh") && message.includes("uncommitted changes")) return "Use source_status, then refresh with localChanges=stash, draft, discard, or commit first.";
+  if (message.includes("File is too large")) return "Read a bounded slice with startLine/endLine or use fs.attach for binary/media files.";
+  if (message.includes("not found")) return "Check the current workspace, path, draft id, process id, or service name and retry.";
+  if (blockedBy === "vynodea_policy") return "Adjust the request to satisfy runtime policy, or use the explicit approval/configuration path.";
+  if (blockedBy === "git") return "Inspect git status/log/source_status, then retry with an explicit ref or path.";
+  return "Inspect the command/tool output and retry after fixing the reported issue.";
 }
 
 function controllerHandlesApproval(name: string, args: any): boolean {
@@ -1810,10 +1921,21 @@ function runtimeStatus(config: ReturnType<typeof loadConfig>): ToolResult {
     secrets: "enabled",
     storage: "enabled",
     persistence: "sqlite",
+    tmpExecution: canExecutePath("/tmp") ? "enabled" : "noexec",
+    tmpExecutionHint: canExecutePath("/tmp") ? undefined : "/tmp appears to be mounted noexec. Use workspace-local scripts or direct node/corepack invocation.",
     toolProfile: process.env.VYNODEA_TOOL_PROFILE ?? "compact",
     containerHardening: describeContainerHardening({ strictContainers: config.strictContainers }),
     rootlessDockerRequired: config.requireRootlessDocker
   });
+}
+
+function canExecutePath(filePath: string): boolean {
+  try {
+    accessSync(filePath, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function commandResult<T extends { exitCode: number; stderr: string; stdout: string }>(controller: RuntimeController, value: T, maxOutputChars?: number): Promise<RegisteredToolResult> {
@@ -1824,6 +1946,8 @@ async function commandResult<T extends { exitCode: number; stderr: string; stdou
     toolResult: json({
       toolStatus: "success",
       commandStatus,
+      summary: `tool call succeeded, command ${commandStatus}`,
+      failureKind: value.exitCode === 0 ? undefined : classifyCommandFailure(`${value.stderr}\n${value.stdout}`),
       ...value,
       stdout: stdout.text,
       stderr: stderr.text,
@@ -1850,6 +1974,16 @@ async function boundedCommandOutput(controller: RuntimeController, value: string
   };
 }
 
+function classifyCommandFailure(output: string): string {
+  const text = output.toLowerCase();
+  if (text.includes("playwright") && (text.includes("install") || text.includes("chromium"))) return "environment_missing_browser";
+  if (text.includes("enoent") || text.includes("no such file or directory") || text.includes("missing template") || text.includes("fixture")) return "missing_fixture";
+  if (text.includes("permission denied") || text.includes("operation not permitted") || text.includes("noexec")) return "permission/noexec";
+  if (text.includes("assert") || text.includes("expected") || text.includes("not ok") || text.includes("failed")) return "actual_assertion_failure";
+  if (text.includes("test")) return "test_failure";
+  return "command_failure";
+}
+
 function diffResult(operation: string, pathValue: string, diff: string): Record<string, unknown> {
   const trimmed = diff.trim();
   const diffTruncated = trimmed.length > 120_000;
@@ -1865,6 +1999,13 @@ function diffResult(operation: string, pathValue: string, diff: string): Record<
 
 function required<T>(value: T | undefined | null, name: string): T {
   if (value === undefined || value === null || value === "") {
+    throw new PolicyDeniedError(`${name} is required for this action.`);
+  }
+  return value;
+}
+
+function requiredNumber(value: number | undefined | null, name: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new PolicyDeniedError(`${name} is required for this action.`);
   }
   return value;

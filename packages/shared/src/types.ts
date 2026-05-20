@@ -93,6 +93,8 @@ export interface ManagedProcess {
   endedAt?: string;
   exitCode?: number | null;
   logPath: string;
+  stopToolCall?: { tool: "exec.manage"; arguments: { action: "stop"; processId: string } };
+  logsToolCall?: { tool: "exec.manage"; arguments: { action: "logs"; processId: string } };
 }
 
 export interface Service {
@@ -117,6 +119,10 @@ export interface Preview {
   status: "open" | "closed";
   createdAt: string;
   closedAt?: string;
+  authRequired?: boolean;
+  authHint?: string;
+  tokenParamSupported?: boolean;
+  loginSelector?: string;
 }
 
 export interface GitHubRepoSource {
@@ -181,6 +187,30 @@ export interface PullRequestDraft {
   publishedNumber?: number;
   publishedBranch?: string;
   publishedHeadSha?: string;
+  generatedArtifactGroups?: Array<{ source: string; artifacts: string[] }>;
+  baseOutdated?: boolean;
+  conflictCheck?: string;
+}
+
+export interface WorkspaceSourceStatus {
+  workspaceId: string;
+  branch: string | null;
+  localHead: string;
+  sourceBaseSha?: string;
+  sourceHeadSha?: string;
+  remoteHeadSha?: string;
+  aheadBy: number;
+  behindBy: number;
+  uncommittedTrackedFiles: string[];
+  untrackedFiles: string[];
+  untrackedRuntimeArtifacts: string[];
+  runtimeArtifactsIgnored: boolean;
+  generatedArtifactGroups: Array<{ source: string; artifacts: string[] }>;
+  stashes: Array<{ ref: string; message: string }>;
+  draftPRs: PullRequestDraft[];
+  publishedPRs: PullRequestDraft[];
+  safeToRefresh: boolean;
+  recommendedNextAction: string;
 }
 
 export interface WorkspaceSnapshot {

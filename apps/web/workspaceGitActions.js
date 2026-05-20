@@ -12,6 +12,7 @@ export async function commitWorkspace(event, deps) {
     try {
         await deps.withLoading(button, async () => {
             await postJson(`/admin/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/git-commit`, { message, paths });
+            deps.clearSourceStatus?.(deps.currentWorkspaceId);
             deps.toast("Changes committed.", "success");
             form.reset();
             await deps.renderGitTab(deps.currentWorkspaceId);
@@ -29,7 +30,8 @@ export async function commitAllWorkspace(deps) {
     }
     try {
         await deps.withLoading(byId("ws-commit-all"), async () => {
-            await postJson(`/admin/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/git-commit`, { message: message.trim() });
+            await postJson(`/admin/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/git-commit`, { message: message.trim(), includeUntracked: true });
+            deps.clearSourceStatus?.(deps.currentWorkspaceId);
             deps.toast("All changes committed.", "success");
             await deps.renderGitTab(deps.currentWorkspaceId);
         }, deps.actionLockKey("workspace-commit", deps.currentWorkspaceId, "all"));
@@ -40,7 +42,10 @@ export async function commitAllWorkspace(deps) {
 }
 export async function refreshOriginWorkspace(deps) {
     try {
-        await deps.postAndRefresh(`/admin/github/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/refresh`, {}, "Refreshed from the connected GitHub source. Raw git remotes stay unavailable in the workspace.");
+        const select = deps.refs.wsRefreshLocalChanges;
+        const localChanges = select?.value || "fail";
+        await deps.postAndRefresh(`/admin/github/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/refresh`, { localChanges }, "Refreshed from the connected GitHub source. Raw git remotes stay unavailable in the workspace.");
+        deps.clearSourceStatus?.(deps.currentWorkspaceId);
         await deps.renderGitTab(deps.currentWorkspaceId);
     }
     catch (error) {

@@ -22,6 +22,7 @@ import {
   type SecretMetadata,
   type Service,
   type Workspace,
+  type WorkspaceSourceStatus,
   type WorkspaceSnapshot
 } from "@vynodea/shared";
 import type { RuntimeConfig } from "../config.js";
@@ -466,14 +467,45 @@ export class RuntimeController {
     return `${signingInput}.${signature}`;
   }
 
-  async refreshGithubWorkspace(input: { workspaceId?: string; authToken?: string } = {}): Promise<Workspace & { refreshed: boolean; sourceHeadSha: string }> {
+  async refreshGithubWorkspace(input: { workspaceId?: string; authToken?: string; localChanges?: "fail" | "stash" | "discard" | "draft" } = {}): Promise<Workspace & { refreshed: boolean; sourceHeadSha: string; localChangesAction?: string; stashRef?: string; draftId?: string }> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
     if (!workspaceSource) throw new NotFoundError("This workspace is not linked to a GitHub repo. Link one in the GitHub screen first.");
     const source = state.githubRepoSources.find((item) => item.id === workspaceSource.repoSourceId);
     if (!source) throw new NotFoundError("GitHub repo source not found for this workspace.");
-    await assertGitClean(workspace.repoPath);
+    let localChangesAction: string | undefined;
+    let stashRef: string | undefined;
+    let draftId: string | undefined;
+    const localChanges = input.localChanges ?? "fail";
+    if (!(await isGitClean(workspace.repoPath))) {
+      switch (localChanges) {
+        case "fail":
+          await assertGitClean(workspace.repoPath);
+          break;
+        case "stash": {
+          const stashed = await this.gitStash({ message: `vynodea refresh ${new Date().toISOString()}`, includeUntracked: true, workspaceId: workspace.id });
+          stashRef = stashed.ref;
+          localChangesAction = "stashed";
+          break;
+        }
+        case "draft": {
+          const draft = await this.draftPullRequest({
+            workspaceId: workspace.id,
+            title: `Refresh backup for ${workspace.name}`,
+            description: "Automatically captured before refreshing the GitHub-backed workspace."
+          });
+          draftId = draft.id;
+          await this.discardWorkspaceChanges(workspace);
+          localChangesAction = "drafted";
+          break;
+        }
+        case "discard":
+          await this.discardWorkspaceChanges(workspace);
+          localChangesAction = "discarded";
+          break;
+      }
+    }
     const authToken = input.authToken ?? (usesHttpGitRemote(source.cloneUrl) ? await this.githubInstallationTokenForRepo(source, "clone") : undefined);
     await this.refreshMirror(source.cloneUrl, workspaceSource.mirrorPath, authToken);
     const sourceHeadSha = await gitRevParseMirror(workspaceSource.mirrorPath, workspaceSource.targetBranch);
@@ -497,7 +529,7 @@ export class RuntimeController {
     source.updatedAt = now;
     workspace.lastUsedAt = now;
     await this.store.write(state);
-    return { ...attachWorkspaceSource(workspace, state), refreshed, sourceHeadSha };
+    return { ...attachWorkspaceSource(workspace, state), refreshed, sourceHeadSha, localChangesAction, stashRef, draftId };
   }
 
   async switchWorkspace(workspaceIdOrName: string): Promise<Workspace> {
@@ -549,6 +581,46 @@ export class RuntimeController {
       workspaceId: workspace.id,
       policy: workspace.networkPolicy,
       status: workspace.status
+    };
+  }
+
+  async sourceStatus(input: { workspaceId?: string } = {}): Promise<WorkspaceSourceStatus> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
+    const branch = await this.gitCurrentBranch(workspace);
+    const localHead = await this.gitHeadSha(workspace);
+    const remoteHeadSha = workspaceSource ? await gitRevParseMirror(workspaceSource.mirrorPath, workspaceSource.targetBranch).catch(() => undefined) : undefined;
+    const compareBase = remoteHeadSha ?? workspaceSource?.sourceHeadSha ?? workspaceSource?.baseSha;
+    const counts = compareBase ? await gitAheadBehind(workspace.repoPath, compareBase, "HEAD") : { aheadBy: 0, behindBy: 0 };
+    const uncommittedTrackedFiles = await gitStatusNames(workspace.repoPath, false);
+    const untrackedFiles = (await gitStatusNames(workspace.repoPath, true)).filter((filePath) => !isRuntimeArtifactPath(filePath));
+    const untrackedRuntimeArtifacts = await runtimeArtifactPaths(workspace.repoPath);
+    const runtimeArtifactsIgnored = await runtimeArtifactsAreIgnored(workspace.repoPath);
+    const generatedArtifactGroups = generatedArtifactGroupsForPaths([...uncommittedTrackedFiles, ...untrackedFiles]);
+    const stashes = await gitStashList(workspace.repoPath);
+    const draftPRs = state.pullRequestDrafts.filter((draft) => draft.workspaceId === workspace.id && draft.status !== "published");
+    const publishedPRs = state.pullRequestDrafts.filter((draft) => draft.workspaceId === workspace.id && draft.status === "published");
+    const safeToRefresh = Boolean(workspaceSource) && uncommittedTrackedFiles.length === 0 && untrackedFiles.length === 0;
+    return {
+      workspaceId: workspace.id,
+      branch: branch ?? null,
+      localHead,
+      sourceBaseSha: workspaceSource?.baseSha,
+      sourceHeadSha: workspaceSource?.sourceHeadSha,
+      remoteHeadSha,
+      aheadBy: counts.aheadBy,
+      behindBy: counts.behindBy,
+      uncommittedTrackedFiles,
+      untrackedFiles,
+      untrackedRuntimeArtifacts,
+      runtimeArtifactsIgnored,
+      generatedArtifactGroups,
+      stashes,
+      draftPRs,
+      publishedPRs,
+      safeToRefresh,
+      recommendedNextAction: recommendedSourceAction({ workspaceSource: Boolean(workspaceSource), uncommittedTrackedFiles, untrackedFiles, stashes, aheadBy: counts.aheadBy, behindBy: counts.behindBy })
     };
   }
 
@@ -798,6 +870,32 @@ export class RuntimeController {
     return this.writeFile({ path: input.path, content: current.replace(input.oldText, input.newText) });
   }
 
+  async replaceLines(input: { path: string; startLine: number; endLine: number; content: string }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+    const lines = splitPreserveNewlines(current);
+    if (!Number.isInteger(input.startLine) || !Number.isInteger(input.endLine) || input.startLine < 1 || input.endLine < input.startLine || input.endLine > lines.length) {
+      throw new PolicyDeniedError(`Line range must be within 1..${lines.length}.`);
+    }
+    const replacement = input.content ? splitPreserveNewlines(ensureLineEditNewline(input.content, current)) : [];
+    lines.splice(input.startLine - 1, input.endLine - input.startLine + 1, ...replacement);
+    return this.writeFile({ path: input.path, content: lines.join("") });
+  }
+
+  async patchRegex(input: { path: string; pattern: string; replacement: string; flags?: string }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+    const regex = new RegExp(input.pattern, normalizeRegexFlags(input.flags ?? ""));
+    if (!regex.test(current)) throw new NotFoundError("The regex pattern did not match the file.");
+    return this.writeFile({ path: input.path, content: current.replace(regex, input.replacement) });
+  }
+
+  async insertAround(input: { path: string; pattern: string; content: string; position: "before" | "after"; literal?: boolean }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+    const match = input.literal === false ? regexMatchRange(current, input.pattern) : literalMatchRange(current, input.pattern);
+    if (!match) throw new NotFoundError("The insertion anchor was not found in the file.");
+    const index = input.position === "before" ? match.start : match.end;
+    return this.writeFile({ path: input.path, content: `${current.slice(0, index)}${input.content}${current.slice(index)}` });
+  }
+
   async applyPatch(input: { patch: string }): Promise<string> {
     const workspace = await this.currentWorkspace();
     if (!input.patch.trim()) throw new PolicyDeniedError("Patch cannot be empty.");
@@ -936,9 +1034,10 @@ export class RuntimeController {
   async exec(input: Omit<ExecInput, "workspaceId"> & { workspaceId?: string }): Promise<ExecResult> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
-    assertExecAllowedByNetworkPolicy(workspace.networkPolicy, input.cmd);
-    const risk = classifyCommandRisk(input.cmd);
-    await this.requireApprovalForRisk({ approvalId: input.approvalId, action: "exec.run", risk, workspaceId: workspace.id, request: { cmd: input.cmd } });
+    const cmd = normalizePackageManagerCommand(input.cmd);
+    assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
+    const risk = classifyCommandRisk(cmd);
+    await this.requireApprovalForRisk({ approvalId: input.approvalId, action: "exec.run", risk, workspaceId: workspace.id, request: { cmd } });
     if (input.cwd && input.cwd !== ".") {
       await resolveWorkspacePath(workspace.repoPath, input.cwd, { mustExist: true });
     }
@@ -946,17 +1045,18 @@ export class RuntimeController {
     if (running !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
-    this.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd: input.cmd, cwd: input.cwd ?? ".", risk });
-    const result = await this.provider.exec({ workspaceId: workspace.id, ...input }, workspace);
-    this.logger.info("Workspace command finished", { workspaceId: workspace.id, cmd: input.cmd, exitCode: result.exitCode, timedOut: result.timedOut, risk });
+    this.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd, cwd: input.cwd ?? ".", risk });
+    const result = await this.provider.exec({ workspaceId: workspace.id, ...input, cmd }, workspace);
+    this.logger.info("Workspace command finished", { workspaceId: workspace.id, cmd, exitCode: result.exitCode, timedOut: result.timedOut, risk });
     return result;
   }
 
   async startProcess(input: Omit<ExecInput, "workspaceId">): Promise<ManagedProcess> {
     const workspace = await this.currentWorkspace();
-    assertExecAllowedByNetworkPolicy(workspace.networkPolicy, input.cmd);
-    const risk = classifyCommandRisk(input.cmd);
-    await this.requireApprovalForRisk({ approvalId: input.approvalId, action: "exec.start", risk, workspaceId: workspace.id, request: { cmd: input.cmd } });
+    const cmd = normalizePackageManagerCommand(input.cmd);
+    assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
+    const risk = classifyCommandRisk(cmd);
+    await this.requireApprovalForRisk({ approvalId: input.approvalId, action: "exec.start", risk, workspaceId: workspace.id, request: { cmd } });
     const cwd = input.cwd ?? ".";
     if (cwd !== ".") {
       await resolveWorkspacePath(workspace.repoPath, cwd, { mustExist: true });
@@ -970,7 +1070,7 @@ export class RuntimeController {
     const logPath = path.join(workspace.rootPath, ".runtime", "logs", `${processId}.log`);
     await fs.mkdir(path.dirname(logPath), { recursive: true });
     const logStream = createWriteStream(logPath, { flags: "a" });
-    const child = await this.provider.startProcess({ workspaceId: workspace.id, ...input }, workspace, logPath);
+    const child = await this.provider.startProcess({ workspaceId: workspace.id, ...input, cmd }, workspace, logPath);
     child.stdout?.pipe(logStream, { end: false });
     child.stderr?.pipe(logStream, { end: false });
     this.runningProcesses.set(processId, child);
@@ -978,15 +1078,17 @@ export class RuntimeController {
     const record: ManagedProcess = {
       id: processId,
       workspaceId: workspace.id,
-      cmd: input.cmd,
+      cmd,
       cwd,
       status: "running",
       risk,
       startedAt: new Date().toISOString(),
-      logPath
+      logPath,
+      stopToolCall: { tool: "exec.manage", arguments: { action: "stop", processId } },
+      logsToolCall: { tool: "exec.manage", arguments: { action: "logs", processId } }
     };
     await this.upsertProcess(record);
-    this.logger.info("Workspace process started", { workspaceId: workspace.id, processId, cmd: input.cmd, risk });
+    this.logger.info("Workspace process started", { workspaceId: workspace.id, processId, cmd, risk });
 
     child.on("exit", (code) => {
       void this.markProcessExited(processId, code).finally(() => {
@@ -1157,7 +1259,7 @@ export class RuntimeController {
     const state = await this.store.read();
     const workspace = await this.currentWorkspace();
     await this.syncPreviewMappings(state, workspace);
-    return state.previews.filter((preview) => preview.workspaceId === workspace.id);
+    return state.previews.filter((preview) => preview.workspaceId === workspace.id).map(withPreviewHints);
   }
 
   async openPreview(input: { port: number }): Promise<Preview> {
@@ -1174,7 +1276,7 @@ export class RuntimeController {
 
     await this.syncPreviewMappings(state, workspace);
     const existing = state.previews.find((preview) => preview.workspaceId === workspace.id && preview.port === input.port && preview.status === "open");
-    if (existing) return existing;
+    if (existing) return withPreviewHints(existing);
 
     const previewId = id("prev");
     const exposed = await this.provider.exposePort({ workspace, previewId, port: input.port });
@@ -1186,12 +1288,15 @@ export class RuntimeController {
       hostPort: exposed.hostPort,
       url: exposed.url,
       status: "open",
-      createdAt: new Date().toISOString()
+      createdAt: new Date().toISOString(),
+      authRequired: false,
+      authHint: "Local preview URL is ready. Browser tools can open this URL directly.",
+      tokenParamSupported: false
     };
     state.previews.push(preview);
     await this.store.write(state);
     this.logger.info("Workspace preview opened", { workspaceId: workspace.id, port: input.port, url: preview.url });
-    return preview;
+    return withPreviewHints(preview);
   }
 
   async closePreview(input: { previewId?: string; port?: number }): Promise<Preview> {
@@ -1332,9 +1437,9 @@ export class RuntimeController {
     };
   }
 
-  async browserOpen(input: { url?: string; port?: number; width?: number; height?: number; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+  async browserOpen(input: { url?: string; port?: number; previewId?: string; width?: number; height?: number; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
     const workspace = await this.currentWorkspace();
-    const url = input.url ?? (await this.resolvePreviewUrl(input.port, input.timeoutMs));
+    const url = input.url ?? (input.previewId ? await this.previewUrlById(input.previewId) : await this.resolvePreviewUrl(input.port, input.timeoutMs));
     const state = await this.browser.open(workspace, {
       url,
       width: input.width,
@@ -1394,7 +1499,7 @@ export class RuntimeController {
     return result;
   }
 
-  async detectDependencies(): Promise<{ packageManager: string; evidence: string[] }> {
+  async detectDependencies(): Promise<{ packageManager: string; evidence: string[]; availableOnPath: boolean; recommendedCommand?: string; scripts?: string[]; knownIssues?: string[] }> {
     const workspace = await this.currentWorkspace();
     const checks: Array<[string, string[]]> = [
       ["pnpm", ["pnpm-lock.yaml", "package.json"]],
@@ -1418,10 +1523,10 @@ export class RuntimeController {
         }
       }
       if (evidence.length === files.length || evidence.some((file) => file.endsWith("lock.yaml") || file.endsWith(".lock") || file.includes("lock")) || (packageManager === "npm" && evidence.includes("package.json"))) {
-        return { packageManager, evidence };
+        return dependencyDetails(workspace.repoPath, packageManager, evidence);
       }
     }
-    return { packageManager: "unknown", evidence: [] };
+    return dependencyDetails(workspace.repoPath, "unknown", []);
   }
 
   async installDependencies(input: { packageManager?: string; approvalId?: string } = {}): Promise<ExecResult> {
@@ -1445,6 +1550,27 @@ export class RuntimeController {
     const detected = await this.detectDependencies();
     const packageManager = input.packageManager ?? detected.packageManager;
     const cmd = addCommand(packageManager, input.name, input.dev ?? false);
+    return this.exec({
+      cmd,
+      timeoutMs: 300_000,
+      maxOutputBytes: 1_000_000,
+      approvalId: input.approvalId,
+      env: dependencyCommandEnv()
+    });
+  }
+
+  async runPackageScript(input: { script: string; packageManager?: string; args?: string[]; approvalId?: string }): Promise<ExecResult> {
+    const workspace = await this.currentWorkspace();
+    assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
+    const script = input.script.trim();
+    if (!/^[a-zA-Z0-9:_-]+$/.test(script)) throw new PolicyDeniedError("Script name contains unsupported characters.");
+    const args = input.args ?? [];
+    for (const arg of args) {
+      if (!/^[a-zA-Z0-9@._/=:,-]+$/.test(arg)) throw new PolicyDeniedError("Script argument contains unsupported characters.");
+    }
+    const detected = await this.detectDependencies();
+    const packageManager = input.packageManager ?? detected.packageManager;
+    const cmd = runScriptCommand(packageManager, script, args);
     return this.exec({
       cmd,
       timeoutMs: 300_000,
@@ -1579,7 +1705,7 @@ export class RuntimeController {
     targetBranch?: string;
     paths?: string[];
     sourceRepo?: string;
-  }): Promise<PullRequestDraft & { diff: string; warnings: string[] }> {
+  }): Promise<PullRequestDraft & { diff: string; warnings: string[]; lifecycleStatus: "local_draft" | "published"; includedPaths?: string[]; excludedPaths: string[]; headSha: string }> {
     const state = await this.store.read();
     const workspace = input.workspaceId ? this.findWorkspace(state, input.workspaceId) : await this.currentWorkspace();
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
@@ -1590,8 +1716,10 @@ export class RuntimeController {
     const targetBranch = normalizeTargetBranch(input.targetBranch ?? workspaceSource?.targetBranch ?? "main");
     const paths = input.paths?.length ? input.paths.map(normalizeWorkspaceRelativePath) : undefined;
     const baseSha = workspaceSource ? await this.draftBaseShaForWorkspace(workspace, workspaceSource) : await this.gitHeadSha(workspace);
+    const headSha = await this.gitHeadSha(workspace);
     const workRef = await this.gitCurrentBranch(workspace);
     const diff = await this.diffForDraft(workspace, paths, baseSha);
+    const excludedPaths = (await runtimeArtifactPaths(workspace.repoPath)).filter((filePath) => !paths?.includes(filePath));
     const draftId = id("prdraft");
     const diffPath = path.join(workspace.rootPath, ".runtime", "pr-drafts", `${draftId}.diff`);
     await fs.mkdir(path.dirname(diffPath), { recursive: true });
@@ -1617,7 +1745,20 @@ export class RuntimeController {
     state.pullRequestDrafts.push(draft);
     await this.store.write(state);
     this.logger.info("Pull request draft created", { draftId, workspaceId: workspace.id, branchName, targetBranch });
-    return { ...draft, diff, warnings: diff.trim() ? [] : ["No diff was captured for this draft."] };
+    return {
+      ...draft,
+      diff,
+      generatedArtifactGroups: generatedArtifactGroupsForPaths(diffPathNames(diff)),
+      warnings: [
+        ...(diff.trim() ? [] : ["No diff was captured for this draft."]),
+        ...(excludedPaths.length ? [`Runtime artifact paths were excluded: ${excludedPaths.join(", ")}`] : []),
+        ...(generatedArtifactGroupsForPaths(diffPathNames(diff)).length ? ["Generated JavaScript/map artifacts were grouped in generatedArtifactGroups."] : [])
+      ],
+      lifecycleStatus: "local_draft",
+      includedPaths: paths,
+      excludedPaths,
+      headSha
+    };
   }
 
   async listPullRequestDrafts(input: { workspaceId?: string; all?: boolean } = {}): Promise<PullRequestDraft[]> {
@@ -1627,12 +1768,31 @@ export class RuntimeController {
     return state.pullRequestDrafts.filter((draft) => !workspaceId || draft.workspaceId === workspaceId);
   }
 
-  async getPullRequestDraft(input: { draftId: string }): Promise<PullRequestDraft & { diff: string }> {
+  async getPullRequestDraft(input: { draftId: string }): Promise<PullRequestDraft & { diff: string; warnings: string[]; lifecycleStatus: "local_draft" | "published"; includedPaths?: string[]; excludedPaths: string[]; headSha?: string }> {
     const state = await this.store.read();
     const draft = state.pullRequestDrafts.find((item) => item.id === input.draftId);
     if (!draft) throw new NotFoundError(`PR draft not found: ${input.draftId}`);
     const diff = await fs.readFile(draft.diffPath, "utf8").catch(() => "");
-    return { ...draft, diff };
+    const workspace = state.workspaces.find((item) => item.id === draft.workspaceId);
+    const excludedPaths = workspace ? await runtimeArtifactPaths(workspace.repoPath) : [];
+    const headSha =
+      draft.publishedHeadSha ??
+      (workspace
+        ? await execa("git", ["rev-parse", "HEAD"], { cwd: workspace.repoPath }).then((result) => result.stdout.trim()).catch(() => undefined)
+        : undefined);
+    const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === draft.workspaceId);
+    return {
+      ...draft,
+      diff,
+      warnings: diff.trim() ? [] : ["No diff was captured for this draft."],
+      lifecycleStatus: draft.status === "published" ? "published" : "local_draft",
+      includedPaths: draft.paths,
+      excludedPaths,
+      generatedArtifactGroups: generatedArtifactGroupsForPaths(diffPathNames(diff)),
+      baseOutdated: Boolean(workspaceSource?.sourceHeadSha && workspaceSource.sourceHeadSha !== draft.baseSha),
+      conflictCheck: draft.status === "published" ? "published-pr-state-lives-on-github" : "not_checked",
+      headSha
+    };
   }
 
   async deletePullRequestDraft(input: { draftId: string }): Promise<{ ok: true; draftId: string; workspaceId: string }> {
@@ -1865,7 +2025,7 @@ export class RuntimeController {
     description?: string;
     branchName?: string;
     targetBranch?: string;
-  }): Promise<PullRequestDraft & { diff: string; warnings: string[] }> {
+  }): Promise<PullRequestDraft & { diff: string; warnings: string[]; lifecycleStatus: "local_draft" | "published"; includedPaths?: string[]; excludedPaths: string[]; headSha: string }> {
     return this.draftPullRequest({
       workspaceId: input.workspaceId,
       title: input.title,
@@ -1894,14 +2054,10 @@ export class RuntimeController {
     return { current, branches, detached };
   }
 
-  async gitCommitForWorkspace(workspaceId: string, message: string, paths?: string[]): Promise<string> {
+  async gitCommitForWorkspace(workspaceId: string, message: string, paths?: string[], includeUntracked?: boolean, forceRuntimeArtifacts?: boolean): Promise<string> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, workspaceId);
-    if (paths?.length) {
-      await execa("git", ["add", "--", ...paths.map(normalizeWorkspaceRelativePath)], { cwd: workspace.repoPath });
-    } else {
-      await execa("git", ["add", "."], { cwd: workspace.repoPath });
-    }
+    await this.stageForCommit(workspace, { paths, includeUntracked, forceRuntimeArtifacts });
     const result = await execa("git", ["commit", "-m", message], { cwd: workspace.repoPath, env: gitIdentityEnv() });
     return result.stdout;
   }
@@ -1957,30 +2113,111 @@ export class RuntimeController {
     return result.stdout || result.stderr;
   }
 
-  async gitCommit(input: { message: string; paths?: string[] }): Promise<string> {
+  async gitCommit(input: { message: string; paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean }): Promise<string> {
     const workspace = await this.currentWorkspace();
     if (!input.message.trim()) throw new PolicyDeniedError("Please enter a commit message.");
-    if (input.paths?.length) {
-      for (const filePath of input.paths) {
-        await resolveWorkspacePath(workspace.repoPath, filePath, { mustExist: true });
-      }
-      await execa("git", ["add", "--", ...input.paths], { cwd: workspace.repoPath });
-    } else {
-      await execa("git", ["add", "--", "."], { cwd: workspace.repoPath });
-    }
+    const preflight = await this.stageForCommit(workspace, input);
     const result = await execa("git", ["commit", "-m", input.message], {
       cwd: workspace.repoPath,
       reject: false,
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: process.env.GIT_AUTHOR_NAME ?? "Vynodea",
-        GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL ?? "vynodea.local@example.invalid",
-        GIT_COMMITTER_NAME: process.env.GIT_COMMITTER_NAME ?? "Vynodea",
-        GIT_COMMITTER_EMAIL: process.env.GIT_COMMITTER_EMAIL ?? "vynodea.local@example.invalid"
-      }
+      env: gitIdentityEnv()
     });
     if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "Git commit failed");
+    return [commitPreflightSummary(preflight), result.stdout || result.stderr].filter(Boolean).join("\n\n");
+  }
+
+  private async stageForCommit(workspace: Workspace, input: { paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean }): Promise<{ staged: string[]; skipped: string[] }> {
+    await execa("git", ["reset", "--quiet"], { cwd: workspace.repoPath, reject: false });
+    const skipped = await runtimeArtifactPaths(workspace.repoPath);
+    if (input.paths?.length) {
+      const normalized = input.paths.map(normalizeWorkspaceRelativePath);
+      if (!input.forceRuntimeArtifacts) {
+        const blocked = normalized.filter(isRuntimeArtifactPath);
+        if (blocked.length) throw new PolicyDeniedError(`Refusing to commit runtime artifacts by default: ${blocked.join(", ")}. Set forceRuntimeArtifacts to include them explicitly.`);
+      }
+      for (const filePath of normalized) {
+        await resolveWorkspacePath(workspace.repoPath, filePath, { mustExist: true });
+      }
+      await execa("git", ["add", "--", ...normalized], { cwd: workspace.repoPath });
+    } else if (input.includeUntracked) {
+      await execa("git", ["add", "--", "."], { cwd: workspace.repoPath });
+      if (!input.forceRuntimeArtifacts) await execa("git", ["reset", "--quiet", "--", ...RUNTIME_ARTIFACT_PATHS], { cwd: workspace.repoPath, reject: false });
+    } else {
+      await execa("git", ["add", "-u"], { cwd: workspace.repoPath });
+    }
+    const staged = await gitStatusNames(workspace.repoPath, false, "--cached");
+    if (!staged.length) {
+      const suffix = skipped.length ? ` Runtime artifacts were skipped: ${skipped.slice(0, 5).join(", ")}${skipped.length > 5 ? "..." : ""}` : "";
+      throw new PolicyDeniedError(`No tracked changes staged for commit. Pass explicit paths or includeUntracked to commit new files.${suffix}`);
+    }
+    return { staged, skipped };
+  }
+
+  async gitStash(input: { message?: string; includeUntracked?: boolean; workspaceId?: string } = {}): Promise<{ ref: string; message: string; stdout: string }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const message = input.message?.trim() || `vynodea stash ${new Date().toISOString()}`;
+    const args = ["stash", "push", ...(input.includeUntracked ? ["-u"] : []), "-m", message];
+    const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git stash failed");
+    const [stash] = await gitStashList(workspace.repoPath);
+    if (!stash) throw new PolicyDeniedError(result.stdout || "No local changes were available to stash.");
+    return { ...stash, stdout: result.stdout };
+  }
+
+  async gitStashList(input: { workspaceId?: string } = {}): Promise<Array<{ ref: string; message: string }>> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    return gitStashList(workspace.repoPath);
+  }
+
+  async gitStashShow(input: { ref?: string; maxBytes?: number } = {}): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    const ref = input.ref ?? "stash@{0}";
+    assertSafeGitStashRef(ref);
+    const result = await execa("git", ["stash", "show", "--patch", "--stat", ref], { cwd: workspace.repoPath, reject: false, maxBuffer: input.maxBytes ?? 1_000_000 });
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git stash show failed");
+    return result.stdout;
+  }
+
+  async gitStashPop(input: { ref?: string } = {}): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    const ref = input.ref ?? "stash@{0}";
+    assertSafeGitStashRef(ref);
+    const result = await execa("git", ["stash", "pop", ref], { cwd: workspace.repoPath, reject: false });
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git stash pop failed");
     return result.stdout || result.stderr;
+  }
+
+  async gitStashDrop(input: { ref?: string } = {}): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    const ref = input.ref ?? "stash@{0}";
+    assertSafeGitStashRef(ref);
+    const result = await execa("git", ["stash", "drop", ref], { cwd: workspace.repoPath, reject: false });
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git stash drop failed");
+    return result.stdout || result.stderr;
+  }
+
+  async gitLog(input: { maxCount?: number } = {}): Promise<Array<{ sha: string; subject: string; author: string; date: string }>> {
+    const workspace = await this.currentWorkspace();
+    const maxCount = Math.min(Math.max(input.maxCount ?? 10, 1), 100);
+    const result = await execa("git", ["log", `--max-count=${maxCount}`, "--format=%H%x1f%s%x1f%an%x1f%cI"], { cwd: workspace.repoPath, reject: false });
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || "git log failed");
+    return result.stdout
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [sha, subject, author, date] = line.split("\x1f");
+        return { sha, subject, author, date };
+      });
+  }
+
+  async gitShow(input: { ref: string; maxBytes?: number }): Promise<string> {
+    const workspace = await this.currentWorkspace();
+    assertSafeGitRef(input.ref);
+    const result = await execa("git", ["show", "--stat", "--patch", input.ref], { cwd: workspace.repoPath, reject: false, maxBuffer: input.maxBytes ?? 1_000_000 });
+    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git show failed");
+    return result.stdout;
   }
 
   async gitRestore(input: { path: string; staged?: boolean; approvalId?: string }): Promise<string> {
@@ -1999,6 +2236,11 @@ export class RuntimeController {
     if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git restore failed");
     const after = await this.gitDiff(workspace);
     return diffDelta(before, after);
+  }
+
+  private async discardWorkspaceChanges(workspace: Workspace): Promise<void> {
+    await execa("git", ["reset", "--hard"], { cwd: workspace.repoPath, reject: false });
+    await execa("git", ["clean", "-fd", "--exclude=.runtime/"], { cwd: workspace.repoPath, reject: false });
   }
 
   async gitDiff(workspace = undefined as Workspace | undefined, input: { path?: string; baseRef?: string } = {}): Promise<string> {
@@ -2217,10 +2459,27 @@ export class RuntimeController {
     }
     return preview.url;
   }
+
+  private async previewUrlById(previewId: string): Promise<string> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    const preview = state.previews.find((item) => item.workspaceId === workspace.id && item.id === previewId && item.status === "open");
+    if (!preview) throw new NotFoundError(`Open preview not found: ${previewId}`);
+    return preview.url;
+  }
 }
 
 function id(prefix: string): string {
   return `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+}
+
+function withPreviewHints(preview: Preview): Preview {
+  return {
+    ...preview,
+    authRequired: preview.authRequired ?? false,
+    authHint: preview.authHint ?? "Local preview URL is ready. Browser tools can open this URL directly.",
+    tokenParamSupported: preview.tokenParamSupported ?? false
+  };
 }
 
 function attachWorkspaceSources(state: RuntimeState): Workspace[] {
@@ -2402,10 +2661,132 @@ async function gitRevParseMirror(mirrorPath: string, branch: string): Promise<st
 }
 
 async function assertGitClean(repoPath: string): Promise<void> {
-  const status = await execa("git", ["status", "--porcelain"], { cwd: repoPath, reject: false });
-  if (status.stdout.trim()) {
+  if (!(await isGitClean(repoPath))) {
     throw new PolicyDeniedError("Cannot refresh a GitHub-backed workspace with uncommitted changes. Commit, draft, or discard the workspace diff first.");
   }
+}
+
+async function isGitClean(repoPath: string): Promise<boolean> {
+  const status = await execa("git", ["status", "--porcelain"], { cwd: repoPath, reject: false });
+  return !status.stdout
+    .split("\n")
+    .filter((line) => line.trim())
+    .some((line) => !(line.startsWith("?? ") && isRuntimeArtifactPath(line.slice(3).trim().replace(/^"|"$/g, ""))));
+}
+
+const RUNTIME_ARTIFACT_PATHS = [".runtime", ".vynodea", ".npm-cache", ".pnpm-home", ".yarn-cache", ".pip-cache", ".uv-cache", ".cargo-home", ".go-cache"];
+
+function isRuntimeArtifactPath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, "/").replace(/^\.\/+/, "");
+  return RUNTIME_ARTIFACT_PATHS.some((artifact) => normalized === artifact || normalized.startsWith(`${artifact}/`));
+}
+
+async function runtimeArtifactPaths(repoPath: string): Promise<string[]> {
+  const paths: string[] = [];
+  for (const artifact of RUNTIME_ARTIFACT_PATHS) {
+    const exists = await fs.stat(path.join(repoPath, artifact)).then(() => true).catch(() => false);
+    if (exists) paths.push(artifact);
+  }
+  return paths;
+}
+
+async function runtimeArtifactsAreIgnored(repoPath: string): Promise<boolean> {
+  const result = await execa("git", ["check-ignore", "-q", "--", ".runtime"], { cwd: repoPath, reject: false });
+  return result.exitCode === 0;
+}
+
+function generatedArtifactGroupsForPaths(paths: string[]): Array<{ source: string; artifacts: string[] }> {
+  const set = new Set(paths);
+  const groups: Array<{ source: string; artifacts: string[] }> = [];
+  for (const filePath of paths) {
+    if (!filePath.startsWith("apps/web/src/") || !filePath.endsWith(".ts")) continue;
+    const basename = path.posix.basename(filePath, ".ts");
+    const artifacts = [`apps/web/${basename}.js`, `apps/web/${basename}.js.map`].filter((artifact) => set.has(artifact));
+    if (artifacts.length) groups.push({ source: filePath, artifacts });
+  }
+  return groups;
+}
+
+function diffPathNames(diff: string): string[] {
+  const paths = new Set<string>();
+  for (const line of diff.split("\n")) {
+    const match = line.match(/^diff --git a\/(.+) b\/(.+)$/);
+    if (match) paths.add(match[2]);
+  }
+  return [...paths];
+}
+
+function splitPreserveNewlines(value: string): string[] {
+  if (!value) return [];
+  const matches = value.match(/[^\n]*\n|[^\n]+$/g);
+  return matches ?? [];
+}
+
+function ensureLineEditNewline(value: string, current: string): string {
+  if (!value || value.endsWith("\n") || !current.endsWith("\n")) return value;
+  return `${value}\n`;
+}
+
+function normalizeRegexFlags(flags: string): string {
+  const allowed = new Set(["g", "i", "m", "s", "u"]);
+  const unique = [...new Set(flags.split(""))].filter((flag) => allowed.has(flag)).join("");
+  if (unique !== flags) throw new PolicyDeniedError("Regex flags may only include g, i, m, s, and u.");
+  return unique;
+}
+
+function literalMatchRange(value: string, pattern: string): { start: number; end: number } | undefined {
+  const start = value.indexOf(pattern);
+  return start < 0 ? undefined : { start, end: start + pattern.length };
+}
+
+function regexMatchRange(value: string, pattern: string): { start: number; end: number } | undefined {
+  const match = new RegExp(pattern, "m").exec(value);
+  return match?.index === undefined ? undefined : { start: match.index, end: match.index + match[0].length };
+}
+
+async function gitStatusNames(repoPath: string, untracked: boolean, mode?: "--cached"): Promise<string[]> {
+  if (mode === "--cached") {
+    const result = await execa("git", ["diff", "--cached", "--name-only"], { cwd: repoPath, reject: false });
+    return result.stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+  }
+  const args = ["status", "--porcelain", untracked ? "--untracked-files=all" : "--untracked-files=no"];
+  const status = await execa("git", args, { cwd: repoPath, reject: false });
+  return status.stdout
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => line.slice(3).trim().replace(/^"|"$/g, ""))
+    .filter(Boolean);
+}
+
+async function gitAheadBehind(repoPath: string, baseRef: string, headRef: string): Promise<{ aheadBy: number; behindBy: number }> {
+  const result = await execa("git", ["rev-list", "--left-right", "--count", `${baseRef}...${headRef}`], { cwd: repoPath, reject: false });
+  if (result.exitCode !== 0) return { aheadBy: 0, behindBy: 0 };
+  const [behindRaw, aheadRaw] = result.stdout.trim().split(/\s+/);
+  return { aheadBy: Number(aheadRaw || 0), behindBy: Number(behindRaw || 0) };
+}
+
+async function gitStashList(repoPath: string): Promise<Array<{ ref: string; message: string }>> {
+  const result = await execa("git", ["stash", "list", "--format=%gd%x1f%s"], { cwd: repoPath, reject: false });
+  if (result.exitCode !== 0 || !result.stdout.trim()) return [];
+  return result.stdout.split("\n").filter(Boolean).map((line) => {
+    const [ref, message] = line.split("\x1f");
+    return { ref, message };
+  });
+}
+
+function recommendedSourceAction(input: { workspaceSource: boolean; uncommittedTrackedFiles: string[]; untrackedFiles: string[]; stashes: Array<{ ref: string; message: string }>; aheadBy: number; behindBy: number }): string {
+  if (!input.workspaceSource) return "Link this workspace to a GitHub repository source before refreshing.";
+  if (input.uncommittedTrackedFiles.length || input.untrackedFiles.length) return "Review local changes, then commit, stash, draft, discard, or refresh with an explicit localChanges mode.";
+  if (input.behindBy > 0 && input.aheadBy > 0) return "Local and source both moved; inspect diff/log before refreshing.";
+  if (input.behindBy > 0) return "Refresh workspace from the source branch.";
+  if (input.aheadBy > 0) return "Create or update a PR draft for local commits.";
+  if (input.stashes.length) return "Workspace is clean; review stashes if any are still needed.";
+  return "Workspace is clean and aligned.";
+}
+
+function commitPreflightSummary(input: { staged: string[]; skipped: string[] }): string {
+  const skipped = input.skipped.length ? `\nSkipped runtime artifacts:\n${input.skipped.map((file) => `- ${file}`).join("\n")}` : "";
+  return `About to commit ${input.staged.length} staged path${input.staged.length === 1 ? "" : "s"}:\n${input.staged.map((file) => `- ${file}`).join("\n")}${skipped}`;
 }
 
 const DEFAULT_IGNORED_NAMES = new Set([".git", "node_modules", ".npm-cache", ".runtime", "dist", "coverage", ".next", ".cache"]);
@@ -2666,6 +3047,33 @@ function dependencyCommandEnv(): Record<string, string> {
     GOCACHE: "/workspace/repo/.go-cache/build",
     COREPACK_HOME: "/workspace/repo/.corepack"
   };
+}
+
+async function dependencyDetails(repoPath: string, packageManager: string, evidence: string[]): Promise<{ packageManager: string; evidence: string[]; availableOnPath: boolean; recommendedCommand?: string; scripts?: string[]; knownIssues?: string[] }> {
+  const command = packageManagerBinary(packageManager);
+  const availableOnPath = command ? (await execa("which", [command], { reject: false })).exitCode === 0 : false;
+  const scripts = await packageJsonScripts(repoPath);
+  const recommendedCommand = packageManager === "unknown" ? undefined : runScriptCommand(packageManager, "<script>");
+  const knownIssues: string[] = [];
+  if (!availableOnPath && ["pnpm", "yarn"].includes(packageManager)) {
+    knownIssues.push(`${packageManager} is not on PATH; Vynodea uses corepack for package-manager commands.`);
+  }
+  return { packageManager, evidence, availableOnPath, recommendedCommand, scripts, knownIssues };
+}
+
+async function packageJsonScripts(repoPath: string): Promise<string[]> {
+  try {
+    const parsed = JSON.parse(await fs.readFile(path.join(repoPath, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
+    return Object.keys(parsed.scripts ?? {}).sort();
+  } catch {
+    return [];
+  }
+}
+
+function packageManagerBinary(packageManager: string): string | undefined {
+  if (["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go"].includes(packageManager)) return packageManager;
+  if (packageManager === "maven") return "mvn";
+  return undefined;
 }
 
 function expireApprovalIfNeeded(approval: Approval): Approval {
@@ -2939,8 +3347,43 @@ function addCommand(packageManager: string, name: string, dev: boolean): string 
   }
 }
 
+function normalizePackageManagerCommand(cmd: string): string {
+  const trimmed = cmd.trimStart();
+  if (trimmed.startsWith("pnpm ")) return cmd.replace(/^\s*pnpm\b/, "corepack pnpm");
+  if (trimmed.startsWith("yarn ")) return cmd.replace(/^\s*yarn\b/, "corepack yarn");
+  return cmd;
+}
+
+function runScriptCommand(packageManager: string, script: string, args: string[] = []): string {
+  const suffix = args.length ? ` -- ${args.join(" ")}` : "";
+  switch (packageManager) {
+    case "pnpm":
+      return `corepack pnpm run ${script}${suffix}`;
+    case "npm":
+      return `npm run ${script}${suffix}`;
+    case "yarn":
+      return `corepack yarn run ${script}${suffix}`;
+    case "uv":
+      return `uv run ${script}${suffix}`;
+    case "poetry":
+      return `poetry run ${script}${suffix}`;
+    case "cargo":
+      return `cargo ${script}${args.length ? ` ${args.join(" ")}` : ""}`;
+    case "go":
+      return `go ${script}${args.length ? ` ${args.join(" ")}` : ""}`;
+    case "maven":
+      return `mvn ${script}${args.length ? ` ${args.join(" ")}` : ""}`;
+    default:
+      throw new NotFoundError("Could not detect dependency manager.");
+  }
+}
+
 function assertSafeGitRef(ref: string): void {
   if (!/^[a-zA-Z0-9._/-]+$/.test(ref) || ref.includes("..") || ref.startsWith("-") || ref.endsWith(".lock")) {
     throw new PolicyDeniedError("Unsafe git ref.");
   }
+}
+
+function assertSafeGitStashRef(ref: string): void {
+  if (!/^stash@\{\d+\}$/.test(ref)) throw new PolicyDeniedError("Stash ref must look like stash@{0}.");
 }

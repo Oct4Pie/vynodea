@@ -23,7 +23,7 @@ export class AuditLogger {
     await fs.appendFile(this.auditLogPath, `${JSON.stringify(entry)}\n`, "utf8");
   }
 
-  async list(input: { limit?: number } = {}): Promise<AuditLogEntry[]> {
+  async list(input: { limit?: number; result?: AuditLogEntry["result"]; risk?: RiskLevel; tool?: string; workspaceId?: string } = {}): Promise<AuditLogEntry[]> {
     const limit = input.limit ?? 100;
     try {
       const raw = await fs.readFile(this.auditLogPath, "utf8");
@@ -31,8 +31,12 @@ export class AuditLogger {
         .trim()
         .split("\n")
         .filter(Boolean)
-        .slice(-limit)
         .map((line) => JSON.parse(line) as AuditLogEntry)
+        .filter((entry) => (input.result ? entry.result === input.result : true))
+        .filter((entry) => (input.risk ? entry.risk === input.risk : true))
+        .filter((entry) => (input.tool ? entry.tool.includes(input.tool) : true))
+        .filter((entry) => (input.workspaceId ? entry.workspaceId === input.workspaceId : true))
+        .slice(-limit)
         .reverse();
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
