@@ -398,13 +398,20 @@ function normalizeRemoteUrl(value: string): string {
 async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
+  const maxBytes = optionalPositiveInteger(process.env.VYNODEA_PROXY_MAX_REQUEST_BYTES);
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > 20_000_000) throw new Error("Proxy request body too large.");
+    if (maxBytes !== undefined && size > maxBytes) throw new Error(`Proxy request body too large (${maxBytes} byte limit).`);
     chunks.push(buffer);
   }
   return Buffer.concat(chunks);
+}
+
+function optionalPositiveInteger(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

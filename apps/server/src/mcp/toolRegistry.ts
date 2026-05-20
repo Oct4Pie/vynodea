@@ -41,6 +41,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   });
   (server as unknown as { authContext: McpAuthContext }).authContext = auth;
   (server as unknown as { logger?: Logger }).logger = logger;
+  (server as unknown as { runtimeController?: RuntimeController }).runtimeController = controller;
   const audit = new AuditLogger(config.auditLogPath);
   const toolProfile = (process.env.VYNODEA_TOOL_PROFILE ?? "compact").toLowerCase();
   const requireScope = (scope: RuntimeScope): void => {
@@ -89,7 +90,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "workspace.status",
     "Inspect the active or selected workspace runtime status.",
     {
-      workspaceId: z.string().optional()
+      workspaceId: z.string().optional(),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.status(args.workspaceId))
   );
@@ -100,7 +102,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "workspace.storage",
     "Return workspace repo storage usage, snapshot usage, and quota status.",
     {
-      workspaceId: z.string().optional()
+      workspaceId: z.string().optional(),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.storageStatus(args))
   );
@@ -111,7 +114,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "workspace.start",
     "Start the active or selected workspace container.",
     {
-      workspaceId: z.string().optional()
+      workspaceId: z.string().optional(),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.startWorkspace(args.workspaceId)),
     () => "medium"
@@ -123,7 +127,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "workspace.stop",
     "Stop the active or selected workspace container.",
     {
-      workspaceId: z.string().optional()
+      workspaceId: z.string().optional(),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.stopWorkspace(args.workspaceId)),
     () => "medium"
@@ -135,7 +140,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "workspace.archive",
     "Archive the active or selected workspace without deleting files.",
     {
-      workspaceId: z.string().optional()
+      workspaceId: z.string().optional(),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.archiveWorkspace(args)),
     () => "medium"
@@ -145,7 +151,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     server,
     audit,
     "workspace.delete",
-    "Delete a workspace, including runtime files. Requires approval.",
+    "Delete a workspace, including runtime files. May require approval depending on the runtime approval policy.",
     {
       workspaceId: z.string().optional(),
       approvalId: z.string().optional()
@@ -172,7 +178,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "Create a filesystem snapshot for the active or selected workspace.",
     {
       workspaceId: z.string().optional(),
-      label: z.string().min(1).max(120).optional()
+      label: z.string().min(1).max(120).optional(),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.createSnapshot(args)),
     () => "medium"
@@ -182,7 +189,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     server,
     audit,
     "workspace.restore",
-    "Restore a workspace from a snapshot. Defaults to the latest snapshot and requires approval.",
+    "Restore a workspace from a snapshot. Defaults to the latest snapshot and may require approval depending on the runtime approval policy.",
     {
       workspaceId: z.string().optional(),
       snapshotId: z.string().optional(),
@@ -214,9 +221,12 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "Read a text file from the active workspace. Path must be workspace-relative.",
     {
       path: z.string().min(1),
-      maxBytes: z.number().int().min(1).max(200_000).default(50_000)
+      maxBytes: z.number().int().min(1).optional(),
+      startLine: z.number().int().min(1).optional(),
+      endLine: z.number().int().min(1).optional(),
+      maxOutputChars: z.number().int().min(1).optional()
     },
-    async (args) => text(await controller.readFile(args))
+    async (args) => boundedText(controller, await controller.readFile(args), { maxOutputChars: args.maxOutputChars, prefix: "fs-read" })
   );
 
   registerTool(
@@ -238,7 +248,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "Atomically write a text file in the active workspace and return the resulting diff.",
     {
       path: z.string().min(1),
-      content: z.string().max(5_000_000)
+      content: z.string(),
+      approvalId: z.string().optional()
     },
     async (args) => json(diffResult("fs.write", args.path, await controller.writeFile(args))),
     () => "medium"
@@ -252,7 +263,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     {
       path: z.string().min(1),
       oldText: z.string().min(1),
-      newText: z.string()
+      newText: z.string(),
+      approvalId: z.string().optional()
     },
     async (args) => json(diffResult("fs.patch", args.path, await controller.patchFile(args))),
     () => "medium"
@@ -264,7 +276,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "fs.apply_patch",
     "Apply a unified diff patch inside the active workspace and return the resulting diff.",
     {
-      patch: z.string().min(1).max(5_000_000)
+      patch: z.string().min(1),
+      approvalId: z.string().optional()
     },
     async (args) => json(diffResult("fs.apply_patch", "unified diff", await controller.applyPatch(args))),
     () => "medium"
@@ -277,7 +290,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "Move or rename a workspace file or directory and return the resulting diff.",
     {
       from: z.string().min(1),
-      to: z.string().min(1)
+      to: z.string().min(1),
+      approvalId: z.string().optional()
     },
     async (args) => json(diffResult("fs.move", `${args.from} -> ${args.to}`, await controller.moveFile(args))),
     () => "medium"
@@ -287,7 +301,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     server,
     audit,
     "fs.delete",
-    "Delete a workspace file. Recursive directory delete requires approval.",
+    "Delete a workspace file. Recursive directory delete is high risk and may require approval depending on the runtime approval policy.",
     {
       path: z.string().min(1),
       recursive: z.boolean().default(false),
@@ -314,14 +328,15 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "fs.search",
     "Search text in the active workspace with ripgrep.",
     {
-      query: z.string().min(1).max(500),
+      query: z.string().min(1),
       path: z.string().optional(),
       maxResults: z.number().int().min(1).max(1000).default(100),
       timeoutMs: z.number().int().min(100).max(60_000).default(10_000),
       includeIgnored: z.boolean().default(false),
-      literal: z.boolean().default(true)
+      literal: z.boolean().default(true),
+      maxOutputChars: z.number().int().min(1).optional()
     },
-    async (args) => text(await controller.search(args))
+    async (args) => boundedText(controller, await controller.search(args), { maxOutputChars: args.maxOutputChars, prefix: "fs-search", extension: "json" })
   );
 
   registerTool(
@@ -330,14 +345,15 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "exec.run",
     "Run a bounded command in the active workspace container.",
     {
-      cmd: z.string().min(1).max(4000),
+      cmd: z.string().min(1),
       cwd: z.string().default("."),
       timeoutMs: z.number().int().min(1000).max(300_000).default(120_000),
-      maxOutputBytes: z.number().int().min(1024).max(2_000_000).default(200_000),
+      maxOutputBytes: z.number().int().min(1024).optional(),
+      maxOutputChars: z.number().int().min(1).optional(),
       service: z.string().optional(),
       approvalId: z.string().optional()
     },
-    async (args) => commandResult(await controller.exec(args)),
+    async (args) => commandResult(controller, await controller.exec(args), args.maxOutputChars),
     (args) => classifyCommandRisk(args.cmd)
   );
 
@@ -347,9 +363,9 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "exec.start",
     "Start a long-running command in the active workspace container and write logs to the workspace runtime log directory.",
     {
-      cmd: z.string().min(1).max(4000),
+      cmd: z.string().min(1),
       cwd: z.string().default("."),
-      maxOutputBytes: z.number().int().min(1024).max(2_000_000).default(200_000),
+      maxOutputBytes: z.number().int().min(1024).optional(),
       service: z.string().optional(),
       approvalId: z.string().optional()
     },
@@ -472,7 +488,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     server,
     audit,
     "network.set_policy",
-    "Set the active workspace network policy. The open policy requires approval.",
+    "Set the active workspace network policy. The open policy is high risk and may require approval depending on the runtime approval policy.",
     {
       policy: z.enum(["offline", "deps", "dev", "open"]),
       approvalId: z.string().optional()
@@ -513,7 +529,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "preview.open",
     "Open a local preview URL for a published workspace port.",
     {
-      port: z.number().int().min(1).max(65535)
+      port: z.number().int().min(1).max(65535),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.openPreview(args)),
     () => "medium"
@@ -526,7 +543,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "Close preview tracking for a preview id or workspace port.",
     {
       previewId: z.string().optional(),
-      port: z.number().int().min(1).max(65535).optional()
+      port: z.number().int().min(1).max(65535).optional(),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.closePreview(args)),
     () => "medium"
@@ -542,7 +560,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       port: z.number().int().min(1).max(65535).optional(),
       width: z.number().int().min(320).max(3840).default(1280),
       height: z.number().int().min(240).max(2160).default(800),
-      timeoutMs: z.number().int().min(100).max(30_000).default(10_000)
+      timeoutMs: z.number().int().min(100).max(30_000).default(10_000),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.browserOpen(args)),
     () => "medium"
@@ -555,7 +574,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "Navigate the current browser session to another local workspace preview URL.",
     {
       url: z.string().url(),
-      timeoutMs: z.number().int().min(100).max(30_000).default(10_000)
+      timeoutMs: z.number().int().min(100).max(30_000).default(10_000),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.browserNavigate(args)),
     () => "medium"
@@ -619,7 +639,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     {
       selector: z.string().optional(),
       text: z.string().optional(),
-      timeoutMs: z.number().int().min(100).max(30_000).default(5_000)
+      timeoutMs: z.number().int().min(100).max(30_000).default(5_000),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.browserClick(args)),
     () => "medium"
@@ -634,13 +655,14 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       selector: z.string().min(1),
       text: z.string(),
       submit: z.boolean().default(false),
-      timeoutMs: z.number().int().min(100).max(30_000).default(5_000)
+      timeoutMs: z.number().int().min(100).max(30_000).default(5_000),
+      approvalId: z.string().optional()
     },
     async (args) => json(await controller.browserType(args)),
     () => "medium"
   );
 
-  registerTool(server, audit, "browser.close", "Close the current browser session.", {}, async () => json(await controller.browserClose()), () => "medium");
+  registerTool(server, audit, "browser.close", "Close the current browser session.", { approvalId: z.string().optional() }, async () => json(await controller.browserClose()), () => "medium");
 
   registerTool(
     server,
@@ -657,7 +679,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     server,
     audit,
     "secrets.set",
-    "Create or update a workspace secret. Requires approval and never returns the raw value.",
+    "Create or update a workspace secret. This is high risk and never returns the raw value.",
     {
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(64),
@@ -680,11 +702,12 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       cmd: z.string().min(1),
       cwd: z.string().optional(),
       timeoutMs: z.number().int().min(1).max(3_600_000).default(120_000),
-      maxOutputBytes: z.number().int().min(1).max(2_000_000).default(200_000),
+      maxOutputBytes: z.number().int().min(1).optional(),
+      maxOutputChars: z.number().int().min(1).optional(),
       service: z.string().optional(),
       approvalId: z.string().optional()
     },
-    async (args) => commandResult(await controller.useSecret(args)),
+    async (args) => commandResult(controller, await controller.useSecret(args), args.maxOutputChars),
     () => "medium"
   );
 
@@ -699,7 +722,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional(),
       approvalId: z.string().optional()
     },
-    async (args) => commandResult(await controller.installDependencies(args)),
+    async (args) => commandResult(controller, await controller.installDependencies(args)),
     () => "medium"
   );
 
@@ -714,7 +737,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go"]).optional(),
       approvalId: z.string().optional()
     },
-    async (args) => commandResult(await controller.addDependency(args)),
+    async (args) => commandResult(controller, await controller.addDependency(args)),
     () => "medium"
   );
 
@@ -725,9 +748,10 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "git.diff",
     "Return git diff for the active workspace. Optional path limits the diff to one workspace-relative file or directory.",
     {
-      path: z.string().optional()
+      path: z.string().optional(),
+      maxOutputChars: z.number().int().min(1).optional()
     },
-    async (args) => text(await controller.gitDiff(undefined, { path: args.path }))
+    async (args) => boundedText(controller, await controller.gitDiff(undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, prefix: "git-diff", extension: "diff" })
   );
   registerTool(server, audit, "git.branch", "Return the current branch and local branch list.", {}, async () => json(await controller.gitBranch()));
 
@@ -738,7 +762,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "Checkout an existing branch, or create and checkout a new local branch.",
     {
       branch: z.string().min(1).max(200),
-      create: z.boolean().default(false)
+      create: z.boolean().default(false),
+      approvalId: z.string().optional()
     },
     async (args) => text(await controller.gitCheckout(args)),
     () => "medium"
@@ -751,7 +776,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     "Create a local git commit for workspace changes.",
     {
       message: z.string().min(1).max(500),
-      paths: z.array(z.string().min(1)).max(100).optional()
+      paths: z.array(z.string().min(1)).max(100).optional(),
+      approvalId: z.string().optional()
     },
     async (args) => text(await controller.gitCommit(args)),
     () => "medium"
@@ -761,7 +787,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     server,
     audit,
     "git.restore",
-    "Restore a workspace path from git. Requires approval because it discards changes.",
+    "Restore a workspace path from git. This is high risk because it discards changes.",
     {
       path: z.string().min(1),
       staged: z.boolean().default(false),
@@ -779,7 +805,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     {
       action: z.string().min(1),
       reason: z.string().min(1),
-      risk: z.enum(["medium", "high"]).default("high")
+      risk: z.enum(["medium", "high", "blocked"]).default("high")
     },
     async (args) => json(await controller.requestApproval({ action: args.action, reason: args.reason, risk: args.risk })),
     () => "medium"
@@ -800,7 +826,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       return json({
         enabled: true,
         respondRequiresSecret: true,
-        message: "approval.respond requires VYNODEA_APPROVAL_SECRET. High-risk actions must be rerun with an approved approvalId."
+        message: "approval.respond requires VYNODEA_APPROVAL_SECRET. Actions that require approval must be rerun with an approved approvalId."
       });
     }
   );
@@ -833,7 +859,7 @@ function registerCompactTools(
     server,
     audit,
     "workspace.manage",
-    "Manage workspace lifecycle and recovery. Use this for creating or switching workspaces, checking the current workspace, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are approval-gated by the runtime.",
+    "Manage workspace lifecycle and recovery. Use this for creating or switching workspaces, checking the current workspace, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
       action: z.enum(["list", "current", "create", "switch", "status", "storage", "start", "stop", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
@@ -905,12 +931,15 @@ function registerCompactTools(
       path: z.string().optional().describe("Workspace-relative path. Absolute host paths and parent-directory escapes are rejected."),
       from: z.string().optional(),
       to: z.string().optional(),
-      content: z.string().max(5_000_000).optional(),
+      content: z.string().optional(),
       oldText: z.string().optional(),
       newText: z.string().optional(),
-      patch: z.string().max(5_000_000).optional().describe("Unified diff patch for apply_patch."),
-      query: z.string().max(500).optional(),
-      maxBytes: z.number().int().min(1).max(20_000_000).optional(),
+      patch: z.string().optional().describe("Unified diff patch for apply_patch."),
+      query: z.string().optional(),
+      maxBytes: z.number().int().min(1).optional(),
+      startLine: z.number().int().min(1).optional(),
+      endLine: z.number().int().min(1).optional(),
+      maxOutputChars: z.number().int().min(1).optional(),
       maxEntries: z.number().int().min(1).max(1000).optional(),
       maxResults: z.number().int().min(1).max(1000).optional(),
       timeoutMs: z.number().int().min(100).max(60_000).optional(),
@@ -923,10 +952,10 @@ function registerCompactTools(
       switch (args.action) {
         case "tree":
           requireScope("fs:read");
-          return text((await controller.tree(args)).join("\n"));
+          return boundedText(controller, (await controller.tree(args)).join("\n"), { maxOutputChars: args.maxOutputChars, prefix: "fs-tree" });
         case "read":
           requireScope("fs:read");
-          return text(await controller.readFile({ path: required(args.path, "path"), maxBytes: args.maxBytes ?? 50_000 }));
+          return boundedText(controller, await controller.readFile({ path: required(args.path, "path"), maxBytes: args.maxBytes, startLine: args.startLine, endLine: args.endLine }), { maxOutputChars: args.maxOutputChars, prefix: "fs-read" });
         case "attach":
           requireScope("fs:read");
           return attachedFileResult(await controller.attachFile({ path: required(args.path, "path"), maxBytes: args.maxBytes }));
@@ -950,7 +979,7 @@ function registerCompactTools(
           return json(await controller.statFile({ path: required(args.path, "path") }));
         case "search":
           requireScope("fs:search");
-          return text(await controller.search({ query: required(args.query, "query"), path: args.path, maxResults: args.maxResults, timeoutMs: args.timeoutMs, includeIgnored: args.includeIgnored, literal: args.literal }));
+          return boundedText(controller, await controller.search({ query: required(args.query, "query"), path: args.path, maxResults: args.maxResults, timeoutMs: args.timeoutMs, includeIgnored: args.includeIgnored, literal: args.literal }), { maxOutputChars: args.maxOutputChars, prefix: "fs-search", extension: "json" });
       }
       throw new PolicyDeniedError(`Unsupported fs.manage action: ${args.action}`);
     },
@@ -964,10 +993,11 @@ function registerCompactTools(
     "Run commands or manage tracked long-running processes inside the workspace container. Use run for bounded commands like tests and builds; use start/logs/stop for dev servers. Commands are policy-checked, timed, audited, and high-risk commands require approval.",
     {
       action: z.enum(["run", "start", "list", "logs", "stop", "cleanup"]).describe("Command/process operation to perform."),
-      cmd: z.string().max(4000).optional().describe("Shell command to run inside the workspace service container."),
+      cmd: z.string().optional().describe("Shell command to run inside the workspace service container."),
       cwd: z.string().default(".").describe("Workspace-relative working directory."),
       timeoutMs: z.number().int().min(1000).max(300_000).optional(),
-      maxOutputBytes: z.number().int().min(1024).max(2_000_000).optional(),
+      maxOutputBytes: z.number().int().min(1024).optional(),
+      maxOutputChars: z.number().int().min(1).optional(),
       service: z.string().optional(),
       processId: z.string().optional(),
       workspaceId: z.string().optional(),
@@ -978,7 +1008,7 @@ function registerCompactTools(
       switch (args.action) {
         case "run":
           requireScope("exec:run");
-          return commandResult(await controller.exec({ cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
+          return commandResult(controller, await controller.exec({ cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), args.maxOutputChars);
         case "start":
           requireScope("exec:long_running");
           return json(await controller.startProcess({ cmd: required(args.cmd, "cmd"), cwd: args.cwd, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
@@ -987,7 +1017,7 @@ function registerCompactTools(
           return json(await controller.listProcesses({ workspaceId: args.workspaceId, all: args.all }));
         case "logs":
           requireScope("exec:long_running");
-          return text(await controller.processLogs({ processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }));
+          return boundedText(controller, await controller.processLogs({ processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }), { maxOutputChars: args.maxOutputChars, prefix: "process-logs" });
         case "stop":
           requireScope("exec:long_running");
           return json(await controller.stopProcess({ processId: required(args.processId, "processId") }));
@@ -1009,7 +1039,8 @@ function registerCompactTools(
       action: z.enum(["list", "logs", "start", "stop", "restart", "detect_devserver"]).describe("Service operation to perform."),
       service: z.string().default("dev").describe("Workspace service name, usually dev unless a template defines sidecars."),
       tail: z.number().int().min(1).max(5000).default(200),
-      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
+      timeoutMs: z.number().int().min(100).max(10_000).default(2_000),
+      approvalId: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
@@ -1046,7 +1077,8 @@ function registerCompactTools(
       action: z.enum(["list", "port_status", "verify", "open", "close"]).describe("Preview operation to perform."),
       port: z.number().int().min(1).max(65535).optional().describe("Container port to map or inspect, for example 5173 for Vite."),
       previewId: z.string().optional(),
-      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
+      timeoutMs: z.number().int().min(100).max(10_000).default(2_000),
+      approvalId: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
@@ -1094,7 +1126,8 @@ function registerCompactTools(
       failedOnly: z.boolean().default(false),
       selector: z.string().optional(),
       text: z.string().optional(),
-      submit: z.boolean().default(false)
+      submit: z.boolean().default(false),
+      approvalId: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
@@ -1150,10 +1183,10 @@ function registerCompactTools(
           return json(await controller.detectDependencies());
         case "install":
           requireScope("deps:install");
-          return commandResult(await controller.installDependencies({ packageManager: args.packageManager, approvalId: args.approvalId }));
+          return commandResult(controller, await controller.installDependencies({ packageManager: args.packageManager, approvalId: args.approvalId }));
         case "add":
           requireScope("deps:add");
-          return commandResult(await controller.addDependency({ name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager as any, approvalId: args.approvalId }));
+          return commandResult(controller, await controller.addDependency({ name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager as any, approvalId: args.approvalId }));
       }
       throw new PolicyDeniedError(`Unsupported deps.manage action: ${args.action}`);
     },
@@ -1164,7 +1197,7 @@ function registerCompactTools(
     server,
     audit,
     "git.manage",
-    "Inspect and make local git changes inside the active workspace. Use status/diff/branch for read-only context and commit for local commits. Restore is destructive and approval-gated; push and remote-changing operations are intentionally not exposed here.",
+    "Inspect and make local git changes inside the active workspace. Use status/diff/branch for read-only context and commit for local commits. Restore is destructive and high risk; push and remote-changing operations are intentionally not exposed here.",
     {
       action: z.enum(["status", "diff", "branch", "checkout", "commit", "restore"]).describe("Git operation to perform."),
       branch: z.string().optional().describe("Local branch name for checkout."),
@@ -1173,6 +1206,7 @@ function registerCompactTools(
       paths: z.array(z.string()).max(100).optional(),
       path: z.string().optional().describe("Optional workspace-relative path for diff or required path for restore."),
       staged: z.boolean().default(false),
+      maxOutputChars: z.number().int().min(1).optional(),
       approvalId: z.string().optional()
     },
     async (args) => {
@@ -1182,7 +1216,7 @@ function registerCompactTools(
           return text(await controller.gitStatus());
         case "diff":
           requireScope("git:read");
-          return text(await controller.gitDiff(undefined, { path: args.path }));
+          return boundedText(controller, await controller.gitDiff(undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, prefix: "git-diff", extension: "diff" });
         case "branch":
           requireScope("git:read");
           return json(await controller.gitBranch());
@@ -1217,12 +1251,12 @@ function registerCompactTools(
       defaultBranch: z.string().max(160).optional(),
       workspaceName: z.string().max(100).optional(),
       projectName: z.string().max(100).optional(),
-      title: z.string().min(1).max(200).optional(),
-      description: z.string().max(20_000).optional(),
+      title: z.string().min(1).optional(),
+      description: z.string().optional(),
       branchName: z.string().max(160).optional().describe("Suggested PR branch name. The runtime normalizes it to vynodea/*."),
       targetBranch: z.string().max(160).optional().describe("Target branch for the future PR, usually main or develop."),
       sourceRepo: z.string().max(300).optional().describe("Optional GitHub repo label such as owner/repo until source metadata is connected."),
-      paths: z.array(z.string()).max(100).optional().describe("Optional workspace-relative paths to include in the draft diff."),
+      paths: z.array(z.string()).optional().describe("Optional workspace-relative paths to include in the draft diff."),
       draftId: z.string().optional()
     },
     async (args) => {
@@ -1300,7 +1334,8 @@ function registerCompactTools(
       cwd: z.string().optional(),
       service: z.string().optional(),
       timeoutMs: z.number().int().min(1).max(3_600_000).optional(),
-      maxOutputBytes: z.number().int().min(1).max(2_000_000).optional(),
+      maxOutputBytes: z.number().int().min(1).optional(),
+      maxOutputChars: z.number().int().min(1).optional(),
       approvalId: z.string().optional()
     },
     async (args) => {
@@ -1313,7 +1348,7 @@ function registerCompactTools(
           return json(await controller.setSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), value: args.value ?? "", approvalId: args.approvalId }));
         case "use":
           requireScope("secrets:use");
-          return commandResult(await controller.useSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), envName: args.envName, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
+          return commandResult(controller, await controller.useSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), envName: args.envName, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), args.maxOutputChars);
       }
       throw new PolicyDeniedError(`Unsupported secrets.manage action: ${args.action}`);
     },
@@ -1324,7 +1359,7 @@ function registerCompactTools(
     server,
     audit,
     "approval.manage",
-    "Request, inspect, list, or respond to approvals for higher-risk runtime actions. Agents may request and check approvals, but responding requires the local approval secret so the model cannot approve its own risky action. Use approvalId returned here when retrying the blocked action.",
+    "Request, inspect, list, or respond to approvals for higher-risk runtime actions. Agents may request and check approvals, but responding requires the local approval secret so the model cannot approve its own risky action. Use approvalId returned here when retrying an action that requires approval.",
     {
       action: z.enum(["request", "list", "status", "respond"]).describe("Approval operation to perform."),
       approvalId: z.string().optional(),
@@ -1332,7 +1367,7 @@ function registerCompactTools(
       decision: z.enum(["approved", "denied"]).optional(),
       secret: z.string().optional(),
       reason: z.string().optional(),
-      risk: z.enum(["medium", "high"]).default("high")
+      risk: z.enum(["medium", "high", "blocked"]).default("high")
     },
     async (args) => {
       switch (args.action) {
@@ -1358,7 +1393,7 @@ function registerCompactTools(
     server,
     audit,
     "network.manage",
-    "Inspect or update the active workspace network policy. Policies are offline, deps, dev, and open; offline blocks outbound work, deps allows dependency tools, dev allows normal local development, and open requires approval. Prefer status before changing policy.",
+    "Inspect or update the active workspace network policy. Policies are offline, deps, dev, and open; offline blocks outbound work, deps allows dependency tools, dev allows normal local development, and open is high risk. Prefer status before changing policy.",
     {
       action: z.enum(["status", "set_policy"]).describe("Network policy operation to perform."),
       policy: z.enum(["offline", "deps", "dev", "open"]).optional().describe("Target network policy for set_policy."),
@@ -1412,6 +1447,7 @@ function registerTool(
   risk: (args: any) => RiskLevel = () => riskForTool(name)
 ): void {
   const logger = (server as unknown as { logger?: Logger }).logger;
+  const controller = (server as unknown as { runtimeController?: RuntimeController }).runtimeController;
   const requiredScope = TOOL_SCOPES[name];
   const authContext = (server as unknown as { authContext?: McpAuthContext }).authContext ?? { scopes: [...ALL_SCOPES] };
   const authorized = requiredScope ? hasScope(authContext.scopes, requiredScope) : false;
@@ -1433,6 +1469,15 @@ function registerTool(
       logger?.info("MCP tool call", { tool: name, risk: computedRisk });
       logger?.verbose("MCP tool args", { tool: name, args });
       try {
+        if (controller && !controllerHandlesApproval(name, args) && !name.startsWith("approval.") && name !== "approval.manage") {
+          await controller.requireApprovalForRisk({
+            approvalId: typeof args?.approvalId === "string" ? args.approvalId : undefined,
+            action: name,
+            risk: computedRisk,
+            workspaceId: typeof args?.workspaceId === "string" ? args.workspaceId : undefined,
+            request: args && typeof args === "object" ? args : {}
+          });
+        }
         const result = await handler(args);
         const normalized = "toolResult" in result ? result : { toolResult: result, auditResult: "success" as const };
         await audit.record({
@@ -1446,7 +1491,7 @@ function registerTool(
         return outputSchema ? ensureStructuredContent(normalized.toolResult) : normalized.toolResult;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        await audit.record({ tool: name, args, risk: computedRisk, result: computedRisk === "blocked" ? "denied" : "error", error: message });
+        await audit.record({ tool: name, args, risk: computedRisk, result: "error", error: message });
         logger?.warn("MCP tool error", { tool: name, risk: computedRisk, message });
         return {
           isError: true,
@@ -1459,6 +1504,20 @@ function registerTool(
     logger?.debug("Disabling MCP tool for scope mismatch", { tool: name, publicTool: publicName, requiredScope, grantedScopes: authContext.scopes });
     registeredTool.disable();
   }
+}
+
+function controllerHandlesApproval(name: string, args: any): boolean {
+  if (name === "exec.run" || name === "exec.start" || name === "exec.manage") return true;
+  if (name === "deps.install" || name === "deps.add" || name === "deps.manage") return true;
+  if (name === "secrets.use") return true;
+  if (name === "secrets.set" || (name === "secrets.manage" && args?.action === "set")) return true;
+  if (name === "network.set_policy" || name === "network.manage") return true;
+  if (name === "workspace.delete" || name === "workspace.restore") return true;
+  if (name === "workspace.manage" && ["delete", "restore"].includes(String(args?.action ?? ""))) return true;
+  if (name === "git.restore" || (name === "git.manage" && args?.action === "restore")) return true;
+  if (name === "fs.delete" && args?.recursive) return true;
+  if (name === "fs.manage" && args?.action === "delete" && args?.recursive) return true;
+  return false;
 }
 
 function publicToolName(name: string): string {
@@ -1672,6 +1731,28 @@ function text(value: string): ToolResult {
   };
 }
 
+async function boundedText(
+  controller: RuntimeController,
+  value: string,
+  options: { maxOutputChars?: number; prefix?: string; extension?: string } = {}
+): Promise<ToolResult> {
+  const maxOutputChars = options.maxOutputChars ?? 120_000;
+  if (value.length <= maxOutputChars) return text(value);
+  const saved = await controller.saveToolOutput({
+    content: value,
+    prefix: options.prefix ?? "tool-output",
+    extension: options.extension ?? "txt"
+  });
+  return json({
+    text: value.slice(0, maxOutputChars),
+    outputTruncated: true,
+    outputChars: value.length,
+    savedTo: saved.path,
+    savedBytes: saved.bytes,
+    readWith: `fs.manage action=read path=${saved.path}`
+  });
+}
+
 function json(value: unknown): ToolResult {
   return {
     content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
@@ -1721,6 +1802,7 @@ function runtimeStatus(config: ReturnType<typeof loadConfig>): ToolResult {
   return json({
     approvals: "enabled",
     audit: "enabled",
+    approvalRiskThreshold: config.approvalRiskThreshold ?? "never",
     longRunningProcesses: "enabled",
     services: "enabled",
     previews: "enabled",
@@ -1734,16 +1816,37 @@ function runtimeStatus(config: ReturnType<typeof loadConfig>): ToolResult {
   });
 }
 
-function commandResult<T extends { exitCode: number; stderr: string; stdout: string }>(value: T): RegisteredToolResult {
+async function commandResult<T extends { exitCode: number; stderr: string; stdout: string }>(controller: RuntimeController, value: T, maxOutputChars?: number): Promise<RegisteredToolResult> {
   const commandStatus = value.exitCode === 0 ? "succeeded" : "failed";
+  const stdout = await boundedCommandOutput(controller, value.stdout, "stdout", maxOutputChars);
+  const stderr = await boundedCommandOutput(controller, value.stderr, "stderr", maxOutputChars);
   return {
     toolResult: json({
       toolStatus: "success",
       commandStatus,
-      ...value
+      ...value,
+      stdout: stdout.text,
+      stderr: stderr.text,
+      stdoutTruncated: stdout.truncated,
+      stderrTruncated: stderr.truncated,
+      stdoutSavedTo: stdout.savedTo,
+      stderrSavedTo: stderr.savedTo,
+      stdoutChars: stdout.chars,
+      stderrChars: stderr.chars
     }),
     auditResult: value.exitCode === 0 ? "success" : "error",
     auditError: value.exitCode === 0 ? undefined : value.stderr || `Command exited with code ${value.exitCode}`
+  };
+}
+
+async function boundedCommandOutput(controller: RuntimeController, value: string, streamName: "stdout" | "stderr", maxOutputChars = 120_000): Promise<{ text: string; truncated: boolean; savedTo?: string; chars: number }> {
+  if (value.length <= maxOutputChars) return { text: value, truncated: false, chars: value.length };
+  const saved = await controller.saveToolOutput({ content: value, prefix: `command-${streamName}`, extension: "txt" });
+  return {
+    text: value.slice(0, maxOutputChars),
+    truncated: true,
+    savedTo: saved.path,
+    chars: value.length
   };
 }
 

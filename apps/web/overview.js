@@ -35,7 +35,7 @@ function approvalStatusDetail(summary, pending, expired) {
     if (pending)
         return "Action needed: review pending approvals in Settings.";
     if (expired)
-        return "Some approvals expired. Run the blocked action again if still needed.";
+        return "Some approvals expired. Run the action again if still needed.";
     return summary.runtime?.approvalRespondEnabled ? "Approval password ready." : "Set an approval password in Settings.";
 }
 export function renderSetup(summary, deps) {

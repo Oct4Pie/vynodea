@@ -1,8 +1,9 @@
 import fs from "node:fs/promises";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import type { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import path from "node:path";
+import readline from "node:readline";
 import { execa } from "execa";
 import {
   type Approval,
@@ -16,6 +17,7 @@ import {
   type ExecResult,
   type Project,
   type PullRequestDraft,
+  type RiskLevel,
   type RuntimeState,
   type SecretMetadata,
   type Service,
@@ -24,7 +26,7 @@ import {
 } from "@vynodea/shared";
 import type { RuntimeConfig } from "../config.js";
 import { createNoopLogger, type Logger } from "../logging/logger.js";
-import { assertCommandAllowed } from "../policy/commandPolicy.js";
+import { approvalRequiredForRisk } from "../policy/approvalPolicy.js";
 import { assertDependencyAllowedByNetworkPolicy, assertExecAllowedByNetworkPolicy, assertPreviewAllowedByNetworkPolicy, assertServiceAllowedByNetworkPolicy } from "../policy/networkPolicy.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { normalizeWorkspaceRelativePath, resolveWorkspacePath } from "../policy/pathPolicy.js";
@@ -554,9 +556,10 @@ export class RuntimeController {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     if (input.policy === "open") {
-      await this.assertApproved({
+      await this.requireApprovalForRisk({
         approvalId: input.approvalId,
         action: "network.set_policy",
+        risk: "high",
         workspaceId: workspace.id,
         request: { policy: input.policy }
       });
@@ -624,9 +627,10 @@ export class RuntimeController {
   async restoreSnapshot(input: { workspaceId?: string; snapshotId?: string; approvalId?: string }): Promise<{ workspace: Workspace; snapshot: WorkspaceSnapshot }> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
-    await this.assertApproved({
+    await this.requireApprovalForRisk({
       approvalId: input.approvalId,
       action: "workspace.restore",
+      risk: "high",
       workspaceId: workspace.id,
       request: { snapshotId: input.snapshotId ?? "latest" }
     });
@@ -679,9 +683,10 @@ export class RuntimeController {
   async deleteWorkspace(input: { workspaceId?: string; approvalId?: string }): Promise<{ deletedWorkspaceId: string }> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
-    await this.assertApproved({
+    await this.requireApprovalForRisk({
       approvalId: input.approvalId,
       action: "workspace.delete",
+      risk: "high",
       workspaceId: workspace.id,
       request: { workspaceId: workspace.id, rootPath: workspace.rootPath }
     });
@@ -698,15 +703,31 @@ export class RuntimeController {
     return { deletedWorkspaceId: workspace.id };
   }
 
-  async readFile(input: { path: string; maxBytes: number }): Promise<string> {
+  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number }): Promise<string> {
     const workspace = await this.currentWorkspace();
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.stat(resolved);
     if (!stat.isFile()) throw new PolicyDeniedError("Folders cannot be read — select a file instead.");
-    if (stat.size > input.maxBytes) throw new PolicyDeniedError(`File is too large (${formatBytes(input.maxBytes)} limit).`);
+    if (input.startLine !== undefined || input.endLine !== undefined) {
+      return readTextFileLineRange(resolved, stat.size, input.startLine, input.endLine);
+    }
+    const maxBytes = input.maxBytes ?? 500_000;
+    if (stat.size > maxBytes) throw new PolicyDeniedError(`File is too large (${formatBytes(maxBytes)} limit). Use startLine/endLine to read a slice.`);
     const buffer = await fs.readFile(resolved);
     if (buffer.includes(0)) throw new PolicyDeniedError("Binary files cannot be read as text.");
     return buffer.toString("utf8");
+  }
+
+  async saveToolOutput(input: { content: string; prefix?: string; extension?: string }): Promise<{ path: string; bytes: number }> {
+    const workspace = await this.currentWorkspace();
+    const safePrefix = (input.prefix ?? "tool-output").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "tool-output";
+    const safeExtension = (input.extension ?? "txt").replace(/[^a-zA-Z0-9]+/g, "") || "txt";
+    const fileName = `${safePrefix}-${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}.${safeExtension}`;
+    const relativePath = path.posix.join(".runtime", "tool-output", fileName);
+    const resolved = await resolveWorkspacePath(workspace.repoPath, relativePath);
+    await fs.mkdir(path.dirname(resolved), { recursive: true });
+    await fs.writeFile(resolved, input.content, "utf8");
+    return { path: relativePath, bytes: Buffer.byteLength(input.content, "utf8") };
   }
 
   async readWorkspaceFile(workspaceId: string, filePath: string, maxBytes = 500_000): Promise<string> {
@@ -832,9 +853,10 @@ export class RuntimeController {
       throw new PolicyDeniedError("Turn on recursive mode to delete folders.");
     }
     if (stat.isDirectory()) {
-      await this.assertApproved({
+      await this.requireApprovalForRisk({
         approvalId: input.approvalId,
         action: "fs.delete",
+        risk: "high",
         workspaceId: workspace.id,
         request: { path: input.path, recursive: true }
       });
@@ -916,10 +938,7 @@ export class RuntimeController {
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertExecAllowedByNetworkPolicy(workspace.networkPolicy, input.cmd);
     const risk = classifyCommandRisk(input.cmd);
-    if (risk === "blocked") assertCommandAllowed(input.cmd, risk);
-    if (risk === "high") {
-      await this.assertApproved({ approvalId: input.approvalId, action: "exec.run", workspaceId: workspace.id, request: { cmd: input.cmd } });
-    }
+    await this.requireApprovalForRisk({ approvalId: input.approvalId, action: "exec.run", risk, workspaceId: workspace.id, request: { cmd: input.cmd } });
     if (input.cwd && input.cwd !== ".") {
       await resolveWorkspacePath(workspace.repoPath, input.cwd, { mustExist: true });
     }
@@ -937,10 +956,7 @@ export class RuntimeController {
     const workspace = await this.currentWorkspace();
     assertExecAllowedByNetworkPolicy(workspace.networkPolicy, input.cmd);
     const risk = classifyCommandRisk(input.cmd);
-    if (risk === "blocked") assertCommandAllowed(input.cmd, risk);
-    if (risk === "high") {
-      await this.assertApproved({ approvalId: input.approvalId, action: "exec.start", workspaceId: workspace.id, request: { cmd: input.cmd } });
-    }
+    await this.requireApprovalForRisk({ approvalId: input.approvalId, action: "exec.start", risk, workspaceId: workspace.id, request: { cmd: input.cmd } });
     const cwd = input.cwd ?? ".";
     if (cwd !== ".") {
       await resolveWorkspacePath(workspace.repoPath, cwd, { mustExist: true });
@@ -1448,9 +1464,10 @@ export class RuntimeController {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertSecretName(input.name);
-    await this.assertApproved({
+    await this.requireApprovalForRisk({
       approvalId: input.approvalId,
       action: "secrets.set",
+      risk: "high",
       workspaceId: workspace.id,
       request: { name: input.name }
     });
@@ -1494,7 +1511,7 @@ export class RuntimeController {
     };
   }
 
-  async requestApproval(input: { action: string; reason: string; risk: "medium" | "high"; request?: Record<string, unknown>; workspaceId?: string }): Promise<Approval> {
+  async requestApproval(input: { action: string; reason: string; risk: Exclude<RiskLevel, "safe">; request?: Record<string, unknown>; workspaceId?: string }): Promise<Approval> {
     const now = new Date();
     const approval: Approval = {
       id: id("appr"),
@@ -1513,6 +1530,18 @@ export class RuntimeController {
     await this.store.write(state);
     this.logger.info("Approval requested", { approvalId: approval.id, action: approval.action, workspaceId: approval.workspaceId, risk: approval.risk });
     return approval;
+  }
+
+  async requireApprovalForRisk(input: { approvalId?: string; action: string; risk: RiskLevel; workspaceId?: string; request?: Record<string, unknown>; reason?: string }): Promise<void> {
+    if (!approvalRequiredForRisk(this.config.approvalRiskThreshold, input.risk)) return;
+    await this.assertApproved({
+      approvalId: input.approvalId,
+      action: input.action,
+      risk: input.risk as Exclude<RiskLevel, "safe">,
+      workspaceId: input.workspaceId,
+      request: input.request ?? {},
+      reason: input.reason
+    });
   }
 
   async listApprovals(): Promise<Approval[]> {
@@ -1957,9 +1986,10 @@ export class RuntimeController {
   async gitRestore(input: { path: string; staged?: boolean; approvalId?: string }): Promise<string> {
     const workspace = await this.currentWorkspace();
     await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
-    await this.assertApproved({
+    await this.requireApprovalForRisk({
       approvalId: input.approvalId,
       action: "git.restore",
+      risk: "high",
       workspaceId: workspace.id,
       request: { path: input.path, staged: input.staged ?? false }
     });
@@ -2101,16 +2131,16 @@ export class RuntimeController {
     return metadata;
   }
 
-  private async assertApproved(input: { approvalId?: string; action: string; workspaceId: string; request: Record<string, unknown> }): Promise<void> {
+  private async assertApproved(input: { approvalId?: string; action: string; risk: Exclude<RiskLevel, "safe">; workspaceId?: string; request: Record<string, unknown>; reason?: string }): Promise<void> {
     if (!input.approvalId) {
       const approval = await this.requestApproval({
         action: input.action,
-        reason: "high-risk command",
-        risk: "high",
+        reason: input.reason ?? `${input.risk}-risk action`,
+        risk: input.risk,
         workspaceId: input.workspaceId,
         request: input.request
       });
-      throw new PolicyDeniedError(`Approval required for high-risk action. approvalId=${approval.id}`);
+      throw new PolicyDeniedError(`Approval required for ${input.risk}-risk action. approvalId=${approval.id}`);
     }
     const approval = await this.approvalStatus(input.approvalId);
     if (approval.status !== "approved") {
@@ -2511,6 +2541,37 @@ function defaultIgnoreArgs(includeIgnored: boolean): string[] {
 function isDefaultIgnoredPath(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, "/");
   return normalized.split("/").some((segment) => DEFAULT_IGNORED_NAMES.has(segment));
+}
+
+async function readTextFileLineRange(resolved: string, fileSize: number, startLine?: number, endLine?: number): Promise<string> {
+  const sampleHandle = await fs.open(resolved, "r");
+  try {
+    const sampleSize = Math.min(fileSize, 8192);
+    const sample = Buffer.alloc(sampleSize);
+    await sampleHandle.read(sample, 0, sampleSize, 0);
+    if (sample.includes(0)) throw new PolicyDeniedError("Binary files cannot be read as text.");
+  } finally {
+    await sampleHandle.close();
+  }
+
+  const start = Math.max(1, startLine ?? 1);
+  const end = endLine === undefined ? Number.POSITIVE_INFINITY : Math.max(start, endLine);
+  const stream = createReadStream(resolved, { encoding: "utf8" });
+  const reader = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  const selected: string[] = [];
+  let lineNumber = 0;
+  try {
+    for await (const line of reader) {
+      lineNumber += 1;
+      if (lineNumber < start) continue;
+      if (lineNumber > end) break;
+      selected.push(line);
+    }
+  } finally {
+    reader.close();
+    stream.destroy();
+  }
+  return selected.length ? `${selected.join("\n")}\n` : "";
 }
 
 function parseRipgrepMatches(stdout: string, repoPath: string): Array<{ path: string; line: number; text: string }> {

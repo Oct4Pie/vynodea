@@ -117,6 +117,9 @@ const refs: JsonRecord = {
   approvalSecretForm: byId("approval-secret-form"),
   approvalSecret: byId("approval-secret"),
   saveApprovalSecret: byId("save-approval-secret"),
+  approvalPolicyForm: byId("approval-policy-form"),
+  approvalRiskThreshold: byId("approval-risk-threshold"),
+  saveApprovalPolicy: byId("save-approval-policy"),
   output: byId("output"),
   outputSubtitle: byId("output-subtitle"),
   settingsLoadDiff: byId("settings-load-diff")
@@ -281,6 +284,7 @@ refs.githubIncludedRepoSearch?.addEventListener("input", () => {
 });
 refs.wsPreviewForm.addEventListener("submit", (event) => void openPreview(event));
 refs.approvalSecretForm.addEventListener("submit", (event) => void saveApprovalSecret(event));
+refs.approvalPolicyForm.addEventListener("submit", (event) => void saveApprovalPolicy(event));
 refs.approvalSecret.value = state.approvalSecret;
 refs.settingsLoadDiff?.addEventListener("click", () => void loadDiff());
 refs.wsLoadDiff?.addEventListener("click", () => void loadWorkspaceDiff());
@@ -461,6 +465,7 @@ function renderAll(summary) {
   renderActiveWorkspaceCard(summary.activeWorkspace, workspaceRenderDeps());
   renderRecentAudit(summary.audit ?? [], { refs });
   renderApprovals(summary.approvals ?? [], approvalRenderDeps());
+  refs.approvalRiskThreshold.value = String(summary.runtime?.approvalRiskThreshold ?? "never");
   renderGithubIncludedRepos(summary.githubRepos ?? [], summary.githubStatus, githubIncludedRepoDeps());
   renderAudit(summary.audit ?? [], { refs });
 
@@ -802,6 +807,16 @@ async function saveApprovalSecret(event) {
     toast("Approval password saved for this browser session.", "success");
     await loadSummary();
   }, actionLockKey("approval-secret-save"));
+}
+
+async function saveApprovalPolicy(event) {
+  event?.preventDefault();
+  const riskThreshold = refs.approvalRiskThreshold.value || "never";
+  await withLoading(refs.saveApprovalPolicy, async () => {
+    await postJson("/admin/approval-policy", { riskThreshold });
+    toast("Approval policy saved.", "success");
+    await loadSummary();
+  }, actionLockKey("approval-policy-save"));
 }
 
 async function serviceAction(service, action) {

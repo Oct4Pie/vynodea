@@ -4,6 +4,8 @@ export type WorkspaceStatus = "created" | "running" | "stopped" | "error";
 
 export type RiskLevel = "safe" | "medium" | "high" | "blocked";
 
+export type ApprovalRiskThreshold = "never" | Exclude<RiskLevel, "safe">;
+
 export type ApprovalStatus = "pending" | "approved" | "denied" | "expired";
 
 export type ManagedProcessStatus = "running" | "exited" | "stopped" | "error" | "unknown";
@@ -71,7 +73,7 @@ export interface Approval {
   clientId: string;
   workspaceId?: string;
   action: string;
-  risk: Exclude<RiskLevel, "safe" | "blocked">;
+  risk: Exclude<RiskLevel, "safe">;
   request: Record<string, unknown>;
   status: ApprovalStatus;
   reason: string;

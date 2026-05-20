@@ -7,6 +7,7 @@ import { RuntimeError, type GitHubRepoSource, type PullRequestDraft } from "@vyn
 import { AuditLogger } from "../audit/auditLogger.js";
 import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
+import { normalizeApprovalRiskThreshold } from "../policy/approvalPolicy.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 
 type CloudGithubTokenPurpose = "clone" | "pull_request";
@@ -228,6 +229,14 @@ async function handleAdminRequest(input: {
     const secret = requiredString(body.secret, "approval password").trim();
     await saveApprovalSecret(input.config, secret);
     sendJson(input.res, 200, { ok: true, approvalRespondEnabled: true });
+    return;
+  }
+
+  if (input.req.method === "POST" && input.url.pathname === "/admin/approval-policy") {
+    const body = await readJson(input.req);
+    const riskThreshold = normalizeApprovalRiskThreshold(body.riskThreshold);
+    await saveApprovalSettings(input.config, { riskThreshold });
+    sendJson(input.res, 200, { ok: true, approvalRiskThreshold: riskThreshold });
     return;
   }
 
@@ -970,16 +979,29 @@ function runtimeSummary(config: RuntimeConfig): Record<string, unknown> {
     oauthEnabled: config.oauthEnabled,
     oauthMode: config.oauthMode,
     githubAppConfigured: Boolean(config.githubInstallationToken || (config.githubAppId && (config.githubAppPrivateKey || config.githubAppPrivateKeyPath))),
-    approvalRespondEnabled: Boolean(config.approvalSecret)
+    approvalRespondEnabled: Boolean(config.approvalSecret),
+    approvalRiskThreshold: config.approvalRiskThreshold ?? "never"
   };
 }
 
 async function saveApprovalSecret(config: RuntimeConfig, secret: string): Promise<void> {
+  await saveApprovalSettings(config, { secret });
+}
+
+async function saveApprovalSettings(config: RuntimeConfig, input: { secret?: string; riskThreshold?: RuntimeConfig["approvalRiskThreshold"] }): Promise<void> {
   const target = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
   await fs.mkdir(path.dirname(target), { recursive: true });
-  await fs.writeFile(target, `${JSON.stringify({ secret, updatedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
+  const existing = await fs.readFile(target, "utf8").then((raw) => JSON.parse(raw) as Record<string, unknown>).catch(() => ({}));
+  const next = {
+    ...existing,
+    ...(input.secret !== undefined ? { secret: input.secret } : {}),
+    ...(input.riskThreshold !== undefined ? { riskThreshold: input.riskThreshold } : {}),
+    updatedAt: new Date().toISOString()
+  };
+  await fs.writeFile(target, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   await fs.chmod(target, 0o600).catch(() => undefined);
-  config.approvalSecret = secret;
+  if (input.secret !== undefined) config.approvalSecret = input.secret;
+  if (input.riskThreshold !== undefined) config.approvalRiskThreshold = input.riskThreshold;
 }
 
 async function readForm(req: IncomingMessage): Promise<Record<string, string>> {

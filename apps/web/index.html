@@ -420,6 +420,19 @@
                 </div>
                 <button id="save-approval-secret" type="submit" class="btn-primary">Set Password</button>
               </form>
+              <form id="approval-policy-form" class="secret-row">
+                <div>
+                  <label class="field-label" for="approval-risk-threshold">Require Approval</label>
+                  <select id="approval-risk-threshold">
+                    <option value="never">Never</option>
+                    <option value="blocked">Blocked risk only</option>
+                    <option value="high">High and blocked risk</option>
+                    <option value="medium">Medium, high, and blocked risk</option>
+                  </select>
+                  <p class="field-help">Default is Never. Risk is still audited even when approval is not required.</p>
+                </div>
+                <button id="save-approval-policy" type="submit" class="btn-primary">Save Policy</button>
+              </form>
               <div id="approvals" class="list"></div>
             </section>
             <section class="panel">

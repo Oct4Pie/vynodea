@@ -53,7 +53,7 @@ export function renderStats(summary: JsonRecord, deps: OverviewRenderDeps): void
 
 function approvalStatusDetail(summary: JsonRecord, pending: number, expired: number): string {
   if (pending) return "Action needed: review pending approvals in Settings.";
-  if (expired) return "Some approvals expired. Run the blocked action again if still needed.";
+  if (expired) return "Some approvals expired. Run the action again if still needed.";
   return summary.runtime?.approvalRespondEnabled ? "Approval password ready." : "Set an approval password in Settings.";
 }
 

@@ -143,6 +143,31 @@ test("dashboard can set the approval password for this machine", async () => {
   }
 });
 
+test("dashboard can set the approval risk threshold", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-policy-test-"));
+  const port = await freePort();
+  const config = configFor(dataDir, port);
+  const controller = new RuntimeController(config, new FakeProvider());
+  const handle = await startDashboardServer(controller, config, { port });
+  try {
+    const saved = await fetch(`${handle.url}/admin/approval-policy`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ riskThreshold: "high" })
+    }).then((res) => res.json());
+    assert.equal(saved.approvalRiskThreshold, "high");
+    assert.equal(config.approvalRiskThreshold, "high");
+    const persisted = JSON.parse(await fs.readFile(path.join(dataDir, "approval.json"), "utf8"));
+    assert.equal(persisted.riskThreshold, "high");
+
+    const summary = await fetch(`${handle.url}/admin/runtime`).then((res) => res.json());
+    assert.equal(summary.approvalRiskThreshold, "high");
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("dashboard supports token-authenticated remote mode", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-auth-test-"));
   const port = await freePort();
@@ -210,6 +235,7 @@ function configFor(dataDir, port) {
     statePath: path.join(dataDir, "state.json"),
     dbPath: path.join(dataDir, "runtime.sqlite"),
     auditLogPath: path.join(dataDir, "audit.log"),
+    runtimeLogPath: path.join(dataDir, "runtime.log"),
     secretsPath: path.join(dataDir, "secrets.json"),
     workspaceRoot: path.join(dataDir, "workspaces"),
     templatesDir: path.resolve("templates"),
@@ -217,6 +243,8 @@ function configFor(dataDir, port) {
     workspaceQuotaBytes: 2_147_483_648,
     snapshotRetentionCount: 5,
     approvalSecret: "approval-secret",
+    approvalSecretPath: path.join(dataDir, "approval.json"),
+    approvalRiskThreshold: "never",
     dashboardToken: undefined,
     httpHost: "127.0.0.1",
     httpPort: port,

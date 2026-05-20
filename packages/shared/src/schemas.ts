@@ -13,22 +13,25 @@ export const toolTextOutputSchema = z.object({
 });
 
 export const execRunSchema = z.object({
-  cmd: z.string().min(1).max(4000),
+  cmd: z.string().min(1),
   cwd: z.string().min(1).max(4096).default("."),
   timeoutMs: z.number().int().min(1000).max(300000).default(120000),
-  maxOutputBytes: z.number().int().min(1024).max(2_000_000).default(200_000),
+  maxOutputBytes: z.number().int().min(1024).optional(),
   service: z.string().min(1).max(80).optional(),
   approvalId: z.string().optional()
 });
 
 export const fsReadSchema = z.object({
   path: relativePathSchema,
-  maxBytes: z.number().int().min(1).max(200_000).default(50_000)
+  maxBytes: z.number().int().min(1).optional(),
+  startLine: z.number().int().min(1).optional(),
+  endLine: z.number().int().min(1).optional(),
+  maxOutputChars: z.number().int().min(1).optional()
 });
 
 export const fsWriteSchema = z.object({
   path: relativePathSchema,
-  content: z.string().max(5_000_000)
+  content: z.string()
 });
 
 export const fsPatchSchema = z.object({

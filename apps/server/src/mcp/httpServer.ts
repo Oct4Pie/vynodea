@@ -178,14 +178,21 @@ async function handleSessionRequest(input: {
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
+  const maxBytes = optionalPositiveInteger(process.env.VYNODEA_MCP_MAX_REQUEST_BYTES);
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > 2_000_000) throw new Error("Request body too large.");
+    if (maxBytes !== undefined && size > maxBytes) throw new Error(`Request body too large (${maxBytes} byte limit).`);
     chunks.push(buffer);
   }
   if (!chunks.length) return undefined;
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+function optionalPositiveInteger(value: string | undefined): number | undefined {
+  if (!value) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 function validateOrigin(req: IncomingMessage, config: RuntimeConfig): boolean {

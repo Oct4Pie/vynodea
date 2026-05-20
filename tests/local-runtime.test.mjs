@@ -100,12 +100,15 @@ async function withController(fn, configOverrides = {}) {
     statePath: path.join(dataDir, "state.json"),
     dbPath: path.join(dataDir, "runtime.sqlite"),
     auditLogPath: path.join(dataDir, "audit.log"),
+    runtimeLogPath: path.join(dataDir, "runtime.log"),
     secretsPath: path.join(dataDir, "secrets.json"),
     workspaceRoot: path.join(dataDir, "workspaces"),
     templatesDir: path.resolve("templates"),
     defaultImage: "fake",
     workspaceQuotaBytes: 2_147_483_648,
     snapshotRetentionCount: 5,
+    approvalSecretPath: path.join(dataDir, "approval.json"),
+    approvalRiskThreshold: "never",
     ...configOverrides
   };
   try {
@@ -122,6 +125,8 @@ test("filesystem policy blocks traversal, symlink escape, and binary reads", asy
     const workspace = await controller.createWorkspace({ name: "policy" });
     await controller.writeFile({ path: "src/app.txt", content: "hello" });
     assert.equal(await controller.readFile({ path: "src/app.txt", maxBytes: 1000 }), "hello");
+    await controller.writeFile({ path: "src/lines.txt", content: "one\ntwo\nthree\nfour\n" });
+    assert.equal(await controller.readFile({ path: "src/lines.txt", startLine: 2, endLine: 3 }), "two\nthree\n");
 
     await assert.rejects(() => controller.readFile({ path: "../state.json", maxBytes: 1000 }), /Path traversal/);
 
@@ -219,7 +224,7 @@ test("open network policy requires approval and applies provider policy", async 
       assert.equal((await controller.networkStatus()).policy, "open");
       assert.equal(workspace.id, updated.id);
     },
-    { approvalSecret: "test-secret" }
+    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
   );
 });
 
@@ -254,6 +259,13 @@ test("fs search returns structured matches and tree ignores cache directories by
 
     const phraseResults = JSON.parse(await controller.search({ query: "import React", path: "src" }));
     assert.deepEqual(phraseResults, [{ path: "src/main.jsx", line: 1, text: "import React from 'react';" }]);
+
+    const regexResults = JSON.parse(await controller.search({ query: "console\\.log\\(.+\\)", path: "src", literal: false }));
+    assert.deepEqual(regexResults, [{ path: "src/main.jsx", line: 2, text: "console.log(React);" }]);
+
+    const saved = await controller.saveToolOutput({ content: "large output\n", prefix: "test-output" });
+    assert.match(saved.path, /^\.runtime\/tool-output\/test-output-/);
+    assert.equal(await controller.readFile({ path: saved.path }), "large output\n");
   });
 });
 
@@ -317,7 +329,7 @@ test("workspace snapshots capture and restore repo state", async () => {
       assert.equal(restored.snapshot.id, snapshot.id);
       assert.equal(await controller.readFile({ path: "notes.txt", maxBytes: 1000 }), "before\n");
     },
-    { approvalSecret: "test-secret" }
+    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
   );
 });
 
@@ -384,33 +396,51 @@ test("workspace secrets can be listed, injected into commands, and never returne
       assert.equal(result.stdout, "[REDACTED]");
       assert.doesNotMatch(JSON.stringify(result), /postgres:\/\/secret/);
     },
-    { approvalSecret: "test-secret" }
+    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
   );
 });
 
-test("high-risk commands create approval requests and require approval secret", async () => {
+test("high-risk exec commands run without duplicate runtime approval", async () => {
   await withController(async (controller) => {
     await controller.createWorkspace({ name: "approval" });
-    await assert.rejects(() => controller.exec({ cmd: "rm -rf apps/web" }), /Approval required/);
+    const result = await controller.exec({ cmd: "echo git reset --hard" });
+    assert.equal(result.exitCode, 0);
+    assert.match(result.stdout, /git reset --hard/);
     const approvals = await controller.listApprovals();
-    assert.equal(approvals.length, 1);
-    assert.equal(approvals[0].status, "pending");
-    await assert.rejects(() => controller.respondApproval({ approvalId: approvals[0].id, decision: "approved" }), /VYNODEA_APPROVAL_SECRET/);
+    assert.equal(approvals.length, 0);
   });
 });
 
-test("approved high-risk command can be rerun with approval id", async () => {
+test("high-risk long-running commands run without duplicate runtime approval", async () => {
+  await withController(async (controller) => {
+    await controller.createWorkspace({ name: "approved" });
+    const processRecord = await controller.startProcess({ cmd: "echo git reset --hard" });
+    assert.equal(processRecord.cmd, "echo git reset --hard");
+    const approvals = await controller.listApprovals();
+    assert.equal(approvals.length, 0);
+  });
+});
+
+test("blocked-classified commands run by default", async () => {
+  await withController(async (controller, _config, provider) => {
+    await controller.createWorkspace({ name: "blocked" });
+    const result = await controller.exec({ cmd: "echo docker ps" });
+    assert.equal(result.exitCode, 0);
+    assert.equal(provider.execCalls.length, 1);
+  });
+});
+
+test("configured approval risk threshold gates commands", async () => {
   await withController(
     async (controller) => {
-      await controller.createWorkspace({ name: "approved" });
-      await assert.rejects(() => controller.exec({ cmd: "git reset --hard" }), /Approval required/);
+      await controller.createWorkspace({ name: "risk-threshold" });
+      await assert.rejects(() => controller.exec({ cmd: "echo git reset --hard" }), /Approval required for high-risk action/);
       const [approval] = await controller.listApprovals();
       await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
-      const result = await controller.exec({ cmd: "git reset --hard", approvalId: approval.id });
+      const result = await controller.exec({ cmd: "echo git reset --hard", approvalId: approval.id });
       assert.equal(result.exitCode, 0);
-      assert.match(result.stdout, /git reset --hard/);
     },
-    { approvalSecret: "test-secret" }
+    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
   );
 });
 
@@ -608,19 +638,22 @@ test("browser tools inspect and interact with the current local preview", async 
 });
 
 test("file move stat and delete preserve path policy", async () => {
-  await withController(async (controller) => {
-    await controller.createWorkspace({ name: "files" });
-    await controller.writeFile({ path: "a.txt", content: "a" });
-    await controller.moveFile({ from: "a.txt", to: "nested/b.txt" });
-    const stat = await controller.statFile({ path: "nested/b.txt" });
-    assert.equal(stat.type, "file");
-    assert.equal(await controller.readFile({ path: "nested/b.txt", maxBytes: 100 }), "a");
-    await controller.deleteFile({ path: "nested/b.txt" });
-    await assert.rejects(() => controller.readFile({ path: "nested/b.txt", maxBytes: 100 }), /no such file/i);
+  await withController(
+    async (controller) => {
+      await controller.createWorkspace({ name: "files" });
+      await controller.writeFile({ path: "a.txt", content: "a" });
+      await controller.moveFile({ from: "a.txt", to: "nested/b.txt" });
+      const stat = await controller.statFile({ path: "nested/b.txt" });
+      assert.equal(stat.type, "file");
+      assert.equal(await controller.readFile({ path: "nested/b.txt", maxBytes: 100 }), "a");
+      await controller.deleteFile({ path: "nested/b.txt" });
+      await assert.rejects(() => controller.readFile({ path: "nested/b.txt", maxBytes: 100 }), /no such file/i);
 
-    await controller.writeFile({ path: "dir/c.txt", content: "c" });
-    await assert.rejects(() => controller.deleteFile({ path: "dir", recursive: true }), /Approval required/);
-  });
+      await controller.writeFile({ path: "dir/c.txt", content: "c" });
+      await assert.rejects(() => controller.deleteFile({ path: "dir", recursive: true }), /Approval required/);
+    },
+    { approvalRiskThreshold: "high" }
+  );
 });
 
 test("nested new-file writes return useful diffs even when cache directories exist", async () => {
@@ -944,7 +977,7 @@ test("git branch checkout commit and restore approval flow", async () => {
       await controller.gitRestore({ path: "one.txt", approvalId: approval.id });
       assert.equal(await controller.readFile({ path: "one.txt", maxBytes: 100 }), "one\n");
     },
-    { approvalSecret: "test-secret" }
+    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
   );
 });
 
@@ -962,7 +995,7 @@ test("workspace archive and delete require approval for deletion", async () => {
       assert.equal(result.deletedWorkspaceId, workspace.id);
       assert.equal((await controller.listWorkspaces()).length, 0);
     },
-    { approvalSecret: "test-secret" }
+    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
   );
 });
 

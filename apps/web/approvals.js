@@ -15,7 +15,7 @@ export function renderApprovals(approvals, deps) {
         expired.length
             ? item([
                 row([titleLine("Some approvals expired", [badge(String(expired.length), "danger")]), actionButton("Review activity", () => deps.navigate("audit"))]),
-                meta("Expired approvals cannot be accepted. Run the blocked action again to create a fresh approval request.")
+                meta("Expired approvals cannot be accepted. Run the action again to create a fresh approval request.")
             ])
             : null
     ].filter(Boolean);
