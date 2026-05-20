@@ -15,6 +15,14 @@ interface ToastMessage {
   type: "success" | "error" | "info";
 }
 
+interface ConfirmPrompt {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  tone?: "danger" | "primary";
+  onConfirm: () => void;
+}
+
 let toastId = 0;
 
 export function App() {
@@ -32,6 +40,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [localConfigured, setLocalConfigured] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [confirmPrompt, setConfirmPrompt] = useState<ConfirmPrompt | null>(null);
   const authMethods = authMethodsForStatus(auth);
   const runtimes = summary?.runtimes ?? [];
   const selectedRuntime = selectedBundle ? runtimes.find((runtime) => runtime.id === selectedBundle.runtimeId) ?? runtimes[0] : runtimes[0];
@@ -179,9 +188,18 @@ export function App() {
   }
 
   async function rotateConnectorToken(runtimeId: string) {
+    setConfirmPrompt({
+      title: "Rotate connection token?",
+      message: "Existing setup commands and configured machines for this runtime will stop working until reconfigured.",
+      confirmLabel: "Rotate token",
+      tone: "danger",
+      onConfirm: () => void rotateConnectorTokenConfirmed(runtimeId)
+    });
+  }
+
+  async function rotateConnectorTokenConfirmed(runtimeId: string) {
+    setConfirmPrompt(null);
     await runAction(`runtime:${runtimeId}:rotate-token`, async () => {
-      const confirmed = window.confirm("Rotate this connector token? Existing setup commands and configured machines for this runtime will stop working until reconfigured.");
-      if (!confirmed) return;
       setError(null);
       setStatus("Rotating connector token...");
       try {
@@ -319,6 +337,19 @@ export function App() {
         ))}
       </div>
 
+      {confirmPrompt ? (
+        <div className="confirm-overlay" role="presentation" onClick={() => setConfirmPrompt(null)}>
+          <section className="confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" onClick={(event) => event.stopPropagation()}>
+            <h2 id="confirm-title">{confirmPrompt.title}</h2>
+            <p id="confirm-message">{confirmPrompt.message}</p>
+            <div className="confirm-actions">
+              <button type="button" onClick={() => setConfirmPrompt(null)}>Cancel</button>
+              <button type="button" className={confirmPrompt.tone === "danger" ? "btn-danger" : "btn-primary"} onClick={confirmPrompt.onConfirm}>{confirmPrompt.confirmLabel}</button>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
@@ -420,13 +451,13 @@ export function App() {
               {selectedRuntime ? (
                 <div className="provision-form">
                   <label>
-                    Client URL
+                    Agent URL
                     <div className="copy-wrapper">
                       <input readOnly value={`${selectedRuntime.publicUrl}/mcp`} />
                       <button
                         type="button"
                         className="copy-btn"
-                        onClick={() => copyToClipboard(`${selectedRuntime.publicUrl}/mcp`, "Client URL copied")}
+                        onClick={() => copyToClipboard(`${selectedRuntime.publicUrl}/mcp`, "Agent URL copied")}
                       >
                         Copy
                       </button>
@@ -684,10 +715,10 @@ export function App() {
               {selectedBundle ? (
                 <div className="bundle">
                   <label>
-                    Client URL
+                    Agent URL
                     <div className="copy-wrapper">
                       <input readOnly value={selectedBundle.mcpUrl} />
-                      <button type="button" className="copy-btn" onClick={() => copyToClipboard(selectedBundle.mcpUrl, "Client URL copied")}>
+                      <button type="button" className="copy-btn" onClick={() => copyToClipboard(selectedBundle.mcpUrl, "Agent URL copied")}>
                         Copy
                       </button>
                     </div>
@@ -990,7 +1021,7 @@ function githubConnectionDetail(connection: GitHubStatus["connections"][number])
 function relativeTime(value: string | undefined): string {
   if (!value) return "never";
   const timestamp = Date.parse(value);
-  if (!Number.isFinite(timestamp)) return "at an unknown time";
+  if (!Number.isFinite(timestamp)) return "when the time is available";
   const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000));
   if (seconds < 10) return "just now";
   if (seconds < 60) return `${seconds}s ago`;

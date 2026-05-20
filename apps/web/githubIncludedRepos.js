@@ -1,4 +1,4 @@
-import { actionButton, badge, code, div, empty, item, meta, row, titleLine } from "./dom.js";
+import { actionButton, badge, code, div, empty, emptyState, item, meta, row, titleLine } from "./dom.js";
 import { filterGithubRepos, normalizeSearchQuery } from "./githubFilters.js";
 import { formatDate } from "./format.js";
 export function renderGithubIncludedRepos(repos, githubStatus, deps) {
@@ -16,7 +16,7 @@ export function renderGithubIncludedRepos(repos, githubStatus, deps) {
                     : "Connect Vynodea Cloud or configure a self-hosted GitHub App.";
     deps.refs.githubRepos.replaceChildren(...visibleRepos.map((repo) => includedRepoItem(repo, deps)));
     if (!repos.length)
-        deps.refs.githubRepos.append(empty("No repositories are included yet. Select repos above and click Include."));
+        deps.refs.githubRepos.append(emptyState("No repositories included yet", "Choose repositories above to make them available to agents and workspace setup."));
     else if (!visibleRepos.length)
         deps.refs.githubRepos.append(empty(`No included repositories match "${deps.queryText.trim()}".`));
 }
@@ -26,7 +26,7 @@ function includedRepoItem(repo, deps) {
         row([
             titleLine(repo.fullName, [
                 badge(repo.status, repo.status === "available" ? "ok" : "danger"),
-                badge(repo.visibility ?? "unknown"),
+                badge(repo.visibility ?? "Not available yet"),
                 workspace ? badge("workspace ready", "ok") : badge("not prepared", "muted")
             ]),
             div("actions", [

@@ -21,7 +21,7 @@
         </div>
       </div>
       <div class="top-actions">
-        <button id="copy-mcp" type="button" class="btn-primary">Copy Client URL</button>
+        <button id="copy-mcp" type="button" class="btn-primary">Copy Agent URL</button>
         <button id="refresh" type="button">Refresh</button>
       </div>
     </header>
@@ -31,7 +31,7 @@
       <aside class="sidebar" id="global-sidebar" aria-label="Dashboard screens">
         <a href="#overview" class="nav-link active" data-screen="overview">
           <span class="nav-icon" aria-hidden="true">&#9679;</span>
-          Machine
+          Home
         </a>
         <a href="#workspaces" class="nav-link" data-screen="workspaces">
           <span class="nav-icon" aria-hidden="true">&#9638;</span>
@@ -82,20 +82,20 @@
           <div class="grid two">
             <section class="panel">
               <div class="panel-header">
-                <div><h2>Quick Setup</h2><p class="panel-note">Get this machine ready for agents in a few steps.</p></div>
+                <div><h2>Get Started</h2><p class="panel-note">Set up your local environment and pick a workspace in a few guided steps.</p></div>
                 <span id="setup-state" class="badge">checking</span>
               </div>
               <div id="setup-list" class="checklist"></div>
             </section>
             <section class="panel">
               <div class="panel-header">
-                <div><h2>Quick Actions</h2><p class="panel-note">Shortcuts for the current machine state.</p></div>
+                <div><h2>Next Actions</h2><p class="panel-note">Helpful shortcuts for what you can do right now.</p></div>
               </div>
               <div class="quick-actions home-actions" id="overview-actions"></div>
               <details class="manual-add">
-                <summary>Advanced controls</summary>
+                <summary>Advanced runtime controls</summary>
                 <div class="quick-actions">
-                  <button type="button" id="overview-stop-processes" class="btn-danger">Stop All Processes</button>
+                  <button type="button" id="overview-stop-processes" class="btn-danger">Stop Running Commands</button>
                 </div>
                 <div class="command-stack">
                   <div class="command-box">
@@ -114,7 +114,7 @@
           </div>
           <section class="panel">
             <div class="panel-header">
-              <div><h2>Client Setup</h2><p class="panel-note">Copy the right connection value for each client.</p></div>
+              <div><h2>Agent Setup</h2><p class="panel-note">Copy the right connection value for ChatGPT, Claude, Cursor, or another MCP client.</p></div>
               <span id="client-setup-state" class="badge">checking</span>
             </div>
             <div id="client-setup-cards" class="client-grid"></div>
@@ -125,7 +125,7 @@
                 <div><h2>Active Workspace</h2><p class="panel-note">Currently selected workspace.</p></div>
               </div>
               <div id="active-workspace-card" class="workspace-card-placeholder">
-                <p class="empty">No active workspace.</p>
+                <div class="empty-state"><strong>No workspace selected yet.</strong><p>Create a workspace or connect a GitHub repository to get started.</p><a href="#workspaces" class="button-link">Open Workspaces</a></div>
               </div>
             </section>
             <section class="panel">
@@ -180,7 +180,7 @@
                     <div id="ws-info" class="detail-list"></div>
                   </section>
                   <section class="panel">
-                    <div class="panel-header"><div><h2>Storage</h2><p class="panel-note">Quota and paths.</p></div><span id="ws-storage-state" class="badge">unknown</span></div>
+                    <div class="panel-header"><div><h2>Storage</h2><p class="panel-note">Quota and paths.</p></div><span id="ws-storage-state" class="badge">Not available yet</span></div>
                     <div id="ws-storage" class="detail-list"></div>
                   </section>
                 </div>
@@ -249,7 +249,7 @@
                   <section class="panel">
                     <div class="panel-header"><div><h2>Git Status</h2><p class="panel-note">Branch and file changes.</p></div></div>
                     <div id="ws-git-info" class="detail-list"></div>
-                    <div id="ws-git-status" class="code">No status loaded.</div>
+                    <div id="ws-git-status" class="code empty-code">Git status has not been checked yet.</div>
                   </section>
                   <section class="panel">
                     <div class="panel-header"><div><h2>Commit</h2><p class="panel-note">Stage and commit changes.</p></div></div>

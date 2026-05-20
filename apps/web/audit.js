@@ -1,4 +1,4 @@
-import { badge, code, empty, item, meta, row, titleLine } from "./dom.js";
+import { badge, code, emptyState, item, meta, row, titleLine } from "./dom.js";
 import { formatDate, riskTone } from "./format.js";
 export function renderRecentAudit(entries, deps) {
     const recent = entries.slice(0, 6);
@@ -22,6 +22,6 @@ function renderAuditEntries(entries, target) {
         meta(entry.clientId)
     ])));
     if (!entries.length)
-        target.append(empty("No activity yet. Actions performed by clients will appear here."));
+        target.append(emptyState("No activity yet", "Actions performed by connected agents and clients will appear here."));
 }
 //# sourceMappingURL=audit.js.map
