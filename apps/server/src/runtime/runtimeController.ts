@@ -16,6 +16,7 @@ import {
   type ExecInput,
   type ExecResult,
   type Project,
+  type RuntimeImagePreset,
   type RuntimeOrphanCleanupResult,
   type PullRequestDraft,
   type RiskLevel,
@@ -24,6 +25,7 @@ import {
   type Service,
   type SetupCacheEntry,
   type SetupPackagePreset,
+  type SetupScriptTemplate,
   type Workspace,
   type WorkspaceSetupDoctor,
   type WorkspaceSourceStatus,
@@ -42,7 +44,7 @@ import { measureWorkspaceStorage, type WorkspaceStorageStatus } from "./storage.
 import { writeWorkspaceTemplateMetadata, type TemplateMetadata } from "./templateMetadata.js";
 import type { RuntimeProvider } from "./types.js";
 import { BrowserSessionManager } from "./browserSession.js";
-import { SETUP_PACKAGE_PRESETS, setupPackagePresetMap } from "./setupPackages.js";
+import { RUNTIME_IMAGE_PRESETS, SETUP_PACKAGE_PRESETS, SETUP_SCRIPT_TEMPLATES, setupPackagePresetMap } from "./setupPackages.js";
 
 function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -1466,6 +1468,14 @@ export class RuntimeController {
 
   listSetupPackagePresets(): SetupPackagePreset[] {
     return SETUP_PACKAGE_PRESETS.map((preset) => ({ ...preset, packages: [...preset.packages] }));
+  }
+
+  listRuntimeImagePresets(): RuntimeImagePreset[] {
+    return RUNTIME_IMAGE_PRESETS.map((preset) => ({ ...preset }));
+  }
+
+  listSetupScriptTemplates(): SetupScriptTemplate[] {
+    return SETUP_SCRIPT_TEMPLATES.map((template) => ({ ...template }));
   }
 
   async pruneWorkspaceSetupCaches(input: { mode?: "stale" | "all" } = {}): Promise<{ removed: SetupCacheEntry[]; mode: "stale" | "all" }> {

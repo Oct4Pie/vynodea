@@ -197,13 +197,8 @@
                   <form id="ws-profile-form" class="config-row">
                     <label class="field-label" for="ws-runtime-image">Container Image</label>
                     <input id="ws-runtime-image" name="runtimeImage" spellcheck="false" list="runtime-image-options" placeholder="vynodea/dev:latest">
-                    <datalist id="runtime-image-options">
-                      <option value="vynodea/dev:latest"></option>
-                      <option value="node:22-bookworm"></option>
-                      <option value="python:3.12-bookworm"></option>
-                      <option value="golang:1.23-bookworm"></option>
-                      <option value="rust:1-bookworm"></option>
-                    </datalist>
+                    <datalist id="runtime-image-options"></datalist>
+                    <div id="ws-image-presets" class="list"></div>
                     <label class="field-label" for="ws-network-policy">Agent Internet Access</label>
                     <select id="ws-network-policy" name="networkPolicy">
                       <option value="dev">Development</option>
@@ -259,6 +254,8 @@
                       <input id="ws-setup-cache-enabled" name="cacheEnabled" type="checkbox" checked>
                       <span>Cache container image after successful setup</span>
                     </label>
+                    <label class="field-label">Templates</label>
+                    <div id="ws-setup-templates" class="list"></div>
                     <label class="field-label" for="ws-setup-script">Script</label>
                     <textarea id="ws-setup-script" name="script" spellcheck="false" placeholder="pnpm install&#10;uv sync"></textarea>
                     <div class="quick-actions">

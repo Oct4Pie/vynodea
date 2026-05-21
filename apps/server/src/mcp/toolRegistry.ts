@@ -1000,7 +1000,7 @@ function registerCompactTools(
     "workspace.manage",
     "Manage workspace lifecycle and recovery. Use this for creating or switching workspaces, checking the current workspace, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["list", "current", "create", "switch", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_doctor", "setup_package_presets", "maintenance_update", "maintenance_run", "maintenance_log", "setup_clear_cache", "setup_cache_list", "setup_cache_prune", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
+      action: z.enum(["list", "current", "create", "switch", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_doctor", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "maintenance_update", "maintenance_run", "maintenance_log", "setup_clear_cache", "setup_cache_list", "setup_cache_prune", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
@@ -1080,9 +1080,15 @@ function registerCompactTools(
         case "setup_doctor":
           requireScope("workspace:read");
           return json(await controller.workspaceSetupDoctor({ workspaceId: args.workspaceId }));
+        case "runtime_image_presets":
+          requireScope("workspace:read");
+          return json(controller.listRuntimeImagePresets());
         case "setup_package_presets":
           requireScope("workspace:read");
           return json(controller.listSetupPackagePresets());
+        case "setup_script_templates":
+          requireScope("workspace:read");
+          return json(controller.listSetupScriptTemplates());
         case "maintenance_update":
           requireScope("workspace:start");
           return json(await controller.updateWorkspaceMaintenance({ workspaceId: args.workspaceId, script: args.maintenanceScript ?? "", enabled: args.maintenanceEnabled, failurePolicy: args.maintenanceFailurePolicy }));

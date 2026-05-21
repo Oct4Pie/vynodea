@@ -213,7 +213,9 @@ async function handleAdminRequest(input: {
       services,
       previews,
       templates,
+      runtimeImagePresets: input.controller.listRuntimeImagePresets(),
       setupPackagePresets: input.controller.listSetupPackagePresets(),
+      setupScriptTemplates: input.controller.listSetupScriptTemplates(),
       audit: auditEntries,
       pendingApprovals: approvals.filter((approval) => approval.status === "pending").length
     });
@@ -227,6 +229,16 @@ async function handleAdminRequest(input: {
 
   if (input.req.method === "GET" && input.url.pathname === "/admin/setup-package-presets") {
     sendJson(input.res, 200, input.controller.listSetupPackagePresets());
+    return;
+  }
+
+  if (input.req.method === "GET" && input.url.pathname === "/admin/runtime-image-presets") {
+    sendJson(input.res, 200, input.controller.listRuntimeImagePresets());
+    return;
+  }
+
+  if (input.req.method === "GET" && input.url.pathname === "/admin/setup-script-templates") {
+    sendJson(input.res, 200, input.controller.listSetupScriptTemplates());
     return;
   }
 

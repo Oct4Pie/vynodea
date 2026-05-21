@@ -90,8 +90,10 @@ Runtime profiles can be managed from the dashboard or CLI. The profile controls 
 
 ```bash
 vynodea runtime profile show
+vynodea runtime profile images
 vynodea runtime profile set --image node:22-bookworm --network dev --preset git python --package ripgrep jq
 vynodea runtime setup presets
+vynodea runtime setup templates
 vynodea runtime setup run
 vynodea runtime setup cache-list
 vynodea runtime setup cache-prune
@@ -102,7 +104,7 @@ vynodea runtime cleanup --orphans
 vynodea runtime cleanup --prune-orphans
 ```
 
-User setup scripts run as the workspace user. Package presets are server-owned metadata shared by the CLI, MCP tools, and dashboard; additional package names are installed by the runtime before the user script runs. Workspace secrets are write-only and can be injected into setup by name. Maintenance scripts run as the workspace user before commands and long-running processes, with a configurable continue-or-block failure policy. When profile or setup inputs change, the dashboard marks cached setup images as stale and offers the direct repair actions: run setup, clear cache, recreate runtime, run doctor, cleanup stale process/cache state, or prune orphaned Docker runtime resources for deleted workspaces.
+User setup scripts run as the workspace user. Runtime image presets, package presets, and setup script templates are server-owned metadata shared by the CLI, MCP tools, and dashboard; additional package names are installed by the runtime before the user script runs. Workspace secrets are write-only and can be injected into setup by name. Maintenance scripts run as the workspace user before commands and long-running processes, with a configurable continue-or-block failure policy. When profile or setup inputs change, the dashboard marks cached setup images as stale and offers the direct repair actions: run setup, clear cache, recreate runtime, run doctor, cleanup stale process/cache state, or prune orphaned Docker runtime resources for deleted workspaces.
 
 GitHub workspace recovery and draft review are also available without opening the dashboard:
 

@@ -46,6 +46,20 @@ export interface SetupPackagePreset {
   packages: string[];
 }
 
+export interface RuntimeImagePreset {
+  name: string;
+  label: string;
+  description: string;
+  image: string;
+}
+
+export interface SetupScriptTemplate {
+  name: string;
+  label: string;
+  description: string;
+  script: string;
+}
+
 export interface RuntimeOrphanResource {
   type: "container" | "network" | "volume";
   name: string;

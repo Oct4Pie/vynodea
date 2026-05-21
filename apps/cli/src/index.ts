@@ -816,6 +816,20 @@ runtimeProfile
   });
 
 runtimeProfile
+  .command("images")
+  .description("List server-supported runtime image presets.")
+  .option("--json", "Print JSON output")
+  .action(async (options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const presets = controller.listRuntimeImagePresets();
+    if (options.json) {
+      console.log(JSON.stringify(presets, null, 2));
+      return;
+    }
+    printRuntimeImagePresetTable(presets);
+  });
+
+runtimeProfile
   .command("set")
   .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
   .option("--image <image>", "Container image override")
@@ -857,6 +871,20 @@ runtimeSetup
       return;
     }
     printSetupPackagePresetTable(presets);
+  });
+
+runtimeSetup
+  .command("templates")
+  .description("List server-supported setup script templates.")
+  .option("--json", "Print JSON output")
+  .action(async (options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const templates = controller.listSetupScriptTemplates();
+    if (options.json) {
+      console.log(JSON.stringify(templates, null, 2));
+      return;
+    }
+    printSetupScriptTemplateTable(templates);
   });
 
 runtimeSetup
@@ -1964,6 +1992,36 @@ function printSetupPackagePresetTable(presets: Array<Record<string, any>>): void
       String(preset.name ?? ""),
       String(preset.label ?? ""),
       Array.isArray(preset.packages) ? preset.packages.join(", ") : ""
+    ])
+  );
+}
+
+function printRuntimeImagePresetTable(presets: Array<Record<string, any>>): void {
+  if (!presets.length) {
+    printNote("No runtime image presets are available.");
+    return;
+  }
+  printColumnTable(
+    ["NAME", "LABEL", "IMAGE"],
+    presets.map((preset) => [
+      String(preset.name ?? ""),
+      String(preset.label ?? ""),
+      String(preset.image ?? "")
+    ])
+  );
+}
+
+function printSetupScriptTemplateTable(templates: Array<Record<string, any>>): void {
+  if (!templates.length) {
+    printNote("No setup script templates are available.");
+    return;
+  }
+  printColumnTable(
+    ["NAME", "LABEL", "SCRIPT"],
+    templates.map((template) => [
+      String(template.name ?? ""),
+      String(template.label ?? ""),
+      String(template.script ?? "").split(/\r?\n/)[0] ?? ""
     ])
   );
 }

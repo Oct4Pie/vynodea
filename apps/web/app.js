@@ -3,7 +3,7 @@ import { localMcpUrl, preferredClientUrl, remoteMcpUrl } from "./clientUrls.js";
 import { renderAudit, renderRecentAudit } from "./audit.js";
 import { renderApprovals } from "./approvals.js";
 import { renderWorkspaceDiff } from "./diffViewer.js";
-import { actionButton, badge, byId, detail, div, eventElement, formString, item, meta, p, row, strong, titleLine } from "./dom.js";
+import { actionButton, badge, byId, code, detail, div, eventElement, formString, item, meta, option, p, row, strong, titleLine } from "./dom.js";
 import { errorMessage, formatBytes, formatDate } from "./format.js";
 import { renderGithubAppConfig } from "./githubAppConfig.js";
 import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
@@ -50,6 +50,22 @@ const fallbackSetupPackagePresets = [
     { name: "media", label: "Media tools", description: "ffmpeg" },
     { name: "browser", label: "Browser testing", description: "chromium" }
 ];
+const fallbackRuntimeImagePresets = [
+    { name: "vynodea", label: "Vynodea default", description: "Default Vynodea development image", image: "vynodea/dev:latest" },
+    { name: "node22", label: "Node 22", description: "Node.js 22 on Debian Bookworm", image: "node:22-bookworm" },
+    { name: "python312", label: "Python 3.12", description: "Python 3.12 on Debian Bookworm", image: "python:3.12-bookworm" },
+    { name: "go123", label: "Go 1.23", description: "Go 1.23 on Debian Bookworm", image: "golang:1.23-bookworm" },
+    { name: "rust", label: "Rust", description: "Rust toolchain on Debian Bookworm", image: "rust:1-bookworm" }
+];
+const fallbackSetupScriptTemplates = [
+    { name: "node-pnpm", label: "Node / pnpm", description: "Install JavaScript dependencies with the pinned package manager", script: "corepack pnpm install" },
+    { name: "node-npm", label: "Node / npm", description: "Install npm dependencies", script: "npm install" },
+    { name: "python-uv", label: "Python / uv", description: "Install Python dependencies with uv", script: "uv sync" },
+    { name: "python-pip", label: "Python / pip", description: "Install Python dependencies from requirements.txt", script: "python3 -m pip install -r requirements.txt" },
+    { name: "playwright", label: "Playwright", description: "Install dependencies and browser binaries needed by Playwright", script: "corepack pnpm install\ncorepack pnpm exec playwright install --with-deps" },
+    { name: "rust", label: "Rust / Cargo", description: "Fetch Cargo dependencies", script: "cargo fetch" },
+    { name: "go", label: "Go modules", description: "Download Go module dependencies", script: "go mod download" }
+];
 const SCREENS = ["overview", "workspaces", "workspace-detail", "pr-draft-detail", "github", "audit", "settings"];
 const WORKSPACE_TABS = ["overview", "logs", "review", "connections", "git"];
 const refs = {
@@ -91,6 +107,8 @@ const refs = {
     wsSourceSummary: byId("ws-source-summary"),
     wsProfileForm: byId("ws-profile-form"),
     wsRuntimeImage: byId("ws-runtime-image"),
+    wsRuntimeImageOptions: byId("runtime-image-options"),
+    wsImagePresets: byId("ws-image-presets"),
     wsNetworkPolicy: byId("ws-network-policy"),
     wsRuntimeEnv: byId("ws-runtime-env"),
     wsPackagePresets: byId("ws-package-presets"),
@@ -107,6 +125,7 @@ const refs = {
     wsSetupForm: byId("ws-setup-form"),
     wsSetupEnabled: byId("ws-setup-enabled"),
     wsSetupCacheEnabled: byId("ws-setup-cache-enabled"),
+    wsSetupTemplates: byId("ws-setup-templates"),
     wsSetupScript: byId("ws-setup-script"),
     wsRunSetup: byId("ws-run-setup"),
     wsViewSetupLog: byId("ws-view-setup-log"),
@@ -510,6 +529,24 @@ function setupPackagePresetOptions() {
         packages: Array.isArray(preset.packages) ? preset.packages.map((name) => String(name)) : []
     })).filter((preset) => preset.name);
 }
+function runtimeImagePresetOptions() {
+    const presets = Array.isArray(state.summary?.runtimeImagePresets) ? state.summary.runtimeImagePresets : fallbackRuntimeImagePresets;
+    return presets.map((preset) => ({
+        name: String(preset.name ?? preset.value ?? ""),
+        label: String(preset.label ?? preset.name ?? preset.value ?? ""),
+        description: String(preset.description ?? preset.detail ?? ""),
+        image: String(preset.image ?? preset.value ?? "")
+    })).filter((preset) => preset.image);
+}
+function setupScriptTemplateOptions() {
+    const templates = Array.isArray(state.summary?.setupScriptTemplates) ? state.summary.setupScriptTemplates : fallbackSetupScriptTemplates;
+    return templates.map((template) => ({
+        name: String(template.name ?? ""),
+        label: String(template.label ?? template.name ?? ""),
+        description: String(template.description ?? ""),
+        script: String(template.script ?? "")
+    })).filter((template) => template.name && template.script);
+}
 // Boot
 applyRoute();
 await loadSummary();
@@ -749,6 +786,18 @@ async function dropWorkspaceStash(ref, target) {
 }
 function renderWorkspaceProfile(workspace) {
     refs.wsRuntimeImage.value = String(workspace.runtimeImage ?? "");
+    const imagePresets = runtimeImagePresetOptions();
+    refs.wsRuntimeImageOptions.replaceChildren(...imagePresets.map((preset) => option(preset.image, preset.label)));
+    refs.wsImagePresets.replaceChildren(...imagePresets.map((preset) => item([
+        row([
+            titleLine(preset.label, [workspace.runtimeImage === preset.image ? badge("selected", "ok") : null]),
+            actionButton("Use", () => {
+                refs.wsRuntimeImage.value = preset.image;
+                toast("Image preset applied. Save profile to keep it.", "success");
+            }, "primary")
+        ]),
+        meta(`${preset.description} - ${preset.image}`)
+    ])));
     refs.wsNetworkPolicy.value = String(workspace.networkPolicy ?? "dev");
     refs.wsRuntimeEnv.value = formatEnvLines(workspace.runtimeEnv ?? {});
     refs.wsSetupPackages.value = (workspace.setupPackages ?? []).join("\n");
@@ -891,11 +940,36 @@ function renderWorkspaceSetup(workspace) {
     refs.wsSetupScript.value = String(workspace.setupScript ?? "");
     refs.wsSetupEnabled.checked = Boolean(workspace.setupScriptEnabled);
     refs.wsSetupCacheEnabled.checked = workspace.setupCacheEnabled !== false;
+    refs.wsSetupTemplates.replaceChildren(...setupScriptTemplateOptions().map((template) => item([
+        row([
+            titleLine(template.label),
+            actionButton("Use", (event) => void applySetupScriptTemplate(template, event.currentTarget), "primary")
+        ]),
+        meta(template.description),
+        code(template.script.split(/\r?\n/)[0] ?? "")
+    ])));
     const hasSetup = Boolean(workspace.setupScript || workspace.setupPackagePresets?.length);
     const status = String(workspace.setupLastStatus ?? (hasSetup ? "not run" : "not configured"));
     refs.wsSetupState.textContent = status;
     refs.wsSetupState.className = `badge ${status === "success" ? "ok" : status === "failed" ? "danger" : status === "running" ? "warn" : "muted"}`;
     refs.wsSetupDetails.replaceChildren(detail("Auto Run", workspace.setupScriptEnabled ? "enabled" : "disabled"), detail("Container Cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`), detail("Runtime Profile", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"), detail("Stale Reason", workspace.setupCacheStaleReason ?? "not stale"), detail("Cache Image", workspace.setupCacheImage ?? "not created yet"), detail("Cache Created", workspace.setupCacheCreatedAt ?? "not created yet"), detail("Last Run", workspace.setupLastRunAt ?? "not run yet"), detail("Exit Code", workspace.setupLastExitCode ?? "not available"), detail("Log", workspace.setupLastLogPath ?? "not available"));
+}
+async function applySetupScriptTemplate(template, target) {
+    const currentScript = String(refs.wsSetupScript.value ?? "");
+    if (currentScript.trim() && currentScript !== template.script) {
+        const confirmed = await confirmAction({
+            title: "Replace setup script?",
+            message: "This replaces the script in the editor. Save setup to keep the change.",
+            confirmLabel: "Use template"
+        });
+        if (!confirmed)
+            return;
+    }
+    refs.wsSetupScript.value = template.script;
+    refs.wsSetupEnabled.checked = true;
+    if (target instanceof HTMLElement)
+        target.blur();
+    toast("Setup template applied. Save setup to keep it.", "success");
 }
 function renderWorkspaceMaintenance(workspace) {
     refs.wsMaintenanceScript.value = String(workspace.maintenanceScript ?? "");

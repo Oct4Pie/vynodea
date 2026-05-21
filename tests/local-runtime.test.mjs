@@ -671,6 +671,16 @@ test("setup package presets and runtime orphan resources are explicit controller
     presets[0].packages.push("mutated");
     assert.equal(controller.listSetupPackagePresets()[0].packages.includes("mutated"), false);
 
+    const images = controller.listRuntimeImagePresets();
+    assert.ok(images.some((preset) => preset.name === "node22" && preset.image === "node:22-bookworm"));
+    images[0].image = "mutated";
+    assert.equal(controller.listRuntimeImagePresets()[0].image === "mutated", false);
+
+    const templates = controller.listSetupScriptTemplates();
+    assert.ok(templates.some((template) => template.name === "node-pnpm" && template.script.includes("corepack pnpm install")));
+    templates[0].script = "mutated";
+    assert.equal(controller.listSetupScriptTemplates()[0].script === "mutated", false);
+
     const listed = await controller.listRuntimeOrphanResources();
     assert.equal(listed.removed.length, 0);
     assert.deepEqual(listed.resources.map((resource) => resource.type), ["container", "network"]);

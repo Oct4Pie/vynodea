@@ -83,10 +83,18 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(summary.audit.length, 1);
     assert.equal(summary.prDrafts.length, 1);
     assert.equal(summary.githubRepos.length, 0);
+    assert.ok(summary.runtimeImagePresets.some((preset) => preset.image === "node:22-bookworm"));
     assert.ok(summary.setupPackagePresets.some((preset) => preset.name === "git"));
+    assert.ok(summary.setupScriptTemplates.some((template) => template.name === "node-pnpm"));
+
+    const runtimeImagePresets = await fetch(`${handle.url}/admin/runtime-image-presets`).then((response) => response.json());
+    assert.ok(runtimeImagePresets.some((preset) => preset.name === "python312" && preset.image === "python:3.12-bookworm"));
 
     const setupPackagePresets = await fetch(`${handle.url}/admin/setup-package-presets`).then((response) => response.json());
     assert.ok(setupPackagePresets.some((preset) => preset.name === "python" && preset.packages.includes("python3")));
+
+    const setupScriptTemplates = await fetch(`${handle.url}/admin/setup-script-templates`).then((response) => response.json());
+    assert.ok(setupScriptTemplates.some((template) => template.name === "playwright" && template.script.includes("playwright install")));
 
     const repo = await fetch(`${handle.url}/admin/github/repos`, {
       method: "POST",

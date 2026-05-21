@@ -113,6 +113,10 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
     const templates = await client.callTool({ name: "workspace_manage", arguments: { action: "templates" } });
     assert.match(templates.content[0].text, /blank-node/);
     assert.ok(Array.isArray(templates.structuredContent?.result));
+    const imagePresets = await client.callTool({ name: "workspace_manage", arguments: { action: "runtime_image_presets" } });
+    assert.match(imagePresets.content[0].text, /node:22-bookworm/);
+    const setupTemplates = await client.callTool({ name: "workspace_manage", arguments: { action: "setup_script_templates" } });
+    assert.match(setupTemplates.content[0].text, /corepack pnpm install/);
     const status = await client.callTool({ name: "runtime_status", arguments: {} });
     assert.equal(status.structuredContent?.audit, "enabled");
     await transport.close();
