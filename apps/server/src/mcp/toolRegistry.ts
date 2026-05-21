@@ -7,6 +7,7 @@ import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
+import { buildWorkspaceProfileUpdateInput, hasWorkspaceProfileUpdateFields } from "../runtime/workspaceProfileUpdate.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { ALL_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope } from "../policy/scopes.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
@@ -224,23 +225,17 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       approvalId: z.string().optional()
     },
     async (args) => {
-      if (args.runtimeImage === undefined && args.runtimeEnv === undefined && args.networkPolicy === undefined && args.setupPackagePresets === undefined && args.setupPackages === undefined && args.setupSecretNames === undefined) {
+      const update = buildWorkspaceProfileUpdateInput(args);
+      if (!hasWorkspaceProfileUpdateFields(update)) {
         return json(await controller.status(args.workspaceId));
       }
-      return json(
-        await controller.updateWorkspaceProfile({
-          workspaceId: args.workspaceId,
-          runtimeImage: args.runtimeImage,
-          runtimeEnv: args.runtimeEnv,
-          networkPolicy: args.networkPolicy,
-          setupPackagePresets: args.setupPackagePresets,
-          setupPackages: args.setupPackages,
-          setupSecretNames: args.setupSecretNames,
-          approvalId: args.approvalId
-        })
-      );
+      return json(await controller.updateWorkspaceProfile(update));
     },
-    (args) => (args.networkPolicy === "open" ? "high" : args.runtimeImage !== undefined || args.runtimeEnv !== undefined || args.networkPolicy !== undefined || args.setupPackagePresets !== undefined || args.setupPackages !== undefined || args.setupSecretNames !== undefined ? "medium" : "safe")
+    (args) => {
+      const update = buildWorkspaceProfileUpdateInput(args);
+      if (update.networkPolicy === "open") return "high";
+      return hasWorkspaceProfileUpdateFields(update) ? "medium" : "safe";
+    }
   );
 
   registerTool(
@@ -1044,18 +1039,10 @@ function registerCompactTools(
           return json(await controller.status(args.workspaceId));
         case "update_profile":
           requireScope(args.networkPolicy ? "network:write" : "workspace:start");
-          return json(
-            await controller.updateWorkspaceProfile({
-              workspaceId: args.workspaceId,
-              runtimeImage: args.runtimeImage,
-              runtimeEnv: args.runtimeEnv,
-              networkPolicy: args.networkPolicy,
-              setupPackagePresets: args.setupPackagePresets,
-              setupPackages: args.setupPackages,
-              setupSecretNames: args.setupSecretNames,
-              approvalId: args.approvalId
-            })
-          );
+          {
+            const update = buildWorkspaceProfileUpdateInput(args);
+            return json(hasWorkspaceProfileUpdateFields(update) ? await controller.updateWorkspaceProfile(update) : await controller.status(args.workspaceId));
+          }
         case "source_status":
           requireScope("github:read");
           return json(await controller.sourceStatus({ workspaceId: args.workspaceId }));

@@ -9,6 +9,7 @@ import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import { normalizeApprovalRiskThreshold } from "../policy/approvalPolicy.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
+import { buildWorkspaceProfileUpdateInput } from "../runtime/workspaceProfileUpdate.js";
 
 type CloudGithubTokenPurpose = "clone" | "pull_request";
 
@@ -301,19 +302,7 @@ async function handleAdminRequest(input: {
   const workspaceProfileMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/profile$/);
   if (input.req.method === "POST" && workspaceProfileMatch) {
     const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      200,
-      await input.controller.updateWorkspaceProfile({
-        workspaceId: decodeURIComponent(workspaceProfileMatch[1]),
-        runtimeImage: typeof body.runtimeImage === "string" ? body.runtimeImage : undefined,
-        runtimeEnv: isRecord(body.runtimeEnv) ? stringRecord(body.runtimeEnv) : {},
-        networkPolicy: typeof body.networkPolicy === "string" ? (body.networkPolicy as any) : undefined,
-        setupPackagePresets: Array.isArray(body.setupPackagePresets) ? body.setupPackagePresets.filter((item): item is string => typeof item === "string") : [],
-        setupPackages: Array.isArray(body.setupPackages) ? body.setupPackages.filter((item): item is string => typeof item === "string") : [],
-        setupSecretNames: Array.isArray(body.setupSecretNames) ? body.setupSecretNames.filter((item): item is string => typeof item === "string") : []
-      })
-    );
+    sendJson(input.res, 200, await input.controller.updateWorkspaceProfile(buildWorkspaceProfileUpdateInput({ ...body, workspaceId: decodeURIComponent(workspaceProfileMatch[1]) })));
     return;
   }
 
@@ -1204,10 +1193,6 @@ function requiredString(input: unknown, name: string): string {
 
 function optionalString(input: unknown): string | undefined {
   return typeof input === "string" && input.trim() ? input : undefined;
-}
-
-function stringRecord(input: Record<string, unknown>): Record<string, string> {
-  return Object.fromEntries(Object.entries(input).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
 
 function requiredPort(input: unknown, name: string): number {

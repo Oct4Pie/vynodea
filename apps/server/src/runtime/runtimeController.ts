@@ -1926,7 +1926,7 @@ export class RuntimeController {
     });
     const metadata = await this.secrets.set(workspace.id, input.name, input.value);
     if ((workspace.setupSecretNames ?? []).includes(input.name)) {
-      markSetupCacheStaleIfNeeded(workspace, `setup secret ${input.name} changed`);
+      markSetupCacheStale(workspace, `setup secret ${input.name} changed`);
       await this.store.write(state);
     }
     this.logger.info("Workspace secret updated", { workspaceId: workspace.id, name: input.name });
@@ -1947,7 +1947,7 @@ export class RuntimeController {
     const removed = await this.secrets.delete(workspace.id, input.name);
     if ((workspace.setupSecretNames ?? []).includes(input.name)) {
       workspace.setupSecretNames = (workspace.setupSecretNames ?? []).filter((name) => name !== input.name);
-      markSetupCacheStaleIfNeeded(workspace, `setup secret ${input.name} deleted`);
+      markSetupCacheStale(workspace, `setup secret ${input.name} deleted`);
       workspace.lastUsedAt = new Date().toISOString();
       await this.store.write(state);
     }
@@ -2880,7 +2880,8 @@ export class RuntimeController {
     const packageScript = setupPackageInstallScript(workspace.setupPackagePresets ?? [], workspace.setupPackages ?? []);
     const userScript = normalizeSetupScript(workspace.setupScript ?? "");
     const script = [packageScript, userScript].filter(Boolean).join("\n");
-    if (!script || (!input.force && !workspace.setupScriptEnabled)) {
+    const setupEnabled = Boolean(packageScript || workspace.setupScriptEnabled);
+    if (!script || (!input.force && !setupEnabled)) {
       const status = script ? "skipped" : "not_configured";
       await this.updateWorkspaceSetupResult(workspace.id, {
         setupLastStatus: status,
@@ -3873,6 +3874,12 @@ function setupPackageInstallScript(presets: string[], packages: string[]): strin
 
 function markSetupCacheStaleIfNeeded(workspace: Workspace, reason: string): void {
   if (workspace.setupCacheStatus === "ready" && workspace.setupCacheFingerprint !== setupCacheFingerprint(workspace)) {
+    markSetupCacheStale(workspace, reason);
+  }
+}
+
+function markSetupCacheStale(workspace: Workspace, reason: string): void {
+  if (workspace.setupCacheStatus === "ready") {
     workspace.setupCacheStatus = "stale";
     workspace.setupCacheStaleReason = reason;
   }

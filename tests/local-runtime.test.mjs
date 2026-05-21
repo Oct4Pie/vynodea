@@ -550,6 +550,25 @@ test("workspace setup scripts save and run on start and dev restart", async () =
   });
 });
 
+test("workspace setup package presets run on start without a user script", async () => {
+  await withController(async (controller, _config, provider) => {
+    const workspace = await controller.createWorkspace({ name: "setup-packages" });
+    await controller.updateWorkspaceProfile({
+      workspaceId: workspace.id,
+      setupPackagePresets: ["git"],
+      setupPackages: ["jq"]
+    });
+
+    const started = await controller.startWorkspace(workspace.id);
+    assert.equal(started.setupLastStatus, "success");
+    assert.equal(started.setupCacheStatus, "ready");
+    assert.match(provider.execCalls.at(-1).packageInstallCmd, /apt-get install/);
+    assert.match(provider.execCalls.at(-1).packageInstallCmd, /git/);
+    assert.match(provider.execCalls.at(-1).packageInstallCmd, /jq/);
+    assert.equal(provider.execCalls.at(-1).userSetupCmd, undefined);
+  });
+});
+
 test("workspace setup logs cache clearing and recreate controls are explicit", async () => {
   await withController(async (controller, _config, provider) => {
     const workspace = await controller.createWorkspace({ name: "setup-controls" });
@@ -648,6 +667,12 @@ test("workspace runtime profile configures image network env presets and setup s
     assert.equal(changed.runtimeProfileStatus, "recreate_required");
     const recreated = await controller.recreateWorkspace({ workspaceId: workspace.id });
     assert.equal(recreated.runtimeProfileStatus, "applied");
+    const refreshedSetup = await controller.runWorkspaceSetup({ workspaceId: workspace.id });
+    assert.equal(refreshedSetup.exitCode, 0);
+    await controller.setSecret({ workspaceId: workspace.id, name: "PRIVATE_TOKEN", value: "rotated-secret" });
+    const secretChanged = await controller.status(workspace.id);
+    assert.equal(secretChanged.setupCacheStatus, "stale");
+    assert.match(secretChanged.setupCacheStaleReason ?? "", /setup secret PRIVATE_TOKEN changed/);
     await assert.rejects(() => controller.updateWorkspaceProfile({ workspaceId: workspace.id, setupPackages: ["-bad"] }), /Unsupported setup package name/);
   });
 });

@@ -3,13 +3,14 @@ import { localMcpUrl, preferredClientUrl, remoteMcpUrl } from "./clientUrls.js";
 import { renderAudit, renderRecentAudit } from "./audit.js";
 import { renderApprovals } from "./approvals.js";
 import { renderWorkspaceDiff } from "./diffViewer.js";
-import { actionButton, badge, byId, code, detail, div, eventElement, formString, item, meta, option, p, row, strong, titleLine } from "./dom.js";
+import { actionButton, badge, byId, detail, div, eventElement, formString, item, meta, p, row, titleLine } from "./dom.js";
 import { errorMessage, formatBytes, formatDate } from "./format.js";
 import { renderGithubAppConfig } from "./githubAppConfig.js";
 import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
 import { renderAvailableGithubRepos as renderGithubAvailableRepoPicker } from "./githubAvailableRepos.js";
 import { renderGithubIncludedRepos } from "./githubIncludedRepos.js";
 import { renderGitTab as renderWorkspaceGitTab } from "./gitTab.js";
+import { createRuntimeProfilePanel } from "./runtimeProfilePanel.js";
 import * as workspaceGitActions from "./workspaceGitActions.js";
 import { confirmAction, copyText as copyTextValue, setOutput as setOutputValue, setStatus as setStatusValue, toast as showToast, withLoading as runWithLoading } from "./uiState.js";
 import { createWorkspacePrDraft as createWorkspacePrDraftAction, prefillPrDraftForm as prefillPrDraftFormAction, publishPrDraft as publishPrDraftAction } from "./prDraftActions.js";
@@ -41,31 +42,6 @@ const state = {
     auditToolFilter: "",
     pendingActions: new Set()
 };
-const fallbackSetupPackagePresets = [
-    { name: "essentials", label: "Essentials", description: "compiler, pkg-config, CA certificates" },
-    { name: "git", label: "Git + SSH", description: "git and openssh-client" },
-    { name: "curl", label: "Network tools", description: "curl and wget" },
-    { name: "python", label: "Python", description: "python3, pip, venv" },
-    { name: "database", label: "Database clients", description: "Postgres and SQLite clients" },
-    { name: "media", label: "Media tools", description: "ffmpeg" },
-    { name: "browser", label: "Browser testing", description: "chromium" }
-];
-const fallbackRuntimeImagePresets = [
-    { name: "vynodea", label: "Vynodea default", description: "Default Vynodea development image", image: "vynodea/dev:latest" },
-    { name: "node22", label: "Node 22", description: "Node.js 22 on Debian Bookworm", image: "node:22-bookworm" },
-    { name: "python312", label: "Python 3.12", description: "Python 3.12 on Debian Bookworm", image: "python:3.12-bookworm" },
-    { name: "go123", label: "Go 1.23", description: "Go 1.23 on Debian Bookworm", image: "golang:1.23-bookworm" },
-    { name: "rust", label: "Rust", description: "Rust toolchain on Debian Bookworm", image: "rust:1-bookworm" }
-];
-const fallbackSetupScriptTemplates = [
-    { name: "node-pnpm", label: "Node / pnpm", description: "Install JavaScript dependencies with the pinned package manager", script: "corepack pnpm install" },
-    { name: "node-npm", label: "Node / npm", description: "Install npm dependencies", script: "npm install" },
-    { name: "python-uv", label: "Python / uv", description: "Install Python dependencies with uv", script: "uv sync" },
-    { name: "python-pip", label: "Python / pip", description: "Install Python dependencies from requirements.txt", script: "python3 -m pip install -r requirements.txt" },
-    { name: "playwright", label: "Playwright", description: "Install dependencies and browser binaries needed by Playwright", script: "corepack pnpm install\ncorepack pnpm exec playwright install --with-deps" },
-    { name: "rust", label: "Rust / Cargo", description: "Fetch Cargo dependencies", script: "cargo fetch" },
-    { name: "go", label: "Go modules", description: "Download Go module dependencies", script: "go mod download" }
-];
 const SCREENS = ["overview", "workspaces", "workspace-detail", "pr-draft-detail", "github", "audit", "settings"];
 const WORKSPACE_TABS = ["overview", "logs", "review", "connections", "git"];
 const refs = {
@@ -204,29 +180,22 @@ const refs = {
     outputSubtitle: byId("output-subtitle"),
     settingsLoadDiff: byId("settings-load-diff")
 };
+const runtimeProfilePanel = createRuntimeProfilePanel({
+    refs: refs,
+    state: state,
+    loadSummary,
+    ensureWorkspaceSecrets,
+    findWorkspace,
+    actionLockKey,
+    toast,
+    setOutput,
+    withLoading
+});
 function actionLockKey(action, ...parts) {
     return `${action}:${parts
         .map((part) => String(part ?? "").trim())
         .filter(Boolean)
         .join("|")}`;
-}
-function formatEnvLines(env) {
-    return Object.entries(env)
-        .map(([key, value]) => `${key}=${String(value)}`)
-        .join("\n");
-}
-function parseEnvLines(raw) {
-    const env = {};
-    for (const line of raw.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith("#"))
-            continue;
-        const index = trimmed.indexOf("=");
-        if (index <= 0)
-            throw new Error(`Invalid environment variable line: ${trimmed}`);
-        env[trimmed.slice(0, index).trim()] = trimmed.slice(index + 1);
-    }
-    return env;
 }
 function pluralize(count, singular, plural) {
     return `${count} ${count === 1 ? singular : plural}`;
@@ -394,18 +363,18 @@ refs.wsLoadDiff?.addEventListener("click", () => void loadWorkspaceDiff());
 refs.wsCommitForm?.addEventListener("submit", (event) => void commitWorkspace(event));
 byId("ws-commit-all")?.addEventListener("click", () => void commitAllWorkspace());
 byId("ws-refresh-origin")?.addEventListener("click", () => void refreshOriginWorkspace());
-refs.wsProfileForm?.addEventListener("submit", (event) => void saveWorkspaceProfile(event));
-refs.wsSecretForm?.addEventListener("submit", (event) => void saveWorkspaceSecret(event));
-refs.wsSetupForm?.addEventListener("submit", (event) => void saveWorkspaceSetup(event));
+refs.wsProfileForm?.addEventListener("submit", (event) => void runtimeProfilePanel.saveWorkspaceProfile(event));
+refs.wsSecretForm?.addEventListener("submit", (event) => void runtimeProfilePanel.saveWorkspaceSecret(event));
+refs.wsSetupForm?.addEventListener("submit", (event) => void runtimeProfilePanel.saveWorkspaceSetup(event));
 refs.wsMaintenanceForm?.addEventListener("submit", (event) => void saveWorkspaceMaintenance(event));
 refs.wsStashForm?.addEventListener("submit", (event) => void saveWorkspaceStash(event));
-refs.wsRunSetup?.addEventListener("click", (event) => void runWorkspaceSetup(event));
-refs.wsViewSetupLog?.addEventListener("click", (event) => void viewWorkspaceSetupLog(event));
-refs.wsClearSetupCache?.addEventListener("click", (event) => void clearWorkspaceSetupCache(event));
-refs.wsRecreateRuntime?.addEventListener("click", (event) => void recreateWorkspaceRuntime(event));
+refs.wsRunSetup?.addEventListener("click", (event) => void runtimeProfilePanel.runWorkspaceSetup(event));
+refs.wsViewSetupLog?.addEventListener("click", (event) => void runtimeProfilePanel.viewWorkspaceSetupLog(event));
+refs.wsClearSetupCache?.addEventListener("click", (event) => void runtimeProfilePanel.clearWorkspaceSetupCache(event));
+refs.wsRecreateRuntime?.addEventListener("click", (event) => void runtimeProfilePanel.recreateWorkspaceRuntime(event));
 refs.wsRunMaintenance?.addEventListener("click", (event) => void runWorkspaceMaintenance(event));
 refs.wsViewMaintenanceLog?.addEventListener("click", (event) => void viewWorkspaceMaintenanceLog(event));
-refs.wsRunSetupDoctor?.addEventListener("click", (event) => void runWorkspaceSetupDoctor(event));
+refs.wsRunSetupDoctor?.addEventListener("click", (event) => void runtimeProfilePanel.runWorkspaceSetupDoctor(event));
 // GitHub App config
 refs.saveGithubApp?.addEventListener("click", () => void saveGithubAppConfig());
 refs.testGithubApp?.addEventListener("click", () => void testGithubAppConfig());
@@ -520,32 +489,20 @@ function renderWorkspaceSidebar() {
 function findWorkspace(id) {
     return state.summary?.workspaces?.find((w) => w.id === id);
 }
-function setupPackagePresetOptions() {
-    const presets = Array.isArray(state.summary?.setupPackagePresets) ? state.summary.setupPackagePresets : fallbackSetupPackagePresets;
-    return presets.map((preset) => ({
-        name: String(preset.name ?? preset.value ?? ""),
-        label: String(preset.label ?? preset.name ?? preset.value ?? ""),
-        description: String(preset.description ?? preset.detail ?? ""),
-        packages: Array.isArray(preset.packages) ? preset.packages.map((name) => String(name)) : []
-    })).filter((preset) => preset.name);
-}
-function runtimeImagePresetOptions() {
-    const presets = Array.isArray(state.summary?.runtimeImagePresets) ? state.summary.runtimeImagePresets : fallbackRuntimeImagePresets;
-    return presets.map((preset) => ({
-        name: String(preset.name ?? preset.value ?? ""),
-        label: String(preset.label ?? preset.name ?? preset.value ?? ""),
-        description: String(preset.description ?? preset.detail ?? ""),
-        image: String(preset.image ?? preset.value ?? "")
-    })).filter((preset) => preset.image);
-}
-function setupScriptTemplateOptions() {
-    const templates = Array.isArray(state.summary?.setupScriptTemplates) ? state.summary.setupScriptTemplates : fallbackSetupScriptTemplates;
-    return templates.map((template) => ({
-        name: String(template.name ?? ""),
-        label: String(template.label ?? template.name ?? ""),
-        description: String(template.description ?? ""),
-        script: String(template.script ?? "")
-    })).filter((template) => template.name && template.script);
+async function ensureWorkspaceSecrets(workspaceId) {
+    try {
+        const secrets = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/secrets`);
+        state.workspaceSecrets[workspaceId] = Array.isArray(secrets) ? secrets : [];
+        if (state.currentWorkspaceId === workspaceId) {
+            const workspace = findWorkspace(workspaceId);
+            if (workspace)
+                runtimeProfilePanel.renderWorkspaceSecrets(workspace, state.workspaceSecrets[workspaceId]);
+        }
+    }
+    catch (error) {
+        state.workspaceSecrets[workspaceId] = [];
+        refs.wsSecrets.replaceChildren(p("empty", errorMessage(error)));
+    }
 }
 // Boot
 applyRoute();
@@ -630,10 +587,10 @@ function renderWorkspaceDetail() {
         infoRows.push(detail("Branch", `${workspace.source.targetBranch} -> ${workspace.source.workBranch}`));
     }
     refs.wsInfo.replaceChildren(...infoRows);
-    renderWorkspaceProfile(workspace);
-    renderWorkspaceSecrets(workspace, state.workspaceSecrets?.[workspace.id]);
+    runtimeProfilePanel.renderWorkspaceProfile(workspace);
+    runtimeProfilePanel.renderWorkspaceSecrets(workspace, state.workspaceSecrets?.[workspace.id]);
     void ensureWorkspaceSecrets(workspace.id);
-    renderWorkspaceSetup(workspace);
+    runtimeProfilePanel.renderWorkspaceSetup(workspace);
     renderWorkspaceMaintenance(workspace);
     // Overview tab: storage
     const storage = state.summary?.storage;
@@ -784,193 +741,6 @@ async function dropWorkspaceStash(ref, target) {
         await loadSummary();
     }, actionLockKey("workspace-stash-drop", workspaceId, ref));
 }
-function renderWorkspaceProfile(workspace) {
-    refs.wsRuntimeImage.value = String(workspace.runtimeImage ?? "");
-    const imagePresets = runtimeImagePresetOptions();
-    refs.wsRuntimeImageOptions.replaceChildren(...imagePresets.map((preset) => option(preset.image, preset.label)));
-    refs.wsImagePresets.replaceChildren(...imagePresets.map((preset) => item([
-        row([
-            titleLine(preset.label, [workspace.runtimeImage === preset.image ? badge("selected", "ok") : null]),
-            actionButton("Use", () => {
-                refs.wsRuntimeImage.value = preset.image;
-                toast("Image preset applied. Save profile to keep it.", "success");
-            }, "primary")
-        ]),
-        meta(`${preset.description} - ${preset.image}`)
-    ])));
-    refs.wsNetworkPolicy.value = String(workspace.networkPolicy ?? "dev");
-    refs.wsRuntimeEnv.value = formatEnvLines(workspace.runtimeEnv ?? {});
-    refs.wsSetupPackages.value = (workspace.setupPackages ?? []).join("\n");
-    refs.wsSetupSecrets.value = (workspace.setupSecretNames ?? []).join("\n");
-    const selected = new Set(workspace.setupPackagePresets ?? []);
-    const packagePresets = setupPackagePresetOptions();
-    refs.wsPackagePresets.replaceChildren(...packagePresets.map((preset) => {
-        const input = document.createElement("input");
-        input.type = "checkbox";
-        input.value = preset.name;
-        input.checked = selected.has(preset.name);
-        const text = document.createElement("span");
-        const packageList = Array.isArray(preset.packages) && preset.packages.length ? ` (${preset.packages.join(", ")})` : "";
-        text.append(strong(preset.label), meta(`${preset.description}${packageList}`));
-        const wrapper = document.createElement("label");
-        wrapper.className = "checkbox-line package-preset";
-        wrapper.append(input, text);
-        return wrapper;
-    }));
-    refs.wsProfileDetails.replaceChildren(detail("Runtime", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"), detail("Cache", workspace.setupCacheStatus === "stale" ? "stale - run setup again" : workspace.setupCacheStatus ?? "empty"), detail("Stale Reason", workspace.setupCacheStaleReason ?? "not stale"));
-    renderWorkspaceRuntimeNotice(workspace);
-}
-function renderWorkspaceRuntimeNotice(workspace) {
-    const actions = [];
-    if (workspace.setupCacheStatus === "stale") {
-        actions.push(actionButton("Run setup", (event) => void runWorkspaceSetup(event), "primary"));
-        actions.push(actionButton("Clear cache", (event) => void clearWorkspaceSetupCache(event), "danger"));
-    }
-    if (workspace.runtimeProfileStatus === "recreate_required") {
-        actions.push(actionButton("Recreate runtime", (event) => void recreateWorkspaceRuntime(event), "primary"));
-    }
-    if (!actions.length) {
-        refs.wsProfileNotice.replaceChildren();
-        refs.wsProfileNotice.className = "runtime-notice empty";
-        return;
-    }
-    refs.wsProfileNotice.className = "runtime-notice warn";
-    refs.wsProfileNotice.replaceChildren(div("runtime-notice-copy", [
-        strong(workspace.runtimeProfileStatus === "recreate_required" ? "Runtime profile changed" : "Setup cache is stale"),
-        p("meta", workspace.setupCacheStaleReason ?? "Run setup or recreate the runtime so the container matches this profile.")
-    ]), div("quick-actions runtime-notice-actions", actions));
-}
-function renderWorkspaceSecrets(workspace, secrets = null) {
-    const entries = Array.isArray(secrets) ? secrets : [];
-    refs.wsSecretCount.textContent = secrets === null ? "..." : String(entries.length);
-    refs.wsSecretCount.className = `badge ${entries.length ? "ok" : "muted"}`;
-    if (secrets === null) {
-        refs.wsSecrets.replaceChildren(p("empty", "Loading secrets..."));
-        return;
-    }
-    const setupNames = new Set(workspace.setupSecretNames ?? []);
-    refs.wsSecrets.replaceChildren(...entries.map((secret) => item([
-        row([
-            titleLine(secret.name, [setupNames.has(secret.name) ? badge("setup", "ok") : badge("command", "muted")]),
-            actionButton("Delete", (event) => void deleteWorkspaceSecret(secret.name, event.currentTarget), "danger")
-        ]),
-        meta(`Updated ${secret.updatedAt ? formatDate(secret.updatedAt) : "unknown"}`)
-    ])));
-    if (!entries.length)
-        refs.wsSecrets.append(p("empty", "No workspace secrets yet."));
-}
-async function ensureWorkspaceSecrets(workspaceId) {
-    try {
-        const secrets = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/secrets`);
-        state.workspaceSecrets[workspaceId] = Array.isArray(secrets) ? secrets : [];
-        if (state.currentWorkspaceId === workspaceId) {
-            const workspace = findWorkspace(workspaceId);
-            if (workspace)
-                renderWorkspaceSecrets(workspace, state.workspaceSecrets[workspaceId]);
-        }
-    }
-    catch (error) {
-        state.workspaceSecrets[workspaceId] = [];
-        refs.wsSecrets.replaceChildren(p("empty", errorMessage(error)));
-    }
-}
-async function saveWorkspaceSecret(event) {
-    event.preventDefault();
-    const workspaceId = state.currentWorkspaceId;
-    if (!workspaceId)
-        return;
-    const name = String(refs.wsSecretName.value ?? "").trim();
-    const value = String(refs.wsSecretValue.value ?? "");
-    if (!name || !value) {
-        toast("Enter a secret name and value.", "warning");
-        return;
-    }
-    await withLoading(event.submitter, async () => {
-        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/secrets`, { name, value });
-        const workspace = findWorkspace(workspaceId);
-        if (workspace && refs.wsSecretSetup.checked && !(workspace.setupSecretNames ?? []).includes(name)) {
-            await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/profile`, {
-                runtimeImage: String(workspace.runtimeImage ?? ""),
-                networkPolicy: String(workspace.networkPolicy ?? "dev"),
-                runtimeEnv: workspace.runtimeEnv ?? {},
-                setupPackagePresets: workspace.setupPackagePresets ?? [],
-                setupPackages: workspace.setupPackages ?? [],
-                setupSecretNames: [...(workspace.setupSecretNames ?? []), name]
-            });
-        }
-        refs.wsSecretValue.value = "";
-        refs.wsSecretSetup.checked = false;
-        toast("Secret saved.", "success");
-        await loadSummary();
-        await ensureWorkspaceSecrets(workspaceId);
-    }, actionLockKey("workspace-secret-save", workspaceId, name));
-}
-async function deleteWorkspaceSecret(name, target) {
-    const workspaceId = state.currentWorkspaceId;
-    if (!workspaceId)
-        return;
-    if (!(await confirmAction({ title: `Delete secret ${name}?`, message: "This removes the stored value. Setup references to this secret are removed too.", confirmLabel: "Delete secret", tone: "danger" })))
-        return;
-    await withLoading(target, async () => {
-        await fetchJsonDelete(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/secrets/${encodeURIComponent(String(name))}`);
-        toast("Secret deleted.", "success");
-        await loadSummary();
-        await ensureWorkspaceSecrets(workspaceId);
-    }, actionLockKey("workspace-secret-delete", workspaceId, name));
-}
-async function saveWorkspaceProfile(event) {
-    event.preventDefault();
-    const workspaceId = state.currentWorkspaceId;
-    if (!workspaceId)
-        return;
-    await withLoading(event.submitter, async () => {
-        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/profile`, {
-            runtimeImage: String(refs.wsRuntimeImage.value ?? ""),
-            networkPolicy: String(refs.wsNetworkPolicy.value ?? "dev"),
-            runtimeEnv: parseEnvLines(String(refs.wsRuntimeEnv.value ?? "")),
-            setupPackagePresets: Array.from(refs.wsPackagePresets.querySelectorAll("input:checked")).map((input) => input.value),
-            setupPackages: String(refs.wsSetupPackages.value ?? "").split(/\r?\n|,/).map((name) => name.trim()).filter(Boolean),
-            setupSecretNames: String(refs.wsSetupSecrets.value ?? "").split(/\r?\n|,/).map((name) => name.trim()).filter(Boolean)
-        });
-        toast("Runtime profile saved.", "success");
-        await loadSummary();
-    }, actionLockKey("workspace-profile-save", workspaceId));
-}
-function renderWorkspaceSetup(workspace) {
-    refs.wsSetupScript.value = String(workspace.setupScript ?? "");
-    refs.wsSetupEnabled.checked = Boolean(workspace.setupScriptEnabled);
-    refs.wsSetupCacheEnabled.checked = workspace.setupCacheEnabled !== false;
-    refs.wsSetupTemplates.replaceChildren(...setupScriptTemplateOptions().map((template) => item([
-        row([
-            titleLine(template.label),
-            actionButton("Use", (event) => void applySetupScriptTemplate(template, event.currentTarget), "primary")
-        ]),
-        meta(template.description),
-        code(template.script.split(/\r?\n/)[0] ?? "")
-    ])));
-    const hasSetup = Boolean(workspace.setupScript || workspace.setupPackagePresets?.length);
-    const status = String(workspace.setupLastStatus ?? (hasSetup ? "not run" : "not configured"));
-    refs.wsSetupState.textContent = status;
-    refs.wsSetupState.className = `badge ${status === "success" ? "ok" : status === "failed" ? "danger" : status === "running" ? "warn" : "muted"}`;
-    refs.wsSetupDetails.replaceChildren(detail("Auto Run", workspace.setupScriptEnabled ? "enabled" : "disabled"), detail("Container Cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`), detail("Runtime Profile", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"), detail("Stale Reason", workspace.setupCacheStaleReason ?? "not stale"), detail("Cache Image", workspace.setupCacheImage ?? "not created yet"), detail("Cache Created", workspace.setupCacheCreatedAt ?? "not created yet"), detail("Last Run", workspace.setupLastRunAt ?? "not run yet"), detail("Exit Code", workspace.setupLastExitCode ?? "not available"), detail("Log", workspace.setupLastLogPath ?? "not available"));
-}
-async function applySetupScriptTemplate(template, target) {
-    const currentScript = String(refs.wsSetupScript.value ?? "");
-    if (currentScript.trim() && currentScript !== template.script) {
-        const confirmed = await confirmAction({
-            title: "Replace setup script?",
-            message: "This replaces the script in the editor. Save setup to keep the change.",
-            confirmLabel: "Use template"
-        });
-        if (!confirmed)
-            return;
-    }
-    refs.wsSetupScript.value = template.script;
-    refs.wsSetupEnabled.checked = true;
-    if (target instanceof HTMLElement)
-        target.blur();
-    toast("Setup template applied. Save setup to keep it.", "success");
-}
 function renderWorkspaceMaintenance(workspace) {
     refs.wsMaintenanceScript.value = String(workspace.maintenanceScript ?? "");
     refs.wsMaintenanceEnabled.checked = Boolean(workspace.maintenanceScriptEnabled);
@@ -980,21 +750,6 @@ function renderWorkspaceMaintenance(workspace) {
     refs.wsMaintenanceState.textContent = status;
     refs.wsMaintenanceState.className = `badge ${status === "success" ? "ok" : status === "failed" ? "danger" : status === "running" ? "warn" : "muted"}`;
     refs.wsMaintenanceDetails.replaceChildren(detail("Auto Run", workspace.maintenanceScriptEnabled ? "enabled" : "disabled"), detail("Failure Policy", workspace.maintenanceFailurePolicy === "fail" ? "block command" : "continue command"), detail("Last Run", workspace.maintenanceLastRunAt ?? "not run yet"), detail("Exit Code", workspace.maintenanceLastExitCode ?? "not available"), detail("Log", workspace.maintenanceLastLogPath ?? "not available"));
-}
-async function saveWorkspaceSetup(event) {
-    event.preventDefault();
-    const workspaceId = state.currentWorkspaceId;
-    if (!workspaceId)
-        return;
-    await withLoading(event.submitter, async () => {
-        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup`, {
-            enabled: Boolean(refs.wsSetupEnabled.checked),
-            cacheEnabled: Boolean(refs.wsSetupCacheEnabled.checked),
-            script: String(refs.wsSetupScript.value ?? "")
-        });
-        toast("Workspace setup saved.", "success");
-        await loadSummary();
-    }, actionLockKey("workspace-setup-save", workspaceId));
 }
 async function saveWorkspaceMaintenance(event) {
     event.preventDefault();
@@ -1035,72 +790,6 @@ async function viewWorkspaceMaintenanceLog(event) {
         const result = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/maintenance/log`);
         setOutput(result.logPath ? `Workspace maintenance log: ${result.logPath}` : "Workspace maintenance log", String(result.content ?? ""));
     }, actionLockKey("workspace-maintenance-log", workspaceId));
-}
-async function runWorkspaceSetupDoctor(event) {
-    const workspaceId = state.currentWorkspaceId;
-    if (!workspaceId)
-        return;
-    await withLoading(event.currentTarget, async () => {
-        const result = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/doctor`);
-        renderWorkspaceSetupDoctor(result);
-        toast(result.checks?.some((check) => check.level === "fail") ? "Setup doctor found failures." : "Setup doctor completed.", result.checks?.some((check) => check.level === "fail") ? "error" : "success");
-    }, actionLockKey("workspace-setup-doctor", workspaceId));
-}
-function renderWorkspaceSetupDoctor(result) {
-    const checks = Array.isArray(result?.checks) ? result.checks : [];
-    refs.wsSetupDoctor.replaceChildren(...checks.map((check) => item([
-        titleLine(check.label, [badge(check.level, check.level === "ok" ? "ok" : check.level === "fail" ? "danger" : "warn")]),
-        check.detail ? meta(check.detail) : null
-    ])), ...(Array.isArray(result?.nextActions) && result.nextActions.length
-        ? [item([titleLine("Next Actions", [badge(String(result.nextActions.length), "warn")]), ...result.nextActions.map((action) => meta(action))])]
-        : []));
-    if (!checks.length)
-        refs.wsSetupDoctor.append(p("empty", "No setup doctor result yet."));
-}
-async function runWorkspaceSetup(event) {
-    const workspaceId = state.currentWorkspaceId;
-    if (!workspaceId)
-        return;
-    await withLoading(event.currentTarget, async () => {
-        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup`, {
-            enabled: Boolean(refs.wsSetupEnabled.checked),
-            cacheEnabled: Boolean(refs.wsSetupCacheEnabled.checked),
-            script: String(refs.wsSetupScript.value ?? "")
-        });
-        const result = await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/run`, {});
-        setOutput(`Workspace setup exit ${result.exitCode}`, [result.stdout, result.stderr].filter(Boolean).join("\n") || "No output.");
-        toast(result.exitCode === 0 ? "Workspace setup completed." : "Workspace setup failed. Check setup logs.", result.exitCode === 0 ? "success" : "error");
-        await loadSummary();
-    }, actionLockKey("workspace-setup-run", workspaceId));
-}
-async function viewWorkspaceSetupLog(event) {
-    const workspaceId = state.currentWorkspaceId;
-    if (!workspaceId)
-        return;
-    await withLoading(event.currentTarget, async () => {
-        const result = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/log`);
-        setOutput(result.logPath ? `Workspace setup log: ${result.logPath}` : "Workspace setup log", String(result.content ?? ""));
-    }, actionLockKey("workspace-setup-log", workspaceId));
-}
-async function clearWorkspaceSetupCache(event) {
-    const workspaceId = state.currentWorkspaceId;
-    if (!workspaceId)
-        return;
-    await withLoading(event.currentTarget, async () => {
-        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/cache/clear`, {});
-        toast("Workspace setup cache cleared.", "success");
-        await loadSummary();
-    }, actionLockKey("workspace-setup-cache-clear", workspaceId));
-}
-async function recreateWorkspaceRuntime(event) {
-    const workspaceId = state.currentWorkspaceId;
-    if (!workspaceId)
-        return;
-    await withLoading(event.currentTarget, async () => {
-        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/recreate`, {});
-        toast("Workspace runtime recreated.", "success");
-        await loadSummary();
-    }, actionLockKey("workspace-runtime-recreate", workspaceId));
 }
 function renderGithubApp() {
     renderGithubAppConfig(state.githubAppConfig, { refs, setupCloud: setupCloudFromDashboard });
