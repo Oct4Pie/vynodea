@@ -17,6 +17,7 @@ class FakeProvider {
   async createWorkspace() {}
   async destroyWorkspace() {}
   async startWorkspace() {}
+  async recreateWorkspace() {}
   async stopWorkspace() {}
   async getWorkspaceStatus() {
     return "running";
@@ -39,6 +40,7 @@ class FakeProvider {
       risk: "safe"
     };
   }
+  async clearSetupCache() {}
   async startProcess(input) {
     return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
   }

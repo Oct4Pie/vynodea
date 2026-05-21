@@ -683,6 +683,19 @@ runtime
   });
 
 runtime
+  .command("recreate")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Recreate the dev container from the current workspace image/cache.")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const workspace = await controller.recreateWorkspace({ workspaceId });
+    if (options.json) console.log(JSON.stringify(workspace, null, 2));
+    else printSuccess(`Recreated ${workspace.name} (${workspace.id}).`);
+  });
+
+runtime
   .command("services")
   .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
   .description("List services for a workspace runtime.")
@@ -786,6 +799,58 @@ runtime
       if (result.timedOut) printWarning("Command timed out.");
     }
     process.exitCode = result.exitCode;
+  });
+
+const runtimeSetup = runtime.command("setup").description("Manage workspace setup scripts and cached setup images.");
+
+runtimeSetup
+  .command("run")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Run the workspace setup script now.")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const result = await controller.runWorkspaceSetup({ workspaceId, force: true });
+    if (options.json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      if (result.stdout) process.stdout.write(result.stdout.endsWith("\n") ? result.stdout : `${result.stdout}\n`);
+      if (result.stderr) process.stderr.write(result.stderr.endsWith("\n") ? result.stderr : `${result.stderr}\n`);
+      if (result.logPath) printPair("Log", result.logPath, gray);
+      printPair("Exit code", String(result.exitCode), result.exitCode === 0 ? brightGreen : brightRed);
+    }
+    process.exitCode = result.exitCode;
+  });
+
+runtimeSetup
+  .command("log")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Print the latest workspace setup log.")
+  .option("--max-bytes <bytes>", "Maximum log bytes to print", "200000")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { maxBytes: string; json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const result = await controller.workspaceSetupLog({ workspaceId, maxBytes: parsePositiveIntegerOption(options.maxBytes, "--max-bytes") });
+    if (options.json) console.log(JSON.stringify(result, null, 2));
+    else {
+      if (result.logPath) printPair("Log", result.logPath, gray);
+      process.stdout.write(result.content.endsWith("\n") ? result.content : `${result.content}\n`);
+    }
+  });
+
+runtimeSetup
+  .command("clear-cache")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Remove the cached setup image for a workspace.")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const workspace = await controller.clearWorkspaceSetupCache({ workspaceId });
+    if (options.json) console.log(JSON.stringify(workspace, null, 2));
+    else printSuccess(`Cleared setup cache for ${workspace.name} (${workspace.id}).`);
   });
 
 runtime
@@ -1421,6 +1486,9 @@ function printRuntimeStatus(workspace: CliWorkspace, services: CliService[]): vo
     ["Status", workspace.status],
     ["Provider", workspace.runtimeProvider],
     ["Network policy", workspace.networkPolicy],
+    ["Setup", workspace.setupScriptEnabled ? "auto" : workspace.setupScript ? "manual" : "not configured"],
+    ["Setup status", workspace.setupLastStatus ?? "not run"],
+    ["Setup cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`],
     ["Path", workspace.repoPath]
   ]);
   if (workspace.source) {

@@ -274,6 +274,12 @@ async function handleAdminRequest(input: {
     return;
   }
 
+  const workspaceRecreateMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/recreate$/);
+  if (input.req.method === "POST" && workspaceRecreateMatch) {
+    sendJson(input.res, 200, await input.controller.recreateWorkspace({ workspaceId: decodeURIComponent(workspaceRecreateMatch[1]) }));
+    return;
+  }
+
   const workspaceSetupMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup$/);
   if (input.req.method === "POST" && workspaceSetupMatch) {
     const body = await readJson(input.req);
@@ -293,6 +299,26 @@ async function handleAdminRequest(input: {
   const workspaceSetupRunMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup\/run$/);
   if (input.req.method === "POST" && workspaceSetupRunMatch) {
     sendJson(input.res, 200, await input.controller.runWorkspaceSetup({ workspaceId: decodeURIComponent(workspaceSetupRunMatch[1]), force: true }));
+    return;
+  }
+
+  const workspaceSetupLogMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup\/log$/);
+  if (input.req.method === "GET" && workspaceSetupLogMatch) {
+    const maxBytes = Number(input.url.searchParams.get("maxBytes") ?? "200000");
+    sendJson(
+      input.res,
+      200,
+      await input.controller.workspaceSetupLog({
+        workspaceId: decodeURIComponent(workspaceSetupLogMatch[1]),
+        maxBytes: Number.isFinite(maxBytes) ? maxBytes : undefined
+      })
+    );
+    return;
+  }
+
+  const workspaceSetupCacheClearMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup\/cache\/clear$/);
+  if (input.req.method === "POST" && workspaceSetupCacheClearMatch) {
+    sendJson(input.res, 200, await input.controller.clearWorkspaceSetupCache({ workspaceId: decodeURIComponent(workspaceSetupCacheClearMatch[1]) }));
     return;
   }
 

@@ -138,6 +138,58 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   registerTool(
     server,
     audit,
+    "workspace.recreate",
+    "Recreate the active or selected dev container from the current workspace image/cache.",
+    {
+      workspaceId: z.string().optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.recreateWorkspace({ workspaceId: args.workspaceId })),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "workspace.setup_run",
+    "Run the active or selected workspace setup script now.",
+    {
+      workspaceId: z.string().optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => commandResult(controller, await controller.runWorkspaceSetup({ workspaceId: args.workspaceId, force: true })),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
+    "workspace.setup_log",
+    "Return the latest workspace setup log.",
+    {
+      workspaceId: z.string().optional(),
+      maxBytes: z.number().int().min(1).max(1_000_000).optional(),
+      maxOutputChars: z.number().int().min(1).optional()
+    },
+    async (args) => boundedText(controller, (await controller.workspaceSetupLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-setup-log", extension: "log" })
+  );
+
+  registerTool(
+    server,
+    audit,
+    "workspace.setup_clear_cache",
+    "Clear the active or selected workspace setup cache image.",
+    {
+      workspaceId: z.string().optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.clearWorkspaceSetupCache({ workspaceId: args.workspaceId })),
+    () => "medium"
+  );
+
+  registerTool(
+    server,
+    audit,
     "workspace.archive",
     "Archive the active or selected workspace without deleting files.",
     {
@@ -878,7 +930,7 @@ function registerCompactTools(
     "workspace.manage",
     "Manage workspace lifecycle and recovery. Use this for creating or switching workspaces, checking the current workspace, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["list", "current", "create", "switch", "status", "source_status", "storage", "start", "stop", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
+      action: z.enum(["list", "current", "create", "switch", "status", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_clear_cache", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
@@ -886,6 +938,8 @@ function registerCompactTools(
       template: z.string().min(1).max(80).optional(),
       snapshotId: z.string().optional(),
       label: z.string().min(1).max(120).optional(),
+      maxBytes: z.number().int().min(1).max(1_000_000).optional(),
+      maxOutputChars: z.number().int().min(1).optional(),
       approvalId: z.string().optional()
     },
     async (args) => {
@@ -917,6 +971,18 @@ function registerCompactTools(
         case "stop":
           requireScope("workspace:stop");
           return json(await controller.stopWorkspace(args.workspaceId));
+        case "recreate":
+          requireScope("workspace:start");
+          return json(await controller.recreateWorkspace({ workspaceId: args.workspaceId }));
+        case "setup_run":
+          requireScope("workspace:start");
+          return commandResult(controller, await controller.runWorkspaceSetup({ workspaceId: args.workspaceId, force: true }));
+        case "setup_log":
+          requireScope("workspace:read");
+          return boundedText(controller, (await controller.workspaceSetupLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-setup-log", extension: "log" });
+        case "setup_clear_cache":
+          requireScope("workspace:start");
+          return json(await controller.clearWorkspaceSetupCache({ workspaceId: args.workspaceId }));
         case "archive":
           requireScope("workspace:delete");
           return json(await controller.archiveWorkspace({ workspaceId: args.workspaceId }));
@@ -938,7 +1004,7 @@ function registerCompactTools(
       }
       throw new PolicyDeniedError(`Unsupported workspace.manage action: ${args.action}`);
     },
-    (args) => (["delete", "restore"].includes(args.action) ? "high" : ["start", "stop", "archive", "snapshot"].includes(args.action) ? "medium" : "safe")
+    (args) => (["delete", "restore"].includes(args.action) ? "high" : ["start", "stop", "recreate", "setup_run", "setup_clear_cache", "archive", "snapshot"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(

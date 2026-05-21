@@ -92,6 +92,9 @@ const refs: JsonRecord = {
   wsSetupCacheEnabled: byId("ws-setup-cache-enabled"),
   wsSetupScript: byId("ws-setup-script"),
   wsRunSetup: byId("ws-run-setup"),
+  wsViewSetupLog: byId("ws-view-setup-log"),
+  wsClearSetupCache: byId("ws-clear-setup-cache"),
+  wsRecreateRuntime: byId("ws-recreate-runtime"),
   wsSetupState: byId("ws-setup-state"),
   wsSetupDetails: byId("ws-setup-details"),
   wsDiffOutput: byId("ws-diff-output"),
@@ -318,6 +321,9 @@ byId("ws-commit-all")?.addEventListener("click", () => void commitAllWorkspace()
 byId("ws-refresh-origin")?.addEventListener("click", () => void refreshOriginWorkspace());
 refs.wsSetupForm?.addEventListener("submit", (event) => void saveWorkspaceSetup(event));
 refs.wsRunSetup?.addEventListener("click", (event) => void runWorkspaceSetup(event));
+refs.wsViewSetupLog?.addEventListener("click", (event) => void viewWorkspaceSetupLog(event));
+refs.wsClearSetupCache?.addEventListener("click", (event) => void clearWorkspaceSetupCache(event));
+refs.wsRecreateRuntime?.addEventListener("click", (event) => void recreateWorkspaceRuntime(event));
 
 // GitHub App config
 refs.saveGithubApp?.addEventListener("click", () => void saveGithubAppConfig());
@@ -657,6 +663,35 @@ async function runWorkspaceSetup(event) {
     toast(result.exitCode === 0 ? "Workspace setup completed." : "Workspace setup failed. Check setup logs.", result.exitCode === 0 ? "success" : "error");
     await loadSummary();
   }, actionLockKey("workspace-setup-run", workspaceId));
+}
+
+async function viewWorkspaceSetupLog(event) {
+  const workspaceId = state.currentWorkspaceId;
+  if (!workspaceId) return;
+  await withLoading(event.currentTarget, async () => {
+    const result = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/log`);
+    setOutput(result.logPath ? `Workspace setup log: ${result.logPath}` : "Workspace setup log", String(result.content ?? ""));
+  }, actionLockKey("workspace-setup-log", workspaceId));
+}
+
+async function clearWorkspaceSetupCache(event) {
+  const workspaceId = state.currentWorkspaceId;
+  if (!workspaceId) return;
+  await withLoading(event.currentTarget, async () => {
+    await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/cache/clear`, {});
+    toast("Workspace setup cache cleared.", "success");
+    await loadSummary();
+  }, actionLockKey("workspace-setup-cache-clear", workspaceId));
+}
+
+async function recreateWorkspaceRuntime(event) {
+  const workspaceId = state.currentWorkspaceId;
+  if (!workspaceId) return;
+  await withLoading(event.currentTarget, async () => {
+    await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/recreate`, {});
+    toast("Workspace runtime recreated.", "success");
+    await loadSummary();
+  }, actionLockKey("workspace-runtime-recreate", workspaceId));
 }
 
 

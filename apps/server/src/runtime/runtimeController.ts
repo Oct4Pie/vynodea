@@ -1257,6 +1257,44 @@ export class RuntimeController {
     return this.runWorkspaceSetupForWorkspace(workspace, { trigger: "manual", force: input.force ?? true });
   }
 
+  async workspaceSetupLog(input: { workspaceId?: string; maxBytes?: number } = {}): Promise<{ workspaceId: string; logPath?: string; content: string }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    if (!workspace.setupLastLogPath) return { workspaceId: workspace.id, content: "No workspace setup log is available yet." };
+    assertWorkspaceRuntimeLogPath(workspace, workspace.setupLastLogPath);
+    const maxBytes = Math.min(Math.max(input.maxBytes ?? 200_000, 1_000), 1_000_000);
+    const content = await readTextTail(workspace.setupLastLogPath, maxBytes);
+    return { workspaceId: workspace.id, logPath: workspace.setupLastLogPath, content };
+  }
+
+  async clearWorkspaceSetupCache(input: { workspaceId?: string } = {}): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    await this.provider.clearSetupCache(workspace);
+    workspace.setupCacheImage = undefined;
+    workspace.setupCacheCreatedAt = undefined;
+    workspace.setupCacheStatus = "empty";
+    workspace.lastUsedAt = new Date().toISOString();
+    await this.store.write(state);
+    this.logger.info("Workspace setup cache cleared", { workspaceId: workspace.id });
+    return attachWorkspaceSource(workspace, state);
+  }
+
+  async recreateWorkspace(input: { workspaceId?: string } = {}): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensurePackageManagerShims(workspace.repoPath);
+    await this.provider.recreateWorkspace(workspace);
+    workspace.status = "running";
+    workspace.lastUsedAt = new Date().toISOString();
+    state.currentWorkspaceId = workspace.id;
+    await this.store.write(state);
+    await this.syncPreviewMappings(state, workspace, { closeUnmapped: true });
+    this.logger.info("Workspace runtime recreated", { workspaceId: workspace.id });
+    return this.status(workspace.id);
+  }
+
   async listServices(input: { workspaceId?: string } = {}): Promise<Service[]> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
@@ -3671,6 +3709,29 @@ function normalizeSetupScript(script: string): string {
 
 function workspaceSetupCacheImage(workspace: Workspace): string {
   return `vynodea-workspace-${workspace.id.toLowerCase().replace(/[^a-z0-9.-]+/g, "-")}:setup`;
+}
+
+function assertWorkspaceRuntimeLogPath(workspace: Workspace, logPath: string): void {
+  const logsRoot = path.join(workspace.rootPath, ".runtime", "logs");
+  const relative = path.relative(logsRoot, logPath);
+  if (relative.startsWith("..") || path.isAbsolute(relative)) {
+    throw new PolicyDeniedError("Workspace setup log path is outside the runtime log directory.");
+  }
+}
+
+async function readTextTail(filePath: string, maxBytes: number): Promise<string> {
+  const stat = await fs.stat(filePath).catch(() => undefined);
+  if (!stat) return "Workspace setup log file is no longer available.";
+  const start = Math.max(0, stat.size - maxBytes);
+  const handle = await fs.open(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(stat.size - start);
+    await handle.read(buffer, 0, buffer.length, start);
+    const prefix = start > 0 ? `[showing last ${maxBytes} bytes]\n` : "";
+    return `${prefix}${buffer.toString("utf8")}`;
+  } finally {
+    await handle.close();
+  }
 }
 
 function runScriptCommand(packageManager: string, script: string, args: string[] = []): string {

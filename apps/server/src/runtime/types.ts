@@ -5,10 +5,12 @@ export interface RuntimeProvider {
   createWorkspace(workspace: Workspace): Promise<void>;
   destroyWorkspace(workspace: Workspace): Promise<void>;
   startWorkspace(workspace: Workspace): Promise<void>;
+  recreateWorkspace(workspace: Workspace): Promise<void>;
   stopWorkspace(workspace: Workspace): Promise<void>;
   getWorkspaceStatus(workspace: Workspace): Promise<WorkspaceStatus>;
   exec(input: ExecInput, workspace: Workspace): Promise<ExecResult>;
   setupExec(input: ExecInput, workspace: Workspace): Promise<ExecResult>;
+  clearSetupCache(workspace: Workspace): Promise<void>;
   startProcess(input: ExecInput, workspace: Workspace, logPath: string): Promise<ChildProcess>;
   listServices(workspace: Workspace): Promise<Service[]>;
   startService(input: { workspace: Workspace; service: string }): Promise<void>;

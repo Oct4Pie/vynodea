@@ -20,6 +20,9 @@ class FakeProvider {
   }
   async destroyWorkspace() {}
   async startWorkspace() {}
+  async recreateWorkspace(workspace) {
+    this.execCalls.push({ cmd: "recreate-workspace", workspaceId: workspace.id });
+  }
   async stopWorkspace() {}
   async getWorkspaceStatus() {
     return "running";
@@ -52,6 +55,9 @@ class FakeProvider {
       timedOut: false,
       risk: "safe"
     };
+  }
+  async clearSetupCache(workspace) {
+    this.execCalls.push({ cmd: "clear-setup-cache", workspaceId: workspace.id });
   }
   async startProcess(input) {
     return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
@@ -498,6 +504,28 @@ test("workspace setup scripts save and run on start and dev restart", async () =
     const manual = await controller.runWorkspaceSetup({ workspaceId: workspace.id });
     assert.equal(manual.exitCode, 0);
     assert.equal(provider.execCalls.at(-1).env.VYNODEA_SETUP_TRIGGER, "manual");
+  });
+});
+
+test("workspace setup logs cache clearing and recreate controls are explicit", async () => {
+  await withController(async (controller, _config, provider) => {
+    const workspace = await controller.createWorkspace({ name: "setup-controls" });
+    await controller.updateWorkspaceSetup({ workspaceId: workspace.id, script: "echo setup-controls", enabled: true });
+    await controller.startWorkspace(workspace.id);
+
+    const log = await controller.workspaceSetupLog({ workspaceId: workspace.id });
+    assert.match(log.content, /echo setup-controls/);
+    assert.match(log.content, /setup:echo setup-controls/);
+    assert.ok(log.logPath.endsWith(".log"));
+
+    const cleared = await controller.clearWorkspaceSetupCache({ workspaceId: workspace.id });
+    assert.equal(cleared.setupCacheStatus, "empty");
+    assert.equal(cleared.setupCacheImage, undefined);
+    assert.equal(provider.execCalls.at(-1).cmd, "clear-setup-cache");
+
+    const recreated = await controller.recreateWorkspace({ workspaceId: workspace.id });
+    assert.equal(recreated.status, "running");
+    assert.equal(provider.execCalls.at(-1).cmd, "recreate-workspace");
   });
 });
 

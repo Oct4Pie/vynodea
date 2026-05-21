@@ -12,6 +12,7 @@ class FakeProvider {
   async createWorkspace() {}
   async destroyWorkspace() {}
   async startWorkspace() {}
+  async recreateWorkspace() {}
   async stopWorkspace() {}
   async getWorkspaceStatus() {
     return "running";
@@ -22,6 +23,7 @@ class FakeProvider {
   async setupExec(input) {
     return { exitCode: 0, stdout: `setup:${input.cmd}`, stderr: "", timedOut: false, risk: "safe" };
   }
+  async clearSetupCache() {}
   async startProcess() {
     throw new Error("not used");
   }
@@ -84,6 +86,22 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(deletedDraft.draftId, draft.id);
     const missingDraft = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`);
     assert.equal(missingDraft.status, 404);
+
+    const setupSaved = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled: true, cacheEnabled: true, script: "echo dashboard-setup" })
+    }).then((response) => response.json());
+    assert.equal(setupSaved.setupScriptEnabled, true);
+    assert.equal(setupSaved.setupCacheEnabled, true);
+    const setupRun = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/run`, { method: "POST" }).then((response) => response.json());
+    assert.equal(setupRun.exitCode, 0);
+    const setupLog = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/log`).then((response) => response.json());
+    assert.match(setupLog.content, /dashboard-setup/);
+    const setupCacheCleared = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/cache/clear`, { method: "POST" }).then((response) => response.json());
+    assert.equal(setupCacheCleared.setupCacheStatus, "empty");
+    const recreated = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/recreate`, { method: "POST" }).then((response) => response.json());
+    assert.equal(recreated.status, "running");
 
     const storage = await fetch(`${handle.url}/admin/storage`).then((response) => response.json());
     assert.equal(storage.workspaceId, workspace.id);

@@ -51,6 +51,13 @@ export class DockerProvider implements RuntimeProvider {
     await this.startDependentServices(workspace);
   }
 
+  async recreateWorkspace(workspace: Workspace): Promise<void> {
+    await execa("docker", ["rm", "-f", this.containerName(workspace, "dev")], { reject: false });
+    await this.runDevContainer(workspace, await this.imageForWorkspace(workspace), await this.targetNetwork(workspace));
+    await this.applyNetworkPolicy(workspace);
+    await this.startDependentServices(workspace);
+  }
+
   private async runDevContainer(workspace: Workspace, image: string, targetNetwork: string): Promise<void> {
     await execa("docker", [
       "run",
@@ -92,6 +99,13 @@ export class DockerProvider implements RuntimeProvider {
   async setupExec(input: ExecInput, workspace: Workspace): Promise<ExecResult> {
     const result = await this.execInSetupContainer(input, workspace);
     return result;
+  }
+
+  async clearSetupCache(workspace: Workspace): Promise<void> {
+    const images = new Set([workspaceSetupImage(workspace), workspace.setupCacheImage].filter((image): image is string => Boolean(image)));
+    for (const image of images) {
+      await execa("docker", ["image", "rm", "-f", image], { reject: false });
+    }
   }
 
   private async execInContainer(input: ExecInput, workspace: Workspace, options: { root: boolean }): Promise<ExecResult> {
