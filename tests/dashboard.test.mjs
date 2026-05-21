@@ -105,6 +105,28 @@ test("dashboard serves static app and local admin endpoints", async () => {
     const draftDetail = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`).then((response) => response.json());
     assert.equal(draftDetail.branchName, "vynodea/dashboard-draft");
     assert.match(draftDetail.diff, /DASHBOARD.md/);
+    await controller.writeFile({ path: "DASHBOARD.md", content: "dashboard smoke\nupdated draft\n" });
+    const updatedDraft = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}/update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((response) => response.json());
+    assert.match(updatedDraft.diff, /updated draft/);
+
+    await controller.gitCommitForWorkspace(workspace.id, "baseline for stash", undefined, true);
+    await controller.writeFile({ path: "STASH.md", content: "stash this\n" });
+    const stash = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/git-stashes`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ message: "dashboard stash", includeUntracked: true })
+    }).then((response) => response.json());
+    assert.equal(stash.ref, "stash@{0}");
+    const stashes = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/git-stashes`).then((response) => response.json());
+    assert.equal(stashes.length, 1);
+    const stashDiff = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/git-stashes/show?ref=${encodeURIComponent(stash.ref)}`).then((response) => response.text());
+    assert.match(stashDiff, /STASH.md/);
+    const droppedStash = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/git-stashes/drop`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ref: stash.ref })
+    }).then((response) => response.json());
+    assert.match(droppedStash.output, /Dropped/);
 
     const deletedDraft = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`, { method: "DELETE" }).then((response) => response.json());
     assert.equal(deletedDraft.ok, true);

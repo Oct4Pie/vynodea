@@ -1081,6 +1081,73 @@ runtime
     await execa("docker", ["exec", "-it", runtimeContainerName(workspace, options.service), "bash"], { stdio: "inherit" });
   });
 
+const gitCli = program.command("git").description("Manage Git state for the active workspace.");
+const gitStashCli = gitCli.command("stash").description("Save, inspect, apply, and drop workspace stashes.");
+
+gitStashCli
+  .command("push")
+  .alias("save")
+  .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+  .option("--message <message>", "Stash message")
+  .option("--include-untracked", "Include untracked files")
+  .option("--json", "Print JSON output")
+  .description("Create a git stash for the workspace.")
+  .action(async (options: { workspace?: string; message?: string; includeUntracked?: boolean; json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+    const stash = await controller.gitStash({ workspaceId, message: options.message, includeUntracked: options.includeUntracked });
+    if (options.json) console.log(JSON.stringify(stash, null, 2));
+    else printSuccess(`Saved ${stash.ref}: ${stash.message}`);
+  });
+
+gitStashCli
+  .command("list")
+  .alias("ls")
+  .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+  .option("--json", "Print JSON output")
+  .description("List git stashes for the workspace.")
+  .action(async (options: { workspace?: string; json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+    const stashes = await controller.gitStashList({ workspaceId });
+    if (options.json) console.log(JSON.stringify(stashes, null, 2));
+    else printGitStashes(stashes);
+  });
+
+gitStashCli
+  .command("show")
+  .argument("[ref]", "Stash ref", "stash@{0}")
+  .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+  .option("--max-bytes <bytes>", "Maximum output bytes", "1000000")
+  .description("Show a stash patch.")
+  .action(async (ref: string, options: { workspace?: string; maxBytes: string }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+    process.stdout.write(await controller.gitStashShow({ workspaceId, ref, maxBytes: parsePositiveIntegerOption(options.maxBytes, "--max-bytes") }));
+  });
+
+gitStashCli
+  .command("pop")
+  .argument("[ref]", "Stash ref", "stash@{0}")
+  .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Apply and remove a git stash.")
+  .action(async (ref: string, options: { workspace?: string }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+    process.stdout.write(await controller.gitStashPop({ workspaceId, ref }));
+  });
+
+gitStashCli
+  .command("drop")
+  .argument("[ref]", "Stash ref", "stash@{0}")
+  .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Delete a git stash without applying it.")
+  .action(async (ref: string, options: { workspace?: string }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+    process.stdout.write(await controller.gitStashDrop({ workspaceId, ref }));
+  });
+
 const template = program.command("template", { hidden: true }).description("Manage workspace templates.");
 
 template
@@ -1411,6 +1478,27 @@ githubPrDraft
   .action(async (draftId: string) => {
     const controller = createRuntimeController();
     console.log(JSON.stringify(await controller.deletePullRequestDraft({ draftId }), null, 2));
+  });
+
+githubPrDraft
+  .command("update")
+  .argument("<draftId>", "Internal PR draft id")
+  .option("--title <title>", "Update draft title")
+  .option("--description <description>", "Update draft description")
+  .option("--branch <branch>", "Update suggested PR branch name")
+  .option("--target-branch <branch>", "Update target branch")
+  .option("--path <path...>", "Workspace-relative paths to include. Omit to keep existing scope.")
+  .description("Refresh a local PR draft's stored diff from current workspace changes.")
+  .action(async (draftId: string, options: { title?: string; description?: string; branch?: string; targetBranch?: string; path?: string[] }) => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.updatePullRequestDraft({
+      draftId,
+      title: options.title,
+      description: options.description,
+      branchName: options.branch,
+      targetBranch: options.targetBranch,
+      paths: options.path
+    }), null, 2));
   });
 
 githubPrDraft
@@ -1835,6 +1923,17 @@ function printSourceStatus(status: Record<string, any>): void {
     ["Safe to refresh", status.safeToRefresh ? "yes" : "no"],
     ["Recommended", status.recommendedNextAction ?? ""]
   ]);
+}
+
+function printGitStashes(stashes: Array<Record<string, any>>): void {
+  if (!stashes.length) {
+    printNote("No git stashes found.");
+    return;
+  }
+  printColumnTable(
+    ["REF", "MESSAGE"],
+    stashes.map((stash) => [String(stash.ref ?? ""), String(stash.message ?? "")])
+  );
 }
 
 function printSetupCacheTable(caches: Array<Record<string, any>>): void {

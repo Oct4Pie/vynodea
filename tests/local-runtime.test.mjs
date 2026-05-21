@@ -1272,6 +1272,11 @@ test("pull request drafts capture normalized branch metadata and workspace diff"
 
     const detail = await controller.getPullRequestDraft({ draftId: draft.id });
     assert.match(detail.diff, /new feature/);
+    await controller.writeFile({ path: "src/feature.txt", content: "updated feature\n" });
+    const updatedDraft = await controller.updatePullRequestDraft({ draftId: draft.id });
+    assert.match(updatedDraft.diff, /updated feature/);
+    assert.equal(updatedDraft.baseSha, draft.baseSha);
+    assert.equal(updatedDraft.lifecycleStatus, "local_draft");
 
     const deleted = await controller.deletePullRequestDraft({ draftId: draft.id });
     assert.equal(deleted.ok, true);

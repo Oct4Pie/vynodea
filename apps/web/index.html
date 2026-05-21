@@ -383,6 +383,22 @@
                       <button type="button" id="ws-refresh-origin">Refresh GitHub Source</button>
                     </div>
                   </section>
+                  <section class="panel">
+                    <div class="panel-header"><div><h2>Stashes</h2><p class="panel-note">Save local changes before refresh, inspect patches, or restore them later.</p></div><span id="ws-stash-count" class="badge">0</span></div>
+                    <form id="ws-stash-form" class="form-grid">
+                      <div>
+                        <label class="field-label" for="stash-message">Message</label>
+                        <input id="stash-message" name="message" autocomplete="off" placeholder="optional stash note">
+                      </div>
+                      <label class="checkbox-line">
+                        <input id="stash-include-untracked" name="includeUntracked" type="checkbox" checked>
+                        <span>Include untracked files</span>
+                      </label>
+                      <div></div>
+                      <button type="submit" class="btn-primary">Stash Changes</button>
+                    </form>
+                    <div id="ws-stashes" class="list"></div>
+                  </section>
                 </div>
                 <section class="panel output-panel">
                   <div class="panel-header">

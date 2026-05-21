@@ -608,6 +608,24 @@ async function handleAdminRequest(input: {
     return;
   }
 
+  const prDraftUpdateMatch = input.url.pathname.match(/^\/admin\/pr-drafts\/([^/]+)\/update$/);
+  if (input.req.method === "POST" && prDraftUpdateMatch) {
+    const body = await readJson(input.req);
+    sendJson(
+      input.res,
+      200,
+      await input.controller.updatePullRequestDraft({
+        draftId: decodeURIComponent(prDraftUpdateMatch[1]),
+        title: optionalString(body.title),
+        description: optionalString(body.description),
+        branchName: optionalString(body.branchName),
+        targetBranch: optionalString(body.targetBranch),
+        paths: Array.isArray(body.paths) ? body.paths.filter((item): item is string => typeof item === "string") : undefined
+      })
+    );
+    return;
+  }
+
   const prDraftPublishMatch = input.url.pathname.match(/^\/admin\/pr-drafts\/([^/]+)\/publish$/);
   if (input.req.method === "POST" && prDraftPublishMatch) {
     const body = await readJson(input.req);
@@ -640,6 +658,43 @@ async function handleAdminRequest(input: {
   const workspaceGitBranchMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-branch$/);
   if (input.req.method === "GET" && workspaceGitBranchMatch) {
     sendJson(input.res, 200, await input.controller.gitBranchForWorkspace(decodeURIComponent(workspaceGitBranchMatch[1])));
+    return;
+  }
+
+  const workspaceGitStashesMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-stashes$/);
+  if (workspaceGitStashesMatch) {
+    const workspaceId = decodeURIComponent(workspaceGitStashesMatch[1]);
+    if (input.req.method === "GET") {
+      sendJson(input.res, 200, await input.controller.gitStashList({ workspaceId }));
+      return;
+    }
+    if (input.req.method === "POST") {
+      const body = await readJson(input.req);
+      sendJson(input.res, 200, await input.controller.gitStash({ workspaceId, message: optionalString(body.message), includeUntracked: body.includeUntracked === true }));
+      return;
+    }
+  }
+
+  const workspaceGitStashShowMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-stashes\/show$/);
+  if (input.req.method === "GET" && workspaceGitStashShowMatch) {
+    const maxBytes = Number(input.url.searchParams.get("maxBytes") ?? "1000000");
+    sendText(input.res, 200, await input.controller.gitStashShow({
+      workspaceId: decodeURIComponent(workspaceGitStashShowMatch[1]),
+      ref: optionalString(input.url.searchParams.get("ref")),
+      maxBytes: Number.isFinite(maxBytes) ? maxBytes : undefined
+    }), "text/plain; charset=utf-8");
+    return;
+  }
+
+  const workspaceGitStashActionMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-stashes\/(pop|drop)$/);
+  if (input.req.method === "POST" && workspaceGitStashActionMatch) {
+    const body = await readJson(input.req);
+    const workspaceId = decodeURIComponent(workspaceGitStashActionMatch[1]);
+    const ref = optionalString(body.ref);
+    const output = workspaceGitStashActionMatch[2] === "pop"
+      ? await input.controller.gitStashPop({ workspaceId, ref })
+      : await input.controller.gitStashDrop({ workspaceId, ref });
+    sendJson(input.res, 200, { output });
     return;
   }
 

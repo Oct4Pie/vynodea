@@ -137,6 +137,11 @@ const refs: JsonRecord = {
   wsGitInfo: byId("ws-git-info"),
   wsGitStatus: byId("ws-git-status"),
   wsCommitForm: byId("ws-commit-form"),
+  wsStashForm: byId("ws-stash-form"),
+  wsStashMessage: byId("stash-message"),
+  wsStashIncludeUntracked: byId("stash-include-untracked"),
+  wsStashCount: byId("ws-stash-count"),
+  wsStashes: byId("ws-stashes"),
   wsRefreshLocalChanges: byId("ws-refresh-local-changes"),
   githubStatus: byId("github-status"),
   githubRepoCount: byId("github-repo-count"),
@@ -258,6 +263,7 @@ function workspacePanelDeps() {
     closePreview,
     openPrDraftDetails,
     publishPrDraft,
+    updatePrDraft,
     deletePrDraft,
     openPrDraftList,
     selectedPrDraftId: state.selectedPrDraftId,
@@ -395,6 +401,7 @@ refs.wsProfileForm?.addEventListener("submit", (event) => void saveWorkspaceProf
 refs.wsSecretForm?.addEventListener("submit", (event) => void saveWorkspaceSecret(event));
 refs.wsSetupForm?.addEventListener("submit", (event) => void saveWorkspaceSetup(event));
 refs.wsMaintenanceForm?.addEventListener("submit", (event) => void saveWorkspaceMaintenance(event));
+refs.wsStashForm?.addEventListener("submit", (event) => void saveWorkspaceStash(event));
 refs.wsRunSetup?.addEventListener("click", (event) => void runWorkspaceSetup(event));
 refs.wsViewSetupLog?.addEventListener("click", (event) => void viewWorkspaceSetupLog(event));
 refs.wsClearSetupCache?.addEventListener("click", (event) => void clearWorkspaceSetupCache(event));
@@ -663,6 +670,7 @@ function renderWorkspaceDetail() {
   // Connections tab: GitHub source
   renderWsGithubSource(workspace, workspacePanelDeps(), state.workspaceSourceStatuses?.[workspace.id]);
   renderWsGithubSource({ ...workspace }, { ...workspacePanelDeps(), refs: { ...refs, wsGithubSource: refs.wsSourceSummary } }, state.workspaceSourceStatuses?.[workspace.id]);
+  renderWorkspaceStashes(workspace, state.workspaceSourceStatuses?.[workspace.id]);
   void ensureWorkspaceSourceStatus(workspace.id);
 
   // Git tab
@@ -675,17 +683,46 @@ async function renderGitTab(workspaceId) {
 
 async function ensureWorkspaceSourceStatus(workspaceId) {
   const workspace = findWorkspace(workspaceId);
-  if (!workspace?.source) return;
+  if (!workspace) return;
   try {
     const status = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/source-status`);
     state.workspaceSourceStatuses[workspaceId] = status;
     if (state.currentWorkspaceId === workspaceId) {
       renderWsGithubSource(workspace, workspacePanelDeps(), status);
       renderWsGithubSource({ ...workspace }, { ...workspacePanelDeps(), refs: { ...refs, wsGithubSource: refs.wsSourceSummary } }, status);
+      renderWorkspaceStashes(workspace, status);
     }
   } catch (error) {
     state.workspaceSourceStatuses[workspaceId] = { recommendedNextAction: errorMessage(error) };
+    if (state.currentWorkspaceId === workspaceId) renderWorkspaceStashes(workspace, state.workspaceSourceStatuses[workspaceId]);
   }
+}
+
+function renderWorkspaceStashes(workspace, sourceStatus = null) {
+  const stashes = Array.isArray(sourceStatus?.stashes) ? sourceStatus.stashes : [];
+  const hasError = Boolean(sourceStatus?.recommendedNextAction && !Array.isArray(sourceStatus?.stashes));
+  refs.wsStashCount.textContent = hasError ? "error" : String(stashes.length);
+  refs.wsStashCount.className = `badge ${hasError ? "danger" : stashes.length ? "warn" : "muted"}`;
+  if (hasError) {
+    refs.wsStashes.replaceChildren(p("empty", sourceStatus.recommendedNextAction));
+    return;
+  }
+  refs.wsStashes.replaceChildren(
+    ...stashes.map((stash) =>
+      item([
+        row([
+          titleLine(stash.ref, [badge("stash", "warn")]),
+          div("actions", [
+            actionButton("Show", (event) => void showWorkspaceStash(String(stash.ref), event.currentTarget)),
+            actionButton("Pop", (event) => void popWorkspaceStash(String(stash.ref), event.currentTarget), "primary"),
+            actionButton("Drop", (event) => void dropWorkspaceStash(String(stash.ref), event.currentTarget), "danger")
+          ])
+        ]),
+        meta(stash.message ?? "No stash message.")
+      ])
+    )
+  );
+  if (!stashes.length) refs.wsStashes.append(p("empty", `No stashes for ${workspace.name}.`));
 }
 
 function clearSourceStatus(workspaceId) {
@@ -707,6 +744,57 @@ async function commitAllWorkspace() {
 
 async function refreshOriginWorkspace() {
   return workspaceGitActions.refreshOriginWorkspace(workspaceGitActionDeps());
+}
+
+async function saveWorkspaceStash(event) {
+  event.preventDefault();
+  const workspaceId = state.currentWorkspaceId;
+  if (!workspaceId) return;
+  await withLoading(event.submitter, async () => {
+    await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/git-stashes`, {
+      message: String(refs.wsStashMessage.value ?? ""),
+      includeUntracked: Boolean(refs.wsStashIncludeUntracked.checked)
+    });
+    refs.wsStashMessage.value = "";
+    clearSourceStatus(workspaceId);
+    toast("Changes stashed.", "success");
+    await loadSummary();
+  }, actionLockKey("workspace-stash", workspaceId));
+}
+
+async function showWorkspaceStash(ref, target) {
+  const workspaceId = state.currentWorkspaceId;
+  if (!workspaceId) return;
+  await withLoading(target, async () => {
+    const text = await fetchText(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/git-stashes/show?ref=${encodeURIComponent(String(ref))}`);
+    setOutput(`Stash ${ref}`, text || "No stash diff.");
+  }, actionLockKey("workspace-stash-show", workspaceId, ref));
+}
+
+async function popWorkspaceStash(ref, target) {
+  const workspaceId = state.currentWorkspaceId;
+  if (!workspaceId) return;
+  if (!(await confirmAction({ title: `Pop ${ref}?`, message: "This applies the stash to the workspace and removes it from the stash list. Conflicts may require manual resolution.", confirmLabel: "Pop stash", tone: "danger" }))) return;
+  await withLoading(target, async () => {
+    const result = await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/git-stashes/pop`, { ref });
+    setOutput(`Popped ${ref}`, result.output ?? "");
+    clearSourceStatus(workspaceId);
+    toast("Stash popped.", "success");
+    await loadSummary();
+  }, actionLockKey("workspace-stash-pop", workspaceId, ref));
+}
+
+async function dropWorkspaceStash(ref, target) {
+  const workspaceId = state.currentWorkspaceId;
+  if (!workspaceId) return;
+  if (!(await confirmAction({ title: `Drop ${ref}?`, message: "This permanently removes the stash entry without applying it.", confirmLabel: "Drop stash", tone: "danger" }))) return;
+  await withLoading(target, async () => {
+    const result = await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/git-stashes/drop`, { ref });
+    setOutput(`Dropped ${ref}`, result.output ?? "");
+    clearSourceStatus(workspaceId);
+    toast("Stash dropped.", "success");
+    await loadSummary();
+  }, actionLockKey("workspace-stash-drop", workspaceId, ref));
 }
 
 function renderWorkspaceProfile(workspace) {
@@ -1177,6 +1265,17 @@ async function createWorkspacePrDraft(event) {
 
 async function publishPrDraft(draftId) {
   return publishPrDraftAction(String(draftId), prDraftActionDeps());
+}
+
+async function updatePrDraft(draftId, target) {
+  await withLoading(target, async () => {
+    const draft = await postJson(`/admin/pr-drafts/${encodeURIComponent(String(draftId))}/update`, {});
+    state.selectedPrDraft = draft;
+    state.selectedPrDraftLoadingId = null;
+    toast("PR draft updated from workspace changes.", "success");
+    await loadSummary();
+    renderPrDraftDetailPage();
+  }, actionLockKey("update-pr", draftId));
 }
 
 async function createWorkspace(event) {

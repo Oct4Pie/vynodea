@@ -2164,6 +2164,47 @@ export class RuntimeController {
     };
   }
 
+  async updatePullRequestDraft(input: { draftId: string; title?: string; description?: string; branchName?: string; targetBranch?: string; paths?: string[] }): Promise<PullRequestDraft & { diff: string; warnings: string[]; lifecycleStatus: "local_draft"; includedPaths?: string[]; excludedPaths: string[]; headSha: string }> {
+    const state = await this.store.read();
+    const draft = state.pullRequestDrafts.find((item) => item.id === input.draftId);
+    if (!draft) throw new NotFoundError(`PR draft not found: ${input.draftId}`);
+    if (draft.status === "published") throw new PolicyDeniedError("Published PR drafts cannot be updated from the workspace. Create a new draft for follow-up changes.");
+    const workspace = this.findWorkspace(state, draft.workspaceId);
+    await ensureRuntimeGitExcludes(workspace.repoPath);
+    if (input.title !== undefined) {
+      const title = input.title.trim();
+      if (!title) throw new PolicyDeniedError("PR draft title cannot be empty.");
+      draft.title = title;
+    }
+    if (input.description !== undefined) draft.description = input.description.trim();
+    if (input.branchName !== undefined) draft.branchName = normalizePrBranchName(input.branchName || draft.title, workspace.id);
+    if (input.targetBranch !== undefined) draft.targetBranch = normalizeTargetBranch(input.targetBranch);
+    if (input.paths !== undefined) draft.paths = input.paths.length ? input.paths.map(normalizeWorkspaceRelativePath) : undefined;
+    const diff = await this.diffForDraft(workspace, draft.paths, draft.baseSha);
+    await fs.mkdir(path.dirname(draft.diffPath), { recursive: true });
+    await fs.writeFile(draft.diffPath, diff, "utf8");
+    const diffPaths = diffPathNames(diff);
+    const excludedPaths = (await runtimeArtifactStatusPaths(workspace.repoPath)).filter((filePath) => !draft.paths?.includes(filePath));
+    const generatedArtifactGroups = generatedArtifactGroupsForPaths(diffPaths);
+    draft.generatedArtifactGroups = generatedArtifactGroups.length ? generatedArtifactGroups : undefined;
+    draft.updatedAt = new Date().toISOString();
+    await this.store.write(state);
+    const headSha = await this.gitHeadSha(workspace);
+    return {
+      ...draft,
+      diff,
+      warnings: [
+        ...(diff.trim() ? [] : ["No diff was captured for this draft."]),
+        ...(excludedPaths.length ? [`Runtime artifact paths were excluded: ${excludedPaths.join(", ")}`] : []),
+        ...(generatedArtifactGroups.length ? ["Generated JavaScript/map artifacts were grouped in generatedArtifactGroups."] : [])
+      ],
+      lifecycleStatus: "local_draft",
+      includedPaths: draft.paths,
+      excludedPaths,
+      headSha
+    };
+  }
+
   async deletePullRequestDraft(input: { draftId: string }): Promise<{ ok: true; draftId: string; workspaceId: string }> {
     const state = await this.store.read();
     const draftIndex = state.pullRequestDrafts.findIndex((item) => item.id === input.draftId);
@@ -2543,17 +2584,19 @@ export class RuntimeController {
     return gitStashList(workspace.repoPath);
   }
 
-  async gitStashShow(input: { ref?: string; maxBytes?: number } = {}): Promise<string> {
-    const workspace = await this.currentWorkspace();
+  async gitStashShow(input: { ref?: string; maxBytes?: number; workspaceId?: string } = {}): Promise<string> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
-    const result = await execa("git", ["stash", "show", "--patch", "--stat", ref], { cwd: workspace.repoPath, reject: false, maxBuffer: input.maxBytes ?? 1_000_000 });
+    const result = await execa("git", ["stash", "show", "--include-untracked", "--patch", "--stat", ref], { cwd: workspace.repoPath, reject: false, maxBuffer: input.maxBytes ?? 1_000_000 });
     if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git stash show failed");
     return result.stdout;
   }
 
-  async gitStashPop(input: { ref?: string } = {}): Promise<string> {
-    const workspace = await this.currentWorkspace();
+  async gitStashPop(input: { ref?: string; workspaceId?: string } = {}): Promise<string> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     const result = await execa("git", ["stash", "pop", ref], { cwd: workspace.repoPath, reject: false });
@@ -2561,8 +2604,9 @@ export class RuntimeController {
     return result.stdout || result.stderr;
   }
 
-  async gitStashDrop(input: { ref?: string } = {}): Promise<string> {
-    const workspace = await this.currentWorkspace();
+  async gitStashDrop(input: { ref?: string; workspaceId?: string } = {}): Promise<string> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     const result = await execa("git", ["stash", "drop", ref], { cwd: workspace.repoPath, reject: false });

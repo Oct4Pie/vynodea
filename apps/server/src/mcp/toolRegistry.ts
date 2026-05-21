@@ -1499,7 +1499,7 @@ function registerCompactTools(
     "Use GitHub-connected repository sources without exposing remotes or GitHub credentials to the agent. List dashboard-included repos, inspect remote branches read-only, prepare or refresh a single-branch local workspace, and manage local PR draft metadata/diffs. Publishing a draft to GitHub is a separate dashboard/API action.",
     {
       action: z
-        .enum(["status", "source_status", "list_repos", "list_branches", "add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "list_pr_drafts", "get_pr_draft", "delete_pr_draft"])
+        .enum(["status", "source_status", "list_repos", "list_branches", "add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "list_pr_drafts", "get_pr_draft", "delete_pr_draft"])
         .describe("GitHub integration operation to perform."),
       repoSourceId: z.string().optional().describe("ID of a GitHub repository included in this runtime."),
       workspaceId: z.string().optional(),
@@ -1575,13 +1575,23 @@ function registerCompactTools(
         case "get_pr_draft":
           requireScope("github:read");
           return json(await controller.getPullRequestDraft({ draftId: required(args.draftId, "draftId") }));
+        case "update_pr_draft":
+          requireScope("github:pr_draft");
+          return json(await controller.updatePullRequestDraft({
+            draftId: required(args.draftId, "draftId"),
+            title: args.title,
+            description: args.description,
+            branchName: args.branchName,
+            targetBranch: args.targetBranch,
+            paths: args.paths
+          }));
         case "delete_pr_draft":
           requireScope("github:pr_draft");
           return json(await controller.deletePullRequestDraft({ draftId: required(args.draftId, "draftId") }));
       }
       throw new PolicyDeniedError(`Unsupported github.manage action: ${args.action}`);
     },
-    (args) => (["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "delete_pr_draft"].includes(args.action) ? "medium" : "safe")
+    (args) => (["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "delete_pr_draft"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(

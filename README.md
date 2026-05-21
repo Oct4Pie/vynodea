@@ -111,7 +111,12 @@ vynodea github source-status
 vynodea github refresh --local-changes stash
 vynodea github pr-draft list
 vynodea github pr-draft show prdraft_...
+vynodea github pr-draft update prdraft_...
 vynodea github pr-draft delete prdraft_...
+vynodea git stash list
+vynodea git stash push --message "before refresh" --include-untracked
+vynodea git stash show stash@{0}
+vynodea git stash pop stash@{0}
 ```
 
 ## MCP Runtime

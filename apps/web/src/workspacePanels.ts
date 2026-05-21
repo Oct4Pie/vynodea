@@ -14,6 +14,7 @@ export interface WorkspacePanelDeps {
   closePreview: (previewId: string) => Promise<unknown>;
   openPrDraftDetails: (draftId: string) => Promise<unknown>;
   publishPrDraft: (draftId: string) => Promise<unknown>;
+  updatePrDraft: (draftId: string, target?: LoadingTarget) => Promise<unknown>;
   deletePrDraft: (draftId: string, target?: LoadingTarget) => Promise<unknown>;
   openPrDraftList: () => void;
   selectedPrDraftId?: string | null;
@@ -135,6 +136,7 @@ export function renderWsPrDraftDetail(summary: JsonRecord, deps: WorkspacePanelD
           : draft.publishedUrl
             ? linkButton("Open PR", draft.publishedUrl)
             : null,
+        draft.status === "draft" ? actionButton("Update from Workspace", (event) => void deps.updatePrDraft(draftId, event.currentTarget)) : null,
         actionButton("Delete", (event) => void deps.deletePrDraft(draftId, event.currentTarget), "danger")
       ])
     ]),
@@ -169,8 +171,13 @@ export function renderWsPrDraftDetail(summary: JsonRecord, deps: WorkspacePanelD
     detail("Published Branch", draft.publishedBranch ?? "not published"),
     detail("Published Head", draft.publishedHeadSha ?? "not published"),
     detail("Published At", draft.publishedAt ? formatDate(draft.publishedAt) : "not published"),
+    detail("Current Head", draft.headSha ?? "not checked"),
+    detail("Lifecycle", draft.lifecycleStatus ?? (draft.status === "published" ? "published" : "local_draft")),
     detail("Base Outdated", draft.baseOutdated === undefined ? "not checked" : draft.baseOutdated ? "yes" : "no"),
     detail("Conflict Check", draft.conflictCheck ?? "not checked"),
+    detail("Included Paths", draft.includedPaths?.length ? draft.includedPaths.join(", ") : "entire workspace diff"),
+    detail("Excluded Paths", draft.excludedPaths?.length ? draft.excludedPaths.join(", ") : "none"),
+    detail("Warnings", draft.warnings?.length ? draft.warnings.join(" / ") : "none"),
     detail("Generated Groups", draft.generatedArtifactGroups?.length ? String(draft.generatedArtifactGroups.length) : "none"),
     detail("Description", draft.description || "No description provided.")
   ]);
