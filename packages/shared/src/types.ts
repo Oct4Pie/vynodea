@@ -96,6 +96,8 @@ export interface ManagedProcess {
   portHint?: number;
   urlHint?: string;
   startNote?: string;
+  lifecycleNote?: string;
+  runtimeOwned?: boolean;
   stopToolCall?: { tool: "exec.manage"; arguments: { action: "stop"; processId: string } };
   logsToolCall?: { tool: "exec.manage"; arguments: { action: "logs"; processId: string } };
 }

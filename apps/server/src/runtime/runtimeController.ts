@@ -552,6 +552,8 @@ export class RuntimeController {
   async startWorkspace(workspaceId?: string): Promise<Workspace> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensurePackageManagerShims(workspace.repoPath);
     await this.provider.startWorkspace(workspace);
     workspace.status = "running";
     workspace.lastUsedAt = new Date().toISOString();
@@ -1096,6 +1098,7 @@ export class RuntimeController {
       startedAt: new Date().toISOString(),
       logPath,
       ...processHints(cmd),
+      runtimeOwned: true,
       stopToolCall: { tool: "exec.manage", arguments: { action: "stop", processId } },
       logsToolCall: { tool: "exec.manage", arguments: { action: "logs", processId } }
     };
@@ -1114,9 +1117,12 @@ export class RuntimeController {
 
   async listProcesses(input: { workspaceId?: string; all?: boolean } = {}): Promise<ManagedProcess[]> {
     const state = await this.store.read();
-    if (input.all) return state.processes.map(withProcessHints);
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
-    return state.processes.filter((processRecord) => processRecord.workspaceId === workspace.id).map(withProcessHints);
+    const workspace = input.all ? undefined : this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    await this.reconcileProcessRecords(state, workspace?.id);
+    if (input.all) return state.processes.map((processRecord) => withProcessHints(processRecord, this.runningProcesses.has(processRecord.id)));
+    return state.processes
+      .filter((processRecord) => processRecord.workspaceId === workspace?.id)
+      .map((processRecord) => withProcessHints(processRecord, this.runningProcesses.has(processRecord.id)));
   }
 
   async processLogs(input: { processId: string; maxBytes?: number }): Promise<string> {
@@ -2427,6 +2433,40 @@ export class RuntimeController {
     await this.store.write(state);
   }
 
+  private async reconcileProcessRecords(state: RuntimeState, workspaceId?: string): Promise<void> {
+    const now = new Date().toISOString();
+    let changed = false;
+    for (const processRecord of state.processes) {
+      if (workspaceId && processRecord.workspaceId !== workspaceId) continue;
+      if (processRecord.status !== "running") continue;
+
+      const child = this.runningProcesses.get(processRecord.id);
+      if (child && child.exitCode === null && !child.killed) {
+        if (processRecord.runtimeOwned !== true) {
+          processRecord.runtimeOwned = true;
+          changed = true;
+        }
+        continue;
+      }
+      if (child && child.exitCode !== null) {
+        processRecord.status = child.exitCode === 0 ? "exited" : "error";
+        processRecord.exitCode = child.exitCode;
+        processRecord.endedAt = now;
+        processRecord.runtimeOwned = false;
+        processRecord.lifecycleNote = "Process finished before the runtime reconciled the process list.";
+        changed = true;
+        continue;
+      }
+
+      processRecord.status = "unknown";
+      processRecord.endedAt = processRecord.endedAt ?? now;
+      processRecord.runtimeOwned = false;
+      processRecord.lifecycleNote = "Runtime no longer owns this process handle, usually because the runtime restarted. The process may still own its port; use cleanup or restart the service to reconcile it.";
+      changed = true;
+    }
+    if (changed) await this.store.write(state);
+  }
+
   private async assertWorkspaceQuota(workspace: Workspace): Promise<void> {
     const storage = await measureWorkspaceStorage(workspace, this.config.workspaceQuotaBytes);
     if (storage.repoBytes > storage.quotaBytes) {
@@ -2520,10 +2560,11 @@ function dashboardAuthForPreview(preview: Preview, state: RuntimeState): Pick<Pr
   };
 }
 
-function withProcessHints(processRecord: ManagedProcess): ManagedProcess {
+function withProcessHints(processRecord: ManagedProcess, runtimeOwned?: boolean): ManagedProcess {
   return {
     ...processHints(processRecord.cmd),
-    ...processRecord
+    ...processRecord,
+    ...(runtimeOwned === undefined ? {} : { runtimeOwned })
   };
 }
 

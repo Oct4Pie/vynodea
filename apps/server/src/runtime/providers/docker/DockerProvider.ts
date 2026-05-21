@@ -7,6 +7,8 @@ import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContai
 import type { RuntimeProvider } from "../../types.js";
 
 const previewPorts = [3000, 3001, 4173, 4174, 5173, 5174, 8000, 8080];
+const workspaceRuntimeBin = "/workspace/repo/.runtime/bin";
+const containerPath = `${workspaceRuntimeBin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 
 export class DockerProvider implements RuntimeProvider {
   constructor(
@@ -38,6 +40,7 @@ export class DockerProvider implements RuntimeProvider {
     const existing = await execa("docker", ["ps", "-a", "--filter", `name=^/${containerName}$`, "--format", "{{.Names}}"], { reject: false });
     if (existing.stdout.trim() === containerName) {
       await execa("docker", ["start", containerName]);
+      await this.installWorkspaceCommandShims(containerName);
       await this.applyNetworkPolicy(workspace);
       await this.startDependentServices(workspace);
       return;
@@ -53,6 +56,7 @@ export class DockerProvider implements RuntimeProvider {
       "--workdir",
       "/workspace/repo",
       ...buildDevContainerHardeningArgs(this.options),
+      ...workspaceEnvArgs(),
       ...cacheArgs(),
       "-v",
       `${workspace.repoPath}:/workspace/repo`,
@@ -61,6 +65,7 @@ export class DockerProvider implements RuntimeProvider {
       "sleep",
       "infinity"
     ]);
+    await this.installWorkspaceCommandShims(containerName);
     await this.applyNetworkPolicy(workspace);
     await this.startDependentServices(workspace);
   }
@@ -330,11 +335,33 @@ export class DockerProvider implements RuntimeProvider {
     await this.ensureNetwork(networkName);
     return networkName;
   }
+
+  private async installWorkspaceCommandShims(containerName: string): Promise<void> {
+    const script = [
+      "set -eu",
+      "mkdir -p /usr/local/bin",
+      "printf '%s\\n' '#!/bin/sh' 'exec /workspace/repo/.runtime/bin/pnpm \"$@\"' > /usr/local/bin/pnpm",
+      "printf '%s\\n' '#!/bin/sh' 'exec /workspace/repo/.runtime/bin/yarn \"$@\"' > /usr/local/bin/yarn",
+      "chmod +x /usr/local/bin/pnpm /usr/local/bin/yarn"
+    ].join("; ");
+    await execa("docker", ["exec", containerName, "sh", "-lc", script], { reject: false });
+  }
 }
 
 function envArgs(env: Record<string, string> | undefined): string[] {
   if (!env) return [];
   return Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
+}
+
+function workspaceEnvArgs(): string[] {
+  return [
+    "-e",
+    `PATH=${containerPath}`,
+    "-e",
+    "COREPACK_HOME=/workspace/repo/.corepack",
+    "-e",
+    "COREPACK_ENABLE_DOWNLOAD_PROMPT=0"
+  ];
 }
 
 function cacheArgs(): string[] {

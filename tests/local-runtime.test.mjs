@@ -499,8 +499,26 @@ test("process records include port and dashboard lifecycle hints", async () => {
     assert.equal(processRecord.portHint, 3000);
     assert.equal(processRecord.urlHint, "http://127.0.0.1:3000");
     assert.match(processRecord.startNote, /already owns this port/);
+    assert.equal(processRecord.runtimeOwned, true);
     const [listed] = await controller.listProcesses();
     assert.equal(listed.portHint, 3000);
+    assert.equal(listed.runtimeOwned, true);
+    await controller.cleanupProcesses({ processId: processRecord.id });
+  });
+});
+
+test("process listing reconciles records after runtime restart", async () => {
+  await withController(async (controller, config) => {
+    const workspace = await controller.createWorkspace({ name: "stale-process" });
+    const processRecord = await controller.startProcess({ cmd: "sleep 30" });
+
+    const restarted = new RuntimeController(config, new FakeProvider());
+    const [listed] = await restarted.listProcesses({ workspaceId: workspace.id });
+    assert.equal(listed.id, processRecord.id);
+    assert.equal(listed.status, "unknown");
+    assert.equal(listed.runtimeOwned, false);
+    assert.match(listed.lifecycleNote, /Runtime no longer owns this process handle/);
+
     await controller.cleanupProcesses({ processId: processRecord.id });
   });
 });
