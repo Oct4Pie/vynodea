@@ -29,6 +29,15 @@ class FakeProvider {
   }
   async exec(input) {
     this.execCalls.push(input);
+    if (input.cmd === "fail-maintenance") {
+      return {
+        exitCode: 2,
+        stdout: "",
+        stderr: "maintenance failed",
+        timedOut: false,
+        risk: "safe"
+      };
+    }
     if (input.cmd === "print-secret") {
       return {
         exitCode: 0,
@@ -565,6 +574,25 @@ test("workspace setup logs cache clearing and recreate controls are explicit", a
     assert.equal(pruned.removed.length, 1);
     const afterPrune = await controller.status(workspace.id);
     assert.equal(afterPrune.setupCacheStatus, "empty");
+  });
+});
+
+test("workspace maintenance scripts run before commands and can block on failure", async () => {
+  await withController(async (controller, _config, provider) => {
+    const workspace = await controller.createWorkspace({ name: "maintenance" });
+    await controller.updateWorkspaceMaintenance({ workspaceId: workspace.id, script: "echo maintain", enabled: true, failurePolicy: "continue" });
+    const result = await controller.exec({ workspaceId: workspace.id, cmd: "echo task" });
+    assert.equal(result.exitCode, 0);
+    assert.equal(provider.execCalls.at(-2).cmd, "echo maintain");
+    assert.equal(provider.execCalls.at(-2).env.VYNODEA_MAINTENANCE_TRIGGER, "exec");
+    assert.equal(provider.execCalls.at(-1).cmd, "echo task");
+    const log = await controller.workspaceMaintenanceLog({ workspaceId: workspace.id });
+    assert.match(log.content, /echo maintain/);
+    const doctor = await controller.workspaceSetupDoctor({ workspaceId: workspace.id });
+    assert.ok(doctor.checks.some((check) => check.label === "Maintenance script" && /enabled/.test(check.detail)));
+
+    await controller.updateWorkspaceMaintenance({ workspaceId: workspace.id, script: "fail-maintenance", enabled: true, failurePolicy: "fail" });
+    await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo blocked" }), /Workspace maintenance failed/);
   });
 });
 

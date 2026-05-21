@@ -97,12 +97,14 @@ export class StateStore {
         `insert into workspaces (
           id, project_id, name, slug, runtime_provider, root_path, repo_path, status,
           network_policy, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
+          maintenance_script, maintenance_script_enabled, maintenance_failure_policy,
           setup_package_presets_json, setup_packages_json, setup_secret_names_json,
           setup_cache_enabled, setup_cache_image, setup_cache_created_at, setup_cache_status, setup_cache_stale_reason, setup_cache_fingerprint,
           runtime_profile_applied_fingerprint,
           setup_last_status, setup_last_run_at, setup_last_exit_code, setup_last_log_path,
+          maintenance_last_status, maintenance_last_run_at, maintenance_last_exit_code, maintenance_last_log_path,
           created_at, last_used_at
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const workspace of state.workspaces) {
         insertWorkspace.run(
@@ -121,6 +123,9 @@ export class StateStore {
           workspace.networkName ?? null,
           workspace.setupScript ?? null,
           workspace.setupScriptEnabled ? 1 : 0,
+          workspace.maintenanceScript ?? null,
+          workspace.maintenanceScriptEnabled ? 1 : 0,
+          workspace.maintenanceFailurePolicy ?? null,
           JSON.stringify(workspace.setupPackagePresets ?? []),
           JSON.stringify(workspace.setupPackages ?? []),
           JSON.stringify(workspace.setupSecretNames ?? []),
@@ -135,6 +140,10 @@ export class StateStore {
           workspace.setupLastRunAt ?? null,
           workspace.setupLastExitCode ?? null,
           workspace.setupLastLogPath ?? null,
+          workspace.maintenanceLastStatus ?? null,
+          workspace.maintenanceLastRunAt ?? null,
+          workspace.maintenanceLastExitCode ?? null,
+          workspace.maintenanceLastLogPath ?? null,
           workspace.createdAt,
           workspace.lastUsedAt
         );
@@ -308,6 +317,9 @@ export class StateStore {
   private applyLightweightMigrations(db: Database): void {
     addColumnIfMissing(db, "workspaces", "setup_script", "text");
     addColumnIfMissing(db, "workspaces", "setup_script_enabled", "integer not null default 0");
+    addColumnIfMissing(db, "workspaces", "maintenance_script", "text");
+    addColumnIfMissing(db, "workspaces", "maintenance_script_enabled", "integer not null default 0");
+    addColumnIfMissing(db, "workspaces", "maintenance_failure_policy", "text");
     addColumnIfMissing(db, "workspaces", "runtime_image", "text");
     addColumnIfMissing(db, "workspaces", "runtime_env_json", "text");
     addColumnIfMissing(db, "workspaces", "setup_package_presets_json", "text");
@@ -324,6 +336,10 @@ export class StateStore {
     addColumnIfMissing(db, "workspaces", "setup_last_run_at", "text");
     addColumnIfMissing(db, "workspaces", "setup_last_exit_code", "integer");
     addColumnIfMissing(db, "workspaces", "setup_last_log_path", "text");
+    addColumnIfMissing(db, "workspaces", "maintenance_last_status", "text");
+    addColumnIfMissing(db, "workspaces", "maintenance_last_run_at", "text");
+    addColumnIfMissing(db, "workspaces", "maintenance_last_exit_code", "integer");
+    addColumnIfMissing(db, "workspaces", "maintenance_last_log_path", "text");
     addColumnIfMissing(db, "pull_request_drafts", "published_url", "text");
     addColumnIfMissing(db, "pull_request_drafts", "published_number", "integer");
     addColumnIfMissing(db, "pull_request_drafts", "published_branch", "text");
@@ -416,6 +432,9 @@ function workspaceFromRow(row: unknown): Workspace {
     networkName: nullableString(record.network_name),
     setupScript: nullableString(record.setup_script),
     setupScriptEnabled: Boolean(record.setup_script_enabled),
+    maintenanceScript: nullableString(record.maintenance_script),
+    maintenanceScriptEnabled: Boolean(record.maintenance_script_enabled),
+    maintenanceFailurePolicy: nullableString(record.maintenance_failure_policy) === "fail" ? "fail" : "continue",
     setupPackagePresets: parseStringArray(nullableString(record.setup_package_presets_json)),
     setupPackages: parseStringArray(nullableString(record.setup_packages_json)),
     setupSecretNames: parseStringArray(nullableString(record.setup_secret_names_json)),
@@ -430,6 +449,10 @@ function workspaceFromRow(row: unknown): Workspace {
     setupLastRunAt: nullableString(record.setup_last_run_at),
     setupLastExitCode: nullableNumber(record.setup_last_exit_code) ?? null,
     setupLastLogPath: nullableString(record.setup_last_log_path),
+    maintenanceLastStatus: nullableString(record.maintenance_last_status) as Workspace["maintenanceLastStatus"],
+    maintenanceLastRunAt: nullableString(record.maintenance_last_run_at),
+    maintenanceLastExitCode: nullableNumber(record.maintenance_last_exit_code) ?? null,
+    maintenanceLastLogPath: nullableString(record.maintenance_last_log_path),
     createdAt: stringValue(record.created_at),
     lastUsedAt: stringValue(record.last_used_at)
   };

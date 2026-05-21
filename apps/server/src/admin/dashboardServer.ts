@@ -356,6 +356,12 @@ async function handleAdminRequest(input: {
     return;
   }
 
+  const workspaceSetupDoctorMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup\/doctor$/);
+  if (input.req.method === "GET" && workspaceSetupDoctorMatch) {
+    sendJson(input.res, 200, await input.controller.workspaceSetupDoctor({ workspaceId: decodeURIComponent(workspaceSetupDoctorMatch[1]) }));
+    return;
+  }
+
   const workspaceSetupLogMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup\/log$/);
   if (input.req.method === "GET" && workspaceSetupLogMatch) {
     const maxBytes = Number(input.url.searchParams.get("maxBytes") ?? "200000");
@@ -365,6 +371,42 @@ async function handleAdminRequest(input: {
       await input.controller.workspaceSetupLog({
         workspaceId: decodeURIComponent(workspaceSetupLogMatch[1]),
         maxBytes: Number.isFinite(maxBytes) ? maxBytes : undefined
+      })
+    );
+    return;
+  }
+
+  const workspaceMaintenanceMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/maintenance$/);
+  if (input.req.method === "POST" && workspaceMaintenanceMatch) {
+    const body = await readJson(input.req);
+    sendJson(
+      input.res,
+      200,
+      await input.controller.updateWorkspaceMaintenance({
+        workspaceId: decodeURIComponent(workspaceMaintenanceMatch[1]),
+        script: typeof body.script === "string" ? body.script : "",
+        enabled: body.enabled === true,
+        failurePolicy: body.failurePolicy === "fail" ? "fail" : "continue"
+      })
+    );
+    return;
+  }
+
+  const workspaceMaintenanceRunMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/maintenance\/run$/);
+  if (input.req.method === "POST" && workspaceMaintenanceRunMatch) {
+    sendJson(input.res, 200, await input.controller.runWorkspaceMaintenance({ workspaceId: decodeURIComponent(workspaceMaintenanceRunMatch[1]), force: true }));
+    return;
+  }
+
+  const workspaceMaintenanceLogMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/maintenance\/log$/);
+  if (input.req.method === "GET" && workspaceMaintenanceLogMatch) {
+    const maxBytes = Number(input.url.searchParams.get("maxBytes") ?? "200000");
+    sendJson(
+      input.res,
+      200,
+      await input.controller.workspaceMaintenanceLog({
+        workspaceId: decodeURIComponent(workspaceMaintenanceLogMatch[1]),
+        maxBytes: Number.isFinite(maxBytes) ? maxBytes : 200_000
       })
     );
     return;
@@ -687,6 +729,12 @@ async function handleAdminRequest(input: {
   if (input.req.method === "GET" && input.url.pathname === "/admin/processes") {
     const all = input.url.searchParams.get("all") !== "false";
     sendJson(input.res, 200, await input.controller.listProcesses({ all }));
+    return;
+  }
+
+  if (input.req.method === "POST" && input.url.pathname === "/admin/processes/cleanup") {
+    const body = (await readJson(input.req).catch(() => ({}))) as Record<string, unknown>;
+    sendJson(input.res, 200, await input.controller.cleanupProcesses({ processId: typeof body.processId === "string" ? body.processId : undefined }));
     return;
   }
 

@@ -15,6 +15,18 @@ export type NetworkPolicy = "offline" | "deps" | "dev" | "open";
 export type WorkspaceSetupStatus = "not_configured" | "skipped" | "running" | "success" | "failed";
 export type WorkspaceRuntimeProfileStatus = "applied" | "recreate_required";
 
+export interface WorkspaceSetupDoctorCheck {
+  level: "ok" | "warn" | "fail";
+  label: string;
+  detail?: string;
+}
+
+export interface WorkspaceSetupDoctor {
+  workspace?: Workspace;
+  checks: WorkspaceSetupDoctorCheck[];
+  nextActions: string[];
+}
+
 export interface SetupCacheEntry {
   image: string;
   imageId?: string;
@@ -53,6 +65,9 @@ export interface Workspace {
   networkName?: string;
   setupScript?: string;
   setupScriptEnabled?: boolean;
+  maintenanceScript?: string;
+  maintenanceScriptEnabled?: boolean;
+  maintenanceFailurePolicy?: "continue" | "fail";
   setupPackagePresets?: string[];
   setupPackages?: string[];
   setupSecretNames?: string[];
@@ -68,6 +83,10 @@ export interface Workspace {
   setupLastRunAt?: string;
   setupLastExitCode?: number | null;
   setupLastLogPath?: string;
+  maintenanceLastStatus?: WorkspaceSetupStatus;
+  maintenanceLastRunAt?: string;
+  maintenanceLastExitCode?: number | null;
+  maintenanceLastLogPath?: string;
   source?: WorkspaceSourceSummary;
 }
 

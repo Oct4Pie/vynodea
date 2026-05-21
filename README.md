@@ -95,9 +95,11 @@ vynodea runtime setup run
 vynodea runtime setup cache-list
 vynodea runtime setup cache-prune
 vynodea runtime setup doctor
+vynodea runtime maintenance set --script "corepack enable" --enabled
+vynodea runtime maintenance run
 ```
 
-User setup scripts run as the workspace user. Package presets and additional packages are installed by the runtime before the user script runs. Workspace secrets are write-only and can be injected into setup by name. When profile or setup inputs change, the dashboard marks cached setup images as stale and offers the direct repair actions: run setup, clear cache, or recreate runtime.
+User setup scripts run as the workspace user. Package presets and additional packages are installed by the runtime before the user script runs. Workspace secrets are write-only and can be injected into setup by name. Maintenance scripts run as the workspace user before commands and long-running processes, with a configurable continue-or-block failure policy. When profile or setup inputs change, the dashboard marks cached setup images as stale and offers the direct repair actions: run setup, clear cache, recreate runtime, run doctor, or cleanup stale process/cache state.
 
 GitHub workspace recovery and draft review are also available without opening the dashboard:
 

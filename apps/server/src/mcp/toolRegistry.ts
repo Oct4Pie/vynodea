@@ -1000,7 +1000,7 @@ function registerCompactTools(
     "workspace.manage",
     "Manage workspace lifecycle and recovery. Use this for creating or switching workspaces, checking the current workspace, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["list", "current", "create", "switch", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_clear_cache", "setup_cache_list", "setup_cache_prune", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
+      action: z.enum(["list", "current", "create", "switch", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_doctor", "maintenance_update", "maintenance_run", "maintenance_log", "setup_clear_cache", "setup_cache_list", "setup_cache_prune", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
@@ -1016,6 +1016,9 @@ function registerCompactTools(
       setupPackagePresets: z.array(z.string()).optional(),
       setupPackages: z.array(z.string()).optional(),
       setupSecretNames: z.array(z.string()).optional(),
+      maintenanceScript: z.string().optional(),
+      maintenanceEnabled: z.boolean().optional(),
+      maintenanceFailurePolicy: z.enum(["continue", "fail"]).optional(),
       setupCachePruneMode: z.enum(["stale", "all"]).default("stale"),
       approvalId: z.string().optional()
     },
@@ -1074,6 +1077,18 @@ function registerCompactTools(
         case "setup_log":
           requireScope("workspace:read");
           return boundedText(controller, (await controller.workspaceSetupLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-setup-log", extension: "log" });
+        case "setup_doctor":
+          requireScope("workspace:read");
+          return json(await controller.workspaceSetupDoctor({ workspaceId: args.workspaceId }));
+        case "maintenance_update":
+          requireScope("workspace:start");
+          return json(await controller.updateWorkspaceMaintenance({ workspaceId: args.workspaceId, script: args.maintenanceScript ?? "", enabled: args.maintenanceEnabled, failurePolicy: args.maintenanceFailurePolicy }));
+        case "maintenance_run":
+          requireScope("workspace:start");
+          return commandResult(controller, await controller.runWorkspaceMaintenance({ workspaceId: args.workspaceId, force: true }));
+        case "maintenance_log":
+          requireScope("workspace:read");
+          return boundedText(controller, (await controller.workspaceMaintenanceLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-maintenance-log", extension: "log" });
         case "setup_clear_cache":
           requireScope("workspace:start");
           return json(await controller.clearWorkspaceSetupCache({ workspaceId: args.workspaceId }));
@@ -1104,7 +1119,7 @@ function registerCompactTools(
       }
       throw new PolicyDeniedError(`Unsupported workspace.manage action: ${args.action}`);
     },
-    (args) => (["delete", "restore"].includes(args.action) || (args.action === "update_profile" && args.networkPolicy === "open") ? "high" : ["start", "stop", "recreate", "setup_run", "setup_clear_cache", "setup_cache_prune", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
+    (args) => (["delete", "restore"].includes(args.action) || (args.action === "update_profile" && args.networkPolicy === "open") ? "high" : ["start", "stop", "recreate", "setup_run", "maintenance_update", "maintenance_run", "setup_clear_cache", "setup_cache_prune", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(

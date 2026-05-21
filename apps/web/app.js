@@ -114,6 +114,16 @@ const refs = {
     wsRecreateRuntime: byId("ws-recreate-runtime"),
     wsSetupState: byId("ws-setup-state"),
     wsSetupDetails: byId("ws-setup-details"),
+    wsMaintenanceForm: byId("ws-maintenance-form"),
+    wsMaintenanceEnabled: byId("ws-maintenance-enabled"),
+    wsMaintenanceFailurePolicy: byId("ws-maintenance-failure-policy"),
+    wsMaintenanceScript: byId("ws-maintenance-script"),
+    wsRunMaintenance: byId("ws-run-maintenance"),
+    wsViewMaintenanceLog: byId("ws-view-maintenance-log"),
+    wsRunSetupDoctor: byId("ws-run-setup-doctor"),
+    wsMaintenanceState: byId("ws-maintenance-state"),
+    wsMaintenanceDetails: byId("ws-maintenance-details"),
+    wsSetupDoctor: byId("ws-setup-doctor"),
     wsDiffOutput: byId("ws-diff-output"),
     wsLoadDiff: byId("ws-load-diff"),
     wsGitInfo: byId("ws-git-info"),
@@ -159,6 +169,10 @@ const refs = {
     refreshSetupCaches: byId("refresh-setup-caches"),
     pruneSetupCaches: byId("prune-setup-caches"),
     pruneAllSetupCaches: byId("prune-all-setup-caches"),
+    cleanupProcesses: byId("cleanup-processes"),
+    cleanupStaleCaches: byId("cleanup-stale-caches"),
+    runtimeCleanupState: byId("runtime-cleanup-state"),
+    runtimeCleanupResult: byId("runtime-cleanup-result"),
     output: byId("output"),
     outputSubtitle: byId("output-subtitle"),
     settingsLoadDiff: byId("settings-load-diff")
@@ -343,6 +357,8 @@ refs.settingsLoadDiff?.addEventListener("click", () => void loadDiff());
 refs.refreshSetupCaches?.addEventListener("click", (event) => void loadSetupCaches(event.currentTarget));
 refs.pruneSetupCaches?.addEventListener("click", (event) => void pruneSetupCaches("stale", event.currentTarget));
 refs.pruneAllSetupCaches?.addEventListener("click", (event) => void pruneSetupCaches("all", event.currentTarget));
+refs.cleanupProcesses?.addEventListener("click", (event) => void cleanupRuntimeProcesses(event.currentTarget));
+refs.cleanupStaleCaches?.addEventListener("click", (event) => void pruneSetupCaches("stale", event.currentTarget));
 refs.wsLoadDiff?.addEventListener("click", () => void loadWorkspaceDiff());
 // Git tab actions
 refs.wsCommitForm?.addEventListener("submit", (event) => void commitWorkspace(event));
@@ -351,10 +367,14 @@ byId("ws-refresh-origin")?.addEventListener("click", () => void refreshOriginWor
 refs.wsProfileForm?.addEventListener("submit", (event) => void saveWorkspaceProfile(event));
 refs.wsSecretForm?.addEventListener("submit", (event) => void saveWorkspaceSecret(event));
 refs.wsSetupForm?.addEventListener("submit", (event) => void saveWorkspaceSetup(event));
+refs.wsMaintenanceForm?.addEventListener("submit", (event) => void saveWorkspaceMaintenance(event));
 refs.wsRunSetup?.addEventListener("click", (event) => void runWorkspaceSetup(event));
 refs.wsViewSetupLog?.addEventListener("click", (event) => void viewWorkspaceSetupLog(event));
 refs.wsClearSetupCache?.addEventListener("click", (event) => void clearWorkspaceSetupCache(event));
 refs.wsRecreateRuntime?.addEventListener("click", (event) => void recreateWorkspaceRuntime(event));
+refs.wsRunMaintenance?.addEventListener("click", (event) => void runWorkspaceMaintenance(event));
+refs.wsViewMaintenanceLog?.addEventListener("click", (event) => void viewWorkspaceMaintenanceLog(event));
+refs.wsRunSetupDoctor?.addEventListener("click", (event) => void runWorkspaceSetupDoctor(event));
 // GitHub App config
 refs.saveGithubApp?.addEventListener("click", () => void saveGithubAppConfig());
 refs.testGithubApp?.addEventListener("click", () => void testGithubAppConfig());
@@ -556,6 +576,7 @@ function renderWorkspaceDetail() {
     renderWorkspaceSecrets(workspace, state.workspaceSecrets?.[workspace.id]);
     void ensureWorkspaceSecrets(workspace.id);
     renderWorkspaceSetup(workspace);
+    renderWorkspaceMaintenance(workspace);
     // Overview tab: storage
     const storage = state.summary?.storage;
     const runtime = state.summary?.runtime;
@@ -773,6 +794,16 @@ function renderWorkspaceSetup(workspace) {
     refs.wsSetupState.className = `badge ${status === "success" ? "ok" : status === "failed" ? "danger" : status === "running" ? "warn" : "muted"}`;
     refs.wsSetupDetails.replaceChildren(detail("Auto Run", workspace.setupScriptEnabled ? "enabled" : "disabled"), detail("Container Cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`), detail("Runtime Profile", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"), detail("Stale Reason", workspace.setupCacheStaleReason ?? "not stale"), detail("Cache Image", workspace.setupCacheImage ?? "not created yet"), detail("Cache Created", workspace.setupCacheCreatedAt ?? "not created yet"), detail("Last Run", workspace.setupLastRunAt ?? "not run yet"), detail("Exit Code", workspace.setupLastExitCode ?? "not available"), detail("Log", workspace.setupLastLogPath ?? "not available"));
 }
+function renderWorkspaceMaintenance(workspace) {
+    refs.wsMaintenanceScript.value = String(workspace.maintenanceScript ?? "");
+    refs.wsMaintenanceEnabled.checked = Boolean(workspace.maintenanceScriptEnabled);
+    refs.wsMaintenanceFailurePolicy.value = String(workspace.maintenanceFailurePolicy ?? "continue");
+    const hasMaintenance = Boolean(workspace.maintenanceScript);
+    const status = String(workspace.maintenanceLastStatus ?? (hasMaintenance ? "not run" : "not configured"));
+    refs.wsMaintenanceState.textContent = status;
+    refs.wsMaintenanceState.className = `badge ${status === "success" ? "ok" : status === "failed" ? "danger" : status === "running" ? "warn" : "muted"}`;
+    refs.wsMaintenanceDetails.replaceChildren(detail("Auto Run", workspace.maintenanceScriptEnabled ? "enabled" : "disabled"), detail("Failure Policy", workspace.maintenanceFailurePolicy === "fail" ? "block command" : "continue command"), detail("Last Run", workspace.maintenanceLastRunAt ?? "not run yet"), detail("Exit Code", workspace.maintenanceLastExitCode ?? "not available"), detail("Log", workspace.maintenanceLastLogPath ?? "not available"));
+}
 async function saveWorkspaceSetup(event) {
     event.preventDefault();
     const workspaceId = state.currentWorkspaceId;
@@ -787,6 +818,67 @@ async function saveWorkspaceSetup(event) {
         toast("Workspace setup saved.", "success");
         await loadSummary();
     }, actionLockKey("workspace-setup-save", workspaceId));
+}
+async function saveWorkspaceMaintenance(event) {
+    event.preventDefault();
+    const workspaceId = state.currentWorkspaceId;
+    if (!workspaceId)
+        return;
+    await withLoading(event.submitter, async () => {
+        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/maintenance`, {
+            enabled: Boolean(refs.wsMaintenanceEnabled.checked),
+            failurePolicy: String(refs.wsMaintenanceFailurePolicy.value ?? "continue"),
+            script: String(refs.wsMaintenanceScript.value ?? "")
+        });
+        toast("Workspace maintenance saved.", "success");
+        await loadSummary();
+    }, actionLockKey("workspace-maintenance-save", workspaceId));
+}
+async function runWorkspaceMaintenance(event) {
+    const workspaceId = state.currentWorkspaceId;
+    if (!workspaceId)
+        return;
+    await withLoading(event.currentTarget, async () => {
+        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/maintenance`, {
+            enabled: Boolean(refs.wsMaintenanceEnabled.checked),
+            failurePolicy: String(refs.wsMaintenanceFailurePolicy.value ?? "continue"),
+            script: String(refs.wsMaintenanceScript.value ?? "")
+        });
+        const result = await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/maintenance/run`, {});
+        setOutput(`Workspace maintenance exit ${result.exitCode}`, [result.stdout, result.stderr].filter(Boolean).join("\n") || "No output.");
+        toast(result.exitCode === 0 ? "Workspace maintenance completed." : "Workspace maintenance failed.", result.exitCode === 0 ? "success" : "error");
+        await loadSummary();
+    }, actionLockKey("workspace-maintenance-run", workspaceId));
+}
+async function viewWorkspaceMaintenanceLog(event) {
+    const workspaceId = state.currentWorkspaceId;
+    if (!workspaceId)
+        return;
+    await withLoading(event.currentTarget, async () => {
+        const result = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/maintenance/log`);
+        setOutput(result.logPath ? `Workspace maintenance log: ${result.logPath}` : "Workspace maintenance log", String(result.content ?? ""));
+    }, actionLockKey("workspace-maintenance-log", workspaceId));
+}
+async function runWorkspaceSetupDoctor(event) {
+    const workspaceId = state.currentWorkspaceId;
+    if (!workspaceId)
+        return;
+    await withLoading(event.currentTarget, async () => {
+        const result = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/doctor`);
+        renderWorkspaceSetupDoctor(result);
+        toast(result.checks?.some((check) => check.level === "fail") ? "Setup doctor found failures." : "Setup doctor completed.", result.checks?.some((check) => check.level === "fail") ? "error" : "success");
+    }, actionLockKey("workspace-setup-doctor", workspaceId));
+}
+function renderWorkspaceSetupDoctor(result) {
+    const checks = Array.isArray(result?.checks) ? result.checks : [];
+    refs.wsSetupDoctor.replaceChildren(...checks.map((check) => item([
+        titleLine(check.label, [badge(check.level, check.level === "ok" ? "ok" : check.level === "fail" ? "danger" : "warn")]),
+        check.detail ? meta(check.detail) : null
+    ])), ...(Array.isArray(result?.nextActions) && result.nextActions.length
+        ? [item([titleLine("Next Actions", [badge(String(result.nextActions.length), "warn")]), ...result.nextActions.map((action) => meta(action))])]
+        : []));
+    if (!checks.length)
+        refs.wsSetupDoctor.append(p("empty", "No setup doctor result yet."));
 }
 async function runWorkspaceSetup(event) {
     const workspaceId = state.currentWorkspaceId;
@@ -1118,6 +1210,16 @@ async function pruneSetupCaches(mode, target) {
         toast(`Pruned ${result.removed?.length ?? 0} setup cache image${result.removed?.length === 1 ? "" : "s"}.`, "success");
         await loadSummary();
     }, actionLockKey("setup-cache-prune", mode));
+}
+async function cleanupRuntimeProcesses(target) {
+    await withLoading(target, async () => {
+        const result = await postJson("/admin/processes/cleanup", {});
+        refs.runtimeCleanupState.textContent = "done";
+        refs.runtimeCleanupState.className = "badge ok";
+        refs.runtimeCleanupResult.replaceChildren(detail("Stopped", String(result.stoppedProcessIds?.length ?? 0)), detail("Marked unknown", String(result.markedUnknownProcessIds?.length ?? 0)), detail("Closed previews", String(result.closedPreviewIds?.length ?? 0)), detail("Still running", String(result.remainingRunningProcessIds?.length ?? 0)));
+        toast("Runtime process cleanup completed.", "success");
+        await loadSummary();
+    }, actionLockKey("runtime-cleanup-processes"));
 }
 async function serviceAction(service, action) {
     return serviceActionCommand(service, action, workspaceActionDeps());

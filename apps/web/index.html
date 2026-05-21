@@ -271,6 +271,30 @@
                   </form>
                   <div id="ws-setup-details" class="detail-list"></div>
                 </section>
+                <section class="panel">
+                  <div class="panel-header"><div><h2>Maintenance Script</h2><p class="panel-note">Runs as the workspace user before workspace commands and long-running processes.</p></div><span id="ws-maintenance-state" class="badge">not configured</span></div>
+                  <form id="ws-maintenance-form" class="config-row">
+                    <label class="checkbox-line">
+                      <input id="ws-maintenance-enabled" name="enabled" type="checkbox">
+                      <span>Run maintenance before commands and processes</span>
+                    </label>
+                    <label class="field-label" for="ws-maintenance-failure-policy">On Failure</label>
+                    <select id="ws-maintenance-failure-policy" name="failurePolicy">
+                      <option value="continue">Continue command</option>
+                      <option value="fail">Block command</option>
+                    </select>
+                    <label class="field-label" for="ws-maintenance-script">Script</label>
+                    <textarea id="ws-maintenance-script" name="script" spellcheck="false" placeholder="corepack enable&#10;pnpm install --offline"></textarea>
+                    <div class="quick-actions">
+                      <button type="submit" class="btn-primary">Save Maintenance</button>
+                      <button type="button" id="ws-run-maintenance">Run Now</button>
+                      <button type="button" id="ws-view-maintenance-log">View Log</button>
+                      <button type="button" id="ws-run-setup-doctor">Run Setup Doctor</button>
+                    </div>
+                  </form>
+                  <div id="ws-maintenance-details" class="detail-list"></div>
+                  <div id="ws-setup-doctor" class="list"></div>
+                </section>
               </div>
               <!-- Tab: Services -->
               <div class="ws-content" id="ws-tab-logs">
@@ -546,6 +570,17 @@
                 <button type="button" id="prune-all-setup-caches" class="btn-danger">Prune All</button>
               </div>
               <div id="setup-caches" class="list"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Runtime Cleanup</h2><p class="panel-note">Reconcile stale process records and prune generated runtime state.</p></div>
+                <span id="runtime-cleanup-state" class="badge">ready</span>
+              </div>
+              <div class="quick-actions">
+                <button type="button" id="cleanup-processes">Cleanup Processes</button>
+                <button type="button" id="cleanup-stale-caches">Prune Stale Caches</button>
+              </div>
+              <div id="runtime-cleanup-result" class="detail-list"></div>
             </section>
             <section class="panel">
               <div class="panel-header">

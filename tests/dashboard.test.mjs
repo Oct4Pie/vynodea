@@ -111,6 +111,18 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(setupRun.exitCode, 0);
     const setupLog = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/log`).then((response) => response.json());
     assert.match(setupLog.content, /dashboard-setup/);
+    const maintenanceSaved = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/maintenance`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ enabled: true, failurePolicy: "continue", script: "echo dashboard-maintenance" })
+    }).then((response) => response.json());
+    assert.equal(maintenanceSaved.maintenanceScriptEnabled, true);
+    const maintenanceRun = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/maintenance/run`, { method: "POST" }).then((response) => response.json());
+    assert.equal(maintenanceRun.exitCode, 0);
+    const maintenanceLog = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/maintenance/log`).then((response) => response.json());
+    assert.match(maintenanceLog.content, /dashboard-maintenance/);
+    const setupDoctor = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/doctor`).then((response) => response.json());
+    assert.ok(setupDoctor.checks.some((check) => check.label === "Maintenance script"));
     const setupCacheCleared = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/cache/clear`, { method: "POST" }).then((response) => response.json());
     assert.equal(setupCacheCleared.setupCacheStatus, "empty");
     const setupCaches = await fetch(`${handle.url}/admin/setup-caches`).then((response) => response.json());
@@ -157,6 +169,8 @@ test("dashboard serves static app and local admin endpoints", async () => {
     const storage = await fetch(`${handle.url}/admin/storage`).then((response) => response.json());
     assert.equal(storage.workspaceId, workspace.id);
     assert.match(JSON.stringify(storage), /quotaBytes/);
+    const cleanup = await fetch(`${handle.url}/admin/processes/cleanup`, { method: "POST" }).then((response) => response.json());
+    assert.equal(cleanup.workspaceId, workspace.id);
 
     const approved = await fetch(`${handle.url}/admin/approvals/${approval.id}/respond`, {
       method: "POST",

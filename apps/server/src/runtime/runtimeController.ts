@@ -23,6 +23,7 @@ import {
   type Service,
   type SetupCacheEntry,
   type Workspace,
+  type WorkspaceSetupDoctor,
   type WorkspaceSourceStatus,
   type WorkspaceSnapshot
 } from "@vynodea/shared";
@@ -1101,6 +1102,7 @@ export class RuntimeController {
     if (running !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
+    await this.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "exec", force: false });
     this.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd, cwd: input.cwd ?? ".", risk });
     const result = await this.provider.exec({ workspaceId: workspace.id, ...input, cmd, env: commandEnv({ ...workspace.runtimeEnv, ...input.env }) }, workspace);
     this.logger.info("Workspace command finished", { workspaceId: workspace.id, cmd, exitCode: result.exitCode, timedOut: result.timedOut, risk });
@@ -1123,6 +1125,7 @@ export class RuntimeController {
     if (running !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
+    await this.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "process", force: false });
 
     const processId = id("proc");
     const logPath = path.join(workspace.rootPath, ".runtime", "logs", `${processId}.log`);
@@ -1301,10 +1304,35 @@ export class RuntimeController {
     return attachWorkspaceSource(workspace, state);
   }
 
+  async updateWorkspaceMaintenance(input: { workspaceId?: string; script: string; enabled?: boolean; failurePolicy?: "continue" | "fail" }): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const script = normalizeSetupScript(input.script);
+    workspace.maintenanceScript = script || undefined;
+    workspace.maintenanceScriptEnabled = Boolean(input.enabled && script);
+    workspace.maintenanceFailurePolicy = input.failurePolicy === "fail" ? "fail" : "continue";
+    if (!script) {
+      workspace.maintenanceLastStatus = "not_configured";
+      workspace.maintenanceLastExitCode = null;
+      workspace.maintenanceLastRunAt = undefined;
+      workspace.maintenanceLastLogPath = undefined;
+    }
+    workspace.lastUsedAt = new Date().toISOString();
+    await this.store.write(state);
+    this.logger.info("Workspace maintenance script updated", { workspaceId: workspace.id, enabled: workspace.maintenanceScriptEnabled });
+    return attachWorkspaceSource(workspace, state);
+  }
+
   async runWorkspaceSetup(input: { workspaceId?: string; force?: boolean } = {}): Promise<ExecResult & { workspaceId: string; skipped?: boolean; logPath?: string }> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     return this.runWorkspaceSetupForWorkspace(workspace, { trigger: "manual", force: input.force ?? true });
+  }
+
+  async runWorkspaceMaintenance(input: { workspaceId?: string; force?: boolean } = {}): Promise<ExecResult & { workspaceId: string; skipped?: boolean; logPath?: string }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    return this.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "manual", force: input.force ?? true });
   }
 
   async workspaceSetupLog(input: { workspaceId?: string; maxBytes?: number } = {}): Promise<{ workspaceId: string; logPath?: string; content: string }> {
@@ -1315,6 +1343,102 @@ export class RuntimeController {
     const maxBytes = Math.min(Math.max(input.maxBytes ?? 200_000, 1_000), 1_000_000);
     const content = await readTextTail(workspace.setupLastLogPath, maxBytes);
     return { workspaceId: workspace.id, logPath: workspace.setupLastLogPath, content };
+  }
+
+  async workspaceMaintenanceLog(input: { workspaceId?: string; maxBytes?: number } = {}): Promise<{ workspaceId: string; logPath?: string; content: string }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    if (!workspace.maintenanceLastLogPath) return { workspaceId: workspace.id, content: "No workspace maintenance log is available yet." };
+    assertWorkspaceRuntimeLogPath(workspace, workspace.maintenanceLastLogPath);
+    const maxBytes = Math.min(Math.max(input.maxBytes ?? 200_000, 1_000), 1_000_000);
+    const content = await readTextTail(workspace.maintenanceLastLogPath, maxBytes);
+    return { workspaceId: workspace.id, logPath: workspace.maintenanceLastLogPath, content };
+  }
+
+  async workspaceSetupDoctor(input: { workspaceId?: string } = {}): Promise<WorkspaceSetupDoctor> {
+    const checks: WorkspaceSetupDoctor["checks"] = [];
+    const nextActions: string[] = [];
+    const state = await this.store.read();
+    let workspace: Workspace;
+    try {
+      workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+      checks.push({ level: "ok", label: "Workspace selected", detail: `${workspace.name} (${workspace.id})` });
+    } catch (error) {
+      checks.push({ level: "fail", label: "Workspace selected", detail: error instanceof Error ? error.message : String(error) });
+      nextActions.push("Create or switch to a workspace, then rerun setup doctor.");
+      return { checks, nextActions };
+    }
+
+    const attachedWorkspace = attachWorkspaceSource(workspace, state);
+    checks.push({
+      level: workspace.runtimeProfileStatus === "recreate_required" ? "warn" : "ok",
+      label: "Runtime profile",
+      detail: workspace.runtimeProfileStatus === "recreate_required" ? "changes require runtime recreation" : "applied"
+    });
+    if (workspace.runtimeProfileStatus === "recreate_required") nextActions.push("Recreate the runtime before relying on the current container.");
+
+    checks.push({
+      level: workspace.setupCacheStatus === "stale" ? "warn" : workspace.setupCacheStatus === "ready" ? "ok" : "warn",
+      label: "Setup cache",
+      detail: `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}${workspace.setupCacheStaleReason ? ` / ${workspace.setupCacheStaleReason}` : ""}`
+    });
+    if (workspace.setupCacheStatus === "stale") nextActions.push("Run workspace setup to refresh the setup cache.");
+
+    const secrets = await this.secrets.list(workspace.id);
+    const missingSetupSecrets = (workspace.setupSecretNames ?? []).filter((name) => !secrets.some((secret) => secret.name === name));
+    checks.push({
+      level: missingSetupSecrets.length ? "warn" : "ok",
+      label: "Setup secrets",
+      detail: missingSetupSecrets.length ? `missing ${missingSetupSecrets.join(", ")}` : `${workspace.setupSecretNames?.length ?? 0} configured`
+    });
+    if (missingSetupSecrets.length) nextActions.push(`Add missing setup secrets: ${missingSetupSecrets.join(", ")}.`);
+
+    checks.push({
+      level: workspace.maintenanceScriptEnabled ? "ok" : workspace.maintenanceScript ? "warn" : "warn",
+      label: "Maintenance script",
+      detail: workspace.maintenanceScriptEnabled ? `enabled / ${workspace.maintenanceFailurePolicy ?? "continue"} on failure` : workspace.maintenanceScript ? "saved but disabled" : "not configured"
+    });
+
+    const caches = await this.provider.listSetupCaches(state.workspaces.map(withWorkspaceRuntimeState));
+    const cache = caches.find((entry) => entry.workspaceId === workspace.id);
+    checks.push({
+      level: cache?.status === "ready" ? "ok" : "warn",
+      label: "Cache image",
+      detail: cache ? `${cache.status}${cache.sizeBytes ? ` / ${formatBytes(cache.sizeBytes)}` : ""}` : "No setup cache image recorded for this workspace."
+    });
+
+    const running = await this.provider.getWorkspaceStatus(workspace);
+    if (running !== "running") {
+      checks.push({ level: "warn", label: "In-container PATH", detail: "Workspace is not running, so pnpm/runtime PATH was not checked." });
+      nextActions.push("Start the workspace, then rerun setup doctor to verify pnpm inside the container.");
+      return { workspace: attachedWorkspace, checks, nextActions };
+    }
+
+    const pathCheck = await this.provider.exec({
+      workspaceId: workspace.id,
+      cmd: "printf 'uid='; id -u; printf '\\npnpm='; command -v pnpm || true; printf '\\npnpmVersion='; pnpm --version 2>/dev/null || true; printf '\\nshim='; test -x .runtime/bin/pnpm && echo yes || echo no",
+      timeoutMs: 60_000,
+      maxOutputBytes: 100_000,
+      env: commandEnv(workspace.runtimeEnv)
+    }, workspace);
+    const output = `${pathCheck.stdout}\n${pathCheck.stderr}`;
+    const uid = output.match(/uid=(\d+)/)?.[1];
+    const pnpmPath = output.match(/pnpm=([^\n]+)/)?.[1]?.trim();
+    const pnpmVersion = output.match(/pnpmVersion=([^\n]+)/)?.[1]?.trim();
+    const shim = output.match(/shim=([^\n]+)/)?.[1]?.trim();
+    checks.push({ level: uid === "1000" ? "ok" : "warn", label: "Runtime user", detail: uid ? `uid ${uid}` : "Could not read container user." });
+    checks.push({
+      level: pnpmPath && pnpmVersion ? "ok" : "fail",
+      label: "pnpm PATH",
+      detail: pnpmPath && pnpmVersion ? `${pnpmPath} (${pnpmVersion})` : "pnpm is not available in the running workspace PATH."
+    });
+    checks.push({
+      level: shim === "yes" ? "ok" : "warn",
+      label: "Workspace pnpm shim",
+      detail: shim === "yes" ? ".runtime/bin/pnpm is executable" : ".runtime/bin/pnpm is missing or not executable"
+    });
+    if (!pnpmPath || !pnpmVersion) nextActions.push("Run workspace setup or recreate the runtime so the package-manager shim is installed and on PATH.");
+    return { workspace: attachedWorkspace, checks, nextActions };
   }
 
   async clearWorkspaceSetupCache(input: { workspaceId?: string } = {}): Promise<Workspace> {
@@ -2775,6 +2899,92 @@ export class RuntimeController {
     return { ...safeResult, workspaceId: workspace.id, logPath };
   }
 
+  private async runWorkspaceMaintenanceForWorkspace(
+    workspace: Workspace,
+    input: { trigger: string; force?: boolean }
+  ): Promise<ExecResult & { workspaceId: string; skipped?: boolean; logPath?: string }> {
+    const script = normalizeSetupScript(workspace.maintenanceScript ?? "");
+    if (!script || (!input.force && !workspace.maintenanceScriptEnabled)) {
+      const status = script ? "skipped" : "not_configured";
+      await this.updateWorkspaceMaintenanceResult(workspace.id, {
+        maintenanceLastStatus: status,
+        maintenanceLastExitCode: null
+      });
+      return {
+        workspaceId: workspace.id,
+        skipped: true,
+        exitCode: 0,
+        stdout: script ? "Workspace maintenance script is disabled." : "No workspace maintenance script configured.",
+        stderr: "",
+        timedOut: false,
+        risk: "safe"
+      };
+    }
+
+    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensurePackageManagerShims(workspace.repoPath);
+    const running = await this.provider.getWorkspaceStatus(workspace);
+    if (running !== "running") {
+      throw new PolicyDeniedError("Workspace is not running. Start it before running maintenance.");
+    }
+
+    const startedAt = new Date().toISOString();
+    const logPath = path.join(workspace.rootPath, ".runtime", "logs", `maintenance-${Date.now()}.log`);
+    await fs.mkdir(path.dirname(logPath), { recursive: true });
+    await this.updateWorkspaceMaintenanceResult(workspace.id, {
+      maintenanceLastStatus: "running",
+      maintenanceLastRunAt: startedAt,
+      maintenanceLastExitCode: null,
+      maintenanceLastLogPath: logPath
+    });
+
+    const maintenanceEnv = await this.workspaceSetupEnv(workspace, { VYNODEA_MAINTENANCE_TRIGGER: input.trigger });
+    const setupSecretValues = await this.workspaceSetupSecretValues(workspace);
+    let result: ExecResult;
+    try {
+      result = await this.provider.exec({
+        workspaceId: workspace.id,
+        cmd: script,
+        timeoutMs: WORKSPACE_SETUP_TIMEOUT_MS,
+        maxOutputBytes: WORKSPACE_SETUP_MAX_OUTPUT_BYTES,
+        env: commandEnv(maintenanceEnv)
+      }, workspace);
+    } catch (error) {
+      result = {
+        exitCode: 1,
+        stdout: "",
+        stderr: error instanceof Error ? error.message : String(error),
+        timedOut: false,
+        risk: classifyCommandRisk(script)
+      };
+    }
+
+    const safeResult = {
+      ...result,
+      stdout: redactSecretValues(result.stdout, setupSecretValues),
+      stderr: redactSecretValues(result.stderr, setupSecretValues)
+    };
+    const output = [
+      `$ ${script}`,
+      `trigger=${input.trigger}`,
+      `exitCode=${safeResult.exitCode}`,
+      safeResult.stdout ? `\n--- stdout ---\n${safeResult.stdout}` : "",
+      safeResult.stderr ? `\n--- stderr ---\n${safeResult.stderr}` : ""
+    ].filter(Boolean).join("\n");
+    await fs.writeFile(logPath, output, "utf8");
+    await this.updateWorkspaceMaintenanceResult(workspace.id, {
+      maintenanceLastStatus: result.exitCode === 0 && !result.timedOut ? "success" : "failed",
+      maintenanceLastRunAt: startedAt,
+      maintenanceLastExitCode: result.exitCode,
+      maintenanceLastLogPath: logPath
+    });
+    this.logger.info("Workspace maintenance script finished", { workspaceId: workspace.id, trigger: input.trigger, exitCode: result.exitCode, timedOut: result.timedOut });
+    if ((result.exitCode !== 0 || result.timedOut) && workspace.maintenanceFailurePolicy === "fail") {
+      throw new PolicyDeniedError(`Workspace maintenance failed. See ${logPath}`);
+    }
+    return { ...safeResult, workspaceId: workspace.id, logPath };
+  }
+
   private async updateWorkspaceSetupResult(workspaceId: string, fields: Pick<Workspace, "setupLastStatus"> & Partial<Pick<Workspace, "setupLastRunAt" | "setupLastExitCode" | "setupLastLogPath" | "setupCacheImage" | "setupCacheCreatedAt" | "setupCacheStatus" | "setupCacheStaleReason" | "setupCacheFingerprint" | "runtimeProfileAppliedFingerprint">>): Promise<void> {
     const state = await this.store.read();
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
@@ -2789,6 +2999,17 @@ export class RuntimeController {
     if ("setupCacheStaleReason" in fields) workspace.setupCacheStaleReason = fields.setupCacheStaleReason;
     if ("setupCacheFingerprint" in fields) workspace.setupCacheFingerprint = fields.setupCacheFingerprint;
     if ("runtimeProfileAppliedFingerprint" in fields) workspace.runtimeProfileAppliedFingerprint = fields.runtimeProfileAppliedFingerprint;
+    await this.store.write(state);
+  }
+
+  private async updateWorkspaceMaintenanceResult(workspaceId: string, fields: Pick<Workspace, "maintenanceLastStatus"> & Partial<Pick<Workspace, "maintenanceLastRunAt" | "maintenanceLastExitCode" | "maintenanceLastLogPath">>): Promise<void> {
+    const state = await this.store.read();
+    const workspace = state.workspaces.find((item) => item.id === workspaceId);
+    if (!workspace) return;
+    workspace.maintenanceLastStatus = fields.maintenanceLastStatus;
+    if ("maintenanceLastRunAt" in fields) workspace.maintenanceLastRunAt = fields.maintenanceLastRunAt;
+    if ("maintenanceLastExitCode" in fields) workspace.maintenanceLastExitCode = fields.maintenanceLastExitCode;
+    if ("maintenanceLastLogPath" in fields) workspace.maintenanceLastLogPath = fields.maintenanceLastLogPath;
     await this.store.write(state);
   }
 

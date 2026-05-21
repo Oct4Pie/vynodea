@@ -42,6 +42,9 @@ create table if not exists workspaces (
   network_name text,
   setup_script text,
   setup_script_enabled integer not null default 0,
+  maintenance_script text,
+  maintenance_script_enabled integer not null default 0,
+  maintenance_failure_policy text,
   setup_package_presets_json text,
   setup_packages_json text,
   setup_secret_names_json text,
@@ -56,6 +59,10 @@ create table if not exists workspaces (
   setup_last_run_at text,
   setup_last_exit_code integer,
   setup_last_log_path text,
+  maintenance_last_status text,
+  maintenance_last_run_at text,
+  maintenance_last_exit_code integer,
+  maintenance_last_log_path text,
   created_at text not null,
   last_used_at text not null
 );
