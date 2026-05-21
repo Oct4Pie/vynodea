@@ -456,6 +456,16 @@ test("workspace commands provide package-manager shims on PATH", async () => {
   });
 });
 
+test("dev service restart restores package-manager shims for existing workspaces", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "restart-shims" });
+    await fs.rm(path.join(workspace.repoPath, ".runtime", "bin"), { recursive: true, force: true });
+    await controller.restartService({ service: "dev" });
+    const pnpmShim = await fs.readFile(path.join(workspace.repoPath, ".runtime", "bin", "pnpm"), "utf8");
+    assert.match(pnpmShim, /corepack pnpm/);
+  });
+});
+
 test("runtime artifacts are ignored by workspace git status", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "runtime-ignore" });

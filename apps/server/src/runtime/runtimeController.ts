@@ -1236,6 +1236,10 @@ export class RuntimeController {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
+    if ((input.service ?? "dev") === "dev") {
+      await ensureRuntimeGitExcludes(workspace.repoPath);
+      await ensurePackageManagerShims(workspace.repoPath);
+    }
     await this.provider.startService({ workspace, service: input.service ?? "dev" });
     if ((input.service ?? "dev") === "dev") {
       await this.syncPreviewMappings(state, workspace);
@@ -1265,6 +1269,10 @@ export class RuntimeController {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
+    if ((input.service ?? "dev") === "dev") {
+      await ensureRuntimeGitExcludes(workspace.repoPath);
+      await ensurePackageManagerShims(workspace.repoPath);
+    }
     await this.provider.restartService({ workspace, service: input.service ?? "dev" });
     if ((input.service ?? "dev") === "dev") {
       await this.syncPreviewMappings(state, workspace, { closeUnmapped: true });

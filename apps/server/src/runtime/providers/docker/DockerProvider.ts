@@ -198,7 +198,10 @@ export class DockerProvider implements RuntimeProvider {
   }
 
   async restartService(input: { workspace: Workspace; service: string }): Promise<void> {
-    await execa("docker", ["restart", this.containerName(input.workspace, input.service)], { reject: false });
+    const service = await this.resolveService(input.workspace, input.service);
+    const containerName = this.containerName(input.workspace, service.name);
+    await execa("docker", ["restart", containerName], { reject: false });
+    if (service.name === "dev") await this.installWorkspaceCommandShims(containerName);
   }
 
   async exposePort(input: { workspace: Workspace; previewId: string; port: number }): Promise<Omit<Preview, "id" | "workspaceId" | "port" | "status" | "createdAt" | "closedAt">> {
