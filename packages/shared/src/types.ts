@@ -12,6 +12,8 @@ export type ManagedProcessStatus = "running" | "exited" | "stopped" | "error" | 
 
 export type NetworkPolicy = "offline" | "deps" | "dev" | "open";
 
+export type WorkspaceSetupStatus = "not_configured" | "skipped" | "running" | "success" | "failed";
+
 export interface Project {
   id: string;
   name: string;
@@ -34,6 +36,12 @@ export interface Workspace {
   networkPolicy: NetworkPolicy;
   containerName?: string;
   networkName?: string;
+  setupScript?: string;
+  setupScriptEnabled?: boolean;
+  setupLastStatus?: WorkspaceSetupStatus;
+  setupLastRunAt?: string;
+  setupLastExitCode?: number | null;
+  setupLastLogPath?: string;
   source?: WorkspaceSourceSummary;
 }
 

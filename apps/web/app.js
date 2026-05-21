@@ -79,6 +79,12 @@ const refs = {
     wsPrDrafts: byId("ws-pr-drafts"),
     wsGithubSource: byId("ws-github-source"),
     wsSourceSummary: byId("ws-source-summary"),
+    wsSetupForm: byId("ws-setup-form"),
+    wsSetupEnabled: byId("ws-setup-enabled"),
+    wsSetupScript: byId("ws-setup-script"),
+    wsRunSetup: byId("ws-run-setup"),
+    wsSetupState: byId("ws-setup-state"),
+    wsSetupDetails: byId("ws-setup-details"),
     wsDiffOutput: byId("ws-diff-output"),
     wsLoadDiff: byId("ws-load-diff"),
     wsGitInfo: byId("ws-git-info"),
@@ -287,6 +293,8 @@ refs.wsLoadDiff?.addEventListener("click", () => void loadWorkspaceDiff());
 refs.wsCommitForm?.addEventListener("submit", (event) => void commitWorkspace(event));
 byId("ws-commit-all")?.addEventListener("click", () => void commitAllWorkspace());
 byId("ws-refresh-origin")?.addEventListener("click", () => void refreshOriginWorkspace());
+refs.wsSetupForm?.addEventListener("submit", (event) => void saveWorkspaceSetup(event));
+refs.wsRunSetup?.addEventListener("click", (event) => void runWorkspaceSetup(event));
 // GitHub App config
 refs.saveGithubApp?.addEventListener("click", () => void saveGithubAppConfig());
 refs.testGithubApp?.addEventListener("click", () => void testGithubAppConfig());
@@ -483,6 +491,7 @@ function renderWorkspaceDetail() {
         infoRows.push(detail("Branch", `${workspace.source.targetBranch} -> ${workspace.source.workBranch}`));
     }
     refs.wsInfo.replaceChildren(...infoRows);
+    renderWorkspaceSetup(workspace);
     // Overview tab: storage
     const storage = state.summary?.storage;
     const runtime = state.summary?.runtime;
@@ -551,6 +560,43 @@ async function commitAllWorkspace() {
 }
 async function refreshOriginWorkspace() {
     return workspaceGitActions.refreshOriginWorkspace(workspaceGitActionDeps());
+}
+function renderWorkspaceSetup(workspace) {
+    refs.wsSetupScript.value = String(workspace.setupScript ?? "");
+    refs.wsSetupEnabled.checked = Boolean(workspace.setupScriptEnabled);
+    const status = String(workspace.setupLastStatus ?? (workspace.setupScript ? "not run" : "not configured"));
+    refs.wsSetupState.textContent = status;
+    refs.wsSetupState.className = `badge ${status === "success" ? "ok" : status === "failed" ? "danger" : status === "running" ? "warn" : "muted"}`;
+    refs.wsSetupDetails.replaceChildren(detail("Auto Run", workspace.setupScriptEnabled ? "enabled" : "disabled"), detail("Last Run", workspace.setupLastRunAt ?? "not run yet"), detail("Exit Code", workspace.setupLastExitCode ?? "not available"), detail("Log", workspace.setupLastLogPath ?? "not available"));
+}
+async function saveWorkspaceSetup(event) {
+    event.preventDefault();
+    const workspaceId = state.currentWorkspaceId;
+    if (!workspaceId)
+        return;
+    await withLoading(event.submitter, async () => {
+        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup`, {
+            enabled: Boolean(refs.wsSetupEnabled.checked),
+            script: String(refs.wsSetupScript.value ?? "")
+        });
+        toast("Workspace setup saved.", "success");
+        await loadSummary();
+    }, actionLockKey("workspace-setup-save", workspaceId));
+}
+async function runWorkspaceSetup(event) {
+    const workspaceId = state.currentWorkspaceId;
+    if (!workspaceId)
+        return;
+    await withLoading(event.currentTarget, async () => {
+        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup`, {
+            enabled: Boolean(refs.wsSetupEnabled.checked),
+            script: String(refs.wsSetupScript.value ?? "")
+        });
+        const result = await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/run`, {});
+        setOutput(`Workspace setup exit ${result.exitCode}`, [result.stdout, result.stderr].filter(Boolean).join("\n") || "No output.");
+        toast(result.exitCode === 0 ? "Workspace setup completed." : "Workspace setup failed. Check setup logs.", result.exitCode === 0 ? "success" : "error");
+        await loadSummary();
+    }, actionLockKey("workspace-setup-run", workspaceId));
 }
 function renderGithubApp() {
     renderGithubAppConfig(state.githubAppConfig, { refs, setupCloud: setupCloudFromDashboard });

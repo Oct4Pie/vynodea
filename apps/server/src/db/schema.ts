@@ -38,6 +38,12 @@ create table if not exists workspaces (
   network_policy text not null,
   container_name text,
   network_name text,
+  setup_script text,
+  setup_script_enabled integer not null default 0,
+  setup_last_status text,
+  setup_last_run_at text,
+  setup_last_exit_code integer,
+  setup_last_log_path text,
   created_at text not null,
   last_used_at text not null
 );

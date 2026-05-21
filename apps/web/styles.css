@@ -1339,6 +1339,18 @@ code {
   border-color: var(--border-focus);
   box-shadow: 0 0 0 3px var(--primary-soft);
 }
+.checkbox-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+}
+.checkbox-line input {
+  inline-size: 1rem;
+  block-size: 1rem;
+  accent-color: var(--primary);
+}
 
 /* Workspace card placeholder */
 .workspace-card-placeholder {

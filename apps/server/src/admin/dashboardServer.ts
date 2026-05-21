@@ -274,6 +274,27 @@ async function handleAdminRequest(input: {
     return;
   }
 
+  const workspaceSetupMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup$/);
+  if (input.req.method === "POST" && workspaceSetupMatch) {
+    const body = await readJson(input.req);
+    sendJson(
+      input.res,
+      200,
+      await input.controller.updateWorkspaceSetup({
+        workspaceId: decodeURIComponent(workspaceSetupMatch[1]),
+        script: typeof body.script === "string" ? body.script : "",
+        enabled: body.enabled === true
+      })
+    );
+    return;
+  }
+
+  const workspaceSetupRunMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup\/run$/);
+  if (input.req.method === "POST" && workspaceSetupRunMatch) {
+    sendJson(input.res, 200, await input.controller.runWorkspaceSetup({ workspaceId: decodeURIComponent(workspaceSetupRunMatch[1]), force: true }));
+    return;
+  }
+
   if (input.req.method === "GET" && input.url.pathname === "/admin/storage") {
     sendJson(input.res, 200, await input.controller.storageStatus());
     return;

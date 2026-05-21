@@ -192,6 +192,22 @@
                   <div class="panel-header"><div><h2>Source Status</h2><p class="panel-note">Branch, refresh safety, drafts, stashes, and local-only runtime artifacts.</p></div></div>
                   <div id="ws-source-summary" class="detail-list"></div>
                 </section>
+                <section class="panel">
+                  <div class="panel-header"><div><h2>Setup Script</h2><p class="panel-note">Runs when this workspace starts or the dev service restarts. Internet access stays on unless you change the workspace network policy.</p></div><span id="ws-setup-state" class="badge">not configured</span></div>
+                  <form id="ws-setup-form" class="config-row">
+                    <label class="checkbox-line">
+                      <input id="ws-setup-enabled" name="enabled" type="checkbox">
+                      <span>Run setup automatically on workspace start and dev service restart</span>
+                    </label>
+                    <label class="field-label" for="ws-setup-script">Script</label>
+                    <textarea id="ws-setup-script" name="script" spellcheck="false" placeholder="pnpm install&#10;uv sync"></textarea>
+                    <div class="quick-actions">
+                      <button type="submit" class="btn-primary">Save Setup</button>
+                      <button type="button" id="ws-run-setup">Run Now</button>
+                    </div>
+                  </form>
+                  <div id="ws-setup-details" class="detail-list"></div>
+                </section>
               </div>
               <!-- Tab: Services -->
               <div class="ws-content" id="ws-tab-logs">

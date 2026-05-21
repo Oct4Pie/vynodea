@@ -467,6 +467,27 @@ test("dev service restart restores package-manager shims for existing workspaces
   });
 });
 
+test("workspace setup scripts save and run on start and dev restart", async () => {
+  await withController(async (controller, _config, provider) => {
+    const workspace = await controller.createWorkspace({ name: "setup-script" });
+    let updated = await controller.updateWorkspaceSetup({ workspaceId: workspace.id, script: "echo setup", enabled: true });
+    assert.equal(updated.setupScriptEnabled, true);
+    assert.equal(updated.setupScript, "echo setup");
+
+    updated = await controller.startWorkspace(workspace.id);
+    assert.equal(updated.setupLastStatus, "success");
+    assert.equal(updated.setupLastExitCode, 0);
+    assert.equal(provider.execCalls.at(-1).cmd, "echo setup");
+    assert.equal(provider.execCalls.at(-1).env.VYNODEA_SETUP_TRIGGER, "workspace.start");
+
+    await controller.restartService({ service: "dev" });
+    assert.equal(provider.execCalls.at(-1).env.VYNODEA_SETUP_TRIGGER, "service.restart");
+    const manual = await controller.runWorkspaceSetup({ workspaceId: workspace.id });
+    assert.equal(manual.exitCode, 0);
+    assert.equal(provider.execCalls.at(-1).env.VYNODEA_SETUP_TRIGGER, "manual");
+  });
+});
+
 test("runtime artifacts are ignored by workspace git status", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "runtime-ignore" });

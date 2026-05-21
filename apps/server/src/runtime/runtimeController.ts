@@ -50,6 +50,10 @@ function formatBytes(bytes: number): string {
   return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
+const WORKSPACE_SETUP_MAX_BYTES = 64_000;
+const WORKSPACE_SETUP_TIMEOUT_MS = 900_000;
+const WORKSPACE_SETUP_MAX_OUTPUT_BYTES = 1_000_000;
+
 export class RuntimeController {
   private readonly store: StateStore;
   private readonly secrets: SecretsStore;
@@ -559,8 +563,9 @@ export class RuntimeController {
     workspace.lastUsedAt = new Date().toISOString();
     state.currentWorkspaceId = workspace.id;
     await this.store.write(state);
+    await this.runWorkspaceSetupForWorkspace(workspace, { trigger: "workspace.start" });
     this.logger.info("Workspace started", { workspaceId: workspace.id });
-    return workspace;
+    return this.status(workspace.id);
   }
 
   async stopWorkspace(workspaceId?: string): Promise<Workspace> {
@@ -1226,6 +1231,30 @@ export class RuntimeController {
     };
   }
 
+  async updateWorkspaceSetup(input: { workspaceId?: string; script: string; enabled?: boolean }): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const script = normalizeSetupScript(input.script);
+    workspace.setupScript = script || undefined;
+    workspace.setupScriptEnabled = Boolean(input.enabled && script);
+    if (!script) {
+      workspace.setupLastStatus = "not_configured";
+      workspace.setupLastExitCode = null;
+      workspace.setupLastRunAt = undefined;
+      workspace.setupLastLogPath = undefined;
+    }
+    workspace.lastUsedAt = new Date().toISOString();
+    await this.store.write(state);
+    this.logger.info("Workspace setup script updated", { workspaceId: workspace.id, enabled: workspace.setupScriptEnabled });
+    return attachWorkspaceSource(workspace, state);
+  }
+
+  async runWorkspaceSetup(input: { workspaceId?: string; force?: boolean } = {}): Promise<ExecResult & { workspaceId: string; skipped?: boolean; logPath?: string }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    return this.runWorkspaceSetupForWorkspace(workspace, { trigger: "manual", force: input.force ?? true });
+  }
+
   async listServices(input: { workspaceId?: string } = {}): Promise<Service[]> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
@@ -1243,6 +1272,7 @@ export class RuntimeController {
     await this.provider.startService({ workspace, service: input.service ?? "dev" });
     if ((input.service ?? "dev") === "dev") {
       await this.syncPreviewMappings(state, workspace);
+      await this.runWorkspaceSetupForWorkspace(workspace, { trigger: "service.start" });
     }
     this.logger.info("Workspace service started", { workspaceId: workspace.id, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
@@ -1276,6 +1306,7 @@ export class RuntimeController {
     await this.provider.restartService({ workspace, service: input.service ?? "dev" });
     if ((input.service ?? "dev") === "dev") {
       await this.syncPreviewMappings(state, workspace, { closeUnmapped: true });
+      await this.runWorkspaceSetupForWorkspace(workspace, { trigger: "service.restart" });
     }
     this.logger.info("Workspace service restarted", { workspaceId: workspace.id, service: input.service ?? "dev" });
     return this.provider.listServices(workspace);
@@ -2475,6 +2506,96 @@ export class RuntimeController {
     if (changed) await this.store.write(state);
   }
 
+  private async runWorkspaceSetupForWorkspace(
+    workspace: Workspace,
+    input: { trigger: string; force?: boolean }
+  ): Promise<ExecResult & { workspaceId: string; skipped?: boolean; logPath?: string }> {
+    const script = normalizeSetupScript(workspace.setupScript ?? "");
+    if (!script || (!input.force && !workspace.setupScriptEnabled)) {
+      const status = script ? "skipped" : "not_configured";
+      await this.updateWorkspaceSetupResult(workspace.id, {
+        setupLastStatus: status,
+        setupLastExitCode: null
+      });
+      return {
+        workspaceId: workspace.id,
+        skipped: true,
+        exitCode: 0,
+        stdout: script ? "Workspace setup script is disabled." : "No workspace setup script configured.",
+        stderr: "",
+        timedOut: false,
+        risk: "safe"
+      };
+    }
+
+    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensurePackageManagerShims(workspace.repoPath);
+    const running = await this.provider.getWorkspaceStatus(workspace);
+    if (running !== "running") {
+      throw new PolicyDeniedError("Workspace is not running. Start it before running setup.");
+    }
+
+    const startedAt = new Date().toISOString();
+    const logPath = path.join(workspace.rootPath, ".runtime", "logs", `setup-${Date.now()}.log`);
+    await fs.mkdir(path.dirname(logPath), { recursive: true });
+    await this.updateWorkspaceSetupResult(workspace.id, {
+      setupLastStatus: "running",
+      setupLastRunAt: startedAt,
+      setupLastExitCode: null,
+      setupLastLogPath: logPath
+    });
+
+    let result: ExecResult;
+    try {
+      result = await this.provider.exec(
+        {
+          workspaceId: workspace.id,
+          cmd: script,
+          timeoutMs: WORKSPACE_SETUP_TIMEOUT_MS,
+          maxOutputBytes: WORKSPACE_SETUP_MAX_OUTPUT_BYTES,
+          env: commandEnv({ VYNODEA_SETUP_TRIGGER: input.trigger })
+        },
+        workspace
+      );
+    } catch (error) {
+      result = {
+        exitCode: 1,
+        stdout: "",
+        stderr: error instanceof Error ? error.message : String(error),
+        timedOut: false,
+        risk: classifyCommandRisk(script)
+      };
+    }
+
+    const output = [
+      `$ ${script}`,
+      `trigger=${input.trigger}`,
+      `exitCode=${result.exitCode}`,
+      result.stdout ? `\n--- stdout ---\n${result.stdout}` : "",
+      result.stderr ? `\n--- stderr ---\n${result.stderr}` : ""
+    ].filter(Boolean).join("\n");
+    await fs.writeFile(logPath, output, "utf8");
+    await this.updateWorkspaceSetupResult(workspace.id, {
+      setupLastStatus: result.exitCode === 0 && !result.timedOut ? "success" : "failed",
+      setupLastRunAt: startedAt,
+      setupLastExitCode: result.exitCode,
+      setupLastLogPath: logPath
+    });
+    this.logger.info("Workspace setup script finished", { workspaceId: workspace.id, trigger: input.trigger, exitCode: result.exitCode, timedOut: result.timedOut });
+    return { ...result, workspaceId: workspace.id, logPath };
+  }
+
+  private async updateWorkspaceSetupResult(workspaceId: string, fields: Pick<Workspace, "setupLastStatus"> & Partial<Pick<Workspace, "setupLastRunAt" | "setupLastExitCode" | "setupLastLogPath">>): Promise<void> {
+    const state = await this.store.read();
+    const workspace = state.workspaces.find((item) => item.id === workspaceId);
+    if (!workspace) return;
+    workspace.setupLastStatus = fields.setupLastStatus;
+    if ("setupLastRunAt" in fields) workspace.setupLastRunAt = fields.setupLastRunAt;
+    if ("setupLastExitCode" in fields) workspace.setupLastExitCode = fields.setupLastExitCode;
+    if ("setupLastLogPath" in fields) workspace.setupLastLogPath = fields.setupLastLogPath;
+    await this.store.write(state);
+  }
+
   private async assertWorkspaceQuota(workspace: Workspace): Promise<void> {
     const storage = await measureWorkspaceStorage(workspace, this.config.workspaceQuotaBytes);
     if (storage.repoBytes > storage.quotaBytes) {
@@ -3526,6 +3647,14 @@ function normalizePackageManagerCommand(cmd: string): string {
   if (trimmed.startsWith("pnpm ")) return cmd.replace(/^\s*pnpm\b/, "corepack pnpm");
   if (trimmed.startsWith("yarn ")) return cmd.replace(/^\s*yarn\b/, "corepack yarn");
   return cmd;
+}
+
+function normalizeSetupScript(script: string): string {
+  const normalized = script.replace(/\r\n?/g, "\n").trim();
+  if (Buffer.byteLength(normalized, "utf8") > WORKSPACE_SETUP_MAX_BYTES) {
+    throw new PolicyDeniedError(`Workspace setup script is too large. Limit is ${WORKSPACE_SETUP_MAX_BYTES} bytes.`);
+  }
+  return normalized;
 }
 
 function runScriptCommand(packageManager: string, script: string, args: string[] = []): string {

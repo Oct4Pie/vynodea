@@ -96,8 +96,10 @@ export class StateStore {
       const insertWorkspace = db.prepare(
         `insert into workspaces (
           id, project_id, name, slug, runtime_provider, root_path, repo_path, status,
-          network_policy, container_name, network_name, created_at, last_used_at
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          network_policy, container_name, network_name, setup_script, setup_script_enabled,
+          setup_last_status, setup_last_run_at, setup_last_exit_code, setup_last_log_path,
+          created_at, last_used_at
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const workspace of state.workspaces) {
         insertWorkspace.run(
@@ -112,6 +114,12 @@ export class StateStore {
           workspace.networkPolicy,
           workspace.containerName ?? null,
           workspace.networkName ?? null,
+          workspace.setupScript ?? null,
+          workspace.setupScriptEnabled ? 1 : 0,
+          workspace.setupLastStatus ?? null,
+          workspace.setupLastRunAt ?? null,
+          workspace.setupLastExitCode ?? null,
+          workspace.setupLastLogPath ?? null,
           workspace.createdAt,
           workspace.lastUsedAt
         );
@@ -283,6 +291,12 @@ export class StateStore {
   }
 
   private applyLightweightMigrations(db: Database): void {
+    addColumnIfMissing(db, "workspaces", "setup_script", "text");
+    addColumnIfMissing(db, "workspaces", "setup_script_enabled", "integer not null default 0");
+    addColumnIfMissing(db, "workspaces", "setup_last_status", "text");
+    addColumnIfMissing(db, "workspaces", "setup_last_run_at", "text");
+    addColumnIfMissing(db, "workspaces", "setup_last_exit_code", "integer");
+    addColumnIfMissing(db, "workspaces", "setup_last_log_path", "text");
     addColumnIfMissing(db, "pull_request_drafts", "published_url", "text");
     addColumnIfMissing(db, "pull_request_drafts", "published_number", "integer");
     addColumnIfMissing(db, "pull_request_drafts", "published_branch", "text");
@@ -358,7 +372,7 @@ function projectFromRow(row: unknown): Project {
 }
 
 function workspaceFromRow(row: unknown): Workspace {
-  const record = row as Record<string, string | null>;
+  const record = row as Record<string, string | number | null>;
   return {
     id: stringValue(record.id),
     projectId: stringValue(record.project_id),
@@ -371,6 +385,12 @@ function workspaceFromRow(row: unknown): Workspace {
     networkPolicy: stringValue(record.network_policy) as Workspace["networkPolicy"],
     containerName: nullableString(record.container_name),
     networkName: nullableString(record.network_name),
+    setupScript: nullableString(record.setup_script),
+    setupScriptEnabled: Boolean(record.setup_script_enabled),
+    setupLastStatus: nullableString(record.setup_last_status) as Workspace["setupLastStatus"],
+    setupLastRunAt: nullableString(record.setup_last_run_at),
+    setupLastExitCode: nullableNumber(record.setup_last_exit_code) ?? null,
+    setupLastLogPath: nullableString(record.setup_last_log_path),
     createdAt: stringValue(record.created_at),
     lastUsedAt: stringValue(record.last_used_at)
   };
