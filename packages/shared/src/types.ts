@@ -15,6 +15,18 @@ export type NetworkPolicy = "offline" | "deps" | "dev" | "open";
 export type WorkspaceSetupStatus = "not_configured" | "skipped" | "running" | "success" | "failed";
 export type WorkspaceRuntimeProfileStatus = "applied" | "recreate_required";
 
+export interface SetupCacheEntry {
+  image: string;
+  imageId?: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  status: "empty" | "ready" | "failed" | "stale" | "missing" | "orphaned";
+  active: boolean;
+  sizeBytes?: number;
+  createdAt?: string;
+  staleReason?: string;
+}
+
 export interface Project {
   id: string;
   name: string;

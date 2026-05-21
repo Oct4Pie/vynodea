@@ -59,6 +59,21 @@ class FakeProvider {
   async clearSetupCache(workspace) {
     this.execCalls.push({ cmd: "clear-setup-cache", workspaceId: workspace.id });
   }
+  async listSetupCaches(workspaces) {
+    return workspaces
+      .filter((workspace) => workspace.setupCacheImage || workspace.setupCacheStatus)
+      .map((workspace) => ({
+        image: workspace.setupCacheImage ?? `vynodea-workspace-${workspace.id}:setup`,
+        workspaceId: workspace.id,
+        workspaceName: workspace.name,
+        status: workspace.setupCacheStatus ?? "missing",
+        active: workspace.setupCacheStatus === "ready",
+        staleReason: workspace.setupCacheStaleReason
+      }));
+  }
+  async pruneSetupCaches({ workspaces, mode }) {
+    return (await this.listSetupCaches(workspaces)).filter((entry) => mode === "all" || entry.status !== "ready");
+  }
   async startProcess(input) {
     return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
   }
@@ -528,6 +543,20 @@ test("workspace setup logs cache clearing and recreate controls are explicit", a
     const recreated = await controller.recreateWorkspace({ workspaceId: workspace.id });
     assert.equal(recreated.status, "running");
     assert.equal(provider.execCalls.at(-1).cmd, "recreate-workspace");
+
+    await controller.updateWorkspaceSetup({ workspaceId: workspace.id, script: "echo setup-controls", enabled: true });
+    const rerun = await controller.startWorkspace(workspace.id);
+    assert.equal(rerun.setupCacheStatus, "ready");
+    let caches = await controller.listWorkspaceSetupCaches();
+    assert.equal(caches.length, 1);
+    assert.equal(caches[0].active, true);
+    await controller.updateWorkspaceSetup({ workspaceId: workspace.id, script: "echo setup-controls-v2", enabled: true });
+    caches = await controller.listWorkspaceSetupCaches();
+    assert.equal(caches[0].status, "stale");
+    const pruned = await controller.pruneWorkspaceSetupCaches();
+    assert.equal(pruned.removed.length, 1);
+    const afterPrune = await controller.status(workspace.id);
+    assert.equal(afterPrune.setupCacheStatus, "empty");
   });
 });
 

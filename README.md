@@ -92,6 +92,8 @@ Runtime profiles can be managed from the dashboard or CLI. The profile controls 
 vynodea runtime profile show
 vynodea runtime profile set --image node:22-bookworm --network dev --preset git python --package ripgrep jq
 vynodea runtime setup run
+vynodea runtime setup cache-list
+vynodea runtime setup cache-prune
 ```
 
 User setup scripts run as the workspace user. Package presets and additional packages are installed by the runtime before the user script runs. When profile or setup inputs change, the dashboard marks cached setup images as stale and offers the direct repair actions: run setup, clear cache, or recreate runtime.

@@ -4,7 +4,7 @@ import { renderAudit, renderRecentAudit } from "./audit.js";
 import { renderApprovals } from "./approvals.js";
 import { renderWorkspaceDiff } from "./diffViewer.js";
 import { actionButton, badge, byId, checkIcon, code, detail, div, escapeHtml, eventElement, formString, item, linkButton, meta, option, p, row, span, stat, strong, titleLine } from "./dom.js";
-import { errorMessage, formatBytes, riskTone, statusBadgeClass, statusTone } from "./format.js";
+import { errorMessage, formatBytes, formatDate, riskTone, statusBadgeClass, statusTone } from "./format.js";
 import { renderGithubAppConfig } from "./githubAppConfig.js";
 import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
 import { renderAvailableGithubRepos as renderGithubAvailableRepoPicker } from "./githubAvailableRepos.js";
@@ -155,6 +155,11 @@ const refs: JsonRecord = {
   approvalPolicyForm: byId("approval-policy-form"),
   approvalRiskThreshold: byId("approval-risk-threshold"),
   saveApprovalPolicy: byId("save-approval-policy"),
+  setupCacheCount: byId("setup-cache-count"),
+  setupCaches: byId("setup-caches"),
+  refreshSetupCaches: byId("refresh-setup-caches"),
+  pruneSetupCaches: byId("prune-setup-caches"),
+  pruneAllSetupCaches: byId("prune-all-setup-caches"),
   output: byId("output"),
   outputSubtitle: byId("output-subtitle"),
   settingsLoadDiff: byId("settings-load-diff")
@@ -349,6 +354,9 @@ refs.approvalSecretForm.addEventListener("submit", (event) => void saveApprovalS
 refs.approvalPolicyForm.addEventListener("submit", (event) => void saveApprovalPolicy(event));
 refs.approvalSecret.value = state.approvalSecret;
 refs.settingsLoadDiff?.addEventListener("click", () => void loadDiff());
+refs.refreshSetupCaches?.addEventListener("click", (event) => void loadSetupCaches(event.currentTarget));
+refs.pruneSetupCaches?.addEventListener("click", (event) => void pruneSetupCaches("stale", event.currentTarget));
+refs.pruneAllSetupCaches?.addEventListener("click", (event) => void pruneSetupCaches("all", event.currentTarget));
 refs.wsLoadDiff?.addEventListener("click", () => void loadWorkspaceDiff());
 
 // Git tab actions
@@ -494,6 +502,7 @@ async function loadSummary() {
     const summary = await fetchJson("/admin/summary");
     state.summary = summary;
     renderAll(summary);
+    await loadSetupCaches();
     const workspaceCount = summary.workspaces?.length ?? 0;
     const repoCount = summary.githubRepos?.length ?? 0;
     const pending = summary.pendingApprovals ?? 0;
@@ -1070,6 +1079,56 @@ async function saveApprovalPolicy(event) {
     toast("Approval policy saved.", "success");
     await loadSummary();
   }, actionLockKey("approval-policy-save"));
+}
+
+async function loadSetupCaches(target = null) {
+  const run = async () => {
+    const caches = await fetchJson("/admin/setup-caches");
+    renderSetupCaches(Array.isArray(caches) ? caches : []);
+  };
+  if (target) await withLoading(target, run, actionLockKey("setup-caches-refresh"));
+  else await run().catch((error) => renderSetupCaches([], errorMessage(error)));
+}
+
+function renderSetupCaches(caches, errorText = "") {
+  refs.setupCacheCount.textContent = errorText ? "error" : String(caches.length);
+  refs.setupCacheCount.className = `badge ${errorText ? "danger" : caches.length ? "warn" : "ok"}`;
+  if (errorText) {
+    refs.setupCaches.replaceChildren(p("empty", errorText));
+    return;
+  }
+  refs.setupCaches.replaceChildren(
+    ...caches.map((cache) =>
+      item([
+        row([
+          titleLine(cache.workspaceName ?? cache.workspaceId ?? "Orphaned cache", [
+            badge(cache.status ?? "unknown", cache.status === "ready" ? "ok" : cache.status === "stale" || cache.status === "orphaned" ? "warn" : "muted"),
+            cache.active ? badge("active", "ok") : null
+          ]),
+          meta(cache.sizeBytes ? formatBytes(Number(cache.sizeBytes)) : "size unknown")
+        ]),
+        meta(cache.image),
+        cache.staleReason ? meta(cache.staleReason) : null,
+        cache.createdAt ? meta(`Created ${formatDate(cache.createdAt)}`) : null
+      ])
+    )
+  );
+  if (!caches.length) refs.setupCaches.append(p("empty", "No setup cache images found."));
+}
+
+async function pruneSetupCaches(mode, target) {
+  const confirmed = mode !== "all" || await confirmAction({
+    title: "Prune all setup caches?",
+    message: "This removes every setup cache image. Workspaces can recreate caches by running setup again.",
+    confirmLabel: "Prune all",
+    tone: "danger"
+  });
+  if (!confirmed) return;
+  await withLoading(target, async () => {
+    const result = await postJson("/admin/setup-caches/prune", { mode });
+    toast(`Pruned ${result.removed?.length ?? 0} setup cache image${result.removed?.length === 1 ? "" : "s"}.`, "success");
+    await loadSummary();
+  }, actionLockKey("setup-cache-prune", mode));
 }
 
 async function serviceAction(service, action) {

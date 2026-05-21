@@ -21,6 +21,7 @@ import {
   type RuntimeState,
   type SecretMetadata,
   type Service,
+  type SetupCacheEntry,
   type Workspace,
   type WorkspaceSourceStatus,
   type WorkspaceSnapshot
@@ -1329,6 +1330,32 @@ export class RuntimeController {
     await this.store.write(state);
     this.logger.info("Workspace setup cache cleared", { workspaceId: workspace.id });
     return attachWorkspaceSource(workspace, state);
+  }
+
+  async listWorkspaceSetupCaches(): Promise<SetupCacheEntry[]> {
+    const state = await this.store.read();
+    return this.provider.listSetupCaches(state.workspaces.map(withWorkspaceRuntimeState));
+  }
+
+  async pruneWorkspaceSetupCaches(input: { mode?: "stale" | "all" } = {}): Promise<{ removed: SetupCacheEntry[]; mode: "stale" | "all" }> {
+    const mode = input.mode ?? "stale";
+    const state = await this.store.read();
+    const removed = await this.provider.pruneSetupCaches({ workspaces: state.workspaces.map(withWorkspaceRuntimeState), mode });
+    const removedWorkspaceIds = new Set(removed.map((entry) => entry.workspaceId).filter((workspaceId): workspaceId is string => Boolean(workspaceId)));
+    if (removedWorkspaceIds.size) {
+      for (const workspace of state.workspaces) {
+        if (!removedWorkspaceIds.has(workspace.id)) continue;
+        workspace.setupCacheImage = undefined;
+        workspace.setupCacheCreatedAt = undefined;
+        workspace.setupCacheStatus = "empty";
+        workspace.setupCacheStaleReason = undefined;
+        workspace.setupCacheFingerprint = undefined;
+        workspace.lastUsedAt = new Date().toISOString();
+      }
+      await this.store.write(state);
+    }
+    this.logger.info("Workspace setup caches pruned", { mode, removed: removed.length });
+    return { removed, mode };
   }
 
   async recreateWorkspace(input: { workspaceId?: string } = {}): Promise<Workspace> {

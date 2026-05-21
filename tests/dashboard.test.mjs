@@ -24,6 +24,18 @@ class FakeProvider {
     return { exitCode: 0, stdout: `setup:${input.cmd}`, stderr: "", timedOut: false, risk: "safe" };
   }
   async clearSetupCache() {}
+  async listSetupCaches(workspaces) {
+    return workspaces.map((workspace) => ({
+      image: workspace.setupCacheImage ?? `vynodea-workspace-${workspace.id}:setup`,
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+      status: workspace.setupCacheStatus ?? "missing",
+      active: workspace.setupCacheStatus === "ready"
+    }));
+  }
+  async pruneSetupCaches({ workspaces, mode }) {
+    return (await this.listSetupCaches(workspaces)).filter((entry) => mode === "all" || entry.status !== "ready");
+  }
   async startProcess() {
     throw new Error("not used");
   }
@@ -101,6 +113,14 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.match(setupLog.content, /dashboard-setup/);
     const setupCacheCleared = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/cache/clear`, { method: "POST" }).then((response) => response.json());
     assert.equal(setupCacheCleared.setupCacheStatus, "empty");
+    const setupCaches = await fetch(`${handle.url}/admin/setup-caches`).then((response) => response.json());
+    assert.equal(setupCaches.length, 1);
+    const prunedCaches = await fetch(`${handle.url}/admin/setup-caches/prune`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mode: "stale" })
+    }).then((response) => response.json());
+    assert.equal(prunedCaches.mode, "stale");
     const recreated = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/recreate`, { method: "POST" }).then((response) => response.json());
     assert.equal(recreated.status, "running");
     const profile = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/profile`, {

@@ -41,6 +41,18 @@ class FakeProvider {
     };
   }
   async clearSetupCache() {}
+  async listSetupCaches(workspaces) {
+    return workspaces.map((workspace) => ({
+      image: workspace.setupCacheImage ?? `vynodea-workspace-${workspace.id}:setup`,
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+      status: workspace.setupCacheStatus ?? "missing",
+      active: workspace.setupCacheStatus === "ready"
+    }));
+  }
+  async pruneSetupCaches({ workspaces, mode }) {
+    return (await this.listSetupCaches(workspaces)).filter((entry) => mode === "all" || entry.status !== "ready");
+  }
   async startProcess(input) {
     return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
   }

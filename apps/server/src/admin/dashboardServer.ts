@@ -341,6 +341,17 @@ async function handleAdminRequest(input: {
     return;
   }
 
+  if (input.req.method === "GET" && input.url.pathname === "/admin/setup-caches") {
+    sendJson(input.res, 200, await input.controller.listWorkspaceSetupCaches());
+    return;
+  }
+
+  if (input.req.method === "POST" && input.url.pathname === "/admin/setup-caches/prune") {
+    const body = await readJson(input.req);
+    sendJson(input.res, 200, await input.controller.pruneWorkspaceSetupCaches({ mode: body.mode === "all" ? "all" : "stale" }));
+    return;
+  }
+
   if (input.req.method === "GET" && input.url.pathname === "/admin/storage") {
     sendJson(input.res, 200, await input.controller.storageStatus());
     return;

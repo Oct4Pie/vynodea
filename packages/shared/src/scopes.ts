@@ -76,6 +76,8 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "workspace.setup_run": "workspace:start",
   "workspace.setup_log": "workspace:read",
   "workspace.setup_clear_cache": "workspace:start",
+  "workspace.setup_cache_list": "workspace:read",
+  "workspace.setup_cache_prune": "workspace:start",
   "workspace.archive": "workspace:delete",
   "workspace.delete": "workspace:delete",
   "workspace.snapshots": "workspace:read",

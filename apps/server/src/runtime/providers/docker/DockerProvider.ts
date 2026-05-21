@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { execa } from "execa";
-import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@vynodea/shared";
+import type { ExecInput, ExecResult, Preview, Service, SetupCacheEntry, Workspace, WorkspaceStatus } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import { buildDevContainerHardeningArgs } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
@@ -106,6 +106,59 @@ export class DockerProvider implements RuntimeProvider {
     for (const image of images) {
       await execa("docker", ["image", "rm", "-f", image], { reject: false });
     }
+  }
+
+  async listSetupCaches(workspaces: Workspace[]): Promise<SetupCacheEntry[]> {
+    const workspaceByImage = new Map<string, Workspace>();
+    for (const workspace of workspaces) {
+      if (workspace.setupCacheImage || workspace.setupCacheStatus && workspace.setupCacheStatus !== "empty") {
+        workspaceByImage.set(workspaceSetupImage(workspace), workspace);
+      }
+      if (workspace.setupCacheImage) workspaceByImage.set(workspace.setupCacheImage, workspace);
+    }
+    const images = new Set(workspaceByImage.keys());
+    const listed = await execa("docker", ["images", "--format", "{{.Repository}}:{{.Tag}}"], { reject: false });
+    for (const image of listed.stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean)) {
+      if (/^vynodea-workspace-.+:setup$/u.test(image)) images.add(image);
+    }
+
+    const entries = await Promise.all(
+      [...images].sort().map(async (image) => {
+        const workspace = workspaceByImage.get(image);
+        const metadata = await this.inspectImage(image);
+        const status: SetupCacheEntry["status"] = metadata
+          ? workspace
+            ? workspace.setupCacheStatus ?? "ready"
+            : "orphaned"
+          : workspace
+            ? "missing"
+            : "orphaned";
+        return {
+          image,
+          imageId: metadata?.id,
+          workspaceId: workspace?.id,
+          workspaceName: workspace?.name,
+          status,
+          active: Boolean(metadata && workspace && workspace.setupCacheStatus === "ready"),
+          sizeBytes: metadata?.sizeBytes,
+          createdAt: metadata?.createdAt,
+          staleReason: workspace?.setupCacheStaleReason
+        };
+      })
+    );
+    return entries;
+  }
+
+  async pruneSetupCaches(input: { workspaces: Workspace[]; mode: "stale" | "all" }): Promise<SetupCacheEntry[]> {
+    const entries = await this.listSetupCaches(input.workspaces);
+    const removable = entries.filter((entry) =>
+      input.mode === "all" || entry.status === "stale" || entry.status === "orphaned" || entry.status === "missing" || !entry.active
+    );
+    for (const entry of removable) {
+      if (entry.status === "missing") continue;
+      await execa("docker", ["image", "rm", "-f", entry.image], { reject: false });
+    }
+    return removable;
   }
 
   private async execInContainer(input: ExecInput, workspace: Workspace, options: { root: boolean }): Promise<ExecResult> {
@@ -473,6 +526,18 @@ export class DockerProvider implements RuntimeProvider {
     const cacheImage = workspace.setupCacheImage ?? workspaceSetupImage(workspace);
     const inspect = await execa("docker", ["image", "inspect", cacheImage], { reject: false });
     return inspect.exitCode === 0 ? cacheImage : workspace.runtimeImage ?? this.image;
+  }
+
+  private async inspectImage(image: string): Promise<{ id?: string; sizeBytes?: number; createdAt?: string } | undefined> {
+    const inspect = await execa("docker", ["image", "inspect", image], { reject: false });
+    if (inspect.exitCode !== 0 || !inspect.stdout.trim()) return undefined;
+    const [metadata] = JSON.parse(inspect.stdout) as Array<{ Id?: string; Size?: number; Created?: string }>;
+    if (!metadata) return undefined;
+    return {
+      id: metadata.Id,
+      sizeBytes: typeof metadata.Size === "number" ? metadata.Size : undefined,
+      createdAt: metadata.Created
+    };
   }
 
 }

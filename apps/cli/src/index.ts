@@ -896,6 +896,36 @@ runtimeSetup
     else printSuccess(`Cleared setup cache for ${workspace.name} (${workspace.id}).`);
   });
 
+runtimeSetup
+  .command("cache-list")
+  .description("List setup cache images for all workspaces.")
+  .option("--json", "Print JSON output")
+  .action(async (options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const caches = await controller.listWorkspaceSetupCaches();
+    if (options.json) {
+      console.log(JSON.stringify(caches, null, 2));
+      return;
+    }
+    printSetupCacheTable(caches);
+  });
+
+runtimeSetup
+  .command("cache-prune")
+  .description("Prune stale and orphaned setup cache images.")
+  .option("--all", "Prune every setup cache image, including active caches")
+  .option("--json", "Print JSON output")
+  .action(async (options: { all?: boolean; json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const result = await controller.pruneWorkspaceSetupCaches({ mode: options.all ? "all" : "stale" });
+    if (options.json) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    printSetupCacheTable(result.removed);
+    printSuccess(`Pruned ${result.removed.length} setup cache image${result.removed.length === 1 ? "" : "s"}.`);
+  });
+
 runtime
   .command("shell")
   .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
@@ -1653,6 +1683,34 @@ function printSourceStatus(status: Record<string, any>): void {
     ["Safe to refresh", status.safeToRefresh ? "yes" : "no"],
     ["Recommended", status.recommendedNextAction ?? ""]
   ]);
+}
+
+function printSetupCacheTable(caches: Array<Record<string, any>>): void {
+  if (!caches.length) {
+    printNote("No setup cache images found.");
+    return;
+  }
+  for (const cache of caches) {
+    printTable([
+      ["Workspace", cache.workspaceName ?? cache.workspaceId ?? "orphaned"],
+      ["Status", `${cache.status ?? "unknown"}${cache.active ? " / active" : ""}`],
+      ["Size", typeof cache.sizeBytes === "number" ? formatBytes(cache.sizeBytes) : "unknown"],
+      ["Image", cache.image ?? ""]
+    ]);
+    if (cache.staleReason) printPair("Reason", cache.staleReason, gray);
+    print("");
+  }
+}
+
+function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let amount = bytes;
+  let unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) {
+    amount /= 1024;
+    unit += 1;
+  }
+  return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
 }
 
 function parseLocalChangesMode(value: string): "fail" | "stash" | "discard" | "draft" {

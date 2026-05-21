@@ -515,6 +515,18 @@
             </section>
             <section class="panel">
               <div class="panel-header">
+                <div><h2>Setup Caches</h2><p class="panel-note">Cached runtime images created after workspace setup runs.</p></div>
+                <span id="setup-cache-count" class="badge">0</span>
+              </div>
+              <div class="quick-actions">
+                <button type="button" id="refresh-setup-caches">Refresh Caches</button>
+                <button type="button" id="prune-setup-caches">Prune Stale</button>
+                <button type="button" id="prune-all-setup-caches" class="btn-danger">Prune All</button>
+              </div>
+              <div id="setup-caches" class="list"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-header">
                 <div><h2>Output Console</h2><p id="output-subtitle" class="panel-note">Select a log or diff button anywhere to view output here.</p></div>
                 <button type="button" id="settings-load-diff" class="btn-primary">View Changes</button>
               </div>
