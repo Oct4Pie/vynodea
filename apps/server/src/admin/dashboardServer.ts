@@ -213,6 +213,7 @@ async function handleAdminRequest(input: {
       services,
       previews,
       templates,
+      setupPackagePresets: input.controller.listSetupPackagePresets(),
       audit: auditEntries,
       pendingApprovals: approvals.filter((approval) => approval.status === "pending").length
     });
@@ -221,6 +222,11 @@ async function handleAdminRequest(input: {
 
   if (input.req.method === "GET" && input.url.pathname === "/admin/runtime") {
     sendJson(input.res, 200, runtimeSummary(input.config));
+    return;
+  }
+
+  if (input.req.method === "GET" && input.url.pathname === "/admin/setup-package-presets") {
+    sendJson(input.res, 200, input.controller.listSetupPackagePresets());
     return;
   }
 
@@ -735,6 +741,16 @@ async function handleAdminRequest(input: {
   if (input.req.method === "POST" && input.url.pathname === "/admin/processes/cleanup") {
     const body = (await readJson(input.req).catch(() => ({}))) as Record<string, unknown>;
     sendJson(input.res, 200, await input.controller.cleanupProcesses({ processId: typeof body.processId === "string" ? body.processId : undefined }));
+    return;
+  }
+
+  if (input.req.method === "GET" && input.url.pathname === "/admin/runtime-orphans") {
+    sendJson(input.res, 200, await input.controller.listRuntimeOrphanResources());
+    return;
+  }
+
+  if (input.req.method === "POST" && input.url.pathname === "/admin/runtime-orphans/prune") {
+    sendJson(input.res, 200, await input.controller.pruneRuntimeOrphanResources());
     return;
   }
 

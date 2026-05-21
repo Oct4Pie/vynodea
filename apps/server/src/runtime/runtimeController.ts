@@ -16,12 +16,14 @@ import {
   type ExecInput,
   type ExecResult,
   type Project,
+  type RuntimeOrphanCleanupResult,
   type PullRequestDraft,
   type RiskLevel,
   type RuntimeState,
   type SecretMetadata,
   type Service,
   type SetupCacheEntry,
+  type SetupPackagePreset,
   type Workspace,
   type WorkspaceSetupDoctor,
   type WorkspaceSourceStatus,
@@ -40,6 +42,7 @@ import { measureWorkspaceStorage, type WorkspaceStorageStatus } from "./storage.
 import { writeWorkspaceTemplateMetadata, type TemplateMetadata } from "./templateMetadata.js";
 import type { RuntimeProvider } from "./types.js";
 import { BrowserSessionManager } from "./browserSession.js";
+import { SETUP_PACKAGE_PRESETS, setupPackagePresetMap } from "./setupPackages.js";
 
 function formatBytes(bytes: number): string {
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -1461,6 +1464,10 @@ export class RuntimeController {
     return this.provider.listSetupCaches(state.workspaces.map(withWorkspaceRuntimeState));
   }
 
+  listSetupPackagePresets(): SetupPackagePreset[] {
+    return SETUP_PACKAGE_PRESETS.map((preset) => ({ ...preset, packages: [...preset.packages] }));
+  }
+
   async pruneWorkspaceSetupCaches(input: { mode?: "stale" | "all" } = {}): Promise<{ removed: SetupCacheEntry[]; mode: "stale" | "all" }> {
     const mode = input.mode ?? "stale";
     const state = await this.store.read();
@@ -1480,6 +1487,19 @@ export class RuntimeController {
     }
     this.logger.info("Workspace setup caches pruned", { mode, removed: removed.length });
     return { removed, mode };
+  }
+
+  async listRuntimeOrphanResources(): Promise<RuntimeOrphanCleanupResult> {
+    const state = await this.store.read();
+    const resources = await this.provider.listOrphanResources(state.workspaces.map(withWorkspaceRuntimeState));
+    return { resources, removed: [] };
+  }
+
+  async pruneRuntimeOrphanResources(): Promise<RuntimeOrphanCleanupResult> {
+    const state = await this.store.read();
+    const resources = await this.provider.listOrphanResources(state.workspaces.map(withWorkspaceRuntimeState));
+    const removed = await this.provider.pruneOrphanResources(state.workspaces.map(withWorkspaceRuntimeState));
+    return { resources, removed };
   }
 
   async recreateWorkspace(input: { workspaceId?: string } = {}): Promise<Workspace> {
@@ -3765,7 +3785,7 @@ function normalizeSetupSecretNames(names: string[]): string[] {
 
 function normalizeSetupPackagePresets(presets: string[]): string[] {
   const unique = Array.from(new Set(presets.map((preset) => preset.trim()).filter(Boolean)));
-  const allowed = new Set(Object.keys(SETUP_PACKAGE_PRESETS));
+  const allowed = new Set(setupPackagePresetMap.keys());
   for (const preset of unique) {
     if (!allowed.has(preset)) throw new PolicyDeniedError(`Unsupported setup package preset: ${preset}`);
   }
@@ -3782,19 +3802,9 @@ function normalizeSetupPackages(packages: string[]): string[] {
   return unique.slice(0, 100);
 }
 
-const SETUP_PACKAGE_PRESETS: Record<string, string[]> = {
-  essentials: ["build-essential", "pkg-config", "ca-certificates"],
-  git: ["git", "openssh-client"],
-  curl: ["curl", "wget"],
-  python: ["python3", "python3-pip", "python3-venv"],
-  database: ["postgresql-client", "sqlite3"],
-  media: ["ffmpeg"],
-  browser: ["chromium"]
-};
-
 function setupPackageInstallScript(presets: string[], packages: string[]): string {
   const allPackages = [
-    ...normalizeSetupPackagePresets(presets).flatMap((preset) => SETUP_PACKAGE_PRESETS[preset] ?? []),
+    ...normalizeSetupPackagePresets(presets).flatMap((preset) => setupPackagePresetMap.get(preset)?.packages ?? []),
     ...normalizeSetupPackages(packages)
   ];
   const uniquePackages = Array.from(new Set(allPackages)).sort();

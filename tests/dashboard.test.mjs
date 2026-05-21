@@ -36,6 +36,14 @@ class FakeProvider {
   async pruneSetupCaches({ workspaces, mode }) {
     return (await this.listSetupCaches(workspaces)).filter((entry) => mode === "all" || entry.status !== "ready");
   }
+  async listOrphanResources() {
+    return [
+      { type: "container", name: "vynodea_ws_deleted_dev", workspaceId: "ws_deleted", status: "Exited" }
+    ];
+  }
+  async pruneOrphanResources() {
+    return this.listOrphanResources();
+  }
   async startProcess() {
     throw new Error("not used");
   }
@@ -75,6 +83,10 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(summary.audit.length, 1);
     assert.equal(summary.prDrafts.length, 1);
     assert.equal(summary.githubRepos.length, 0);
+    assert.ok(summary.setupPackagePresets.some((preset) => preset.name === "git"));
+
+    const setupPackagePresets = await fetch(`${handle.url}/admin/setup-package-presets`).then((response) => response.json());
+    assert.ok(setupPackagePresets.some((preset) => preset.name === "python" && preset.packages.includes("python3")));
 
     const repo = await fetch(`${handle.url}/admin/github/repos`, {
       method: "POST",
@@ -171,6 +183,11 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.match(JSON.stringify(storage), /quotaBytes/);
     const cleanup = await fetch(`${handle.url}/admin/processes/cleanup`, { method: "POST" }).then((response) => response.json());
     assert.equal(cleanup.workspaceId, workspace.id);
+    const runtimeOrphans = await fetch(`${handle.url}/admin/runtime-orphans`).then((response) => response.json());
+    assert.deepEqual(runtimeOrphans.resources.map((resource) => resource.name), ["vynodea_ws_deleted_dev"]);
+    assert.equal(runtimeOrphans.removed.length, 0);
+    const prunedRuntimeOrphans = await fetch(`${handle.url}/admin/runtime-orphans/prune`, { method: "POST" }).then((response) => response.json());
+    assert.deepEqual(prunedRuntimeOrphans.removed.map((resource) => resource.name), ["vynodea_ws_deleted_dev"]);
 
     const approved = await fetch(`${handle.url}/admin/approvals/${approval.id}/respond`, {
       method: "POST",

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { execa } from "execa";
-import type { ExecInput, ExecResult, Preview, Service, SetupCacheEntry, Workspace, WorkspaceStatus } from "@vynodea/shared";
+import type { ExecInput, ExecResult, Preview, RuntimeOrphanResource, Service, SetupCacheEntry, Workspace, WorkspaceStatus } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import { buildDevContainerHardeningArgs } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
@@ -159,6 +159,44 @@ export class DockerProvider implements RuntimeProvider {
       await execa("docker", ["image", "rm", "-f", entry.image], { reject: false });
     }
     return removable;
+  }
+
+  async listOrphanResources(workspaces: Workspace[]): Promise<RuntimeOrphanResource[]> {
+    const activeWorkspaceIds = new Set(workspaces.map((workspace) => workspace.id));
+    const resources: RuntimeOrphanResource[] = [];
+    const containers = await execa("docker", ["ps", "-a", "--format", "{{.Names}}\t{{.Status}}"], { reject: false });
+    for (const line of containers.stdout.split(/\r?\n/u).filter(Boolean)) {
+      const [name, status] = line.split("\t");
+      const workspaceId = dockerWorkspaceId(name);
+      if (workspaceId && !activeWorkspaceIds.has(workspaceId)) resources.push({ type: "container", name, workspaceId, status });
+    }
+
+    const networks = await execa("docker", ["network", "ls", "--format", "{{.Name}}"], { reject: false });
+    for (const name of networks.stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean)) {
+      const workspaceId = dockerWorkspaceId(name);
+      if (workspaceId && !activeWorkspaceIds.has(workspaceId)) resources.push({ type: "network", name, workspaceId });
+    }
+
+    const volumes = await execa("docker", ["volume", "ls", "--format", "{{.Name}}"], { reject: false });
+    for (const name of volumes.stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean)) {
+      const workspaceId = dockerWorkspaceId(name);
+      if (workspaceId && !activeWorkspaceIds.has(workspaceId)) resources.push({ type: "volume", name, workspaceId });
+    }
+    return resources.sort((left, right) => `${left.type}:${left.name}`.localeCompare(`${right.type}:${right.name}`));
+  }
+
+  async pruneOrphanResources(workspaces: Workspace[]): Promise<RuntimeOrphanResource[]> {
+    const resources = await this.listOrphanResources(workspaces);
+    for (const resource of resources) {
+      if (resource.type === "container") await execa("docker", ["rm", "-f", resource.name], { reject: false });
+    }
+    for (const resource of resources) {
+      if (resource.type === "network") await execa("docker", ["network", "rm", resource.name], { reject: false });
+    }
+    for (const resource of resources) {
+      if (resource.type === "volume") await execa("docker", ["volume", "rm", resource.name], { reject: false });
+    }
+    return resources;
   }
 
   private async execInContainer(input: ExecInput, workspace: Workspace, options: { root: boolean }): Promise<ExecResult> {
@@ -570,6 +608,11 @@ function workspaceShellCommand(cmd: string): string {
 
 function workspaceSetupImage(workspace: Workspace): string {
   return `vynodea-workspace-${workspace.id.toLowerCase().replace(/[^a-z0-9.-]+/g, "-")}:setup`;
+}
+
+function dockerWorkspaceId(name: string): string | undefined {
+  const match = /^vynodea_(ws_[a-z0-9]+)(?:_|$)/u.exec(name);
+  return match?.[1];
 }
 
 function appendOutput(current: string, next: string): string {

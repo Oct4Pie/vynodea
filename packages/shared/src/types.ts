@@ -39,6 +39,25 @@ export interface SetupCacheEntry {
   staleReason?: string;
 }
 
+export interface SetupPackagePreset {
+  name: string;
+  label: string;
+  description: string;
+  packages: string[];
+}
+
+export interface RuntimeOrphanResource {
+  type: "container" | "network" | "volume";
+  name: string;
+  workspaceId?: string;
+  status?: string;
+}
+
+export interface RuntimeOrphanCleanupResult {
+  resources: RuntimeOrphanResource[];
+  removed: RuntimeOrphanResource[];
+}
+
 export interface Project {
   id: string;
   name: string;

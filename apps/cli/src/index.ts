@@ -846,6 +846,20 @@ runtimeProfile
 const runtimeSetup = runtime.command("setup").description("Manage workspace setup scripts and cached setup images.");
 
 runtimeSetup
+  .command("presets")
+  .description("List server-supported setup package presets.")
+  .option("--json", "Print JSON output")
+  .action(async (options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const presets = controller.listSetupPackagePresets();
+    if (options.json) {
+      console.log(JSON.stringify(presets, null, 2));
+      return;
+    }
+    printSetupPackagePresetTable(presets);
+  });
+
+runtimeSetup
   .command("run")
   .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
   .description("Run the workspace setup script now.")
@@ -1018,6 +1032,35 @@ runtimeMaintenance
     else {
       if (result.logPath) printPair("Log", result.logPath, gray);
       process.stdout.write(result.content.endsWith("\n") ? result.content : `${result.content}\n`);
+    }
+  });
+
+runtime
+  .command("cleanup")
+  .description("Cleanup runtime process records and Docker resources.")
+  .option("--processes", "Reconcile active workspace process records")
+  .option("--orphans", "List orphaned Docker containers, networks, and volumes")
+  .option("--prune-orphans", "Remove orphaned Docker containers, networks, and volumes")
+  .option("--json", "Print JSON output")
+  .action(async (options: { processes?: boolean; orphans?: boolean; pruneOrphans?: boolean; json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const includeProcesses = Boolean(options.processes || (!options.orphans && !options.pruneOrphans));
+    const includeOrphans = Boolean(options.orphans || options.pruneOrphans || !options.processes);
+    const processCleanup = includeProcesses ? await controller.cleanupProcesses() : null;
+    const orphanCleanup = includeOrphans
+      ? options.pruneOrphans
+        ? await controller.pruneRuntimeOrphanResources()
+        : await controller.listRuntimeOrphanResources()
+      : null;
+    if (options.json) {
+      console.log(JSON.stringify({ processCleanup, orphanCleanup }, null, 2));
+      return;
+    }
+    if (processCleanup) printProcessCleanupResult(processCleanup);
+    if (orphanCleanup) {
+      if (processCleanup) print("");
+      printRuntimeOrphanTable(options.pruneOrphans ? orphanCleanup.removed : orphanCleanup.resources, options.pruneOrphans ? "Removed Orphan Resources" : "Orphan Resources");
+      if (options.pruneOrphans) printSuccess(`Pruned ${orphanCleanup.removed.length} orphaned runtime resource${orphanCleanup.removed.length === 1 ? "" : "s"}.`);
     }
   });
 
@@ -1809,6 +1852,49 @@ function printSetupCacheTable(caches: Array<Record<string, any>>): void {
     if (cache.staleReason) printPair("Reason", cache.staleReason, gray);
     print("");
   }
+}
+
+function printSetupPackagePresetTable(presets: Array<Record<string, any>>): void {
+  if (!presets.length) {
+    printNote("No setup package presets are available.");
+    return;
+  }
+  printColumnTable(
+    ["NAME", "LABEL", "PACKAGES"],
+    presets.map((preset) => [
+      String(preset.name ?? ""),
+      String(preset.label ?? ""),
+      Array.isArray(preset.packages) ? preset.packages.join(", ") : ""
+    ])
+  );
+}
+
+function printProcessCleanupResult(result: Record<string, any>): void {
+  printHeader("Process Cleanup");
+  printTable([
+    ["Workspace", String(result.workspaceId ?? "")],
+    ["Stopped", String(result.stoppedProcessIds?.length ?? 0)],
+    ["Marked unknown", String(result.markedUnknownProcessIds?.length ?? 0)],
+    ["Closed previews", String(result.closedPreviewIds?.length ?? 0)],
+    ["Still running", String(result.remainingRunningProcessIds?.length ?? 0)]
+  ]);
+}
+
+function printRuntimeOrphanTable(resources: Array<Record<string, any>>, title = "Orphan Resources"): void {
+  printHeader(title);
+  if (!resources.length) {
+    printNote("No orphaned runtime resources found.");
+    return;
+  }
+  printColumnTable(
+    ["TYPE", "NAME", "WORKSPACE", "STATUS"],
+    resources.map((resource) => [
+      String(resource.type ?? ""),
+      String(resource.name ?? ""),
+      String(resource.workspaceId ?? ""),
+      String(resource.status ?? "")
+    ])
+  );
 }
 
 function formatBytes(bytes: number): string {

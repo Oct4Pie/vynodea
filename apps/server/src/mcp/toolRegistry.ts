@@ -1000,7 +1000,7 @@ function registerCompactTools(
     "workspace.manage",
     "Manage workspace lifecycle and recovery. Use this for creating or switching workspaces, checking the current workspace, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["list", "current", "create", "switch", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_doctor", "maintenance_update", "maintenance_run", "maintenance_log", "setup_clear_cache", "setup_cache_list", "setup_cache_prune", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
+      action: z.enum(["list", "current", "create", "switch", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_doctor", "setup_package_presets", "maintenance_update", "maintenance_run", "maintenance_log", "setup_clear_cache", "setup_cache_list", "setup_cache_prune", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
@@ -1080,6 +1080,9 @@ function registerCompactTools(
         case "setup_doctor":
           requireScope("workspace:read");
           return json(await controller.workspaceSetupDoctor({ workspaceId: args.workspaceId }));
+        case "setup_package_presets":
+          requireScope("workspace:read");
+          return json(controller.listSetupPackagePresets());
         case "maintenance_update":
           requireScope("workspace:start");
           return json(await controller.updateWorkspaceMaintenance({ workspaceId: args.workspaceId, script: args.maintenanceScript ?? "", enabled: args.maintenanceEnabled, failurePolicy: args.maintenanceFailurePolicy }));
@@ -1098,6 +1101,12 @@ function registerCompactTools(
         case "setup_cache_prune":
           requireScope("workspace:start");
           return json(await controller.pruneWorkspaceSetupCaches({ mode: args.setupCachePruneMode }));
+        case "runtime_orphans":
+          requireScope("workspace:read");
+          return json(await controller.listRuntimeOrphanResources());
+        case "runtime_prune_orphans":
+          requireScope("workspace:start");
+          return json(await controller.pruneRuntimeOrphanResources());
         case "archive":
           requireScope("workspace:delete");
           return json(await controller.archiveWorkspace({ workspaceId: args.workspaceId }));
@@ -1119,7 +1128,7 @@ function registerCompactTools(
       }
       throw new PolicyDeniedError(`Unsupported workspace.manage action: ${args.action}`);
     },
-    (args) => (["delete", "restore"].includes(args.action) || (args.action === "update_profile" && args.networkPolicy === "open") ? "high" : ["start", "stop", "recreate", "setup_run", "maintenance_update", "maintenance_run", "setup_clear_cache", "setup_cache_prune", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
+    (args) => (["delete", "restore"].includes(args.action) || (args.action === "update_profile" && args.networkPolicy === "open") ? "high" : ["start", "stop", "recreate", "setup_run", "maintenance_update", "maintenance_run", "setup_clear_cache", "setup_cache_prune", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(

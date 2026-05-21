@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import type { ExecInput, ExecResult, Preview, Service, SetupCacheEntry, Workspace, WorkspaceStatus } from "@vynodea/shared";
+import type { ExecInput, ExecResult, Preview, RuntimeOrphanResource, Service, SetupCacheEntry, Workspace, WorkspaceStatus } from "@vynodea/shared";
 
 export type SetupExecInput = ExecInput & {
   packageInstallCmd?: string;
@@ -18,6 +18,8 @@ export interface RuntimeProvider {
   clearSetupCache(workspace: Workspace): Promise<void>;
   listSetupCaches(workspaces: Workspace[]): Promise<SetupCacheEntry[]>;
   pruneSetupCaches(input: { workspaces: Workspace[]; mode: "stale" | "all" }): Promise<SetupCacheEntry[]>;
+  listOrphanResources(workspaces: Workspace[]): Promise<RuntimeOrphanResource[]>;
+  pruneOrphanResources(workspaces: Workspace[]): Promise<RuntimeOrphanResource[]>;
   startProcess(input: ExecInput, workspace: Workspace, logPath: string): Promise<ChildProcess>;
   listServices(workspace: Workspace): Promise<Service[]>;
   startService(input: { workspace: Workspace; service: string }): Promise<void>;

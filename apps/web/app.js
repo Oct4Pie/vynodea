@@ -41,14 +41,14 @@ const state = {
     auditToolFilter: "",
     pendingActions: new Set()
 };
-const setupPackagePresets = [
-    { value: "essentials", label: "Essentials", detail: "compiler, pkg-config, CA certificates" },
-    { value: "git", label: "Git + SSH", detail: "git and openssh-client" },
-    { value: "curl", label: "Network tools", detail: "curl and wget" },
-    { value: "python", label: "Python", detail: "python3, pip, venv" },
-    { value: "database", label: "Database clients", detail: "Postgres and SQLite clients" },
-    { value: "media", label: "Media tools", detail: "ffmpeg" },
-    { value: "browser", label: "Browser testing", detail: "chromium" }
+const fallbackSetupPackagePresets = [
+    { name: "essentials", label: "Essentials", description: "compiler, pkg-config, CA certificates" },
+    { name: "git", label: "Git + SSH", description: "git and openssh-client" },
+    { name: "curl", label: "Network tools", description: "curl and wget" },
+    { name: "python", label: "Python", description: "python3, pip, venv" },
+    { name: "database", label: "Database clients", description: "Postgres and SQLite clients" },
+    { name: "media", label: "Media tools", description: "ffmpeg" },
+    { name: "browser", label: "Browser testing", description: "chromium" }
 ];
 const SCREENS = ["overview", "workspaces", "workspace-detail", "pr-draft-detail", "github", "audit", "settings"];
 const WORKSPACE_TABS = ["overview", "logs", "review", "connections", "git"];
@@ -171,8 +171,11 @@ const refs = {
     pruneAllSetupCaches: byId("prune-all-setup-caches"),
     cleanupProcesses: byId("cleanup-processes"),
     cleanupStaleCaches: byId("cleanup-stale-caches"),
+    refreshRuntimeOrphans: byId("refresh-runtime-orphans"),
+    pruneRuntimeOrphans: byId("prune-runtime-orphans"),
     runtimeCleanupState: byId("runtime-cleanup-state"),
     runtimeCleanupResult: byId("runtime-cleanup-result"),
+    runtimeOrphans: byId("runtime-orphans"),
     output: byId("output"),
     outputSubtitle: byId("output-subtitle"),
     settingsLoadDiff: byId("settings-load-diff")
@@ -359,6 +362,8 @@ refs.pruneSetupCaches?.addEventListener("click", (event) => void pruneSetupCache
 refs.pruneAllSetupCaches?.addEventListener("click", (event) => void pruneSetupCaches("all", event.currentTarget));
 refs.cleanupProcesses?.addEventListener("click", (event) => void cleanupRuntimeProcesses(event.currentTarget));
 refs.cleanupStaleCaches?.addEventListener("click", (event) => void pruneSetupCaches("stale", event.currentTarget));
+refs.refreshRuntimeOrphans?.addEventListener("click", (event) => void loadRuntimeOrphans(event.currentTarget));
+refs.pruneRuntimeOrphans?.addEventListener("click", (event) => void pruneRuntimeOrphans(event.currentTarget));
 refs.wsLoadDiff?.addEventListener("click", () => void loadWorkspaceDiff());
 // Git tab actions
 refs.wsCommitForm?.addEventListener("submit", (event) => void commitWorkspace(event));
@@ -489,6 +494,15 @@ function renderWorkspaceSidebar() {
 function findWorkspace(id) {
     return state.summary?.workspaces?.find((w) => w.id === id);
 }
+function setupPackagePresetOptions() {
+    const presets = Array.isArray(state.summary?.setupPackagePresets) ? state.summary.setupPackagePresets : fallbackSetupPackagePresets;
+    return presets.map((preset) => ({
+        name: String(preset.name ?? preset.value ?? ""),
+        label: String(preset.label ?? preset.name ?? preset.value ?? ""),
+        description: String(preset.description ?? preset.detail ?? ""),
+        packages: Array.isArray(preset.packages) ? preset.packages.map((name) => String(name)) : []
+    })).filter((preset) => preset.name);
+}
 // Boot
 applyRoute();
 await loadSummary();
@@ -499,7 +513,7 @@ async function loadSummary() {
         const summary = await fetchJson("/admin/summary");
         state.summary = summary;
         renderAll(summary);
-        await loadSetupCaches();
+        await Promise.all([loadSetupCaches(), loadRuntimeOrphans()]);
         const workspaceCount = summary.workspaces?.length ?? 0;
         const repoCount = summary.githubRepos?.length ?? 0;
         const pending = summary.pendingApprovals ?? 0;
@@ -653,13 +667,15 @@ function renderWorkspaceProfile(workspace) {
     refs.wsSetupPackages.value = (workspace.setupPackages ?? []).join("\n");
     refs.wsSetupSecrets.value = (workspace.setupSecretNames ?? []).join("\n");
     const selected = new Set(workspace.setupPackagePresets ?? []);
-    refs.wsPackagePresets.replaceChildren(...setupPackagePresets.map((preset) => {
+    const packagePresets = setupPackagePresetOptions();
+    refs.wsPackagePresets.replaceChildren(...packagePresets.map((preset) => {
         const input = document.createElement("input");
         input.type = "checkbox";
-        input.value = preset.value;
-        input.checked = selected.has(preset.value);
+        input.value = preset.name;
+        input.checked = selected.has(preset.name);
         const text = document.createElement("span");
-        text.append(strong(preset.label), meta(preset.detail));
+        const packageList = Array.isArray(preset.packages) && preset.packages.length ? ` (${preset.packages.join(", ")})` : "";
+        text.append(strong(preset.label), meta(`${preset.description}${packageList}`));
         const wrapper = document.createElement("label");
         wrapper.className = "checkbox-line package-preset";
         wrapper.append(input, text);
@@ -1220,6 +1236,47 @@ async function cleanupRuntimeProcesses(target) {
         toast("Runtime process cleanup completed.", "success");
         await loadSummary();
     }, actionLockKey("runtime-cleanup-processes"));
+}
+async function loadRuntimeOrphans(target = null) {
+    const run = async () => {
+        const result = await fetchJson("/admin/runtime-orphans");
+        renderRuntimeOrphans(result);
+    };
+    if (target)
+        await withLoading(target, run, actionLockKey("runtime-orphans-list"));
+    else
+        await run().catch((error) => renderRuntimeOrphans({ resources: [], error: errorMessage(error) }));
+}
+function renderRuntimeOrphans(result) {
+    const resources = Array.isArray(result?.resources) ? result.resources : [];
+    const errorText = String(result?.error ?? "");
+    refs.runtimeCleanupState.textContent = errorText ? "error" : resources.length ? `${resources.length} orphan${resources.length === 1 ? "" : "s"}` : "clean";
+    refs.runtimeCleanupState.className = `badge ${errorText ? "danger" : resources.length ? "warn" : "ok"}`;
+    if (errorText) {
+        refs.runtimeOrphans.replaceChildren(p("empty", errorText));
+        return;
+    }
+    if (!resources.length) {
+        refs.runtimeOrphans.replaceChildren(p("empty", "No orphaned runtime resources found."));
+        return;
+    }
+    refs.runtimeOrphans.replaceChildren(...resources.map((resource) => item([
+        row([
+            titleLine(String(resource.name ?? "unknown"), [badge(String(resource.type ?? "resource"), resource.type === "container" ? "warn" : "muted")])
+        ]),
+        meta([resource.workspaceId ? `workspace ${resource.workspaceId}` : "", resource.status ?? ""].filter(Boolean).join(" / ") || "orphaned runtime resource")
+    ])));
+}
+async function pruneRuntimeOrphans(target) {
+    if (!(await confirmAction({ title: "Prune orphaned runtime resources?", message: "This removes Docker containers, networks, and volumes that look like they belong to deleted workspaces.", confirmLabel: "Prune orphans", tone: "danger" })))
+        return;
+    await withLoading(target, async () => {
+        const result = await postJson("/admin/runtime-orphans/prune", {});
+        renderRuntimeOrphans({ resources: [] });
+        refs.runtimeCleanupResult.replaceChildren(detail("Detected orphans", String(result.resources?.length ?? 0)), detail("Removed", String(result.removed?.length ?? 0)));
+        toast(`Pruned ${result.removed?.length ?? 0} orphaned runtime resource${result.removed?.length === 1 ? "" : "s"}.`, "success");
+        await loadSummary();
+    }, actionLockKey("runtime-orphans-prune"));
 }
 async function serviceAction(service, action) {
     return serviceActionCommand(service, action, workspaceActionDeps());

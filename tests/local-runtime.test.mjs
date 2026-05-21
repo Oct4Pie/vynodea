@@ -83,6 +83,15 @@ class FakeProvider {
   async pruneSetupCaches({ workspaces, mode }) {
     return (await this.listSetupCaches(workspaces)).filter((entry) => mode === "all" || entry.status !== "ready");
   }
+  async listOrphanResources() {
+    return [
+      { type: "container", name: "vynodea_ws_deleted_dev", workspaceId: "ws_deleted", status: "Exited" },
+      { type: "network", name: "vynodea_ws_deleted_net", workspaceId: "ws_deleted" }
+    ];
+  }
+  async pruneOrphanResources() {
+    return this.listOrphanResources();
+  }
   async startProcess(input) {
     return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
   }
@@ -652,6 +661,22 @@ test("runtime artifacts are ignored by workspace git status", async () => {
     const sourceStatus = await controller.sourceStatus({ workspaceId: workspace.id });
     assert.equal(sourceStatus.runtimeArtifactsIgnored, true);
     assert.deepEqual(sourceStatus.untrackedFiles, []);
+  });
+});
+
+test("setup package presets and runtime orphan resources are explicit controller surfaces", async () => {
+  await withController(async (controller) => {
+    const presets = controller.listSetupPackagePresets();
+    assert.ok(presets.some((preset) => preset.name === "git" && preset.packages.includes("git")));
+    presets[0].packages.push("mutated");
+    assert.equal(controller.listSetupPackagePresets()[0].packages.includes("mutated"), false);
+
+    const listed = await controller.listRuntimeOrphanResources();
+    assert.equal(listed.removed.length, 0);
+    assert.deepEqual(listed.resources.map((resource) => resource.type), ["container", "network"]);
+    const pruned = await controller.pruneRuntimeOrphanResources();
+    assert.equal(pruned.resources.length, 2);
+    assert.equal(pruned.removed.length, 2);
   });
 });
 

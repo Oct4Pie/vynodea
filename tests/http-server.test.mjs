@@ -53,6 +53,12 @@ class FakeProvider {
   async pruneSetupCaches({ workspaces, mode }) {
     return (await this.listSetupCaches(workspaces)).filter((entry) => mode === "all" || entry.status !== "ready");
   }
+  async listOrphanResources() {
+    return [];
+  }
+  async pruneOrphanResources() {
+    return [];
+  }
   async startProcess(input) {
     return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
   }
