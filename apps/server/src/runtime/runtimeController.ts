@@ -2806,8 +2806,26 @@ async function ensureRuntimeGitExcludes(repoPath: string): Promise<void> {
 async function ensurePackageManagerShims(repoPath: string): Promise<void> {
   const binDir = path.join(repoPath, ".runtime", "bin");
   await fs.mkdir(binDir, { recursive: true });
-  await writeExecutableShim(path.join(binDir, "pnpm"), "corepack pnpm");
+  await writePnpmShim(path.join(binDir, "pnpm"));
   await writeExecutableShim(path.join(binDir, "yarn"), "corepack yarn");
+}
+
+async function writePnpmShim(filePath: string): Promise<void> {
+  await fs.writeFile(
+    filePath,
+    [
+      "#!/bin/sh",
+      "repo=\"${VYNODEA_WORKSPACE_REPO:-/workspace/repo}\"",
+      "for candidate in \"$repo\"/.corepack/v1/pnpm/*/dist/pnpm.cjs; do",
+      "  if [ -f \"$candidate\" ]; then",
+      "    exec node \"$candidate\" \"$@\"",
+      "  fi",
+      "done",
+      "exec corepack pnpm \"$@\"",
+      ""
+    ].join("\n")
+  );
+  await fs.chmod(filePath, 0o755);
 }
 
 async function writeExecutableShim(filePath: string, command: string): Promise<void> {

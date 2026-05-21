@@ -452,6 +452,7 @@ test("workspace commands provide package-manager shims on PATH", async () => {
     await controller.exec({ cmd: "echo ok" });
     assert.match(provider.execCalls.at(-1).env.PATH, /\/workspace\/repo\/\.runtime\/bin/);
     const pnpmShim = await fs.readFile(path.join(workspace.repoPath, ".runtime", "bin", "pnpm"), "utf8");
+    assert.match(pnpmShim, /\.corepack\/v1\/pnpm/);
     assert.match(pnpmShim, /corepack pnpm/);
   });
 });
@@ -462,7 +463,7 @@ test("dev service restart restores package-manager shims for existing workspaces
     await fs.rm(path.join(workspace.repoPath, ".runtime", "bin"), { recursive: true, force: true });
     await controller.restartService({ service: "dev" });
     const pnpmShim = await fs.readFile(path.join(workspace.repoPath, ".runtime", "bin", "pnpm"), "utf8");
-    assert.match(pnpmShim, /corepack pnpm/);
+    assert.match(pnpmShim, /\.corepack\/v1\/pnpm/);
   });
 });
 

@@ -40,7 +40,6 @@ export class DockerProvider implements RuntimeProvider {
     const existing = await execa("docker", ["ps", "-a", "--filter", `name=^/${containerName}$`, "--format", "{{.Names}}"], { reject: false });
     if (existing.stdout.trim() === containerName) {
       await execa("docker", ["start", containerName]);
-      await this.installWorkspaceCommandShims(containerName);
       await this.applyNetworkPolicy(workspace);
       await this.startDependentServices(workspace);
       return;
@@ -65,7 +64,6 @@ export class DockerProvider implements RuntimeProvider {
       "sleep",
       "infinity"
     ]);
-    await this.installWorkspaceCommandShims(containerName);
     await this.applyNetworkPolicy(workspace);
     await this.startDependentServices(workspace);
   }
@@ -89,7 +87,7 @@ export class DockerProvider implements RuntimeProvider {
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
     const subprocess = execa(
       "docker",
-      ["exec", "-w", cwd, ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", input.cmd],
+      ["exec", "-w", cwd, ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", workspaceShellCommand(input.cmd)],
       {
         timeout: timeoutMs,
         ...(maxOutputBytes === undefined ? {} : { maxBuffer: maxOutputBytes }),
@@ -108,7 +106,7 @@ export class DockerProvider implements RuntimeProvider {
 
   async startProcess(input: ExecInput, workspace: Workspace): Promise<ChildProcess> {
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
-    return spawn("docker", ["exec", "-w", cwd, ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", `exec ${input.cmd}`], {
+    return spawn("docker", ["exec", "-w", cwd, ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", workspaceShellCommand(`exec ${input.cmd}`)], {
       stdio: ["ignore", "pipe", "pipe"]
     });
   }
@@ -201,7 +199,6 @@ export class DockerProvider implements RuntimeProvider {
     const service = await this.resolveService(input.workspace, input.service);
     const containerName = this.containerName(input.workspace, service.name);
     await execa("docker", ["restart", containerName], { reject: false });
-    if (service.name === "dev") await this.installWorkspaceCommandShims(containerName);
   }
 
   async exposePort(input: { workspace: Workspace; previewId: string; port: number }): Promise<Omit<Preview, "id" | "workspaceId" | "port" | "status" | "createdAt" | "closedAt">> {
@@ -339,16 +336,6 @@ export class DockerProvider implements RuntimeProvider {
     return networkName;
   }
 
-  private async installWorkspaceCommandShims(containerName: string): Promise<void> {
-    const script = [
-      "set -eu",
-      "mkdir -p /usr/local/bin",
-      "printf '%s\\n' '#!/bin/sh' 'exec /workspace/repo/.runtime/bin/pnpm \"$@\"' > /usr/local/bin/pnpm",
-      "printf '%s\\n' '#!/bin/sh' 'exec /workspace/repo/.runtime/bin/yarn \"$@\"' > /usr/local/bin/yarn",
-      "chmod +x /usr/local/bin/pnpm /usr/local/bin/yarn"
-    ].join("; ");
-    await execa("docker", ["exec", containerName, "sh", "-lc", script], { reject: false });
-  }
 }
 
 function envArgs(env: Record<string, string> | undefined): string[] {
@@ -365,6 +352,15 @@ function workspaceEnvArgs(): string[] {
     "-e",
     "COREPACK_ENABLE_DOWNLOAD_PROMPT=0"
   ];
+}
+
+function workspaceShellCommand(cmd: string): string {
+  return [
+    `export PATH="${workspaceRuntimeBin}:$PATH"`,
+    "export COREPACK_HOME=/workspace/repo/.corepack",
+    "export COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+    cmd
+  ].join("; ");
 }
 
 function cacheArgs(): string[] {
