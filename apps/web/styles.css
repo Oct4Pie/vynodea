@@ -1384,6 +1384,22 @@ code {
   grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
   gap: var(--space-sm);
 }
+.package-preset {
+  align-items: flex-start;
+  padding: var(--space-sm);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.package-preset span {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+#ws-secret-form {
+  grid-template-columns: minmax(10rem, 1fr) minmax(12rem, 1.2fr) auto auto;
+  align-items: end;
+}
 
 /* Workspace card placeholder */
 .workspace-card-placeholder {

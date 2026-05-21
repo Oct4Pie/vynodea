@@ -803,6 +803,20 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   registerTool(
     server,
     audit,
+    "secrets.delete",
+    "Delete a workspace secret by name. Secret values are never returned.",
+    {
+      workspaceId: z.string().optional(),
+      name: z.string().min(1).max(64),
+      approvalId: z.string().optional()
+    },
+    async (args) => json(await controller.deleteSecret(args)),
+    () => "high"
+  );
+
+  registerTool(
+    server,
+    audit,
     "secrets.use",
     "Run a command with a named workspace secret injected as an environment variable. Secret values are never returned.",
     {
@@ -1550,9 +1564,9 @@ function registerCompactTools(
     server,
     audit,
     "secrets.manage",
-    "List, set, or use workspace secrets without exposing raw secret values to the model. Use list to discover secret names and use to inject one secret into a command environment. Raw secret reads are intentionally unavailable; setting secrets may require approval.",
+    "List, set, delete, or use workspace secrets without exposing raw secret values to the model. Use list to discover secret names and use to inject one secret into a command environment. Raw secret reads are intentionally unavailable; setting or deleting secrets may require approval.",
     {
-      action: z.enum(["list", "set", "use"]).describe("Secret operation to perform."),
+      action: z.enum(["list", "set", "delete", "use"]).describe("Secret operation to perform."),
       workspaceId: z.string().optional(),
       name: z.string().optional().describe("Secret name, such as DATABASE_URL."),
       value: z.string().optional(),
@@ -1573,13 +1587,16 @@ function registerCompactTools(
         case "set":
           requireScope("secrets:use");
           return json(await controller.setSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), value: args.value ?? "", approvalId: args.approvalId }));
+        case "delete":
+          requireScope("secrets:use");
+          return json(await controller.deleteSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), approvalId: args.approvalId }));
         case "use":
           requireScope("secrets:use");
           return commandResult(controller, await controller.useSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), envName: args.envName, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), args.maxOutputChars);
       }
       throw new PolicyDeniedError(`Unsupported secrets.manage action: ${args.action}`);
     },
-    (args) => (args.action === "set" ? "high" : args.action === "use" ? "medium" : "safe")
+    (args) => (args.action === "set" || args.action === "delete" ? "high" : args.action === "use" ? "medium" : "safe")
   );
 
   registerTool(
@@ -1773,7 +1790,7 @@ function controllerHandlesApproval(name: string, args: any): boolean {
   if (name === "exec.run" || name === "exec.start" || name === "exec.manage") return true;
   if (name === "deps.install" || name === "deps.add" || name === "deps.manage") return true;
   if (name === "secrets.use") return true;
-  if (name === "secrets.set" || (name === "secrets.manage" && args?.action === "set")) return true;
+  if (name === "secrets.set" || name === "secrets.delete" || (name === "secrets.manage" && ["set", "delete"].includes(String(args?.action ?? "")))) return true;
   if (name === "network.set_policy" || name === "network.manage") return true;
   if (name === "workspace.delete" || name === "workspace.restore") return true;
   if (name === "workspace.manage" && ["delete", "restore"].includes(String(args?.action ?? ""))) return true;

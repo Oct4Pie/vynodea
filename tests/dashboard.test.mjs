@@ -142,6 +142,18 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.deepEqual(profile.setupPackages, ["ripgrep", "jq"]);
     assert.deepEqual(profile.setupSecretNames, ["NPM_TOKEN"]);
 
+    const savedSecret = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/secrets`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "NPM_TOKEN", value: "secret-value" })
+    }).then((response) => response.json());
+    assert.equal(savedSecret.name, "NPM_TOKEN");
+    const secrets = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/secrets`).then((response) => response.json());
+    assert.deepEqual(secrets.map((secret) => secret.name), ["NPM_TOKEN"]);
+    assert.doesNotMatch(JSON.stringify(secrets), /secret-value/);
+    const deletedSecret = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/secrets/NPM_TOKEN`, { method: "DELETE" }).then((response) => response.json());
+    assert.equal(deletedSecret.removed, true);
+
     const storage = await fetch(`${handle.url}/admin/storage`).then((response) => response.json());
     assert.equal(storage.workspaceId, workspace.id);
     assert.match(JSON.stringify(storage), /quotaBytes/);

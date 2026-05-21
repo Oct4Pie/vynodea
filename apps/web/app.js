@@ -36,18 +36,19 @@ const state = {
     githubAppRepoQuery: "",
     githubIncludedRepoQuery: "",
     workspaceSourceStatuses: {},
+    workspaceSecrets: {},
     auditResultFilter: "",
     auditToolFilter: "",
     pendingActions: new Set()
 };
 const setupPackagePresets = [
-    ["essentials", "Essentials"],
-    ["git", "Git + SSH"],
-    ["curl", "Curl + wget"],
-    ["python", "Python"],
-    ["database", "Database clients"],
-    ["media", "FFmpeg"],
-    ["browser", "Chromium"]
+    { value: "essentials", label: "Essentials", detail: "compiler, pkg-config, CA certificates" },
+    { value: "git", label: "Git + SSH", detail: "git and openssh-client" },
+    { value: "curl", label: "Network tools", detail: "curl and wget" },
+    { value: "python", label: "Python", detail: "python3, pip, venv" },
+    { value: "database", label: "Database clients", detail: "Postgres and SQLite clients" },
+    { value: "media", label: "Media tools", detail: "ffmpeg" },
+    { value: "browser", label: "Browser testing", detail: "chromium" }
 ];
 const SCREENS = ["overview", "workspaces", "workspace-detail", "pr-draft-detail", "github", "audit", "settings"];
 const WORKSPACE_TABS = ["overview", "logs", "review", "connections", "git"];
@@ -97,6 +98,12 @@ const refs = {
     wsSetupSecrets: byId("ws-setup-secrets"),
     wsProfileNotice: byId("ws-profile-notice"),
     wsProfileDetails: byId("ws-profile-details"),
+    wsSecretCount: byId("ws-secret-count"),
+    wsSecrets: byId("ws-secrets"),
+    wsSecretForm: byId("ws-secret-form"),
+    wsSecretName: byId("ws-secret-name"),
+    wsSecretValue: byId("ws-secret-value"),
+    wsSecretSetup: byId("ws-secret-setup"),
     wsSetupForm: byId("ws-setup-form"),
     wsSetupEnabled: byId("ws-setup-enabled"),
     wsSetupCacheEnabled: byId("ws-setup-cache-enabled"),
@@ -342,6 +349,7 @@ refs.wsCommitForm?.addEventListener("submit", (event) => void commitWorkspace(ev
 byId("ws-commit-all")?.addEventListener("click", () => void commitAllWorkspace());
 byId("ws-refresh-origin")?.addEventListener("click", () => void refreshOriginWorkspace());
 refs.wsProfileForm?.addEventListener("submit", (event) => void saveWorkspaceProfile(event));
+refs.wsSecretForm?.addEventListener("submit", (event) => void saveWorkspaceSecret(event));
 refs.wsSetupForm?.addEventListener("submit", (event) => void saveWorkspaceSetup(event));
 refs.wsRunSetup?.addEventListener("click", (event) => void runWorkspaceSetup(event));
 refs.wsViewSetupLog?.addEventListener("click", (event) => void viewWorkspaceSetupLog(event));
@@ -545,6 +553,8 @@ function renderWorkspaceDetail() {
     }
     refs.wsInfo.replaceChildren(...infoRows);
     renderWorkspaceProfile(workspace);
+    renderWorkspaceSecrets(workspace, state.workspaceSecrets?.[workspace.id]);
+    void ensureWorkspaceSecrets(workspace.id);
     renderWorkspaceSetup(workspace);
     // Overview tab: storage
     const storage = state.summary?.storage;
@@ -622,15 +632,15 @@ function renderWorkspaceProfile(workspace) {
     refs.wsSetupPackages.value = (workspace.setupPackages ?? []).join("\n");
     refs.wsSetupSecrets.value = (workspace.setupSecretNames ?? []).join("\n");
     const selected = new Set(workspace.setupPackagePresets ?? []);
-    refs.wsPackagePresets.replaceChildren(...setupPackagePresets.map(([value, label]) => {
+    refs.wsPackagePresets.replaceChildren(...setupPackagePresets.map((preset) => {
         const input = document.createElement("input");
         input.type = "checkbox";
-        input.value = value;
-        input.checked = selected.has(value);
+        input.value = preset.value;
+        input.checked = selected.has(preset.value);
         const text = document.createElement("span");
-        text.textContent = label;
+        text.append(strong(preset.label), meta(preset.detail));
         const wrapper = document.createElement("label");
-        wrapper.className = "checkbox-line";
+        wrapper.className = "checkbox-line package-preset";
         wrapper.append(input, text);
         return wrapper;
     }));
@@ -656,6 +666,84 @@ function renderWorkspaceRuntimeNotice(workspace) {
         strong(workspace.runtimeProfileStatus === "recreate_required" ? "Runtime profile changed" : "Setup cache is stale"),
         p("meta", workspace.setupCacheStaleReason ?? "Run setup or recreate the runtime so the container matches this profile.")
     ]), div("quick-actions runtime-notice-actions", actions));
+}
+function renderWorkspaceSecrets(workspace, secrets = null) {
+    const entries = Array.isArray(secrets) ? secrets : [];
+    refs.wsSecretCount.textContent = secrets === null ? "..." : String(entries.length);
+    refs.wsSecretCount.className = `badge ${entries.length ? "ok" : "muted"}`;
+    if (secrets === null) {
+        refs.wsSecrets.replaceChildren(p("empty", "Loading secrets..."));
+        return;
+    }
+    const setupNames = new Set(workspace.setupSecretNames ?? []);
+    refs.wsSecrets.replaceChildren(...entries.map((secret) => item([
+        row([
+            titleLine(secret.name, [setupNames.has(secret.name) ? badge("setup", "ok") : badge("command", "muted")]),
+            actionButton("Delete", (event) => void deleteWorkspaceSecret(secret.name, event.currentTarget), "danger")
+        ]),
+        meta(`Updated ${secret.updatedAt ? formatDate(secret.updatedAt) : "unknown"}`)
+    ])));
+    if (!entries.length)
+        refs.wsSecrets.append(p("empty", "No workspace secrets yet."));
+}
+async function ensureWorkspaceSecrets(workspaceId) {
+    try {
+        const secrets = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/secrets`);
+        state.workspaceSecrets[workspaceId] = Array.isArray(secrets) ? secrets : [];
+        if (state.currentWorkspaceId === workspaceId) {
+            const workspace = findWorkspace(workspaceId);
+            if (workspace)
+                renderWorkspaceSecrets(workspace, state.workspaceSecrets[workspaceId]);
+        }
+    }
+    catch (error) {
+        state.workspaceSecrets[workspaceId] = [];
+        refs.wsSecrets.replaceChildren(p("empty", errorMessage(error)));
+    }
+}
+async function saveWorkspaceSecret(event) {
+    event.preventDefault();
+    const workspaceId = state.currentWorkspaceId;
+    if (!workspaceId)
+        return;
+    const name = String(refs.wsSecretName.value ?? "").trim();
+    const value = String(refs.wsSecretValue.value ?? "");
+    if (!name || !value) {
+        toast("Enter a secret name and value.", "warning");
+        return;
+    }
+    await withLoading(event.submitter, async () => {
+        await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/secrets`, { name, value });
+        const workspace = findWorkspace(workspaceId);
+        if (workspace && refs.wsSecretSetup.checked && !(workspace.setupSecretNames ?? []).includes(name)) {
+            await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/profile`, {
+                runtimeImage: String(workspace.runtimeImage ?? ""),
+                networkPolicy: String(workspace.networkPolicy ?? "dev"),
+                runtimeEnv: workspace.runtimeEnv ?? {},
+                setupPackagePresets: workspace.setupPackagePresets ?? [],
+                setupPackages: workspace.setupPackages ?? [],
+                setupSecretNames: [...(workspace.setupSecretNames ?? []), name]
+            });
+        }
+        refs.wsSecretValue.value = "";
+        refs.wsSecretSetup.checked = false;
+        toast("Secret saved.", "success");
+        await loadSummary();
+        await ensureWorkspaceSecrets(workspaceId);
+    }, actionLockKey("workspace-secret-save", workspaceId, name));
+}
+async function deleteWorkspaceSecret(name, target) {
+    const workspaceId = state.currentWorkspaceId;
+    if (!workspaceId)
+        return;
+    if (!(await confirmAction({ title: `Delete secret ${name}?`, message: "This removes the stored value. Setup references to this secret are removed too.", confirmLabel: "Delete secret", tone: "danger" })))
+        return;
+    await withLoading(target, async () => {
+        await fetchJsonDelete(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/secrets/${encodeURIComponent(String(name))}`);
+        toast("Secret deleted.", "success");
+        await loadSummary();
+        await ensureWorkspaceSecrets(workspaceId);
+    }, actionLockKey("workspace-secret-delete", workspaceId, name));
 }
 async function saveWorkspaceProfile(event) {
     event.preventDefault();

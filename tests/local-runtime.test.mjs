@@ -442,6 +442,14 @@ test("workspace secrets can be listed, injected into commands, and never returne
       assert.equal(provider.execCalls.at(-1).env.DATABASE_URL, "postgres://secret");
       assert.equal(result.stdout, "[REDACTED]");
       assert.doesNotMatch(JSON.stringify(result), /postgres:\/\/secret/);
+
+      await assert.rejects(() => controller.deleteSecret({ name: "DATABASE_URL" }), /Approval required/);
+      const deleteApproval = (await controller.listApprovals()).find((item) => item.action === "secrets.delete");
+      assert.ok(deleteApproval);
+      await controller.respondApproval({ approvalId: deleteApproval.id, decision: "approved", secret: "test-secret" });
+      const deleted = await controller.deleteSecret({ name: "DATABASE_URL", approvalId: deleteApproval.id });
+      assert.equal(deleted.removed, true);
+      assert.deepEqual(await controller.listSecrets(), []);
     },
     { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
   );

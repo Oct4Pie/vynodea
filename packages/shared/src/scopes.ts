@@ -138,6 +138,7 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
 
   "secrets.list": "secrets:list",
   "secrets.set": "secrets:use",
+  "secrets.delete": "secrets:use",
   "secrets.use": "secrets:use",
 
   "git.status": "git:read",

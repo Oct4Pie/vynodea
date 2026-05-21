@@ -42,6 +42,14 @@ export class SecretsStore {
     return { workspaceId, name, updatedAt: now };
   }
 
+  async delete(workspaceId: string, name: string): Promise<boolean> {
+    const data = await this.readAll();
+    const next = data.filter((secret) => !(secret.workspaceId === workspaceId && secret.name === name));
+    if (next.length === data.length) return false;
+    await this.writeAll(next);
+    return true;
+  }
+
   async deleteWorkspace(workspaceId: string): Promise<void> {
     const data = await this.readAll();
     const next = data.filter((secret) => secret.workspaceId !== workspaceId);

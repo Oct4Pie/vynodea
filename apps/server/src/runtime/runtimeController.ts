@@ -1779,6 +1779,28 @@ export class RuntimeController {
     return metadata;
   }
 
+  async deleteSecret(input: { workspaceId?: string; name: string; approvalId?: string }): Promise<{ ok: true; workspaceId: string; name: string; removed: boolean }> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    assertSecretName(input.name);
+    await this.requireApprovalForRisk({
+      approvalId: input.approvalId,
+      action: "secrets.delete",
+      risk: "high",
+      workspaceId: workspace.id,
+      request: { name: input.name }
+    });
+    const removed = await this.secrets.delete(workspace.id, input.name);
+    if ((workspace.setupSecretNames ?? []).includes(input.name)) {
+      workspace.setupSecretNames = (workspace.setupSecretNames ?? []).filter((name) => name !== input.name);
+      markSetupCacheStaleIfNeeded(workspace, `setup secret ${input.name} deleted`);
+      workspace.lastUsedAt = new Date().toISOString();
+      await this.store.write(state);
+    }
+    this.logger.info("Workspace secret deleted", { workspaceId: workspace.id, name: input.name, removed });
+    return { ok: true, workspaceId: workspace.id, name: input.name, removed };
+  }
+
   async useSecret(input: {
     workspaceId?: string;
     name: string;

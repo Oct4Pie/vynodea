@@ -94,9 +94,10 @@ vynodea runtime profile set --image node:22-bookworm --network dev --preset git 
 vynodea runtime setup run
 vynodea runtime setup cache-list
 vynodea runtime setup cache-prune
+vynodea runtime setup doctor
 ```
 
-User setup scripts run as the workspace user. Package presets and additional packages are installed by the runtime before the user script runs. When profile or setup inputs change, the dashboard marks cached setup images as stale and offers the direct repair actions: run setup, clear cache, or recreate runtime.
+User setup scripts run as the workspace user. Package presets and additional packages are installed by the runtime before the user script runs. Workspace secrets are write-only and can be injected into setup by name. When profile or setup inputs change, the dashboard marks cached setup images as stale and offers the direct repair actions: run setup, clear cache, or recreate runtime.
 
 GitHub workspace recovery and draft review are also available without opening the dashboard:
 

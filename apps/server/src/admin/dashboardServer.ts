@@ -299,6 +299,41 @@ async function handleAdminRequest(input: {
     return;
   }
 
+  const workspaceSecretsMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/secrets$/);
+  if (workspaceSecretsMatch) {
+    const workspaceId = decodeURIComponent(workspaceSecretsMatch[1]);
+    if (input.req.method === "GET") {
+      sendJson(input.res, 200, await input.controller.listSecrets({ workspaceId }));
+      return;
+    }
+    if (input.req.method === "POST") {
+      const body = await readJson(input.req);
+      sendJson(
+        input.res,
+        200,
+        await input.controller.setSecret({
+          workspaceId,
+          name: requiredString(body.name, "secret name"),
+          value: requiredString(body.value, "secret value")
+        })
+      );
+      return;
+    }
+  }
+
+  const workspaceSecretMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/secrets\/([^/]+)$/);
+  if (input.req.method === "DELETE" && workspaceSecretMatch) {
+    sendJson(
+      input.res,
+      200,
+      await input.controller.deleteSecret({
+        workspaceId: decodeURIComponent(workspaceSecretMatch[1]),
+        name: decodeURIComponent(workspaceSecretMatch[2])
+      })
+    );
+    return;
+  }
+
   const workspaceSetupMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup$/);
   if (input.req.method === "POST" && workspaceSetupMatch) {
     const body = await readJson(input.req);

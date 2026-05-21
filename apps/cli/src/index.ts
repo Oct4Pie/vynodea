@@ -83,6 +83,7 @@ type LoginCliOptions = {
 
 type CliWorkspace = Awaited<ReturnType<ReturnType<typeof createRuntimeController>["status"]>>;
 type CliService = Awaited<ReturnType<ReturnType<typeof createRuntimeController>["listServices"]>>[number];
+type SetupDoctorCheck = { level: "ok" | "warn" | "fail"; label: string; detail?: string };
 
 function createCliRuntimeController(): ReturnType<typeof createRuntimeController> {
   process.env.VYNODEA_LOG_LEVEL ??= "error";
@@ -926,6 +927,41 @@ runtimeSetup
     printSuccess(`Pruned ${result.removed.length} setup cache image${result.removed.length === 1 ? "" : "s"}.`);
   });
 
+runtimeSetup
+  .command("doctor")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .description("Check Docker, workspace setup, package-manager PATH, and setup cache health.")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const result = await setupDoctor(controller, workspaceId);
+    if (options.json) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    printHeader("Runtime Setup Doctor");
+    for (const check of result.checks) printCheck(check.level, check.label, check.detail);
+    if (result.workspace) {
+      print("");
+      printTable([
+        ["Workspace", `${result.workspace.name} (${result.workspace.id})`],
+        ["Status", result.workspace.status],
+        ["Image", result.workspace.runtimeImage ?? "default"],
+        ["Network", result.workspace.networkPolicy],
+        ["Setup", result.workspace.setupScriptEnabled ? "auto" : result.workspace.setupScript ? "manual" : "not configured"],
+        ["Setup cache", `${result.workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${result.workspace.setupCacheStatus ?? "empty"}`],
+        ["Runtime profile", result.workspace.runtimeProfileStatus ?? "applied"]
+      ]);
+    }
+    if (result.nextActions.length) {
+      print("");
+      printHeader("Next Actions");
+      for (const action of result.nextActions) printNote(action);
+    }
+    if (result.checks.some((check) => check.level === "fail")) process.exitCode = 1;
+  });
+
 runtime
   .command("shell")
   .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
@@ -1351,6 +1387,16 @@ secrets
   });
 
 secrets
+  .command("delete")
+  .argument("<name>", "Secret name")
+  .option("--approval-id <approvalId>", "Approved secrets.delete approval id")
+  .description("Delete a workspace secret.")
+  .action(async (name: string, options: { approvalId?: string }) => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.deleteSecret({ name, approvalId: options.approvalId }), null, 2));
+  });
+
+secrets
   .command("use")
   .argument("<name>", "Secret name")
   .argument("<cmd>", "Command to run with the secret injected")
@@ -1711,6 +1757,85 @@ function formatBytes(bytes: number): string {
     unit += 1;
   }
   return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+async function setupDoctor(controller: ReturnType<typeof createRuntimeController>, workspaceId?: string): Promise<{ workspace?: CliWorkspace; checks: SetupDoctorCheck[]; nextActions: string[] }> {
+  const checks: SetupDoctorCheck[] = [];
+  const nextActions: string[] = [];
+  checks.push(await checkCommand("docker", ["--version"], "Docker CLI"));
+  checks.push(await checkCommand("docker", ["info", "--format", "{{.ServerVersion}}"], "Docker daemon"));
+
+  let workspace: CliWorkspace | undefined;
+  try {
+    workspace = await controller.status(workspaceId);
+    checks.push({ level: "ok", label: "Workspace selected", detail: `${workspace.name} (${workspace.id})` });
+  } catch (error) {
+    checks.push({ level: "fail", label: "Workspace selected", detail: error instanceof Error ? error.message : String(error) });
+    nextActions.push("Create or switch to a workspace, then rerun `vynodea runtime setup doctor`.");
+    return { checks, nextActions };
+  }
+
+  if (workspace.runtimeProfileStatus === "recreate_required") {
+    checks.push({ level: "warn", label: "Runtime profile", detail: "Changes require runtime recreation." });
+    nextActions.push(`Run \`vynodea runtime recreate ${workspace.id}\` before relying on the current container.`);
+  } else {
+    checks.push({ level: "ok", label: "Runtime profile", detail: "applied" });
+  }
+
+  if (workspace.setupCacheStatus === "stale") {
+    checks.push({ level: "warn", label: "Setup cache", detail: workspace.setupCacheStaleReason ?? "stale" });
+    nextActions.push(`Run \`vynodea runtime setup run ${workspace.id}\` to refresh the setup cache.`);
+  } else {
+    checks.push({ level: workspace.setupCacheStatus === "ready" ? "ok" : "warn", label: "Setup cache", detail: `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}` });
+  }
+
+  const secrets = await controller.listSecrets({ workspaceId: workspace.id });
+  const missingSetupSecrets = (workspace.setupSecretNames ?? []).filter((name) => !secrets.some((secret) => secret.name === name));
+  checks.push({
+    level: missingSetupSecrets.length ? "warn" : "ok",
+    label: "Setup secrets",
+    detail: missingSetupSecrets.length ? `missing ${missingSetupSecrets.join(", ")}` : `${workspace.setupSecretNames?.length ?? 0} configured`
+  });
+  if (missingSetupSecrets.length) nextActions.push(`Add missing setup secrets: ${missingSetupSecrets.join(", ")}.`);
+
+  const caches = await controller.listWorkspaceSetupCaches();
+  const cache = caches.find((entry) => entry.workspaceId === workspace?.id);
+  if (cache) {
+    checks.push({ level: cache.status === "ready" ? "ok" : "warn", label: "Cache image", detail: `${cache.status}${cache.sizeBytes ? ` / ${formatBytes(cache.sizeBytes)}` : ""}` });
+  } else {
+    checks.push({ level: "warn", label: "Cache image", detail: "No setup cache image recorded for this workspace." });
+  }
+
+  if (workspace.status !== "running") {
+    checks.push({ level: "warn", label: "In-container PATH", detail: "Workspace is not running, so pnpm/runtime PATH was not checked." });
+    nextActions.push(`Run \`vynodea runtime start ${workspace.id}\`, then rerun setup doctor to verify pnpm inside the container.`);
+    return { workspace, checks, nextActions };
+  }
+
+  const pathCheck = await controller.exec({
+    workspaceId: workspace.id,
+    cmd: "printf 'uid='; id -u; printf '\\npnpm='; command -v pnpm || true; printf '\\npnpmVersion='; pnpm --version 2>/dev/null || true; printf '\\nshim='; test -x .runtime/bin/pnpm && echo yes || echo no",
+    timeoutMs: 60_000,
+    maxOutputBytes: 100_000
+  });
+  const output = `${pathCheck.stdout}\n${pathCheck.stderr}`;
+  const uid = output.match(/uid=(\d+)/)?.[1];
+  const pnpmPath = output.match(/pnpm=([^\n]+)/)?.[1]?.trim();
+  const pnpmVersion = output.match(/pnpmVersion=([^\n]+)/)?.[1]?.trim();
+  const shim = output.match(/shim=([^\n]+)/)?.[1]?.trim();
+  checks.push({ level: uid === "1000" ? "ok" : "warn", label: "Runtime user", detail: uid ? `uid ${uid}` : "Could not read container user." });
+  checks.push({
+    level: pnpmPath && pnpmVersion ? "ok" : "fail",
+    label: "pnpm PATH",
+    detail: pnpmPath && pnpmVersion ? `${pnpmPath} (${pnpmVersion})` : "pnpm is not available in the running workspace PATH."
+  });
+  checks.push({
+    level: shim === "yes" ? "ok" : "warn",
+    label: "Workspace pnpm shim",
+    detail: shim === "yes" ? ".runtime/bin/pnpm is executable" : ".runtime/bin/pnpm is missing or not executable"
+  });
+  if (!pnpmPath || !pnpmVersion) nextActions.push("Run workspace setup or recreate the runtime so the package-manager shim is installed and on PATH.");
+  return { workspace, checks, nextActions };
 }
 
 function parseLocalChangesMode(value: string): "fail" | "stash" | "discard" | "draft" {

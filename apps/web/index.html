@@ -227,6 +227,28 @@
                   <div id="ws-profile-details" class="detail-list"></div>
                 </section>
                 <section class="panel">
+                  <div class="panel-header">
+                    <div><h2>Secrets</h2><p class="panel-note">Workspace-scoped values for commands and setup. Values are write-only and never displayed.</p></div>
+                    <span id="ws-secret-count" class="badge">0</span>
+                  </div>
+                  <form id="ws-secret-form" class="secret-row">
+                    <div>
+                      <label class="field-label" for="ws-secret-name">Name</label>
+                      <input id="ws-secret-name" name="name" spellcheck="false" placeholder="NPM_TOKEN">
+                    </div>
+                    <div>
+                      <label class="field-label" for="ws-secret-value">Value</label>
+                      <input id="ws-secret-value" name="value" type="password" autocomplete="new-password" placeholder="secret value">
+                    </div>
+                    <label class="checkbox-line">
+                      <input id="ws-secret-setup" name="setup" type="checkbox">
+                      <span>Use during setup</span>
+                    </label>
+                    <button type="submit" class="btn-primary">Save Secret</button>
+                  </form>
+                  <div id="ws-secrets" class="list"></div>
+                </section>
+                <section class="panel">
                   <div class="panel-header"><div><h2>Setup Script</h2><p class="panel-note">Runs as the workspace user when this workspace starts or the dev service restarts. Package presets are installed separately by the runtime. Internet access stays on unless you change the workspace network policy.</p></div><span id="ws-setup-state" class="badge">not configured</span></div>
                   <form id="ws-setup-form" class="config-row">
                     <label class="checkbox-line">
