@@ -214,9 +214,10 @@
                       <button type="submit" class="btn-primary">Save Profile</button>
                     </div>
                   </form>
+                  <div id="ws-profile-details" class="detail-list"></div>
                 </section>
                 <section class="panel">
-                  <div class="panel-header"><div><h2>Setup Script</h2><p class="panel-note">Runs as root when this workspace starts or the dev service restarts. Agent commands still run as the workspace user. Internet access stays on unless you change the workspace network policy.</p></div><span id="ws-setup-state" class="badge">not configured</span></div>
+                  <div class="panel-header"><div><h2>Setup Script</h2><p class="panel-note">Runs as the workspace user when this workspace starts or the dev service restarts. Package presets are installed separately by the runtime. Internet access stays on unless you change the workspace network policy.</p></div><span id="ws-setup-state" class="badge">not configured</span></div>
                   <form id="ws-setup-form" class="config-row">
                     <label class="checkbox-line">
                       <input id="ws-setup-enabled" name="enabled" type="checkbox">

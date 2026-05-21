@@ -47,7 +47,7 @@ class FakeProvider {
     };
   }
   async setupExec(input) {
-    this.execCalls.push({ ...input, root: true });
+    this.execCalls.push({ ...input, root: Boolean(input.packageInstallCmd) });
     return {
       exitCode: 0,
       stdout: input.cmd.includes("$PRIVATE_TOKEN") ? `secret:${input.env.PRIVATE_TOKEN}` : `setup:${input.cmd}`,
@@ -496,7 +496,9 @@ test("workspace setup scripts save and run on start and dev restart", async () =
     assert.equal(updated.setupCacheStatus, "ready");
     assert.match(updated.setupCacheImage ?? "", /^vynodea-workspace-ws-/);
     assert.equal(provider.execCalls.at(-1).cmd, "echo setup");
-    assert.equal(provider.execCalls.at(-1).root, true);
+    assert.equal(provider.execCalls.at(-1).packageInstallCmd, undefined);
+    assert.equal(provider.execCalls.at(-1).userSetupCmd, "echo setup");
+    assert.equal(provider.execCalls.at(-1).root, false);
     assert.equal(provider.execCalls.at(-1).env.VYNODEA_SETUP_TRIGGER, "workspace.start");
 
     await controller.restartService({ service: "dev" });
@@ -554,10 +556,20 @@ test("workspace runtime profile configures image network env presets and setup s
     assert.equal(provider.execCalls.at(-1).env.PRIVATE_TOKEN, "super-secret");
     assert.match(provider.execCalls.at(-1).cmd, /apt-get install/);
     assert.match(provider.execCalls.at(-1).cmd, /python3/);
+    assert.match(provider.execCalls.at(-1).packageInstallCmd, /apt-get install/);
+    assert.equal(provider.execCalls.at(-1).userSetupCmd, "echo $PRIVATE_TOKEN");
     const log = await controller.workspaceSetupLog({ workspaceId: workspace.id });
     assert.doesNotMatch(log.content, /super-secret/);
     assert.match(log.content, /\[REDACTED\]/);
     assert.equal(result.setupLastStatus, "success");
+    assert.equal(result.setupCacheStatus, "ready");
+    assert.equal(result.runtimeProfileStatus, "applied");
+
+    const changed = await controller.updateWorkspaceProfile({ workspaceId: workspace.id, runtimeEnv: { FOO: "baz" } });
+    assert.equal(changed.setupCacheStatus, "stale");
+    assert.equal(changed.runtimeProfileStatus, "recreate_required");
+    const recreated = await controller.recreateWorkspace({ workspaceId: workspace.id });
+    assert.equal(recreated.runtimeProfileStatus, "applied");
   });
 });
 

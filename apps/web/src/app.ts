@@ -102,6 +102,7 @@ const refs: JsonRecord = {
   wsRuntimeEnv: byId("ws-runtime-env"),
   wsPackagePresets: byId("ws-package-presets"),
   wsSetupSecrets: byId("ws-setup-secrets"),
+  wsProfileDetails: byId("ws-profile-details"),
   wsSetupForm: byId("ws-setup-form"),
   wsSetupEnabled: byId("ws-setup-enabled"),
   wsSetupCacheEnabled: byId("ws-setup-cache-enabled"),
@@ -671,6 +672,10 @@ function renderWorkspaceProfile(workspace) {
       return wrapper;
     })
   );
+  refs.wsProfileDetails.replaceChildren(
+    detail("Runtime", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"),
+    detail("Cache", workspace.setupCacheStatus === "stale" ? "stale - run setup again" : workspace.setupCacheStatus ?? "empty")
+  );
 }
 
 async function saveWorkspaceProfile(event) {
@@ -701,6 +706,7 @@ function renderWorkspaceSetup(workspace) {
   refs.wsSetupDetails.replaceChildren(
     detail("Auto Run", workspace.setupScriptEnabled ? "enabled" : "disabled"),
     detail("Container Cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`),
+    detail("Runtime Profile", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"),
     detail("Cache Image", workspace.setupCacheImage ?? "not created yet"),
     detail("Cache Created", workspace.setupCacheCreatedAt ?? "not created yet"),
     detail("Last Run", workspace.setupLastRunAt ?? "not run yet"),

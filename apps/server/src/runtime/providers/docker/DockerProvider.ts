@@ -5,7 +5,7 @@ import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatu
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import { buildDevContainerHardeningArgs } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
-import type { RuntimeProvider } from "../../types.js";
+import type { RuntimeProvider, SetupExecInput } from "../../types.js";
 
 const previewPorts = [3000, 3001, 4173, 4174, 5173, 5174, 8000, 8080];
 const workspaceRuntimeBin = "/workspace/repo/.runtime/bin";
@@ -96,7 +96,7 @@ export class DockerProvider implements RuntimeProvider {
     return this.execInContainer(input, workspace, { root: false });
   }
 
-  async setupExec(input: ExecInput, workspace: Workspace): Promise<ExecResult> {
+  async setupExec(input: SetupExecInput, workspace: Workspace): Promise<ExecResult> {
     const result = await this.execInSetupContainer(input, workspace);
     return result;
   }
@@ -132,7 +132,7 @@ export class DockerProvider implements RuntimeProvider {
     };
   }
 
-  private async execInSetupContainer(input: ExecInput, workspace: Workspace): Promise<ExecResult> {
+  private async execInSetupContainer(input: SetupExecInput, workspace: Workspace): Promise<ExecResult> {
     const risk = classifyCommandRisk(input.cmd);
     const timeoutMs = input.timeoutMs ?? 120_000;
     const maxOutputBytes = input.maxOutputBytes;
@@ -165,19 +165,25 @@ export class DockerProvider implements RuntimeProvider {
         "sleep",
         "infinity"
       ]);
-      const result = await execa(
-        "docker",
-        ["exec", "-w", cwd, "-u", "root", ...envArgs(input.env), setupName, "bash", "-lc", workspaceShellCommand(input.cmd)],
-        {
-          timeout: timeoutMs,
-          ...(maxOutputBytes === undefined ? {} : { maxBuffer: maxOutputBytes }),
-          reject: false
-        }
-      );
-      stdout = result.stdout;
-      stderr = result.stderr;
-      exitCode = result.exitCode ?? 1;
-      timedOut = result.timedOut;
+      const packageInstallCmd = input.packageInstallCmd?.trim();
+      const userSetupCmd = input.userSetupCmd !== undefined ? input.userSetupCmd.trim() : packageInstallCmd ? "" : input.cmd.trim();
+      if (packageInstallCmd) {
+        const result = await this.execSetupStep({ setupName, cwd, user: "root", cmd: packageInstallCmd, env: input.env, timeoutMs, maxOutputBytes });
+        stdout = appendOutput(stdout, result.stdout);
+        stderr = appendOutput(stderr, result.stderr);
+        exitCode = result.exitCode;
+        timedOut = Boolean(result.timedOut);
+      } else {
+        exitCode = 0;
+      }
+      await execa("docker", ["exec", "-u", "root", setupName, "bash", "-lc", "chown -R 1000:1000 /workspace/repo /cache 2>/dev/null || true"], { reject: false });
+      if (exitCode === 0 && userSetupCmd) {
+        const result = await this.execSetupStep({ setupName, cwd, user: "1000:1000", cmd: userSetupCmd, env: input.env, timeoutMs, maxOutputBytes });
+        stdout = appendOutput(stdout, result.stdout);
+        stderr = appendOutput(stderr, result.stderr);
+        exitCode = result.exitCode;
+        timedOut = Boolean(result.timedOut);
+      }
       await execa("docker", ["exec", "-u", "root", setupName, "bash", "-lc", "chown -R 1000:1000 /workspace/repo /cache 2>/dev/null || true"], { reject: false });
       if (exitCode === 0 && workspace.setupCacheEnabled !== false) {
         const cacheImage = workspaceSetupImage(workspace);
@@ -196,6 +202,32 @@ export class DockerProvider implements RuntimeProvider {
       await execa("docker", ["rm", "-f", setupName], { reject: false });
     }
     return { exitCode, stdout, stderr, timedOut, risk };
+  }
+
+  private async execSetupStep(input: {
+    setupName: string;
+    cwd: string;
+    user: "root" | "1000:1000";
+    cmd: string;
+    env?: Record<string, string>;
+    timeoutMs: number;
+    maxOutputBytes?: number;
+  }): Promise<Pick<ExecResult, "exitCode" | "stdout" | "stderr" | "timedOut">> {
+    const result = await execa(
+      "docker",
+      ["exec", "-w", input.cwd, "-u", input.user, ...envArgs(input.env), input.setupName, "bash", "-lc", workspaceShellCommand(input.cmd)],
+      {
+        timeout: input.timeoutMs,
+        ...(input.maxOutputBytes === undefined ? {} : { maxBuffer: input.maxOutputBytes }),
+        reject: false
+      }
+    );
+    return {
+      exitCode: result.exitCode ?? 1,
+      stdout: result.stdout,
+      stderr: result.stderr,
+      timedOut: result.timedOut
+    };
   }
 
   private async recreateDevContainerFromImage(workspace: Workspace, image: string): Promise<void> {
@@ -437,6 +469,7 @@ export class DockerProvider implements RuntimeProvider {
   }
 
   private async imageForWorkspace(workspace: Workspace): Promise<string> {
+    if (workspace.setupCacheStatus !== "ready") return workspace.runtimeImage ?? this.image;
     const cacheImage = workspace.setupCacheImage ?? workspaceSetupImage(workspace);
     const inspect = await execa("docker", ["image", "inspect", cacheImage], { reject: false });
     return inspect.exitCode === 0 ? cacheImage : workspace.runtimeImage ?? this.image;
@@ -472,6 +505,11 @@ function workspaceShellCommand(cmd: string): string {
 
 function workspaceSetupImage(workspace: Workspace): string {
   return `vynodea-workspace-${workspace.id.toLowerCase().replace(/[^a-z0-9.-]+/g, "-")}:setup`;
+}
+
+function appendOutput(current: string, next: string): string {
+  if (!next) return current;
+  return [current, next].filter(Boolean).join("\n");
 }
 
 function cacheArgs(): string[] {

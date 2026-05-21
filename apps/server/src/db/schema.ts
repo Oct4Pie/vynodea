@@ -48,6 +48,8 @@ create table if not exists workspaces (
   setup_cache_image text,
   setup_cache_created_at text,
   setup_cache_status text,
+  setup_cache_fingerprint text,
+  runtime_profile_applied_fingerprint text,
   setup_last_status text,
   setup_last_run_at text,
   setup_last_exit_code integer,

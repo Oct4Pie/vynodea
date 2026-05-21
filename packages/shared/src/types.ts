@@ -13,6 +13,7 @@ export type ManagedProcessStatus = "running" | "exited" | "stopped" | "error" | 
 export type NetworkPolicy = "offline" | "deps" | "dev" | "open";
 
 export type WorkspaceSetupStatus = "not_configured" | "skipped" | "running" | "success" | "failed";
+export type WorkspaceRuntimeProfileStatus = "applied" | "recreate_required";
 
 export interface Project {
   id: string;
@@ -45,7 +46,10 @@ export interface Workspace {
   setupCacheEnabled?: boolean;
   setupCacheImage?: string;
   setupCacheCreatedAt?: string;
-  setupCacheStatus?: "empty" | "ready" | "failed";
+  setupCacheStatus?: "empty" | "ready" | "failed" | "stale";
+  setupCacheFingerprint?: string;
+  runtimeProfileAppliedFingerprint?: string;
+  runtimeProfileStatus?: WorkspaceRuntimeProfileStatus;
   setupLastStatus?: WorkspaceSetupStatus;
   setupLastRunAt?: string;
   setupLastExitCode?: number | null;

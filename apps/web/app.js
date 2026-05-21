@@ -94,6 +94,7 @@ const refs = {
     wsRuntimeEnv: byId("ws-runtime-env"),
     wsPackagePresets: byId("ws-package-presets"),
     wsSetupSecrets: byId("ws-setup-secrets"),
+    wsProfileDetails: byId("ws-profile-details"),
     wsSetupForm: byId("ws-setup-form"),
     wsSetupEnabled: byId("ws-setup-enabled"),
     wsSetupCacheEnabled: byId("ws-setup-cache-enabled"),
@@ -621,6 +622,7 @@ function renderWorkspaceProfile(workspace) {
         wrapper.append(input, text);
         return wrapper;
     }));
+    refs.wsProfileDetails.replaceChildren(detail("Runtime", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"), detail("Cache", workspace.setupCacheStatus === "stale" ? "stale - run setup again" : workspace.setupCacheStatus ?? "empty"));
 }
 async function saveWorkspaceProfile(event) {
     event.preventDefault();
@@ -647,7 +649,7 @@ function renderWorkspaceSetup(workspace) {
     const status = String(workspace.setupLastStatus ?? (hasSetup ? "not run" : "not configured"));
     refs.wsSetupState.textContent = status;
     refs.wsSetupState.className = `badge ${status === "success" ? "ok" : status === "failed" ? "danger" : status === "running" ? "warn" : "muted"}`;
-    refs.wsSetupDetails.replaceChildren(detail("Auto Run", workspace.setupScriptEnabled ? "enabled" : "disabled"), detail("Container Cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`), detail("Cache Image", workspace.setupCacheImage ?? "not created yet"), detail("Cache Created", workspace.setupCacheCreatedAt ?? "not created yet"), detail("Last Run", workspace.setupLastRunAt ?? "not run yet"), detail("Exit Code", workspace.setupLastExitCode ?? "not available"), detail("Log", workspace.setupLastLogPath ?? "not available"));
+    refs.wsSetupDetails.replaceChildren(detail("Auto Run", workspace.setupScriptEnabled ? "enabled" : "disabled"), detail("Container Cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`), detail("Runtime Profile", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"), detail("Cache Image", workspace.setupCacheImage ?? "not created yet"), detail("Cache Created", workspace.setupCacheCreatedAt ?? "not created yet"), detail("Last Run", workspace.setupLastRunAt ?? "not run yet"), detail("Exit Code", workspace.setupLastExitCode ?? "not available"), detail("Log", workspace.setupLastLogPath ?? "not available"));
 }
 async function saveWorkspaceSetup(event) {
     event.preventDefault();

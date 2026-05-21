@@ -1549,6 +1549,7 @@ function workspaceProfileSummary(workspace: CliWorkspace): Record<string, unknow
     workspace: workspace.name,
     id: workspace.id,
     image: workspace.runtimeImage ?? "default",
+    runtimeProfileStatus: workspace.runtimeProfileStatus ?? "applied",
     network: workspace.networkPolicy,
     env: workspace.runtimeEnv ?? {},
     setupPackagePresets: workspace.setupPackagePresets ?? [],
