@@ -19,6 +19,9 @@ class FakeProvider {
   async exec() {
     return { exitCode: 0, stdout: "", stderr: "", timedOut: false, risk: "safe" };
   }
+  async setupExec(input) {
+    return { exitCode: 0, stdout: `setup:${input.cmd}`, stderr: "", timedOut: false, risk: "safe" };
+  }
   async startProcess() {
     throw new Error("not used");
   }

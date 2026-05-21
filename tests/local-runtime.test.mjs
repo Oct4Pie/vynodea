@@ -487,6 +487,8 @@ test("workspace setup scripts save and run on start and dev restart", async () =
     updated = await controller.startWorkspace(workspace.id);
     assert.equal(updated.setupLastStatus, "success");
     assert.equal(updated.setupLastExitCode, 0);
+    assert.equal(updated.setupCacheStatus, "ready");
+    assert.match(updated.setupCacheImage ?? "", /^vynodea-workspace-ws-/);
     assert.equal(provider.execCalls.at(-1).cmd, "echo setup");
     assert.equal(provider.execCalls.at(-1).root, true);
     assert.equal(provider.execCalls.at(-1).env.VYNODEA_SETUP_TRIGGER, "workspace.start");

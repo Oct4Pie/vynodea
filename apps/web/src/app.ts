@@ -89,6 +89,7 @@ const refs: JsonRecord = {
   wsSourceSummary: byId("ws-source-summary"),
   wsSetupForm: byId("ws-setup-form"),
   wsSetupEnabled: byId("ws-setup-enabled"),
+  wsSetupCacheEnabled: byId("ws-setup-cache-enabled"),
   wsSetupScript: byId("ws-setup-script"),
   wsRunSetup: byId("ws-run-setup"),
   wsSetupState: byId("ws-setup-state"),
@@ -612,11 +613,15 @@ async function refreshOriginWorkspace() {
 function renderWorkspaceSetup(workspace) {
   refs.wsSetupScript.value = String(workspace.setupScript ?? "");
   refs.wsSetupEnabled.checked = Boolean(workspace.setupScriptEnabled);
+  refs.wsSetupCacheEnabled.checked = workspace.setupCacheEnabled !== false;
   const status = String(workspace.setupLastStatus ?? (workspace.setupScript ? "not run" : "not configured"));
   refs.wsSetupState.textContent = status;
   refs.wsSetupState.className = `badge ${status === "success" ? "ok" : status === "failed" ? "danger" : status === "running" ? "warn" : "muted"}`;
   refs.wsSetupDetails.replaceChildren(
     detail("Auto Run", workspace.setupScriptEnabled ? "enabled" : "disabled"),
+    detail("Container Cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`),
+    detail("Cache Image", workspace.setupCacheImage ?? "not created yet"),
+    detail("Cache Created", workspace.setupCacheCreatedAt ?? "not created yet"),
     detail("Last Run", workspace.setupLastRunAt ?? "not run yet"),
     detail("Exit Code", workspace.setupLastExitCode ?? "not available"),
     detail("Log", workspace.setupLastLogPath ?? "not available")
@@ -630,6 +635,7 @@ async function saveWorkspaceSetup(event) {
   await withLoading(event.submitter, async () => {
     await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup`, {
       enabled: Boolean(refs.wsSetupEnabled.checked),
+      cacheEnabled: Boolean(refs.wsSetupCacheEnabled.checked),
       script: String(refs.wsSetupScript.value ?? "")
     });
     toast("Workspace setup saved.", "success");
@@ -643,6 +649,7 @@ async function runWorkspaceSetup(event) {
   await withLoading(event.currentTarget, async () => {
     await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup`, {
       enabled: Boolean(refs.wsSetupEnabled.checked),
+      cacheEnabled: Boolean(refs.wsSetupCacheEnabled.checked),
       script: String(refs.wsSetupScript.value ?? "")
     });
     const result = await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/run`, {});

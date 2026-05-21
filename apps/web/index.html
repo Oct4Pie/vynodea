@@ -199,6 +199,10 @@
                       <input id="ws-setup-enabled" name="enabled" type="checkbox">
                       <span>Run setup automatically on workspace start and dev service restart</span>
                     </label>
+                    <label class="checkbox-line">
+                      <input id="ws-setup-cache-enabled" name="cacheEnabled" type="checkbox" checked>
+                      <span>Cache container image after successful setup</span>
+                    </label>
                     <label class="field-label" for="ws-setup-script">Script</label>
                     <textarea id="ws-setup-script" name="script" spellcheck="false" placeholder="pnpm install&#10;uv sync"></textarea>
                     <div class="quick-actions">

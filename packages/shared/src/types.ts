@@ -38,6 +38,10 @@ export interface Workspace {
   networkName?: string;
   setupScript?: string;
   setupScriptEnabled?: boolean;
+  setupCacheEnabled?: boolean;
+  setupCacheImage?: string;
+  setupCacheCreatedAt?: string;
+  setupCacheStatus?: "empty" | "ready" | "failed";
   setupLastStatus?: WorkspaceSetupStatus;
   setupLastRunAt?: string;
   setupLastExitCode?: number | null;

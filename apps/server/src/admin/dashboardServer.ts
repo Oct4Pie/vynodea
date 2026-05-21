@@ -283,7 +283,8 @@ async function handleAdminRequest(input: {
       await input.controller.updateWorkspaceSetup({
         workspaceId: decodeURIComponent(workspaceSetupMatch[1]),
         script: typeof body.script === "string" ? body.script : "",
-        enabled: body.enabled === true
+        enabled: body.enabled === true,
+        cacheEnabled: body.cacheEnabled !== false
       })
     );
     return;

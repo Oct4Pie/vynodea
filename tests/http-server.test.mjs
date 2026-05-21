@@ -30,6 +30,15 @@ class FakeProvider {
       risk: "safe"
     };
   }
+  async setupExec(input) {
+    return {
+      exitCode: 0,
+      stdout: `setup:${input.cmd}`,
+      stderr: "",
+      timedOut: false,
+      risk: "safe"
+    };
+  }
   async startProcess(input) {
     return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
   }

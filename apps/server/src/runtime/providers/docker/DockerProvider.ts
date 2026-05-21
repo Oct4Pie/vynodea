@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
 import { execa } from "execa";
 import type { ExecInput, ExecResult, Preview, Service, Workspace, WorkspaceStatus } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
@@ -45,11 +46,17 @@ export class DockerProvider implements RuntimeProvider {
       return;
     }
 
+    await this.runDevContainer(workspace, await this.imageForWorkspace(workspace), targetNetwork);
+    await this.applyNetworkPolicy(workspace);
+    await this.startDependentServices(workspace);
+  }
+
+  private async runDevContainer(workspace: Workspace, image: string, targetNetwork: string): Promise<void> {
     await execa("docker", [
       "run",
       "-d",
       "--name",
-      containerName,
+      this.containerName(workspace, "dev"),
       "--network",
       targetNetwork,
       "--workdir",
@@ -60,12 +67,10 @@ export class DockerProvider implements RuntimeProvider {
       "-v",
       `${workspace.repoPath}:/workspace/repo`,
       ...previewPorts.flatMap((port) => ["-p", `127.0.0.1::${port}`]),
-      this.image,
+      image,
       "sleep",
       "infinity"
     ]);
-    await this.applyNetworkPolicy(workspace);
-    await this.startDependentServices(workspace);
   }
 
   async stopWorkspace(workspace: Workspace): Promise<void> {
@@ -85,7 +90,8 @@ export class DockerProvider implements RuntimeProvider {
   }
 
   async setupExec(input: ExecInput, workspace: Workspace): Promise<ExecResult> {
-    return this.execInContainer(input, workspace, { root: true });
+    const result = await this.execInSetupContainer(input, workspace);
+    return result;
   }
 
   private async execInContainer(input: ExecInput, workspace: Workspace, options: { root: boolean }): Promise<ExecResult> {
@@ -110,6 +116,78 @@ export class DockerProvider implements RuntimeProvider {
       timedOut: result.timedOut,
       risk
     };
+  }
+
+  private async execInSetupContainer(input: ExecInput, workspace: Workspace): Promise<ExecResult> {
+    const risk = classifyCommandRisk(input.cmd);
+    const timeoutMs = input.timeoutMs ?? 120_000;
+    const maxOutputBytes = input.maxOutputBytes;
+    const setupName = `${this.containerName(workspace, "dev")}_setup_${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
+    const image = await this.imageForWorkspace(workspace);
+    const targetNetwork = await this.targetNetwork(workspace);
+    const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
+    let stdout = "";
+    let stderr = "";
+    let exitCode = 1;
+    let timedOut = false;
+    try {
+      await execa("docker", ["rm", "-f", setupName], { reject: false });
+      await execa("docker", [
+        "run",
+        "-d",
+        "--name",
+        setupName,
+        "--network",
+        targetNetwork,
+        "--workdir",
+        "/workspace/repo",
+        "-u",
+        "root",
+        ...workspaceEnvArgs(),
+        ...cacheArgs(),
+        "-v",
+        `${workspace.repoPath}:/workspace/repo`,
+        image,
+        "sleep",
+        "infinity"
+      ]);
+      const result = await execa(
+        "docker",
+        ["exec", "-w", cwd, "-u", "root", ...envArgs(input.env), setupName, "bash", "-lc", workspaceShellCommand(input.cmd)],
+        {
+          timeout: timeoutMs,
+          ...(maxOutputBytes === undefined ? {} : { maxBuffer: maxOutputBytes }),
+          reject: false
+        }
+      );
+      stdout = result.stdout;
+      stderr = result.stderr;
+      exitCode = result.exitCode ?? 1;
+      timedOut = result.timedOut;
+      await execa("docker", ["exec", "-u", "root", setupName, "bash", "-lc", "chown -R 1000:1000 /workspace/repo /cache 2>/dev/null || true"], { reject: false });
+      if (exitCode === 0 && workspace.setupCacheEnabled !== false) {
+        const cacheImage = workspaceSetupImage(workspace);
+        const commit = await execa("docker", ["commit", "--change", "WORKDIR /workspace/repo", "--change", "USER 1000:1000", setupName, cacheImage], { reject: false });
+        stdout = [stdout, commit.stdout ? `Cached setup image: ${cacheImage}\n${commit.stdout}` : `Cached setup image: ${cacheImage}`].filter(Boolean).join("\n");
+        if (commit.exitCode === 0) {
+          await this.recreateDevContainerFromImage(workspace, cacheImage);
+        } else {
+          stderr = [stderr, commit.stderr || commit.stdout || `Failed to cache setup image: ${cacheImage}`].filter(Boolean).join("\n");
+        }
+      }
+    } catch (error) {
+      stderr = [stderr, error instanceof Error ? error.message : String(error)].filter(Boolean).join("\n");
+      exitCode = 1;
+    } finally {
+      await execa("docker", ["rm", "-f", setupName], { reject: false });
+    }
+    return { exitCode, stdout, stderr, timedOut, risk };
+  }
+
+  private async recreateDevContainerFromImage(workspace: Workspace, image: string): Promise<void> {
+    await execa("docker", ["rm", "-f", this.containerName(workspace, "dev")], { reject: false });
+    await this.runDevContainer(workspace, image, await this.targetNetwork(workspace));
+    await this.applyNetworkPolicy(workspace);
   }
 
   async startProcess(input: ExecInput, workspace: Workspace): Promise<ChildProcess> {
@@ -344,6 +422,12 @@ export class DockerProvider implements RuntimeProvider {
     return networkName;
   }
 
+  private async imageForWorkspace(workspace: Workspace): Promise<string> {
+    const cacheImage = workspace.setupCacheImage ?? workspaceSetupImage(workspace);
+    const inspect = await execa("docker", ["image", "inspect", cacheImage], { reject: false });
+    return inspect.exitCode === 0 ? cacheImage : this.image;
+  }
+
 }
 
 function envArgs(env: Record<string, string> | undefined): string[] {
@@ -369,6 +453,10 @@ function workspaceShellCommand(cmd: string): string {
     "export COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
     cmd
   ].join("; ");
+}
+
+function workspaceSetupImage(workspace: Workspace): string {
+  return `vynodea-workspace-${workspace.id.toLowerCase().replace(/[^a-z0-9.-]+/g, "-")}:setup`;
 }
 
 function cacheArgs(): string[] {

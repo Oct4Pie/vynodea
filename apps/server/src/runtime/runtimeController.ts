@@ -1231,17 +1231,19 @@ export class RuntimeController {
     };
   }
 
-  async updateWorkspaceSetup(input: { workspaceId?: string; script: string; enabled?: boolean }): Promise<Workspace> {
+  async updateWorkspaceSetup(input: { workspaceId?: string; script: string; enabled?: boolean; cacheEnabled?: boolean }): Promise<Workspace> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     const script = normalizeSetupScript(input.script);
     workspace.setupScript = script || undefined;
     workspace.setupScriptEnabled = Boolean(input.enabled && script);
+    workspace.setupCacheEnabled = input.cacheEnabled !== false;
     if (!script) {
       workspace.setupLastStatus = "not_configured";
       workspace.setupLastExitCode = null;
       workspace.setupLastRunAt = undefined;
       workspace.setupLastLogPath = undefined;
+      workspace.setupCacheStatus = "empty";
     }
     workspace.lastUsedAt = new Date().toISOString();
     await this.store.write(state);
@@ -2579,13 +2581,20 @@ export class RuntimeController {
       setupLastStatus: result.exitCode === 0 && !result.timedOut ? "success" : "failed",
       setupLastRunAt: startedAt,
       setupLastExitCode: result.exitCode,
-      setupLastLogPath: logPath
+      setupLastLogPath: logPath,
+      ...(workspace.setupCacheEnabled !== false
+        ? {
+            setupCacheImage: workspaceSetupCacheImage(workspace),
+            setupCacheCreatedAt: result.exitCode === 0 && !result.timedOut ? new Date().toISOString() : workspace.setupCacheCreatedAt,
+            setupCacheStatus: result.exitCode === 0 && !result.timedOut ? "ready" : "failed"
+          }
+        : { setupCacheStatus: "empty" })
     });
     this.logger.info("Workspace setup script finished", { workspaceId: workspace.id, trigger: input.trigger, exitCode: result.exitCode, timedOut: result.timedOut });
     return { ...result, workspaceId: workspace.id, logPath };
   }
 
-  private async updateWorkspaceSetupResult(workspaceId: string, fields: Pick<Workspace, "setupLastStatus"> & Partial<Pick<Workspace, "setupLastRunAt" | "setupLastExitCode" | "setupLastLogPath">>): Promise<void> {
+  private async updateWorkspaceSetupResult(workspaceId: string, fields: Pick<Workspace, "setupLastStatus"> & Partial<Pick<Workspace, "setupLastRunAt" | "setupLastExitCode" | "setupLastLogPath" | "setupCacheImage" | "setupCacheCreatedAt" | "setupCacheStatus">>): Promise<void> {
     const state = await this.store.read();
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) return;
@@ -2593,6 +2602,9 @@ export class RuntimeController {
     if ("setupLastRunAt" in fields) workspace.setupLastRunAt = fields.setupLastRunAt;
     if ("setupLastExitCode" in fields) workspace.setupLastExitCode = fields.setupLastExitCode;
     if ("setupLastLogPath" in fields) workspace.setupLastLogPath = fields.setupLastLogPath;
+    if ("setupCacheImage" in fields) workspace.setupCacheImage = fields.setupCacheImage;
+    if ("setupCacheCreatedAt" in fields) workspace.setupCacheCreatedAt = fields.setupCacheCreatedAt;
+    if ("setupCacheStatus" in fields) workspace.setupCacheStatus = fields.setupCacheStatus;
     await this.store.write(state);
   }
 
@@ -3655,6 +3667,10 @@ function normalizeSetupScript(script: string): string {
     throw new PolicyDeniedError(`Workspace setup script is too large. Limit is ${WORKSPACE_SETUP_MAX_BYTES} bytes.`);
   }
   return normalized;
+}
+
+function workspaceSetupCacheImage(workspace: Workspace): string {
+  return `vynodea-workspace-${workspace.id.toLowerCase().replace(/[^a-z0-9.-]+/g, "-")}:setup`;
 }
 
 function runScriptCommand(packageManager: string, script: string, args: string[] = []): string {
