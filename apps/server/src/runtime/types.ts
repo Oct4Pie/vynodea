@@ -8,6 +8,7 @@ export interface RuntimeProvider {
   stopWorkspace(workspace: Workspace): Promise<void>;
   getWorkspaceStatus(workspace: Workspace): Promise<WorkspaceStatus>;
   exec(input: ExecInput, workspace: Workspace): Promise<ExecResult>;
+  setupExec(input: ExecInput, workspace: Workspace): Promise<ExecResult>;
   startProcess(input: ExecInput, workspace: Workspace, logPath: string): Promise<ChildProcess>;
   listServices(workspace: Workspace): Promise<Service[]>;
   startService(input: { workspace: Workspace; service: string }): Promise<void>;

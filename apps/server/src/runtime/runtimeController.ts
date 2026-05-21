@@ -2547,7 +2547,7 @@ export class RuntimeController {
 
     let result: ExecResult;
     try {
-      result = await this.provider.exec(
+      result = await this.provider.setupExec(
         {
           workspaceId: workspace.id,
           cmd: script,

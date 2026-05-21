@@ -81,13 +81,21 @@ export class DockerProvider implements RuntimeProvider {
   }
 
   async exec(input: ExecInput, workspace: Workspace): Promise<ExecResult> {
+    return this.execInContainer(input, workspace, { root: false });
+  }
+
+  async setupExec(input: ExecInput, workspace: Workspace): Promise<ExecResult> {
+    return this.execInContainer(input, workspace, { root: true });
+  }
+
+  private async execInContainer(input: ExecInput, workspace: Workspace, options: { root: boolean }): Promise<ExecResult> {
     const risk = classifyCommandRisk(input.cmd);
     const timeoutMs = input.timeoutMs ?? 120_000;
     const maxOutputBytes = input.maxOutputBytes;
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
     const subprocess = execa(
       "docker",
-      ["exec", "-w", cwd, ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", workspaceShellCommand(input.cmd)],
+      ["exec", "-w", cwd, ...(options.root ? ["-u", "root"] : []), ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", workspaceShellCommand(input.cmd)],
       {
         timeout: timeoutMs,
         ...(maxOutputBytes === undefined ? {} : { maxBuffer: maxOutputBytes }),

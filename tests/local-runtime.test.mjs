@@ -43,6 +43,16 @@ class FakeProvider {
       risk: "safe"
     };
   }
+  async setupExec(input) {
+    this.execCalls.push({ ...input, root: true });
+    return {
+      exitCode: 0,
+      stdout: `setup:${input.cmd}`,
+      stderr: "",
+      timedOut: false,
+      risk: "safe"
+    };
+  }
   async startProcess(input) {
     return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
   }
@@ -478,6 +488,7 @@ test("workspace setup scripts save and run on start and dev restart", async () =
     assert.equal(updated.setupLastStatus, "success");
     assert.equal(updated.setupLastExitCode, 0);
     assert.equal(provider.execCalls.at(-1).cmd, "echo setup");
+    assert.equal(provider.execCalls.at(-1).root, true);
     assert.equal(provider.execCalls.at(-1).env.VYNODEA_SETUP_TRIGGER, "workspace.start");
 
     await controller.restartService({ service: "dev" });
