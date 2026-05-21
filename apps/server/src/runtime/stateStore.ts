@@ -97,12 +97,12 @@ export class StateStore {
         `insert into workspaces (
           id, project_id, name, slug, runtime_provider, root_path, repo_path, status,
           network_policy, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
-          setup_package_presets_json, setup_secret_names_json,
-          setup_cache_enabled, setup_cache_image, setup_cache_created_at, setup_cache_status, setup_cache_fingerprint,
+          setup_package_presets_json, setup_packages_json, setup_secret_names_json,
+          setup_cache_enabled, setup_cache_image, setup_cache_created_at, setup_cache_status, setup_cache_stale_reason, setup_cache_fingerprint,
           runtime_profile_applied_fingerprint,
           setup_last_status, setup_last_run_at, setup_last_exit_code, setup_last_log_path,
           created_at, last_used_at
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const workspace of state.workspaces) {
         insertWorkspace.run(
@@ -122,11 +122,13 @@ export class StateStore {
           workspace.setupScript ?? null,
           workspace.setupScriptEnabled ? 1 : 0,
           JSON.stringify(workspace.setupPackagePresets ?? []),
+          JSON.stringify(workspace.setupPackages ?? []),
           JSON.stringify(workspace.setupSecretNames ?? []),
           workspace.setupCacheEnabled === false ? 0 : 1,
           workspace.setupCacheImage ?? null,
           workspace.setupCacheCreatedAt ?? null,
           workspace.setupCacheStatus ?? null,
+          workspace.setupCacheStaleReason ?? null,
           workspace.setupCacheFingerprint ?? null,
           workspace.runtimeProfileAppliedFingerprint ?? null,
           workspace.setupLastStatus ?? null,
@@ -309,11 +311,13 @@ export class StateStore {
     addColumnIfMissing(db, "workspaces", "runtime_image", "text");
     addColumnIfMissing(db, "workspaces", "runtime_env_json", "text");
     addColumnIfMissing(db, "workspaces", "setup_package_presets_json", "text");
+    addColumnIfMissing(db, "workspaces", "setup_packages_json", "text");
     addColumnIfMissing(db, "workspaces", "setup_secret_names_json", "text");
     addColumnIfMissing(db, "workspaces", "setup_cache_enabled", "integer not null default 1");
     addColumnIfMissing(db, "workspaces", "setup_cache_image", "text");
     addColumnIfMissing(db, "workspaces", "setup_cache_created_at", "text");
     addColumnIfMissing(db, "workspaces", "setup_cache_status", "text");
+    addColumnIfMissing(db, "workspaces", "setup_cache_stale_reason", "text");
     addColumnIfMissing(db, "workspaces", "setup_cache_fingerprint", "text");
     addColumnIfMissing(db, "workspaces", "runtime_profile_applied_fingerprint", "text");
     addColumnIfMissing(db, "workspaces", "setup_last_status", "text");
@@ -413,11 +417,13 @@ function workspaceFromRow(row: unknown): Workspace {
     setupScript: nullableString(record.setup_script),
     setupScriptEnabled: Boolean(record.setup_script_enabled),
     setupPackagePresets: parseStringArray(nullableString(record.setup_package_presets_json)),
+    setupPackages: parseStringArray(nullableString(record.setup_packages_json)),
     setupSecretNames: parseStringArray(nullableString(record.setup_secret_names_json)),
     setupCacheEnabled: record.setup_cache_enabled === null || record.setup_cache_enabled === undefined ? true : Boolean(record.setup_cache_enabled),
     setupCacheImage: nullableString(record.setup_cache_image),
     setupCacheCreatedAt: nullableString(record.setup_cache_created_at),
     setupCacheStatus: nullableString(record.setup_cache_status) as Workspace["setupCacheStatus"],
+    setupCacheStaleReason: nullableString(record.setup_cache_stale_reason),
     setupCacheFingerprint: nullableString(record.setup_cache_fingerprint),
     runtimeProfileAppliedFingerprint: nullableString(record.runtime_profile_applied_fingerprint),
     setupLastStatus: nullableString(record.setup_last_status) as Workspace["setupLastStatus"],

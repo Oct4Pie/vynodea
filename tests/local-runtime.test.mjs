@@ -541,12 +541,14 @@ test("workspace runtime profile configures image network env presets and setup s
       networkPolicy: "deps",
       runtimeEnv: { FOO: "bar" },
       setupPackagePresets: ["git", "python"],
+      setupPackages: ["ripgrep", "jq"],
       setupSecretNames: ["PRIVATE_TOKEN"]
     });
     assert.equal(updated.runtimeImage, "node:22-bookworm");
     assert.equal(updated.networkPolicy, "deps");
     assert.deepEqual(updated.runtimeEnv, { FOO: "bar" });
     assert.deepEqual(updated.setupPackagePresets, ["git", "python"]);
+    assert.deepEqual(updated.setupPackages, ["ripgrep", "jq"]);
     assert.deepEqual(updated.setupSecretNames, ["PRIVATE_TOKEN"]);
     assert.equal(provider.appliedPolicies.at(-1).policy, "deps");
 
@@ -556,6 +558,7 @@ test("workspace runtime profile configures image network env presets and setup s
     assert.equal(provider.execCalls.at(-1).env.PRIVATE_TOKEN, "super-secret");
     assert.match(provider.execCalls.at(-1).cmd, /apt-get install/);
     assert.match(provider.execCalls.at(-1).cmd, /python3/);
+    assert.match(provider.execCalls.at(-1).cmd, /ripgrep/);
     assert.match(provider.execCalls.at(-1).packageInstallCmd, /apt-get install/);
     assert.equal(provider.execCalls.at(-1).userSetupCmd, "echo $PRIVATE_TOKEN");
     const log = await controller.workspaceSetupLog({ workspaceId: workspace.id });
@@ -567,9 +570,11 @@ test("workspace runtime profile configures image network env presets and setup s
 
     const changed = await controller.updateWorkspaceProfile({ workspaceId: workspace.id, runtimeEnv: { FOO: "baz" } });
     assert.equal(changed.setupCacheStatus, "stale");
+    assert.match(changed.setupCacheStaleReason ?? "", /runtime profile changed/);
     assert.equal(changed.runtimeProfileStatus, "recreate_required");
     const recreated = await controller.recreateWorkspace({ workspaceId: workspace.id });
     assert.equal(recreated.runtimeProfileStatus, "applied");
+    await assert.rejects(() => controller.updateWorkspaceProfile({ workspaceId: workspace.id, setupPackages: ["-bad"] }), /Unsupported setup package name/);
   });
 });
 

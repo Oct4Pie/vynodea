@@ -3,7 +3,7 @@ import { localMcpUrl, preferredClientUrl, remoteMcpUrl } from "./clientUrls.js";
 import { renderAudit, renderRecentAudit } from "./audit.js";
 import { renderApprovals } from "./approvals.js";
 import { renderWorkspaceDiff } from "./diffViewer.js";
-import { byId, detail, eventElement, formString, p } from "./dom.js";
+import { actionButton, byId, detail, div, eventElement, formString, p, strong } from "./dom.js";
 import { errorMessage, formatBytes } from "./format.js";
 import { renderGithubAppConfig } from "./githubAppConfig.js";
 import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
@@ -93,7 +93,9 @@ const refs = {
     wsNetworkPolicy: byId("ws-network-policy"),
     wsRuntimeEnv: byId("ws-runtime-env"),
     wsPackagePresets: byId("ws-package-presets"),
+    wsSetupPackages: byId("ws-setup-packages"),
     wsSetupSecrets: byId("ws-setup-secrets"),
+    wsProfileNotice: byId("ws-profile-notice"),
     wsProfileDetails: byId("ws-profile-details"),
     wsSetupForm: byId("ws-setup-form"),
     wsSetupEnabled: byId("ws-setup-enabled"),
@@ -608,6 +610,7 @@ function renderWorkspaceProfile(workspace) {
     refs.wsRuntimeImage.value = String(workspace.runtimeImage ?? "");
     refs.wsNetworkPolicy.value = String(workspace.networkPolicy ?? "dev");
     refs.wsRuntimeEnv.value = formatEnvLines(workspace.runtimeEnv ?? {});
+    refs.wsSetupPackages.value = (workspace.setupPackages ?? []).join("\n");
     refs.wsSetupSecrets.value = (workspace.setupSecretNames ?? []).join("\n");
     const selected = new Set(workspace.setupPackagePresets ?? []);
     refs.wsPackagePresets.replaceChildren(...setupPackagePresets.map(([value, label]) => {
@@ -622,7 +625,28 @@ function renderWorkspaceProfile(workspace) {
         wrapper.append(input, text);
         return wrapper;
     }));
-    refs.wsProfileDetails.replaceChildren(detail("Runtime", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"), detail("Cache", workspace.setupCacheStatus === "stale" ? "stale - run setup again" : workspace.setupCacheStatus ?? "empty"));
+    refs.wsProfileDetails.replaceChildren(detail("Runtime", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"), detail("Cache", workspace.setupCacheStatus === "stale" ? "stale - run setup again" : workspace.setupCacheStatus ?? "empty"), detail("Stale Reason", workspace.setupCacheStaleReason ?? "not stale"));
+    renderWorkspaceRuntimeNotice(workspace);
+}
+function renderWorkspaceRuntimeNotice(workspace) {
+    const actions = [];
+    if (workspace.setupCacheStatus === "stale") {
+        actions.push(actionButton("Run setup", (event) => void runWorkspaceSetup(event), "primary"));
+        actions.push(actionButton("Clear cache", (event) => void clearWorkspaceSetupCache(event), "danger"));
+    }
+    if (workspace.runtimeProfileStatus === "recreate_required") {
+        actions.push(actionButton("Recreate runtime", (event) => void recreateWorkspaceRuntime(event), "primary"));
+    }
+    if (!actions.length) {
+        refs.wsProfileNotice.replaceChildren();
+        refs.wsProfileNotice.className = "runtime-notice empty";
+        return;
+    }
+    refs.wsProfileNotice.className = "runtime-notice warn";
+    refs.wsProfileNotice.replaceChildren(div("runtime-notice-copy", [
+        strong(workspace.runtimeProfileStatus === "recreate_required" ? "Runtime profile changed" : "Setup cache is stale"),
+        p("meta", workspace.setupCacheStaleReason ?? "Run setup or recreate the runtime so the container matches this profile.")
+    ]), div("quick-actions runtime-notice-actions", actions));
 }
 async function saveWorkspaceProfile(event) {
     event.preventDefault();
@@ -635,6 +659,7 @@ async function saveWorkspaceProfile(event) {
             networkPolicy: String(refs.wsNetworkPolicy.value ?? "dev"),
             runtimeEnv: parseEnvLines(String(refs.wsRuntimeEnv.value ?? "")),
             setupPackagePresets: Array.from(refs.wsPackagePresets.querySelectorAll("input:checked")).map((input) => input.value),
+            setupPackages: String(refs.wsSetupPackages.value ?? "").split(/\r?\n|,/).map((name) => name.trim()).filter(Boolean),
             setupSecretNames: String(refs.wsSetupSecrets.value ?? "").split(/\r?\n|,/).map((name) => name.trim()).filter(Boolean)
         });
         toast("Runtime profile saved.", "success");
@@ -649,7 +674,7 @@ function renderWorkspaceSetup(workspace) {
     const status = String(workspace.setupLastStatus ?? (hasSetup ? "not run" : "not configured"));
     refs.wsSetupState.textContent = status;
     refs.wsSetupState.className = `badge ${status === "success" ? "ok" : status === "failed" ? "danger" : status === "running" ? "warn" : "muted"}`;
-    refs.wsSetupDetails.replaceChildren(detail("Auto Run", workspace.setupScriptEnabled ? "enabled" : "disabled"), detail("Container Cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`), detail("Runtime Profile", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"), detail("Cache Image", workspace.setupCacheImage ?? "not created yet"), detail("Cache Created", workspace.setupCacheCreatedAt ?? "not created yet"), detail("Last Run", workspace.setupLastRunAt ?? "not run yet"), detail("Exit Code", workspace.setupLastExitCode ?? "not available"), detail("Log", workspace.setupLastLogPath ?? "not available"));
+    refs.wsSetupDetails.replaceChildren(detail("Auto Run", workspace.setupScriptEnabled ? "enabled" : "disabled"), detail("Container Cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`), detail("Runtime Profile", workspace.runtimeProfileStatus === "recreate_required" ? "recreate required" : "applied"), detail("Stale Reason", workspace.setupCacheStaleReason ?? "not stale"), detail("Cache Image", workspace.setupCacheImage ?? "not created yet"), detail("Cache Created", workspace.setupCacheCreatedAt ?? "not created yet"), detail("Last Run", workspace.setupLastRunAt ?? "not run yet"), detail("Exit Code", workspace.setupLastExitCode ?? "not available"), detail("Log", workspace.setupLastLogPath ?? "not available"));
 }
 async function saveWorkspaceSetup(event) {
     event.preventDefault();

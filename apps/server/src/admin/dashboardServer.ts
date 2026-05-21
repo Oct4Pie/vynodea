@@ -292,6 +292,7 @@ async function handleAdminRequest(input: {
         runtimeEnv: isRecord(body.runtimeEnv) ? stringRecord(body.runtimeEnv) : {},
         networkPolicy: typeof body.networkPolicy === "string" ? (body.networkPolicy as any) : undefined,
         setupPackagePresets: Array.isArray(body.setupPackagePresets) ? body.setupPackagePresets.filter((item): item is string => typeof item === "string") : [],
+        setupPackages: Array.isArray(body.setupPackages) ? body.setupPackages.filter((item): item is string => typeof item === "string") : [],
         setupSecretNames: Array.isArray(body.setupSecretNames) ? body.setupSecretNames.filter((item): item is string => typeof item === "string") : []
       })
     );

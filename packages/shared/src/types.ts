@@ -42,11 +42,13 @@ export interface Workspace {
   setupScript?: string;
   setupScriptEnabled?: boolean;
   setupPackagePresets?: string[];
+  setupPackages?: string[];
   setupSecretNames?: string[];
   setupCacheEnabled?: boolean;
   setupCacheImage?: string;
   setupCacheCreatedAt?: string;
   setupCacheStatus?: "empty" | "ready" | "failed" | "stale";
+  setupCacheStaleReason?: string;
   setupCacheFingerprint?: string;
   runtimeProfileAppliedFingerprint?: string;
   runtimeProfileStatus?: WorkspaceRuntimeProfileStatus;

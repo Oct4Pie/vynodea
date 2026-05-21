@@ -666,6 +666,7 @@ export class RuntimeController {
     runtimeEnv?: Record<string, string>;
     networkPolicy?: Workspace["networkPolicy"];
     setupPackagePresets?: string[];
+    setupPackages?: string[];
     setupSecretNames?: string[];
     approvalId?: string;
   }): Promise<Workspace> {
@@ -686,6 +687,7 @@ export class RuntimeController {
     if (input.runtimeImage !== undefined) workspace.runtimeImage = normalizeRuntimeImage(input.runtimeImage);
     if (input.runtimeEnv !== undefined) workspace.runtimeEnv = normalizeRuntimeEnv(input.runtimeEnv);
     if (input.setupPackagePresets !== undefined) workspace.setupPackagePresets = normalizeSetupPackagePresets(input.setupPackagePresets);
+    if (input.setupPackages !== undefined) workspace.setupPackages = normalizeSetupPackages(input.setupPackages);
     if (input.setupSecretNames !== undefined) workspace.setupSecretNames = normalizeSetupSecretNames(input.setupSecretNames);
     markSetupCacheStaleIfNeeded(workspace, "runtime profile changed");
     workspace.lastUsedAt = new Date().toISOString();
@@ -1280,6 +1282,7 @@ export class RuntimeController {
       workspace.setupCacheImage = undefined;
       workspace.setupCacheCreatedAt = undefined;
       workspace.setupCacheStatus = "empty";
+      workspace.setupCacheStaleReason = undefined;
       workspace.setupCacheFingerprint = undefined;
     }
     if (!script) {
@@ -1288,6 +1291,7 @@ export class RuntimeController {
       workspace.setupLastRunAt = undefined;
       workspace.setupLastLogPath = undefined;
       workspace.setupCacheStatus = "empty";
+      workspace.setupCacheStaleReason = undefined;
       workspace.setupCacheFingerprint = undefined;
     }
     workspace.lastUsedAt = new Date().toISOString();
@@ -1319,6 +1323,7 @@ export class RuntimeController {
     workspace.setupCacheImage = undefined;
     workspace.setupCacheCreatedAt = undefined;
     workspace.setupCacheStatus = "empty";
+    workspace.setupCacheStaleReason = undefined;
     workspace.setupCacheFingerprint = undefined;
     workspace.lastUsedAt = new Date().toISOString();
     await this.store.write(state);
@@ -2625,7 +2630,7 @@ export class RuntimeController {
     workspace: Workspace,
     input: { trigger: string; force?: boolean }
   ): Promise<ExecResult & { workspaceId: string; skipped?: boolean; logPath?: string }> {
-    const packageScript = setupPackagePresetScript(workspace.setupPackagePresets ?? []);
+    const packageScript = setupPackageInstallScript(workspace.setupPackagePresets ?? [], workspace.setupPackages ?? []);
     const userScript = normalizeSetupScript(workspace.setupScript ?? "");
     const script = [packageScript, userScript].filter(Boolean).join("\n");
     if (!script || (!input.force && !workspace.setupScriptEnabled)) {
@@ -2711,16 +2716,17 @@ export class RuntimeController {
             setupCacheImage: workspaceSetupCacheImage(workspace),
             setupCacheCreatedAt: result.exitCode === 0 && !result.timedOut ? new Date().toISOString() : workspace.setupCacheCreatedAt,
             setupCacheStatus: result.exitCode === 0 && !result.timedOut ? "ready" : "failed",
+            setupCacheStaleReason: undefined,
             setupCacheFingerprint: result.exitCode === 0 && !result.timedOut ? setupCacheFingerprint(workspace) : workspace.setupCacheFingerprint,
             runtimeProfileAppliedFingerprint: result.exitCode === 0 && !result.timedOut ? runtimeProfileFingerprint(workspace) : workspace.runtimeProfileAppliedFingerprint
           }
-        : { setupCacheStatus: "empty" })
+        : { setupCacheStatus: "empty", setupCacheStaleReason: undefined })
     });
     this.logger.info("Workspace setup script finished", { workspaceId: workspace.id, trigger: input.trigger, exitCode: result.exitCode, timedOut: result.timedOut });
     return { ...safeResult, workspaceId: workspace.id, logPath };
   }
 
-  private async updateWorkspaceSetupResult(workspaceId: string, fields: Pick<Workspace, "setupLastStatus"> & Partial<Pick<Workspace, "setupLastRunAt" | "setupLastExitCode" | "setupLastLogPath" | "setupCacheImage" | "setupCacheCreatedAt" | "setupCacheStatus" | "setupCacheFingerprint" | "runtimeProfileAppliedFingerprint">>): Promise<void> {
+  private async updateWorkspaceSetupResult(workspaceId: string, fields: Pick<Workspace, "setupLastStatus"> & Partial<Pick<Workspace, "setupLastRunAt" | "setupLastExitCode" | "setupLastLogPath" | "setupCacheImage" | "setupCacheCreatedAt" | "setupCacheStatus" | "setupCacheStaleReason" | "setupCacheFingerprint" | "runtimeProfileAppliedFingerprint">>): Promise<void> {
     const state = await this.store.read();
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) return;
@@ -2731,6 +2737,7 @@ export class RuntimeController {
     if ("setupCacheImage" in fields) workspace.setupCacheImage = fields.setupCacheImage;
     if ("setupCacheCreatedAt" in fields) workspace.setupCacheCreatedAt = fields.setupCacheCreatedAt;
     if ("setupCacheStatus" in fields) workspace.setupCacheStatus = fields.setupCacheStatus;
+    if ("setupCacheStaleReason" in fields) workspace.setupCacheStaleReason = fields.setupCacheStaleReason;
     if ("setupCacheFingerprint" in fields) workspace.setupCacheFingerprint = fields.setupCacheFingerprint;
     if ("runtimeProfileAppliedFingerprint" in fields) workspace.runtimeProfileAppliedFingerprint = fields.runtimeProfileAppliedFingerprint;
     await this.store.write(state);
@@ -2878,6 +2885,7 @@ function withWorkspaceRuntimeState(workspace: Workspace): Workspace {
   return {
     ...workspace,
     setupCacheStatus: cacheStatus,
+    setupCacheStaleReason: cacheStatus === "stale" ? workspace.setupCacheStaleReason ?? "Setup inputs changed since the cache image was created." : undefined,
     runtimeProfileStatus: runtimeProfileApplied ? "applied" : "recreate_required"
   };
 }
@@ -3494,6 +3502,16 @@ function normalizeSetupPackagePresets(presets: string[]): string[] {
   return unique.slice(0, 20);
 }
 
+function normalizeSetupPackages(packages: string[]): string[] {
+  const unique = Array.from(new Set(packages.map((name) => name.trim()).filter(Boolean)));
+  for (const name of unique) {
+    if (!/^[a-z0-9][a-z0-9+.-]{0,119}$/u.test(name)) {
+      throw new PolicyDeniedError(`Unsupported setup package name: ${name}`);
+    }
+  }
+  return unique.slice(0, 100);
+}
+
 const SETUP_PACKAGE_PRESETS: Record<string, string[]> = {
   essentials: ["build-essential", "pkg-config", "ca-certificates"],
   git: ["git", "openssh-client"],
@@ -3504,20 +3522,25 @@ const SETUP_PACKAGE_PRESETS: Record<string, string[]> = {
   browser: ["chromium"]
 };
 
-function setupPackagePresetScript(presets: string[]): string {
-  const packages = Array.from(new Set(normalizeSetupPackagePresets(presets).flatMap((preset) => SETUP_PACKAGE_PRESETS[preset] ?? [])));
-  if (!packages.length) return "";
+function setupPackageInstallScript(presets: string[], packages: string[]): string {
+  const allPackages = [
+    ...normalizeSetupPackagePresets(presets).flatMap((preset) => SETUP_PACKAGE_PRESETS[preset] ?? []),
+    ...normalizeSetupPackages(packages)
+  ];
+  const uniquePackages = Array.from(new Set(allPackages)).sort();
+  if (!uniquePackages.length) return "";
   return [
     "export DEBIAN_FRONTEND=noninteractive",
     "apt-get update",
-    `apt-get install -y --no-install-recommends ${packages.join(" ")}`,
+    `apt-get install -y --no-install-recommends ${uniquePackages.join(" ")}`,
     "rm -rf /var/lib/apt/lists/*"
   ].join("\n");
 }
 
-function markSetupCacheStaleIfNeeded(workspace: Workspace, _reason: string): void {
+function markSetupCacheStaleIfNeeded(workspace: Workspace, reason: string): void {
   if (workspace.setupCacheStatus === "ready" && workspace.setupCacheFingerprint !== setupCacheFingerprint(workspace)) {
     workspace.setupCacheStatus = "stale";
+    workspace.setupCacheStaleReason = reason;
   }
 }
 
@@ -3534,6 +3557,7 @@ function setupCacheFingerprint(workspace: Workspace): string {
     runtimeEnv: sortRecord(workspace.runtimeEnv ?? {}),
     setupScript: normalizeSetupScript(workspace.setupScript ?? ""),
     setupPackagePresets: [...(workspace.setupPackagePresets ?? [])].sort(),
+    setupPackages: [...(workspace.setupPackages ?? [])].sort(),
     setupSecretNames: [...(workspace.setupSecretNames ?? [])].sort()
   });
 }

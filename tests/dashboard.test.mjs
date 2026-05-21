@@ -111,6 +111,7 @@ test("dashboard serves static app and local admin endpoints", async () => {
         networkPolicy: "deps",
         runtimeEnv: { FOO: "bar" },
         setupPackagePresets: ["git"],
+        setupPackages: ["ripgrep", "jq"],
         setupSecretNames: ["NPM_TOKEN"]
       })
     }).then((response) => response.json());
@@ -118,6 +119,7 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(profile.networkPolicy, "deps");
     assert.deepEqual(profile.runtimeEnv, { FOO: "bar" });
     assert.deepEqual(profile.setupPackagePresets, ["git"]);
+    assert.deepEqual(profile.setupPackages, ["ripgrep", "jq"]);
     assert.deepEqual(profile.setupSecretNames, ["NPM_TOKEN"]);
 
     const storage = await fetch(`${handle.url}/admin/storage`).then((response) => response.json());

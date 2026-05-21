@@ -707,6 +707,34 @@ select:focus {
 .home-actions button {
   flex: 1 1 9rem;
 }
+.runtime-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  margin: 0 var(--space-md);
+  padding: var(--space-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+}
+.runtime-notice.empty {
+  display: none;
+}
+.runtime-notice.warn {
+  border-color: color-mix(in srgb, var(--warning) 35%, var(--border-subtle));
+  background: color-mix(in srgb, var(--warning) 9%, var(--surface-raised));
+}
+.runtime-notice-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.runtime-notice-actions {
+  flex: 0 0 auto;
+  padding: 0;
+}
 
 /* Client setup */
 .client-grid {

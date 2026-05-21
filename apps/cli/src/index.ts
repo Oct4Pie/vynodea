@@ -823,10 +823,11 @@ runtimeProfile
   .option("--network <policy>", "Network policy: dev, open, deps, or offline")
   .option("--env <KEY=VALUE...>", "Runtime environment variables")
   .option("--preset <name...>", "Setup package presets")
+  .option("--package <name...>", "Additional apt package names installed by the runtime setup step")
   .option("--setup-secret <name...>", "Secret names to inject into setup")
   .option("--approval-id <approvalId>", "Approval id for high-risk network changes")
   .option("--json", "Print JSON output")
-  .action(async (workspaceSelector: string | undefined, options: { image?: string; network?: string; env?: string[]; preset?: string[]; setupSecret?: string[]; approvalId?: string; json?: boolean }) => {
+  .action(async (workspaceSelector: string | undefined, options: { image?: string; network?: string; env?: string[]; preset?: string[]; package?: string[]; setupSecret?: string[]; approvalId?: string; json?: boolean }) => {
     const controller = createCliRuntimeController();
     const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
     const workspace = await controller.updateWorkspaceProfile({
@@ -835,6 +836,7 @@ runtimeProfile
       networkPolicy: options.network as any,
       runtimeEnv: options.env ? parseCliEnv(options.env) : undefined,
       setupPackagePresets: options.preset,
+      setupPackages: options.package,
       setupSecretNames: options.setupSecret,
       approvalId: options.approvalId
     });
@@ -1189,15 +1191,87 @@ github
 github
   .command("refresh")
   .option("--workspace <id>", "Workspace id. Defaults to active workspace")
+  .option("--local-changes <mode>", "How to handle local changes: fail, stash, discard, or draft", "fail")
   .option("--auth-token <token>", "Short-lived app-layer token used for this fetch only")
   .option("--cloud", "Use a short-lived token from the central Vynodea GitHub App")
   .option("--self-hosted", "Use custom self-hosted GitHub credentials on this machine")
   .option("--profile <name>", "Local cloud profile name")
   .description("Reset a GitHub-backed workspace to the latest source branch.")
-  .action(async (options: { workspace?: string; authToken?: string; cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
+  .action(async (options: { workspace?: string; localChanges: string; authToken?: string; cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
     const controller = createRuntimeController();
     const authToken = options.authToken ?? ((await shouldUseCloudGithub(options)) ? await cloudGithubTokenForWorkspace(controller, options.workspace, options.profile, "clone") : undefined);
-    console.log(JSON.stringify(await controller.refreshGithubWorkspace({ workspaceId: options.workspace, authToken }), null, 2));
+    console.log(JSON.stringify(await controller.refreshGithubWorkspace({ workspaceId: options.workspace, authToken, localChanges: parseLocalChangesMode(options.localChanges) }), null, 2));
+  });
+
+github
+  .command("source-status")
+  .option("--workspace <id>", "Workspace id. Defaults to active workspace")
+  .option("--json", "Print JSON output")
+  .description("Show GitHub source, refresh safety, stashes, and PR draft state for a workspace.")
+  .action(async (options: { workspace?: string; json?: boolean }) => {
+    const controller = createRuntimeController();
+    const status = await controller.sourceStatus({ workspaceId: options.workspace });
+    if (options.json) console.log(JSON.stringify(status, null, 2));
+    else printSourceStatus(status);
+  });
+
+const githubPrDraft = github.command("pr-draft").description("Manage local PR drafts.");
+
+githubPrDraft
+  .command("list")
+  .option("--workspace <id>", "Workspace id. Defaults to active workspace")
+  .option("--all", "List drafts for all workspaces")
+  .description("List local and published PR draft records.")
+  .action(async (options: { workspace?: string; all?: boolean }) => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.listPullRequestDrafts({ workspaceId: options.workspace, all: options.all }), null, 2));
+  });
+
+githubPrDraft
+  .command("show")
+  .argument("<draftId>", "Internal PR draft id")
+  .description("Show one PR draft including its stored diff.")
+  .action(async (draftId: string) => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.getPullRequestDraft({ draftId }), null, 2));
+  });
+
+githubPrDraft
+  .command("delete")
+  .argument("<draftId>", "Internal PR draft id")
+  .description("Delete a local PR draft record and stored diff. Published GitHub PRs are not deleted.")
+  .action(async (draftId: string) => {
+    const controller = createRuntimeController();
+    console.log(JSON.stringify(await controller.deletePullRequestDraft({ draftId }), null, 2));
+  });
+
+githubPrDraft
+  .command("create")
+  .requiredOption("--title <title>", "Draft title")
+  .option("--description <description>", "Draft description", "")
+  .option("--workspace <id>", "Workspace id. Defaults to active workspace")
+  .option("--branch <branch>", "Suggested PR branch name")
+  .option("--target-branch <branch>", "Target branch")
+  .option("--source-repo <repo>", "Source repo label, for example owner/repo")
+  .option("--path <path...>", "Workspace-relative paths to include")
+  .description("Create a local PR draft from the workspace diff.")
+  .action(async (options: { title: string; description: string; workspace?: string; branch?: string; targetBranch?: string; sourceRepo?: string; path?: string[] }) => {
+    const controller = createRuntimeController();
+    console.log(
+      JSON.stringify(
+        await controller.draftPullRequest({
+          workspaceId: options.workspace,
+          title: options.title,
+          description: options.description,
+          branchName: options.branch,
+          targetBranch: options.targetBranch,
+          sourceRepo: options.sourceRepo,
+          paths: options.path
+        }),
+        null,
+        2
+      )
+    );
   });
 
 github
@@ -1530,6 +1604,7 @@ function printRuntimeStatus(workspace: CliWorkspace, services: CliService[]): vo
     ["Setup", workspace.setupScriptEnabled ? "auto" : workspace.setupScript ? "manual" : "not configured"],
     ["Setup status", workspace.setupLastStatus ?? "not run"],
     ["Setup cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`],
+    ["Setup stale reason", workspace.setupCacheStaleReason ?? ""],
     ["Path", workspace.repoPath]
   ]);
   if (workspace.source) {
@@ -1553,9 +1628,36 @@ function workspaceProfileSummary(workspace: CliWorkspace): Record<string, unknow
     network: workspace.networkPolicy,
     env: workspace.runtimeEnv ?? {},
     setupPackagePresets: workspace.setupPackagePresets ?? [],
+    setupPackages: workspace.setupPackages ?? [],
     setupSecretNames: workspace.setupSecretNames ?? [],
-    setupCache: `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`
+    setupCache: `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`,
+    setupCacheStaleReason: workspace.setupCacheStaleReason ?? ""
   };
+}
+
+function printSourceStatus(status: Record<string, any>): void {
+  printHeader("Workspace Source Status");
+  printTable([
+    ["Workspace", status.workspaceId],
+    ["Repository", status.repository ?? "none"],
+    ["Target branch", status.targetBranch ?? "none"],
+    ["Work branch", status.workBranch ?? "none"],
+    ["Local HEAD", status.localHead ?? ""],
+    ["Source base", status.sourceBaseSha ?? ""],
+    ["Latest source", status.remoteMainHead ?? status.sourceHeadSha ?? ""],
+    ["Ahead / behind", `${status.aheadBy ?? 0} / ${status.behindBy ?? 0}`],
+    ["Local changes", String((status.uncommittedTrackedFiles ?? []).length + (status.untrackedFiles ?? []).length)],
+    ["Runtime artifacts", status.runtimeArtifactsIgnored ? "local-only and ignored" : "visible to git"],
+    ["Stashes", String((status.stashes ?? []).length)],
+    ["PR drafts", `${(status.draftPRs ?? []).length} local / ${(status.publishedPRs ?? []).length} published`],
+    ["Safe to refresh", status.safeToRefresh ? "yes" : "no"],
+    ["Recommended", status.recommendedNextAction ?? ""]
+  ]);
+}
+
+function parseLocalChangesMode(value: string): "fail" | "stash" | "discard" | "draft" {
+  if (value === "fail" || value === "stash" || value === "discard" || value === "draft") return value;
+  throw new Error(`Invalid --local-changes value: ${value}`);
 }
 
 function parseCliEnv(entries: string[]): Record<string, string> {

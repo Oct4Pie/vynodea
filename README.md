@@ -86,6 +86,26 @@ vynodea runtime exec -- pnpm test
 vynodea runtime shell
 ```
 
+Runtime profiles can be managed from the dashboard or CLI. The profile controls the container image, network policy, environment variables, package presets, additional apt packages, and setup secrets:
+
+```bash
+vynodea runtime profile show
+vynodea runtime profile set --image node:22-bookworm --network dev --preset git python --package ripgrep jq
+vynodea runtime setup run
+```
+
+User setup scripts run as the workspace user. Package presets and additional packages are installed by the runtime before the user script runs. When profile or setup inputs change, the dashboard marks cached setup images as stale and offers the direct repair actions: run setup, clear cache, or recreate runtime.
+
+GitHub workspace recovery and draft review are also available without opening the dashboard:
+
+```bash
+vynodea github source-status
+vynodea github refresh --local-changes stash
+vynodea github pr-draft list
+vynodea github pr-draft show prdraft_...
+vynodea github pr-draft delete prdraft_...
+```
+
 ## MCP Runtime
 
 The default MCP tool surface is compact and action-oriented:

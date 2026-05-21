@@ -198,6 +198,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
       runtimeEnv: z.record(z.string()).optional(),
       networkPolicy: z.enum(["offline", "deps", "dev", "open"]).optional(),
       setupPackagePresets: z.array(z.string()).optional(),
+      setupPackages: z.array(z.string()).optional(),
       setupSecretNames: z.array(z.string()).optional(),
       approvalId: z.string().optional()
     },
@@ -1009,6 +1010,7 @@ function registerCompactTools(
               runtimeEnv: args.runtimeEnv,
               networkPolicy: args.networkPolicy,
               setupPackagePresets: args.setupPackagePresets,
+              setupPackages: args.setupPackages,
               setupSecretNames: args.setupSecretNames,
               approvalId: args.approvalId
             })

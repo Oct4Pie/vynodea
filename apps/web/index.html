@@ -196,7 +196,14 @@
                   <div class="panel-header"><div><h2>Runtime Profile</h2><p class="panel-note">Container image, internet policy, environment variables, setup package presets, and setup secrets.</p></div></div>
                   <form id="ws-profile-form" class="config-row">
                     <label class="field-label" for="ws-runtime-image">Container Image</label>
-                    <input id="ws-runtime-image" name="runtimeImage" spellcheck="false" placeholder="vynodea/dev:latest">
+                    <input id="ws-runtime-image" name="runtimeImage" spellcheck="false" list="runtime-image-options" placeholder="vynodea/dev:latest">
+                    <datalist id="runtime-image-options">
+                      <option value="vynodea/dev:latest"></option>
+                      <option value="node:22-bookworm"></option>
+                      <option value="python:3.12-bookworm"></option>
+                      <option value="golang:1.23-bookworm"></option>
+                      <option value="rust:1-bookworm"></option>
+                    </datalist>
                     <label class="field-label" for="ws-network-policy">Agent Internet Access</label>
                     <select id="ws-network-policy" name="networkPolicy">
                       <option value="dev">Development</option>
@@ -208,12 +215,15 @@
                     <textarea id="ws-runtime-env" name="runtimeEnv" spellcheck="false" placeholder="NODE_ENV=development&#10;API_BASE_URL=http://localhost:3000"></textarea>
                     <label class="field-label">Preinstalled Packages</label>
                     <div id="ws-package-presets" class="check-grid"></div>
+                    <label class="field-label" for="ws-setup-packages">Additional Packages</label>
+                    <textarea id="ws-setup-packages" name="setupPackages" spellcheck="false" placeholder="ripgrep&#10;jq&#10;postgresql-client"></textarea>
                     <label class="field-label" for="ws-setup-secrets">Setup Secrets</label>
                     <textarea id="ws-setup-secrets" name="setupSecretNames" spellcheck="false" placeholder="GITHUB_TOKEN&#10;NPM_TOKEN"></textarea>
                     <div class="quick-actions">
                       <button type="submit" class="btn-primary">Save Profile</button>
                     </div>
                   </form>
+                  <div id="ws-profile-notice" class="runtime-notice"></div>
                   <div id="ws-profile-details" class="detail-list"></div>
                 </section>
                 <section class="panel">
