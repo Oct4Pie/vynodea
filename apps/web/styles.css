@@ -1351,6 +1351,11 @@ code {
   block-size: 1rem;
   accent-color: var(--primary);
 }
+.check-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-sm);
+}
 
 /* Workspace card placeholder */
 .workspace-card-placeholder {

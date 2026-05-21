@@ -658,6 +658,40 @@ export class RuntimeController {
     return workspace;
   }
 
+  async updateWorkspaceProfile(input: {
+    workspaceId?: string;
+    runtimeImage?: string;
+    runtimeEnv?: Record<string, string>;
+    networkPolicy?: Workspace["networkPolicy"];
+    setupPackagePresets?: string[];
+    setupSecretNames?: string[];
+    approvalId?: string;
+  }): Promise<Workspace> {
+    const state = await this.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    if (input.networkPolicy && input.networkPolicy !== workspace.networkPolicy) {
+      if (input.networkPolicy === "open") {
+        await this.requireApprovalForRisk({
+          approvalId: input.approvalId,
+          action: "network.set_policy",
+          risk: "high",
+          workspaceId: workspace.id,
+          request: { policy: input.networkPolicy }
+        });
+      }
+      workspace.networkPolicy = input.networkPolicy;
+    }
+    if (input.runtimeImage !== undefined) workspace.runtimeImage = normalizeRuntimeImage(input.runtimeImage);
+    if (input.runtimeEnv !== undefined) workspace.runtimeEnv = normalizeRuntimeEnv(input.runtimeEnv);
+    if (input.setupPackagePresets !== undefined) workspace.setupPackagePresets = normalizeSetupPackagePresets(input.setupPackagePresets);
+    if (input.setupSecretNames !== undefined) workspace.setupSecretNames = normalizeSetupSecretNames(input.setupSecretNames);
+    workspace.lastUsedAt = new Date().toISOString();
+    await this.store.write(state);
+    await this.provider.applyNetworkPolicy(workspace);
+    this.logger.info("Workspace runtime profile updated", { workspaceId: workspace.id });
+    return attachWorkspaceSource(workspace, state);
+  }
+
   async archiveWorkspace(input: { workspaceId?: string }): Promise<Workspace> {
     const state = await this.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
@@ -1062,7 +1096,7 @@ export class RuntimeController {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
     this.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd, cwd: input.cwd ?? ".", risk });
-    const result = await this.provider.exec({ workspaceId: workspace.id, ...input, cmd, env: commandEnv(input.env) }, workspace);
+    const result = await this.provider.exec({ workspaceId: workspace.id, ...input, cmd, env: commandEnv({ ...workspace.runtimeEnv, ...input.env }) }, workspace);
     this.logger.info("Workspace command finished", { workspaceId: workspace.id, cmd, exitCode: result.exitCode, timedOut: result.timedOut, risk });
     return result;
   }
@@ -1088,7 +1122,7 @@ export class RuntimeController {
     const logPath = path.join(workspace.rootPath, ".runtime", "logs", `${processId}.log`);
     await fs.mkdir(path.dirname(logPath), { recursive: true });
     const logStream = createWriteStream(logPath, { flags: "a" });
-    const child = await this.provider.startProcess({ workspaceId: workspace.id, ...input, cmd, env: commandEnv(input.env) }, workspace, logPath);
+    const child = await this.provider.startProcess({ workspaceId: workspace.id, ...input, cmd, env: commandEnv({ ...workspace.runtimeEnv, ...input.env }) }, workspace, logPath);
     child.stdout?.pipe(logStream, { end: false });
     child.stderr?.pipe(logStream, { end: false });
     this.runningProcesses.set(processId, child);
@@ -1729,6 +1763,30 @@ export class RuntimeController {
       stderr: redactSecretValue(result.stderr, secret.value),
       usedSecrets: [input.name]
     };
+  }
+
+  private async workspaceSetupEnv(workspace: Workspace, env: Record<string, string>): Promise<Record<string, string>> {
+    const setupSecrets: Record<string, string> = {};
+    for (const name of workspace.setupSecretNames ?? []) {
+      assertSecretName(name);
+      const secret = await this.secrets.get(workspace.id, name);
+      if (secret) setupSecrets[name] = secret.value;
+    }
+    return {
+      ...workspace.runtimeEnv,
+      ...setupSecrets,
+      ...env
+    };
+  }
+
+  private async workspaceSetupSecretValues(workspace: Workspace): Promise<string[]> {
+    const values: string[] = [];
+    for (const name of workspace.setupSecretNames ?? []) {
+      assertSecretName(name);
+      const secret = await this.secrets.get(workspace.id, name);
+      if (secret?.value) values.push(secret.value);
+    }
+    return values;
   }
 
   async requestApproval(input: { action: string; reason: string; risk: Exclude<RiskLevel, "safe">; request?: Record<string, unknown>; workspaceId?: string }): Promise<Approval> {
@@ -2550,7 +2608,9 @@ export class RuntimeController {
     workspace: Workspace,
     input: { trigger: string; force?: boolean }
   ): Promise<ExecResult & { workspaceId: string; skipped?: boolean; logPath?: string }> {
-    const script = normalizeSetupScript(workspace.setupScript ?? "");
+    const packageScript = setupPackagePresetScript(workspace.setupPackagePresets ?? []);
+    const userScript = normalizeSetupScript(workspace.setupScript ?? "");
+    const script = [packageScript, userScript].filter(Boolean).join("\n");
     if (!script || (!input.force && !workspace.setupScriptEnabled)) {
       const status = script ? "skipped" : "not_configured";
       await this.updateWorkspaceSetupResult(workspace.id, {
@@ -2561,7 +2621,7 @@ export class RuntimeController {
         workspaceId: workspace.id,
         skipped: true,
         exitCode: 0,
-        stdout: script ? "Workspace setup script is disabled." : "No workspace setup script configured.",
+        stdout: script ? "Workspace setup script is disabled." : "No workspace setup script or package presets configured.",
         stderr: "",
         timedOut: false,
         risk: "safe"
@@ -2585,6 +2645,8 @@ export class RuntimeController {
       setupLastLogPath: logPath
     });
 
+    const setupEnv = await this.workspaceSetupEnv(workspace, { VYNODEA_SETUP_TRIGGER: input.trigger });
+    const setupSecretValues = await this.workspaceSetupSecretValues(workspace);
     let result: ExecResult;
     try {
       result = await this.provider.setupExec(
@@ -2593,7 +2655,7 @@ export class RuntimeController {
           cmd: script,
           timeoutMs: WORKSPACE_SETUP_TIMEOUT_MS,
           maxOutputBytes: WORKSPACE_SETUP_MAX_OUTPUT_BYTES,
-          env: commandEnv({ VYNODEA_SETUP_TRIGGER: input.trigger })
+          env: commandEnv(setupEnv)
         },
         workspace
       );
@@ -2607,12 +2669,17 @@ export class RuntimeController {
       };
     }
 
+    const safeResult = {
+      ...result,
+      stdout: redactSecretValues(result.stdout, setupSecretValues),
+      stderr: redactSecretValues(result.stderr, setupSecretValues)
+    };
     const output = [
       `$ ${script}`,
       `trigger=${input.trigger}`,
-      `exitCode=${result.exitCode}`,
-      result.stdout ? `\n--- stdout ---\n${result.stdout}` : "",
-      result.stderr ? `\n--- stderr ---\n${result.stderr}` : ""
+      `exitCode=${safeResult.exitCode}`,
+      safeResult.stdout ? `\n--- stdout ---\n${safeResult.stdout}` : "",
+      safeResult.stderr ? `\n--- stderr ---\n${safeResult.stderr}` : ""
     ].filter(Boolean).join("\n");
     await fs.writeFile(logPath, output, "utf8");
     await this.updateWorkspaceSetupResult(workspace.id, {
@@ -2629,7 +2696,7 @@ export class RuntimeController {
         : { setupCacheStatus: "empty" })
     });
     this.logger.info("Workspace setup script finished", { workspaceId: workspace.id, trigger: input.trigger, exitCode: result.exitCode, timedOut: result.timedOut });
-    return { ...result, workspaceId: workspace.id, logPath };
+    return { ...safeResult, workspaceId: workspace.id, logPath };
   }
 
   private async updateWorkspaceSetupResult(workspaceId: string, fields: Pick<Workspace, "setupLastStatus"> & Partial<Pick<Workspace, "setupLastRunAt" | "setupLastExitCode" | "setupLastLogPath" | "setupCacheImage" | "setupCacheCreatedAt" | "setupCacheStatus">>): Promise<void> {
@@ -3357,9 +3424,68 @@ function assertEnvName(name: string): void {
   }
 }
 
+function normalizeRuntimeImage(image: string | undefined): string | undefined {
+  const value = image?.trim();
+  if (!value) return undefined;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/:@-]{0,255}$/.test(value)) {
+    throw new PolicyDeniedError("Runtime image must be a Docker image reference without whitespace.");
+  }
+  return value;
+}
+
+function normalizeRuntimeEnv(env: Record<string, string>): Record<string, string> {
+  const normalized: Record<string, string> = {};
+  for (const [key, value] of Object.entries(env)) {
+    assertEnvName(key);
+    if (value.length > 8_000) throw new PolicyDeniedError(`Environment variable ${key} is too large.`);
+    normalized[key] = value;
+  }
+  return normalized;
+}
+
+function normalizeSetupSecretNames(names: string[]): string[] {
+  const unique = Array.from(new Set(names.map((name) => name.trim()).filter(Boolean)));
+  for (const name of unique) assertSecretName(name);
+  return unique.slice(0, 50);
+}
+
+function normalizeSetupPackagePresets(presets: string[]): string[] {
+  const unique = Array.from(new Set(presets.map((preset) => preset.trim()).filter(Boolean)));
+  const allowed = new Set(Object.keys(SETUP_PACKAGE_PRESETS));
+  for (const preset of unique) {
+    if (!allowed.has(preset)) throw new PolicyDeniedError(`Unsupported setup package preset: ${preset}`);
+  }
+  return unique.slice(0, 20);
+}
+
+const SETUP_PACKAGE_PRESETS: Record<string, string[]> = {
+  essentials: ["build-essential", "pkg-config", "ca-certificates"],
+  git: ["git", "openssh-client"],
+  curl: ["curl", "wget"],
+  python: ["python3", "python3-pip", "python3-venv"],
+  database: ["postgresql-client", "sqlite3"],
+  media: ["ffmpeg"],
+  browser: ["chromium"]
+};
+
+function setupPackagePresetScript(presets: string[]): string {
+  const packages = Array.from(new Set(normalizeSetupPackagePresets(presets).flatMap((preset) => SETUP_PACKAGE_PRESETS[preset] ?? [])));
+  if (!packages.length) return "";
+  return [
+    "export DEBIAN_FRONTEND=noninteractive",
+    "apt-get update",
+    `apt-get install -y --no-install-recommends ${packages.join(" ")}`,
+    "rm -rf /var/lib/apt/lists/*"
+  ].join("\n");
+}
+
 function redactSecretValue(text: string, secretValue: string): string {
   if (!secretValue) return text;
   return text.split(secretValue).join("[REDACTED]");
+}
+
+function redactSecretValues(text: string, secretValues: string[]): string {
+  return secretValues.reduce((current, secretValue) => redactSecretValue(current, secretValue), text);
 }
 
 function dependencyCommandEnv(): Record<string, string> {

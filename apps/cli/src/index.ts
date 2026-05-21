@@ -801,6 +801,47 @@ runtime
     process.exitCode = result.exitCode;
   });
 
+const runtimeProfile = runtime.command("profile").description("Inspect or update the active workspace runtime profile.");
+
+runtimeProfile
+  .command("show")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const workspace = await controller.status(workspaceId);
+    const profile = workspaceProfileSummary(workspace);
+    if (options.json) console.log(JSON.stringify(profile, null, 2));
+    else printTable(Object.entries(profile).map(([key, value]) => [key, Array.isArray(value) ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value ?? "")]));
+  });
+
+runtimeProfile
+  .command("set")
+  .argument("[workspace]", "Workspace id, name, or slug. Defaults to active workspace")
+  .option("--image <image>", "Container image override")
+  .option("--network <policy>", "Network policy: dev, open, deps, or offline")
+  .option("--env <KEY=VALUE...>", "Runtime environment variables")
+  .option("--preset <name...>", "Setup package presets")
+  .option("--setup-secret <name...>", "Secret names to inject into setup")
+  .option("--approval-id <approvalId>", "Approval id for high-risk network changes")
+  .option("--json", "Print JSON output")
+  .action(async (workspaceSelector: string | undefined, options: { image?: string; network?: string; env?: string[]; preset?: string[]; setupSecret?: string[]; approvalId?: string; json?: boolean }) => {
+    const controller = createCliRuntimeController();
+    const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
+    const workspace = await controller.updateWorkspaceProfile({
+      workspaceId,
+      runtimeImage: options.image,
+      networkPolicy: options.network as any,
+      runtimeEnv: options.env ? parseCliEnv(options.env) : undefined,
+      setupPackagePresets: options.preset,
+      setupSecretNames: options.setupSecret,
+      approvalId: options.approvalId
+    });
+    if (options.json) console.log(JSON.stringify(workspace, null, 2));
+    else printSuccess(`Updated runtime profile for ${workspace.name} (${workspace.id}).`);
+  });
+
 const runtimeSetup = runtime.command("setup").description("Manage workspace setup scripts and cached setup images.");
 
 runtimeSetup
@@ -1501,6 +1542,29 @@ function printRuntimeStatus(workspace: CliWorkspace, services: CliService[]): vo
   }
   print("");
   printServiceTable(services);
+}
+
+function workspaceProfileSummary(workspace: CliWorkspace): Record<string, unknown> {
+  return {
+    workspace: workspace.name,
+    id: workspace.id,
+    image: workspace.runtimeImage ?? "default",
+    network: workspace.networkPolicy,
+    env: workspace.runtimeEnv ?? {},
+    setupPackagePresets: workspace.setupPackagePresets ?? [],
+    setupSecretNames: workspace.setupSecretNames ?? [],
+    setupCache: `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`
+  };
+}
+
+function parseCliEnv(entries: string[]): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const entry of entries) {
+    const index = entry.indexOf("=");
+    if (index <= 0) throw new Error(`Invalid --env value: ${entry}`);
+    env[entry.slice(0, index)] = entry.slice(index + 1);
+  }
+  return env;
 }
 
 function printRuntimeTable(workspaces: CliWorkspace[]): void {

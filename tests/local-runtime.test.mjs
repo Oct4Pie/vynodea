@@ -50,7 +50,7 @@ class FakeProvider {
     this.execCalls.push({ ...input, root: true });
     return {
       exitCode: 0,
-      stdout: `setup:${input.cmd}`,
+      stdout: input.cmd.includes("$PRIVATE_TOKEN") ? `secret:${input.env.PRIVATE_TOKEN}` : `setup:${input.cmd}`,
       stderr: "",
       timedOut: false,
       risk: "safe"
@@ -526,6 +526,38 @@ test("workspace setup logs cache clearing and recreate controls are explicit", a
     const recreated = await controller.recreateWorkspace({ workspaceId: workspace.id });
     assert.equal(recreated.status, "running");
     assert.equal(provider.execCalls.at(-1).cmd, "recreate-workspace");
+  });
+});
+
+test("workspace runtime profile configures image network env presets and setup secrets", async () => {
+  await withController(async (controller, _config, provider) => {
+    const workspace = await controller.createWorkspace({ name: "profile-controls" });
+    await controller.setSecret({ workspaceId: workspace.id, name: "PRIVATE_TOKEN", value: "super-secret" });
+    const updated = await controller.updateWorkspaceProfile({
+      workspaceId: workspace.id,
+      runtimeImage: "node:22-bookworm",
+      networkPolicy: "deps",
+      runtimeEnv: { FOO: "bar" },
+      setupPackagePresets: ["git", "python"],
+      setupSecretNames: ["PRIVATE_TOKEN"]
+    });
+    assert.equal(updated.runtimeImage, "node:22-bookworm");
+    assert.equal(updated.networkPolicy, "deps");
+    assert.deepEqual(updated.runtimeEnv, { FOO: "bar" });
+    assert.deepEqual(updated.setupPackagePresets, ["git", "python"]);
+    assert.deepEqual(updated.setupSecretNames, ["PRIVATE_TOKEN"]);
+    assert.equal(provider.appliedPolicies.at(-1).policy, "deps");
+
+    await controller.updateWorkspaceSetup({ workspaceId: workspace.id, script: "echo $PRIVATE_TOKEN", enabled: true });
+    const result = await controller.startWorkspace(workspace.id);
+    assert.equal(provider.execCalls.at(-1).env.FOO, "bar");
+    assert.equal(provider.execCalls.at(-1).env.PRIVATE_TOKEN, "super-secret");
+    assert.match(provider.execCalls.at(-1).cmd, /apt-get install/);
+    assert.match(provider.execCalls.at(-1).cmd, /python3/);
+    const log = await controller.workspaceSetupLog({ workspaceId: workspace.id });
+    assert.doesNotMatch(log.content, /super-secret/);
+    assert.match(log.content, /\[REDACTED\]/);
+    assert.equal(result.setupLastStatus, "success");
   });
 });
 

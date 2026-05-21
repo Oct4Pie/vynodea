@@ -193,6 +193,29 @@
                   <div id="ws-source-summary" class="detail-list"></div>
                 </section>
                 <section class="panel">
+                  <div class="panel-header"><div><h2>Runtime Profile</h2><p class="panel-note">Container image, internet policy, environment variables, setup package presets, and setup secrets.</p></div></div>
+                  <form id="ws-profile-form" class="config-row">
+                    <label class="field-label" for="ws-runtime-image">Container Image</label>
+                    <input id="ws-runtime-image" name="runtimeImage" spellcheck="false" placeholder="vynodea/dev:latest">
+                    <label class="field-label" for="ws-network-policy">Agent Internet Access</label>
+                    <select id="ws-network-policy" name="networkPolicy">
+                      <option value="dev">Development</option>
+                      <option value="open">Open internet</option>
+                      <option value="deps">Dependencies only</option>
+                      <option value="offline">Offline</option>
+                    </select>
+                    <label class="field-label" for="ws-runtime-env">Environment Variables</label>
+                    <textarea id="ws-runtime-env" name="runtimeEnv" spellcheck="false" placeholder="NODE_ENV=development&#10;API_BASE_URL=http://localhost:3000"></textarea>
+                    <label class="field-label">Preinstalled Packages</label>
+                    <div id="ws-package-presets" class="check-grid"></div>
+                    <label class="field-label" for="ws-setup-secrets">Setup Secrets</label>
+                    <textarea id="ws-setup-secrets" name="setupSecretNames" spellcheck="false" placeholder="GITHUB_TOKEN&#10;NPM_TOKEN"></textarea>
+                    <div class="quick-actions">
+                      <button type="submit" class="btn-primary">Save Profile</button>
+                    </div>
+                  </form>
+                </section>
+                <section class="panel">
                   <div class="panel-header"><div><h2>Setup Script</h2><p class="panel-note">Runs as root when this workspace starts or the dev service restarts. Agent commands still run as the workspace user. Internet access stays on unless you change the workspace network policy.</p></div><span id="ws-setup-state" class="badge">not configured</span></div>
                   <form id="ws-setup-form" class="config-row">
                     <label class="checkbox-line">

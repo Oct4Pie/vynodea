@@ -33,6 +33,7 @@ class FakeProvider {
   async getServiceLogs() {
     return "";
   }
+  async applyNetworkPolicy() {}
   async restartService() {}
   async exposePort() {
     return { host: "127.0.0.1", hostPort: 39000, url: "http://127.0.0.1:39000" };
@@ -102,6 +103,22 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(setupCacheCleared.setupCacheStatus, "empty");
     const recreated = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/recreate`, { method: "POST" }).then((response) => response.json());
     assert.equal(recreated.status, "running");
+    const profile = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/profile`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        runtimeImage: "node:22-bookworm",
+        networkPolicy: "deps",
+        runtimeEnv: { FOO: "bar" },
+        setupPackagePresets: ["git"],
+        setupSecretNames: ["NPM_TOKEN"]
+      })
+    }).then((response) => response.json());
+    assert.equal(profile.runtimeImage, "node:22-bookworm");
+    assert.equal(profile.networkPolicy, "deps");
+    assert.deepEqual(profile.runtimeEnv, { FOO: "bar" });
+    assert.deepEqual(profile.setupPackagePresets, ["git"]);
+    assert.deepEqual(profile.setupSecretNames, ["NPM_TOKEN"]);
 
     const storage = await fetch(`${handle.url}/admin/storage`).then((response) => response.json());
     assert.equal(storage.workspaceId, workspace.id);

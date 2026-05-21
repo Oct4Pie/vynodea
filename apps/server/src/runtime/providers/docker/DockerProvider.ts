@@ -69,7 +69,7 @@ export class DockerProvider implements RuntimeProvider {
       "--workdir",
       "/workspace/repo",
       ...buildDevContainerHardeningArgs(this.options),
-      ...workspaceEnvArgs(),
+      ...workspaceEnvArgs(workspace),
       ...cacheArgs(),
       "-v",
       `${workspace.repoPath}:/workspace/repo`,
@@ -157,7 +157,7 @@ export class DockerProvider implements RuntimeProvider {
         "/workspace/repo",
         "-u",
         "root",
-        ...workspaceEnvArgs(),
+        ...workspaceEnvArgs(workspace),
         ...cacheArgs(),
         "-v",
         `${workspace.repoPath}:/workspace/repo`,
@@ -216,7 +216,7 @@ export class DockerProvider implements RuntimeProvider {
     return Promise.all(
       services.map(async (service) => ({
         name: service.name,
-        image: service.name === "dev" ? this.image : service.image ?? "unknown",
+        image: service.name === "dev" ? await this.imageForWorkspace(workspace) : service.image ?? "unknown",
         role: service.role,
         status: await this.serviceStatus(workspace, service.name),
         ports: service.name === "dev" ? await this.portMappings(workspace, "dev") : service.containerPort ? [{ containerPort: service.containerPort }] : []
@@ -439,7 +439,7 @@ export class DockerProvider implements RuntimeProvider {
   private async imageForWorkspace(workspace: Workspace): Promise<string> {
     const cacheImage = workspace.setupCacheImage ?? workspaceSetupImage(workspace);
     const inspect = await execa("docker", ["image", "inspect", cacheImage], { reject: false });
-    return inspect.exitCode === 0 ? cacheImage : this.image;
+    return inspect.exitCode === 0 ? cacheImage : workspace.runtimeImage ?? this.image;
   }
 
 }
@@ -449,14 +449,15 @@ function envArgs(env: Record<string, string> | undefined): string[] {
   return Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]);
 }
 
-function workspaceEnvArgs(): string[] {
+function workspaceEnvArgs(workspace: Workspace): string[] {
   return [
     "-e",
     `PATH=${containerPath}`,
     "-e",
     "COREPACK_HOME=/workspace/repo/.corepack",
     "-e",
-    "COREPACK_ENABLE_DOWNLOAD_PROMPT=0"
+    "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+    ...Object.entries(workspace.runtimeEnv ?? {}).flatMap(([key, value]) => ["-e", `${key}=${value}`])
   ];
 }
 

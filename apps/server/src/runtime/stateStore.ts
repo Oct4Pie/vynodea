@@ -96,11 +96,12 @@ export class StateStore {
       const insertWorkspace = db.prepare(
         `insert into workspaces (
           id, project_id, name, slug, runtime_provider, root_path, repo_path, status,
-          network_policy, container_name, network_name, setup_script, setup_script_enabled,
+          network_policy, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
+          setup_package_presets_json, setup_secret_names_json,
           setup_cache_enabled, setup_cache_image, setup_cache_created_at, setup_cache_status,
           setup_last_status, setup_last_run_at, setup_last_exit_code, setup_last_log_path,
           created_at, last_used_at
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const workspace of state.workspaces) {
         insertWorkspace.run(
@@ -113,10 +114,14 @@ export class StateStore {
           workspace.repoPath,
           workspace.status,
           workspace.networkPolicy,
+          workspace.runtimeImage ?? null,
+          JSON.stringify(workspace.runtimeEnv ?? {}),
           workspace.containerName ?? null,
           workspace.networkName ?? null,
           workspace.setupScript ?? null,
           workspace.setupScriptEnabled ? 1 : 0,
+          JSON.stringify(workspace.setupPackagePresets ?? []),
+          JSON.stringify(workspace.setupSecretNames ?? []),
           workspace.setupCacheEnabled === false ? 0 : 1,
           workspace.setupCacheImage ?? null,
           workspace.setupCacheCreatedAt ?? null,
@@ -298,6 +303,10 @@ export class StateStore {
   private applyLightweightMigrations(db: Database): void {
     addColumnIfMissing(db, "workspaces", "setup_script", "text");
     addColumnIfMissing(db, "workspaces", "setup_script_enabled", "integer not null default 0");
+    addColumnIfMissing(db, "workspaces", "runtime_image", "text");
+    addColumnIfMissing(db, "workspaces", "runtime_env_json", "text");
+    addColumnIfMissing(db, "workspaces", "setup_package_presets_json", "text");
+    addColumnIfMissing(db, "workspaces", "setup_secret_names_json", "text");
     addColumnIfMissing(db, "workspaces", "setup_cache_enabled", "integer not null default 1");
     addColumnIfMissing(db, "workspaces", "setup_cache_image", "text");
     addColumnIfMissing(db, "workspaces", "setup_cache_created_at", "text");
@@ -392,10 +401,14 @@ function workspaceFromRow(row: unknown): Workspace {
     repoPath: stringValue(record.repo_path),
     status: stringValue(record.status) as WorkspaceStatus,
     networkPolicy: stringValue(record.network_policy) as Workspace["networkPolicy"],
+    runtimeImage: nullableString(record.runtime_image),
+    runtimeEnv: parseStringRecord(nullableString(record.runtime_env_json)),
     containerName: nullableString(record.container_name),
     networkName: nullableString(record.network_name),
     setupScript: nullableString(record.setup_script),
     setupScriptEnabled: Boolean(record.setup_script_enabled),
+    setupPackagePresets: parseStringArray(nullableString(record.setup_package_presets_json)),
+    setupSecretNames: parseStringArray(nullableString(record.setup_secret_names_json)),
     setupCacheEnabled: record.setup_cache_enabled === null || record.setup_cache_enabled === undefined ? true : Boolean(record.setup_cache_enabled),
     setupCacheImage: nullableString(record.setup_cache_image),
     setupCacheCreatedAt: nullableString(record.setup_cache_created_at),
@@ -537,4 +550,25 @@ function nullableNumber(value: unknown): number | undefined {
   if (typeof value === "number") return value;
   if (typeof value === "string" && value) return Number(value);
   return undefined;
+}
+
+function parseStringArray(raw: string | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseStringRecord(raw: string | undefined): Record<string, string> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+  } catch {
+    return {};
+  }
 }

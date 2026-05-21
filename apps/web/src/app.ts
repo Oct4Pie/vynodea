@@ -46,6 +46,15 @@ const state: JsonRecord = {
   pendingActions: new Set()
 };
 
+const setupPackagePresets = [
+  ["essentials", "Essentials"],
+  ["git", "Git + SSH"],
+  ["curl", "Curl + wget"],
+  ["python", "Python"],
+  ["database", "Database clients"],
+  ["media", "FFmpeg"],
+  ["browser", "Chromium"]
+];
 
 const SCREENS = ["overview", "workspaces", "workspace-detail", "pr-draft-detail", "github", "audit", "settings"];
 const WORKSPACE_TABS = ["overview", "logs", "review", "connections", "git"];
@@ -87,6 +96,12 @@ const refs: JsonRecord = {
   wsPrDrafts: byId("ws-pr-drafts"),
   wsGithubSource: byId("ws-github-source"),
   wsSourceSummary: byId("ws-source-summary"),
+  wsProfileForm: byId("ws-profile-form"),
+  wsRuntimeImage: byId("ws-runtime-image"),
+  wsNetworkPolicy: byId("ws-network-policy"),
+  wsRuntimeEnv: byId("ws-runtime-env"),
+  wsPackagePresets: byId("ws-package-presets"),
+  wsSetupSecrets: byId("ws-setup-secrets"),
   wsSetupForm: byId("ws-setup-form"),
   wsSetupEnabled: byId("ws-setup-enabled"),
   wsSetupCacheEnabled: byId("ws-setup-cache-enabled"),
@@ -147,6 +162,24 @@ function actionLockKey(action, ...parts) {
     .map((part) => String(part ?? "").trim())
     .filter(Boolean)
     .join("|")}`;
+}
+
+function formatEnvLines(env) {
+  return Object.entries(env)
+    .map(([key, value]) => `${key}=${String(value)}`)
+    .join("\n");
+}
+
+function parseEnvLines(raw) {
+  const env = {};
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const index = trimmed.indexOf("=");
+    if (index <= 0) throw new Error(`Invalid environment variable line: ${trimmed}`);
+    env[trimmed.slice(0, index).trim()] = trimmed.slice(index + 1);
+  }
+  return env;
 }
 
 function pluralize(count, singular, plural) {
@@ -319,6 +352,7 @@ refs.wsLoadDiff?.addEventListener("click", () => void loadWorkspaceDiff());
 refs.wsCommitForm?.addEventListener("submit", (event) => void commitWorkspace(event));
 byId("ws-commit-all")?.addEventListener("click", () => void commitAllWorkspace());
 byId("ws-refresh-origin")?.addEventListener("click", () => void refreshOriginWorkspace());
+refs.wsProfileForm?.addEventListener("submit", (event) => void saveWorkspaceProfile(event));
 refs.wsSetupForm?.addEventListener("submit", (event) => void saveWorkspaceSetup(event));
 refs.wsRunSetup?.addEventListener("click", (event) => void runWorkspaceSetup(event));
 refs.wsViewSetupLog?.addEventListener("click", (event) => void viewWorkspaceSetupLog(event));
@@ -536,6 +570,7 @@ function renderWorkspaceDetail() {
     infoRows.push(detail("Branch", `${workspace.source.targetBranch} -> ${workspace.source.workBranch}`));
   }
   refs.wsInfo.replaceChildren(...infoRows);
+  renderWorkspaceProfile(workspace);
   renderWorkspaceSetup(workspace);
 
   // Overview tab: storage
@@ -616,11 +651,51 @@ async function refreshOriginWorkspace() {
   return workspaceGitActions.refreshOriginWorkspace(workspaceGitActionDeps());
 }
 
+function renderWorkspaceProfile(workspace) {
+  refs.wsRuntimeImage.value = String(workspace.runtimeImage ?? "");
+  refs.wsNetworkPolicy.value = String(workspace.networkPolicy ?? "dev");
+  refs.wsRuntimeEnv.value = formatEnvLines(workspace.runtimeEnv ?? {});
+  refs.wsSetupSecrets.value = (workspace.setupSecretNames ?? []).join("\n");
+  const selected = new Set(workspace.setupPackagePresets ?? []);
+  refs.wsPackagePresets.replaceChildren(
+    ...setupPackagePresets.map(([value, label]) => {
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = value;
+      input.checked = selected.has(value);
+      const text = document.createElement("span");
+      text.textContent = label;
+      const wrapper = document.createElement("label");
+      wrapper.className = "checkbox-line";
+      wrapper.append(input, text);
+      return wrapper;
+    })
+  );
+}
+
+async function saveWorkspaceProfile(event) {
+  event.preventDefault();
+  const workspaceId = state.currentWorkspaceId;
+  if (!workspaceId) return;
+  await withLoading(event.submitter, async () => {
+    await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/profile`, {
+      runtimeImage: String(refs.wsRuntimeImage.value ?? ""),
+      networkPolicy: String(refs.wsNetworkPolicy.value ?? "dev"),
+      runtimeEnv: parseEnvLines(String(refs.wsRuntimeEnv.value ?? "")),
+      setupPackagePresets: (Array.from(refs.wsPackagePresets.querySelectorAll("input:checked")) as HTMLInputElement[]).map((input) => input.value),
+      setupSecretNames: String(refs.wsSetupSecrets.value ?? "").split(/\r?\n|,/).map((name) => name.trim()).filter(Boolean)
+    });
+    toast("Runtime profile saved.", "success");
+    await loadSummary();
+  }, actionLockKey("workspace-profile-save", workspaceId));
+}
+
 function renderWorkspaceSetup(workspace) {
   refs.wsSetupScript.value = String(workspace.setupScript ?? "");
   refs.wsSetupEnabled.checked = Boolean(workspace.setupScriptEnabled);
   refs.wsSetupCacheEnabled.checked = workspace.setupCacheEnabled !== false;
-  const status = String(workspace.setupLastStatus ?? (workspace.setupScript ? "not run" : "not configured"));
+  const hasSetup = Boolean(workspace.setupScript || workspace.setupPackagePresets?.length);
+  const status = String(workspace.setupLastStatus ?? (hasSetup ? "not run" : "not configured"));
   refs.wsSetupState.textContent = status;
   refs.wsSetupState.className = `badge ${status === "success" ? "ok" : status === "failed" ? "danger" : status === "running" ? "warn" : "muted"}`;
   refs.wsSetupDetails.replaceChildren(

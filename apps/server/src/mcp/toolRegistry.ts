@@ -190,6 +190,39 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   registerTool(
     server,
     audit,
+    "workspace.profile",
+    "Inspect or update the active or selected workspace runtime profile: image, network policy, runtime env, setup package presets, and setup secret names.",
+    {
+      workspaceId: z.string().optional(),
+      runtimeImage: z.string().optional(),
+      runtimeEnv: z.record(z.string()).optional(),
+      networkPolicy: z.enum(["offline", "deps", "dev", "open"]).optional(),
+      setupPackagePresets: z.array(z.string()).optional(),
+      setupSecretNames: z.array(z.string()).optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => {
+      if (args.runtimeImage === undefined && args.runtimeEnv === undefined && args.networkPolicy === undefined && args.setupPackagePresets === undefined && args.setupSecretNames === undefined) {
+        return json(await controller.status(args.workspaceId));
+      }
+      return json(
+        await controller.updateWorkspaceProfile({
+          workspaceId: args.workspaceId,
+          runtimeImage: args.runtimeImage,
+          runtimeEnv: args.runtimeEnv,
+          networkPolicy: args.networkPolicy,
+          setupPackagePresets: args.setupPackagePresets,
+          setupSecretNames: args.setupSecretNames,
+          approvalId: args.approvalId
+        })
+      );
+    },
+    (args) => (args.networkPolicy === "open" ? "high" : args.runtimeImage !== undefined || args.runtimeEnv !== undefined || args.networkPolicy !== undefined || args.setupPackagePresets !== undefined || args.setupSecretNames !== undefined ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
     "workspace.archive",
     "Archive the active or selected workspace without deleting files.",
     {
@@ -930,7 +963,7 @@ function registerCompactTools(
     "workspace.manage",
     "Manage workspace lifecycle and recovery. Use this for creating or switching workspaces, checking the current workspace, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["list", "current", "create", "switch", "status", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_clear_cache", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
+      action: z.enum(["list", "current", "create", "switch", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_clear_cache", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
@@ -940,6 +973,11 @@ function registerCompactTools(
       label: z.string().min(1).max(120).optional(),
       maxBytes: z.number().int().min(1).max(1_000_000).optional(),
       maxOutputChars: z.number().int().min(1).optional(),
+      runtimeImage: z.string().optional(),
+      runtimeEnv: z.record(z.string()).optional(),
+      networkPolicy: z.enum(["offline", "deps", "dev", "open"]).optional(),
+      setupPackagePresets: z.array(z.string()).optional(),
+      setupSecretNames: z.array(z.string()).optional(),
       approvalId: z.string().optional()
     },
     async (args) => {
@@ -959,6 +997,22 @@ function registerCompactTools(
         case "status":
           requireScope("workspace:read");
           return json(await controller.status(args.workspaceId));
+        case "profile":
+          requireScope("workspace:read");
+          return json(await controller.status(args.workspaceId));
+        case "update_profile":
+          requireScope(args.networkPolicy ? "network:write" : "workspace:start");
+          return json(
+            await controller.updateWorkspaceProfile({
+              workspaceId: args.workspaceId,
+              runtimeImage: args.runtimeImage,
+              runtimeEnv: args.runtimeEnv,
+              networkPolicy: args.networkPolicy,
+              setupPackagePresets: args.setupPackagePresets,
+              setupSecretNames: args.setupSecretNames,
+              approvalId: args.approvalId
+            })
+          );
         case "source_status":
           requireScope("github:read");
           return json(await controller.sourceStatus({ workspaceId: args.workspaceId }));
@@ -1004,7 +1058,7 @@ function registerCompactTools(
       }
       throw new PolicyDeniedError(`Unsupported workspace.manage action: ${args.action}`);
     },
-    (args) => (["delete", "restore"].includes(args.action) ? "high" : ["start", "stop", "recreate", "setup_run", "setup_clear_cache", "archive", "snapshot"].includes(args.action) ? "medium" : "safe")
+    (args) => (["delete", "restore"].includes(args.action) || (args.action === "update_profile" && args.networkPolicy === "open") ? "high" : ["start", "stop", "recreate", "setup_run", "setup_clear_cache", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
   );
 
   registerTool(

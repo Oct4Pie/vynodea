@@ -34,10 +34,14 @@ export interface Workspace {
   createdAt: string;
   lastUsedAt: string;
   networkPolicy: NetworkPolicy;
+  runtimeImage?: string;
+  runtimeEnv?: Record<string, string>;
   containerName?: string;
   networkName?: string;
   setupScript?: string;
   setupScriptEnabled?: boolean;
+  setupPackagePresets?: string[];
+  setupSecretNames?: string[];
   setupCacheEnabled?: boolean;
   setupCacheImage?: string;
   setupCacheCreatedAt?: string;
