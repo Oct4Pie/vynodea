@@ -61,8 +61,8 @@ function dashboardAuthForPreview(preview: Preview, state: RuntimeState): Pick<Pr
 export class ServiceManager {
   constructor(private readonly controller: RuntimeController) {}
 
-  private findWorkspace(state: any, workspaceId?: string) {
-    const workspace = state.workspaces.find((item: any) => item.id === workspaceId);
+  private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
   }

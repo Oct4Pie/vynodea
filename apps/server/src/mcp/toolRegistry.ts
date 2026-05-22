@@ -94,6 +94,7 @@ export function registerTool(
     {
       title: titleForTool(name),
       description,
+      // Cast is required due to slight type differences between Zod definitions in Model Context Protocol SDK and the local package version
       inputSchema: publicInputSchema as any,
       outputSchema,
       annotations: annotationsForTool(name)
@@ -192,6 +193,7 @@ function titleForTool(name: string): string {
   return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
 }
 
+// Casts to any are required because ToolAnnotations defined by the Model Context Protocol SDK has strict or incompatible properties for optional hint keys depending on the SDK version
 function annotationsForTool(name: string): ToolAnnotations {
   const title = titleForTool(name);
   const readOnlyTools = new Set([
@@ -417,23 +419,28 @@ export function screenshotResult(value: Record<string, unknown>, attach: boolean
 }
 
 export function attachedFileResult(value: Record<string, unknown>): ToolResult {
-  const { path: relativePath, data, mimeType, ...metadata } = value;
+  const { path: relativePath, data, text: fileText, mimeType, ...metadata } = value;
   const uri = `workspace://${relativePath}`;
   const content: ToolContent[] = [];
+  const mime = typeof mimeType === "string" ? mimeType : undefined;
   switch (mimeType) {
     case "image/png":
     case "image/jpeg":
     case "image/webp":
     case "image/gif":
-      if (data) content.push({ type: "image", data: data as string, mimeType });
+      if (data) content.push({ type: "image", data: data as string, mimeType: mime ?? "image/png" });
       break;
     case "audio/mpeg":
     case "audio/wav":
     case "audio/ogg":
-      if (data) content.push({ type: "audio", data: data as string, mimeType });
+      if (data) content.push({ type: "audio", data: data as string, mimeType: mime ?? "audio/mpeg" });
       break;
     default:
-      if (data) content.push({ type: "resource", resource: { uri, mimeType: typeof mimeType === "string" ? mimeType : undefined, text: data as string } });
+      if (typeof fileText === "string") {
+        content.push({ type: "resource", resource: { uri, mimeType: mime, text: fileText } });
+      } else if (data) {
+        content.push({ type: "resource", resource: { uri, mimeType: mime, blob: data as string } });
+      }
       break;
   }
   return { content, structuredContent: { ...metadata, contentTypes: content.map((item) => item.type) } };

@@ -28,13 +28,13 @@ try {
   await client.connect(transport);
 
   const tools = await client.listTools();
-  assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
-  assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));
-  assert.ok(!tools.tools.some((tool) => tool.name === "workspace.create"));
+  assert.ok(tools.tools.some((tool) => tool.name === "workspace_manage"));
+  assert.ok(tools.tools.some((tool) => tool.name === "fs_manage"));
+  assert.ok(!tools.tools.some((tool) => tool.name === "workspace_create"));
 
   workspace = toolJson(
     await client.callTool({
-      name: "workspace.manage",
+      name: "workspace_manage",
       arguments: {
         action: "create",
         name: `smoke-${randomSuffix()}`,
@@ -46,20 +46,21 @@ try {
   assert.ok(workspace.networkName);
 
   await client.callTool({
-    name: "fs.manage",
+    name: "fs_manage",
     arguments: {
       action: "write",
       path: "SMOKE.md",
       content: "# Smoke\n\nlocal stdio ok\n"
     }
   });
-  const read = await client.callTool({ name: "fs.manage", arguments: { action: "read", path: "SMOKE.md" } });
+  const read = await client.callTool({ name: "fs_manage", arguments: { action: "read", path: "SMOKE.md" } });
   assert.match(read.content[0].text, /local stdio ok/);
-  const attached = await client.callTool({ name: "fs.manage", arguments: { action: "attach", path: "SMOKE.md" } });
-  assert.equal(attached.content[1].type, "resource");
-  assert.match(attached.content[1].resource.text, /local stdio ok/);
+  const attached = await client.callTool({ name: "fs_manage", arguments: { action: "attach", path: "SMOKE.md" } });
+  console.log("DEBUG attached:", JSON.stringify(attached, null, 2));
+  assert.equal(attached.content[0].type, "resource");
+  assert.match(attached.content[0].resource.text, /local stdio ok/);
 
-  const diff = await client.callTool({ name: "git.manage", arguments: { action: "diff" } });
+  const diff = await client.callTool({ name: "git_manage", arguments: { action: "diff" } });
   assert.match(diff.content[0].text, /SMOKE.md/);
 
   console.log(`ok local stdio smoke workspace=${workspace.id}`);

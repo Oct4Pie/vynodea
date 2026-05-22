@@ -39,8 +39,16 @@ export function toast(message: string, type = "info"): void {
   if (!container) return;
   const node = document.createElement("div");
   node.className = `toast toast-${type}`;
-  const icon = type === "success" ? "&#10003;" : type === "error" ? "&#10007;" : type === "warning" ? "&#9888;" : "&#9432;";
-  node.innerHTML = `<span class="toast-icon">${icon}</span><span>${escapeHtml(message)}</span>`;
+  const icon = type === "success" ? "✓" : type === "error" ? "✗" : type === "warning" ? "⚠" : "ℹ";
+
+  const iconSpan = document.createElement("span");
+  iconSpan.className = "toast-icon";
+  iconSpan.textContent = icon;
+
+  const msgSpan = document.createElement("span");
+  msgSpan.textContent = message;
+
+  node.append(iconSpan, msgSpan);
   container.appendChild(node);
   const duration = type === "error" ? 6000 : 3200;
   setTimeout(() => {

@@ -609,7 +609,7 @@ function filteredAuditEntries(entries) {
 function renderWorkspaceDetail() {
   const workspace = findWorkspace(state.currentWorkspaceId);
   if (!workspace) {
-    refs.wsInfo.innerHTML = `<div class="empty">Workspace not found.</div>`;
+    refs.wsInfo.replaceChildren(div("empty", ["Workspace not found."]));
     return;
   }
 

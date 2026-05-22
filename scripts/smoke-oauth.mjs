@@ -64,8 +64,8 @@ const config = {
 const handle = await startHttpServer(new RuntimeController(config, new FakeProvider()), config);
 try {
   const doctor = await execFileAsync("node", ["apps/cli/dist/index.js", "doctor", "--remote", handle.url], { cwd: path.resolve(import.meta.dirname, "..") });
-  assert.match(doctor.stdout, /ok\s+Protected resource metadata/);
-  assert.match(doctor.stdout, /ok\s+MCP auth challenge/);
+  assert.match(doctor.stdout, /Protected resource metadata.*PASS/);
+  assert.match(doctor.stdout, /MCP auth challenge.*PASS/);
 
   const metadata = await fetch(`${publicUrl}/.well-known/oauth-protected-resource`).then((response) => response.json());
   assert.equal(metadata.resource, config.mcpResource);
@@ -124,10 +124,10 @@ try {
   });
   await client.connect(transport);
   const tools = await client.listTools();
-  assert.ok(tools.tools.some((tool) => tool.name === "workspace.manage"));
-  assert.ok(tools.tools.some((tool) => tool.name === "fs.manage"));
-  assert.ok(!tools.tools.some((tool) => tool.name === "fs.write"));
-  const writeResult = await client.callTool({ name: "fs.manage", arguments: { action: "write", path: "blocked.txt", content: "nope" } });
+  assert.ok(tools.tools.some((tool) => tool.name === "workspace_manage"));
+  assert.ok(tools.tools.some((tool) => tool.name === "fs_manage"));
+  assert.ok(!tools.tools.some((tool) => tool.name === "fs_write"));
+  const writeResult = await client.callTool({ name: "fs_manage", arguments: { action: "write", path: "blocked.txt", content: "nope" } });
   assert.equal(writeResult.isError, true);
   assert.match(writeResult.content[0].text, /fs:write/);
   await transport.close();

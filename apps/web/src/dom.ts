@@ -21,13 +21,11 @@ export function formString(formData: FormData, name: string): string {
 }
 
 export function stat(label: unknown, value: unknown, detailText: unknown): HTMLDivElement {
-  const node = div("stat", []);
-  node.innerHTML = `
-    <span class="stat-label">${escapeHtml(label)}</span>
-    <span class="stat-value">${escapeHtml(value)}</span>
-    <span class="stat-detail">${escapeHtml(detailText)}</span>
-  `;
-  return node;
+  return div("stat", [
+    span("stat-label", label),
+    span("stat-value", value),
+    span("stat-detail", detailText)
+  ]);
 }
 
 export function item(children: DomChild[]): HTMLDivElement {

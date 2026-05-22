@@ -6,7 +6,9 @@ import readline from "node:readline";
 import { execa } from "execa";
 import {
   NotFoundError,
-  PolicyDeniedError
+  PolicyDeniedError,
+  type RuntimeState,
+  type Workspace
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
 import { resolveWorkspacePath, normalizeWorkspaceRelativePath } from "../../policy/pathPolicy.js";
@@ -21,8 +23,8 @@ type PatchBackup =
 export class FSManager {
   constructor(private readonly controller: RuntimeController) {}
 
-  private findWorkspace(state: any, workspaceId?: string) {
-    const workspace = state.workspaces.find((item: any) => item.id === workspaceId);
+  private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
   }

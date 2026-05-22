@@ -4,7 +4,7 @@ import { AuditLogger } from "../../audit/auditLogger.js";
 import { RuntimeController } from "../../runtime/runtimeController.js";
 import { loadConfig } from "../../config.js";
 import { RuntimeScope } from "../../policy/scopes.js";
-import { PolicyDeniedError } from "@vynodea/shared";
+import { PolicyDeniedError, type Workspace } from "@vynodea/shared";
 import {
   registerTool,
   json,
@@ -71,7 +71,7 @@ export function registerApprovalTools(
           return json(await controller.networkStatus());
         case "set_policy":
           requireScope("network:write");
-          return json(await controller.setNetworkPolicy({ policy: required(args.policy, "policy") as any, approvalId: args.approvalId }));
+          return json(await controller.setNetworkPolicy({ policy: required(args.policy, "policy") as Workspace["networkPolicy"], approvalId: args.approvalId }));
       }
       throw new PolicyDeniedError(`Unsupported network.manage action: ${args.action}`);
     },

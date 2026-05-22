@@ -1,4 +1,4 @@
-import { badge, empty, emptyState, escapeHtml, eventElement, option } from "./dom.js";
+import { badge, empty, emptyState, eventElement, option } from "./dom.js";
 import { statusTone } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
@@ -66,25 +66,55 @@ function workspaceCard(workspace: JsonRecord, isActive: boolean, deps: Workspace
   const source = workspace.source;
   const card = document.createElement("div");
   card.className = `workspace-card${isActive ? " active" : ""}`;
-  card.innerHTML = `
-    <div class="workspace-card-header">
-      <strong>${escapeHtml(workspace.name)}</strong>
-      ${badge(workspace.status, statusTone(workspace.status)).outerHTML}
-    </div>
-    <div class="workspace-card-meta">
-      ${source ? badge(source.fullName).outerHTML : badge("local").outerHTML}
-      ${badge(workspace.runtimeProvider).outerHTML}
-      ${badge(workspace.networkPolicy).outerHTML}
-    </div>
-    <div class="workspace-card-path">${escapeHtml(workspace.repoPath)}</div>
-    <div class="workspace-card-actions">
-      <button type="button" class="btn-primary" data-action="switch">Activate</button>
-      ${workspace.status === "running"
-        ? `<button type="button" data-action="stop">Stop</button>`
-        : `<button type="button" data-action="start">Start</button>`}
-      ${source ? `<button type="button" data-action="refresh">Refresh</button>` : ""}
-    </div>
-  `;
+
+  const header = document.createElement("div");
+  header.className = "workspace-card-header";
+  const strongEl = document.createElement("strong");
+  strongEl.textContent = workspace.name;
+  header.append(strongEl, badge(workspace.status, statusTone(workspace.status)));
+
+  const meta = document.createElement("div");
+  meta.className = "workspace-card-meta";
+  meta.append(
+    source ? badge(source.fullName) : badge("local"),
+    badge(workspace.runtimeProvider),
+    badge(workspace.networkPolicy)
+  );
+
+  const pathDiv = document.createElement("div");
+  pathDiv.className = "workspace-card-path";
+  pathDiv.textContent = workspace.repoPath;
+
+  const actions = document.createElement("div");
+  actions.className = "workspace-card-actions";
+
+  const switchBtn = document.createElement("button");
+  switchBtn.type = "button";
+  switchBtn.className = "btn-primary";
+  switchBtn.setAttribute("data-action", "switch");
+  switchBtn.textContent = "Activate";
+  actions.appendChild(switchBtn);
+
+  const stateBtn = document.createElement("button");
+  stateBtn.type = "button";
+  if (workspace.status === "running") {
+    stateBtn.setAttribute("data-action", "stop");
+    stateBtn.textContent = "Stop";
+  } else {
+    stateBtn.setAttribute("data-action", "start");
+    stateBtn.textContent = "Start";
+  }
+  actions.appendChild(stateBtn);
+
+  if (source) {
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.setAttribute("data-action", "refresh");
+    refreshBtn.textContent = "Refresh";
+    actions.appendChild(refreshBtn);
+  }
+
+  card.append(header, meta, pathDiv, actions);
 
   card.addEventListener("click", (e) => {
     if (eventElement(e)?.closest("button")) return;
@@ -116,31 +146,66 @@ function normalizeSearchQuery(value: unknown): string[] {
 
 export function renderActiveWorkspaceCard(workspace: JsonRecord | null | undefined, deps: WorkspaceRenderDeps): void {
   if (!workspace) {
-    deps.refs.activeWorkspaceCard.innerHTML = `<div class="empty-state"><strong>No workspace selected yet.</strong><p>Create a workspace or connect a GitHub repository to get started.</p><a href="#workspaces" class="button-link">Open Workspaces</a></div>`;
+    deps.refs.activeWorkspaceCard.replaceChildren(
+      emptyState(
+        "No workspace selected yet.",
+        "Create a workspace or connect a GitHub repository to get started.",
+        { label: "Open Workspaces", href: "#workspaces" }
+      )
+    );
     return;
   }
   const source = workspace.source;
   const card = document.createElement("div");
   card.className = "active-workspace-mini";
-  card.innerHTML = `
-    <div class="mini-header">
-      <strong>${escapeHtml(workspace.name)}</strong>
-      ${badge(workspace.status, statusTone(workspace.status)).outerHTML}
-    </div>
-    <div class="mini-meta">
-      ${source ? badge(source.fullName).outerHTML : badge("local").outerHTML}
-      ${badge(workspace.runtimeProvider).outerHTML}
-      ${badge(workspace.networkPolicy).outerHTML}
-    </div>
-    <div class="mini-path">${escapeHtml(workspace.repoPath)}</div>
-    <div class="mini-actions">
-      <button type="button" class="btn-primary" data-action="switch">Activate</button>
-      ${workspace.status === "running"
-        ? `<button type="button" data-action="stop">Stop</button>`
-        : `<button type="button" data-action="start">Start</button>`}
-      <button type="button" class="btn-ghost" data-action="view">View Details</button>
-    </div>
-  `;
+
+  const header = document.createElement("div");
+  header.className = "mini-header";
+  const strongEl = document.createElement("strong");
+  strongEl.textContent = workspace.name;
+  header.append(strongEl, badge(workspace.status, statusTone(workspace.status)));
+
+  const meta = document.createElement("div");
+  meta.className = "mini-meta";
+  meta.append(
+    source ? badge(source.fullName) : badge("local"),
+    badge(workspace.runtimeProvider),
+    badge(workspace.networkPolicy)
+  );
+
+  const pathDiv = document.createElement("div");
+  pathDiv.className = "mini-path";
+  pathDiv.textContent = workspace.repoPath;
+
+  const actions = document.createElement("div");
+  actions.className = "mini-actions";
+
+  const switchBtn = document.createElement("button");
+  switchBtn.type = "button";
+  switchBtn.className = "btn-primary";
+  switchBtn.setAttribute("data-action", "switch");
+  switchBtn.textContent = "Activate";
+  actions.appendChild(switchBtn);
+
+  const stateBtn = document.createElement("button");
+  stateBtn.type = "button";
+  if (workspace.status === "running") {
+    stateBtn.setAttribute("data-action", "stop");
+    stateBtn.textContent = "Stop";
+  } else {
+    stateBtn.setAttribute("data-action", "start");
+    stateBtn.textContent = "Start";
+  }
+  actions.appendChild(stateBtn);
+
+  const viewBtn = document.createElement("button");
+  viewBtn.type = "button";
+  viewBtn.className = "btn-ghost";
+  viewBtn.setAttribute("data-action", "view");
+  viewBtn.textContent = "View Details";
+  actions.appendChild(viewBtn);
+
+  card.append(header, meta, pathDiv, actions);
   deps.refs.activeWorkspaceCard.replaceChildren(card);
 
   wireWorkspaceAction(card, "switch", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/switch`, {}, "Workspace switched."));

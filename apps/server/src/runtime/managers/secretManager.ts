@@ -2,7 +2,9 @@ import {
   type SecretMetadata,
   NotFoundError,
   PolicyDeniedError,
-  type ExecResult
+  type ExecResult,
+  type RuntimeState,
+  type Workspace
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
 import {
@@ -16,8 +18,8 @@ import {
 export class SecretManager {
   constructor(private readonly controller: RuntimeController) {}
 
-  private findWorkspace(state: any, workspaceId?: string) {
-    const workspace = state.workspaces.find((item: any) => item.id === workspaceId);
+  private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
   }
@@ -105,7 +107,7 @@ export class SecretManager {
     };
   }
 
-  async workspaceSetupEnv(workspace: any, env: Record<string, string>): Promise<Record<string, string>> {
+  async workspaceSetupEnv(workspace: Workspace, env: Record<string, string>): Promise<Record<string, string>> {
     const setupSecrets: Record<string, string> = {};
     for (const name of workspace.setupSecretNames ?? []) {
       assertSecretName(name);
@@ -119,7 +121,7 @@ export class SecretManager {
     };
   }
 
-  async workspaceSetupSecretValues(workspace: any): Promise<string[]> {
+  async workspaceSetupSecretValues(workspace: Workspace): Promise<string[]> {
     const values: string[] = [];
     for (const name of workspace.setupSecretNames ?? []) {
       assertSecretName(name);

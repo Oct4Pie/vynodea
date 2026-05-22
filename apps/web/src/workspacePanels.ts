@@ -193,7 +193,9 @@ export function renderWsPrDraftDetail(summary: JsonRecord, deps: WorkspacePanelD
 export function renderWsGithubSource(workspace: JsonRecord, deps: WorkspacePanelDeps, sourceStatus?: JsonRecord | null): void {
   const source = workspace.source;
   if (!source) {
-    deps.refs.wsGithubSource.innerHTML = `<div class="empty">This workspace has no external source. You can connect a source repository later for managed refresh or PR publishing.</div>`;
+    deps.refs.wsGithubSource.replaceChildren(
+      div("empty", ["This workspace has no external source. You can connect a source repository later for managed refresh or PR publishing."])
+    );
     return;
   }
   const localChanges = [

@@ -164,7 +164,7 @@ export function registerProcessTools(
           return commandResult(controller, await controller.installDependencies({ packageManager: args.packageManager, approvalId: args.approvalId }));
         case "add":
           requireScope("deps:add");
-          return commandResult(controller, await controller.addDependency({ name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager as any, approvalId: args.approvalId }));
+          return commandResult(controller, await controller.addDependency({ name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager, approvalId: args.approvalId }));
         case "run_script":
           requireScope("exec:run");
           return commandResult(controller, await controller.runPackageScript({ script: required(args.script, "script"), packageManager: args.packageManager, args: args.args, approvalId: args.approvalId }));

@@ -7,6 +7,7 @@ import {
   type ExecInput,
   type ExecResult,
   type RuntimeState,
+  type Workspace,
   NotFoundError,
   PolicyDeniedError
 } from "@vynodea/shared";
@@ -25,8 +26,8 @@ import {
 export class ProcessManager {
   constructor(private readonly controller: RuntimeController) {}
 
-  private findWorkspace(state: any, workspaceId?: string) {
-    const workspace = state.workspaces.find((item: any) => item.id === workspaceId);
+  private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
   }

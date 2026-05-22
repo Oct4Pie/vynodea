@@ -1,4 +1,4 @@
-import { badge, escapeHtml } from "./dom.js";
+import { badge } from "./dom.js";
 import { errorMessage } from "./format.js";
 
 interface DiffFile {
@@ -21,7 +21,10 @@ export interface DiffViewerDeps {
 
 export function renderWorkspaceDiff(text: string, deps: DiffViewerDeps): void {
   if (!text.trim()) {
-    deps.target.innerHTML = `<p class="empty">No changes in this workspace.</p>`;
+    const p = document.createElement("p");
+    p.className = "empty";
+    p.textContent = "No changes in this workspace.";
+    deps.target.replaceChildren(p);
     return;
   }
   const files = parseGitDiffFiles(text);
@@ -61,14 +64,25 @@ function diffFileCard(file: DiffFile, deps: DiffViewerDeps): HTMLDivElement {
   const header = document.createElement("div");
   header.className = "diff-file-header";
   const statusClass = file.mode === "added" ? "ok" : file.mode === "deleted" ? "danger" : "warn";
-  header.innerHTML = `
-    <div class="diff-file-path">${escapeHtml(file.path)}</div>
-    <div class="diff-file-meta">
-      ${badge(file.mode, statusClass).outerHTML}
-      <span class="diff-stats">+${file.added} -${file.removed}</span>
-      <button type="button" class="diff-menu-btn" title="Copy options">⋮</button>
-    </div>
-  `;
+  const filePathDiv = document.createElement("div");
+  filePathDiv.className = "diff-file-path";
+  filePathDiv.textContent = file.path;
+
+  const diffStatsSpan = document.createElement("span");
+  diffStatsSpan.className = "diff-stats";
+  diffStatsSpan.textContent = `+${file.added} -${file.removed}`;
+
+  const diffMenuBtn = document.createElement("button");
+  diffMenuBtn.type = "button";
+  diffMenuBtn.className = "diff-menu-btn";
+  diffMenuBtn.title = "Copy options";
+  diffMenuBtn.textContent = "⋮";
+
+  const metaDiv = document.createElement("div");
+  metaDiv.className = "diff-file-meta";
+  metaDiv.append(badge(file.mode, statusClass), diffStatsSpan, diffMenuBtn);
+
+  header.replaceChildren(filePathDiv, metaDiv);
   const body = document.createElement("div");
   body.className = `diff-file-body${isLarge && !file.visible ? " collapsed" : ""}`;
   const renderContent = () => renderDiffContent(body, file, isLarge, totalLines, totalChars, renderContent);
@@ -93,17 +107,26 @@ function diffFileCard(file: DiffFile, deps: DiffViewerDeps): HTMLDivElement {
 function renderDiffContent(body: HTMLElement, file: DiffFile, isLarge: boolean, totalLines: number, totalChars: number, renderContent: () => void): void {
   if (isLarge && !file.visible) {
     const sizeLabel = totalChars > 2000 ? `${totalLines} lines / ${Math.ceil(totalChars / 1024)} KB` : `${totalLines} lines`;
-    body.innerHTML = `
-      <div class="diff-file-placeholder">
-        <div><strong>${sizeLabel}</strong></div>
-        <button type="button" class="btn-primary">Show diff</button>
-      </div>
-    `;
-    body.querySelector("button")?.addEventListener("click", (event) => {
+    const placeholder = document.createElement("div");
+    placeholder.className = "diff-file-placeholder";
+
+    const labelDiv = document.createElement("div");
+    const strongEl = document.createElement("strong");
+    strongEl.textContent = sizeLabel;
+    labelDiv.appendChild(strongEl);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-primary";
+    btn.textContent = "Show diff";
+    btn.addEventListener("click", (event) => {
       event.stopPropagation();
       file.visible = true;
       renderContent();
     });
+
+    placeholder.append(labelDiv, btn);
+    body.replaceChildren(placeholder);
     return;
   }
   const pre = document.createElement("pre");
