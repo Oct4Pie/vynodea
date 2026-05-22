@@ -356,9 +356,9 @@ export class WorkspaceProfileManager {
     const pnpmVersion = output.match(/pnpmVersion=([^\n]+)/)?.[1]?.trim();
     const shim = output.match(/shim=([^\n]+)/)?.[1]?.trim();
     checks.push({
-      level: uid === "1000" ? "ok" : "warn",
+      level: uid && uid !== "0" ? "ok" : "warn",
       label: "Runtime user",
-      detail: uid ? `uid ${uid}` : "Could not read container user."
+      detail: uid ? `non-root uid ${uid}` : "Could not read container user."
     });
     checks.push({
       level: pnpmPath && pnpmVersion ? "ok" : "fail",

@@ -68,7 +68,7 @@ export class DockerProvider implements RuntimeProvider {
       targetNetwork,
       "--workdir",
       "/workspace/repo",
-      ...buildDevContainerHardeningArgs(this.options),
+      ...buildDevContainerHardeningArgs(this.options, workspaceUserSpec()),
       ...workspaceEnvArgs(workspace),
       ...cacheArgs(),
       "-v",
@@ -267,18 +267,18 @@ export class DockerProvider implements RuntimeProvider {
       } else {
         exitCode = 0;
       }
-      await execa("docker", ["exec", "-u", "root", setupName, "bash", "-lc", "chown -R 1000:1000 /workspace/repo /cache 2>/dev/null || true"], { reject: false });
+      await this.handoffSetupWorkspace(setupName);
       if (exitCode === 0 && userSetupCmd) {
-        const result = await this.execSetupStep({ setupName, cwd, user: "1000:1000", cmd: userSetupCmd, env: input.env, timeoutMs, maxOutputBytes });
+        const result = await this.execSetupStep({ setupName, cwd, user: workspaceUserSpec(), cmd: userSetupCmd, env: input.env, timeoutMs, maxOutputBytes });
         stdout = appendOutput(stdout, result.stdout);
         stderr = appendOutput(stderr, result.stderr);
         exitCode = result.exitCode;
         timedOut = Boolean(result.timedOut);
       }
-      await execa("docker", ["exec", "-u", "root", setupName, "bash", "-lc", "chown -R 1000:1000 /workspace/repo /cache 2>/dev/null || true"], { reject: false });
+      await this.handoffSetupWorkspace(setupName);
       if (exitCode === 0 && workspace.setupCacheEnabled !== false) {
         const cacheImage = workspaceSetupImage(workspace);
-        const commit = await execa("docker", ["commit", "--change", "WORKDIR /workspace/repo", "--change", "USER 1000:1000", setupName, cacheImage], { reject: false });
+        const commit = await execa("docker", ["commit", "--change", "WORKDIR /workspace/repo", "--change", `USER ${workspaceUserSpec()}`, setupName, cacheImage], { reject: false });
         stdout = [stdout, commit.stdout ? `Cached setup image: ${cacheImage}\n${commit.stdout}` : `Cached setup image: ${cacheImage}`].filter(Boolean).join("\n");
         if (commit.exitCode === 0) {
           await this.recreateDevContainerFromImage(workspace, cacheImage);
@@ -298,7 +298,7 @@ export class DockerProvider implements RuntimeProvider {
   private async execSetupStep(input: {
     setupName: string;
     cwd: string;
-    user: "root" | "1000:1000";
+    user: string;
     cmd: string;
     env?: Record<string, string>;
     timeoutMs: number;
@@ -319,6 +319,10 @@ export class DockerProvider implements RuntimeProvider {
       stderr: result.stderr,
       timedOut: result.timedOut
     };
+  }
+
+  private async handoffSetupWorkspace(setupName: string): Promise<void> {
+    await execa("docker", ["exec", "-u", "root", setupName, "bash", "-lc", `chown -R ${workspaceUserSpec()} /workspace/repo /cache 2>/dev/null || true`], { reject: false });
   }
 
   private async recreateDevContainerFromImage(workspace: Workspace, image: string): Promise<void> {
@@ -653,4 +657,11 @@ function cacheArgs(): string[] {
     "-v",
     "runtime-cache-go:/cache/go"
   ];
+}
+
+function workspaceUserSpec(): string {
+  const uid = typeof process.getuid === "function" ? process.getuid() : 1000;
+  const gid = typeof process.getgid === "function" ? process.getgid() : 1000;
+  if (!uid) return "1000:1000";
+  return `${uid}:${gid || uid}`;
 }

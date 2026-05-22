@@ -2,10 +2,10 @@ export interface DockerHardeningOptions {
   strictContainers: boolean;
 }
 
-export function buildDevContainerHardeningArgs(options: DockerHardeningOptions): string[] {
+export function buildDevContainerHardeningArgs(options: DockerHardeningOptions, user = "1000:1000"): string[] {
   const args = [
     "--user",
-    "1000:1000",
+    user,
     "--security-opt",
     "no-new-privileges:true",
     "--cap-drop",

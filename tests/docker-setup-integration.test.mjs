@@ -41,7 +41,7 @@ test("Docker setup installs packages as root then runs user setup as workspace u
 
     const result = await controller.exec({ workspaceId: workspace.id, cmd: "cat setup-uid.txt && cat jq-path.txt && id -u && command -v jq", timeoutMs: 60_000 });
     assert.equal(result.exitCode, 0, result.stderr || result.stdout);
-    assert.match(result.stdout, /^1000\n/);
+    assert.match(result.stdout, new RegExp(`^${expectedWorkspaceUid()}\\n`));
     assert.match(result.stdout, /\/jq/m);
 
     let caches = await controller.listWorkspaceSetupCaches();
@@ -233,7 +233,7 @@ if (cmd === 'exec') {
     hostCwd = path.join(hostRepoPath, containerCwd.substring('/workspace/repo'.length));
   }
 
-  const targetUid = user.includes('root') || user === '0' ? '0' : '1000';
+  const targetUid = user === 'root' || user === '0' ? '0' : (user.split(':')[0] || '1000');
   fs.writeFileSync(path.join(shimsDir, 'id'), '#!/bin/sh\\nif [ "$1" = "-u" ]; then echo "' + targetUid + '"; else /usr/bin/id "$@"; fi\\n', { mode: 0o755 });
   fs.writeFileSync(path.join(shimsDir, 'jq'), '#!/bin/sh\\nexit 0\\n', { mode: 0o755 });
 
@@ -412,6 +412,11 @@ process.exit(0);
       await fs.rm(mockDir, { recursive: true, force: true });
     }
   };
+}
+
+function expectedWorkspaceUid() {
+  const uid = typeof process.getuid === "function" ? process.getuid() : 1000;
+  return String(uid || 1000);
 }
 
 function configFor(dataDir) {
