@@ -122,7 +122,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
         name: String(preset.name ?? preset.value ?? ""),
         label: String(preset.label ?? preset.name ?? preset.value ?? ""),
         description: String(preset.description ?? preset.detail ?? ""),
-        packages: Array.isArray(preset.packages) ? preset.packages.map((name) => String(name)) : []
+        packages: Array.isArray(preset.packages) ? preset.packages.map((name: unknown) => String(name)) : []
       }))
       .filter((preset) => preset.name);
   }

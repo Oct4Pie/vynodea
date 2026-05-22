@@ -1,4 +1,4 @@
-import { fetchJson, fetchJsonDelete, fetchText, postJson } from "./api.js";
+import { fetchJson, fetchJsonDelete, fetchText, postJson, type JsonBody } from "./api.js";
 import { localMcpUrl, preferredClientUrl, remoteMcpUrl } from "./clientUrls.js";
 import { renderAudit, renderRecentAudit } from "./audit.js";
 import { renderApprovals } from "./approvals.js";
@@ -23,8 +23,15 @@ import { createWorkspacePrDraft as createWorkspacePrDraftAction, prefillPrDraftF
 import { renderClientSetup, renderOverviewActions, renderSetup, renderStats } from "./overview.js";
 import { activateWorkspaceTab, navigate, parseHash, populateWorkspaceSidebar, updateGlobalSidebarActive } from "./router.js";
 import type { OverviewRenderDeps } from "./overview.js";
-import type { RuntimeProfilePanelRefs, RuntimeProfilePanelState } from "./runtimeProfilePanel.js";
+import type { ApprovalRenderDeps } from "./approvals.js";
+import type { GithubAvailableReposDeps } from "./githubAvailableRepos.js";
+import type { GithubIncludedReposDeps } from "./githubIncludedRepos.js";
+import type { RuntimeProfilePanelRefs, RuntimeProfilePanelState, RuntimeProfilePanelWorkspace } from "./runtimeProfilePanel.js";
 import { closePreview as closePreviewAction, loadProcessLogs as loadProcessLogsAction, loadServiceLogs as loadServiceLogsAction, openPreview as openPreviewAction, serviceAction as serviceActionCommand, stopProcess as stopProcessAction } from "./workspaceActions.js";
+import type { WorkspaceActionDeps } from "./workspaceActions.js";
+import type { WorkspaceGitActionDeps } from "./workspaceGitActions.js";
+import type { WorkspacePanelDeps } from "./workspacePanels.js";
+import type { WorkspaceRenderDeps } from "./workspaces.js";
 import { renderActiveWorkspaceCard, renderTemplates, renderWorkspaces } from "./workspaces.js";
 import { findExistingWorkspace } from "./workspaceIdentity.js";
 import { renderWsGithubSource, renderWsPrDraftDetail, renderWsPrDrafts, renderWsPreviews, renderWsProcesses, renderWsServices } from "./workspacePanels.js";
@@ -208,7 +215,7 @@ function overviewDeps(): OverviewRenderDeps {
   return { refs, navigate, preferredClientUrl, localMcpUrl, remoteMcpUrl, pluralize, copyText, toast };
 }
 
-function workspaceRenderDeps() {
+function workspaceRenderDeps(): WorkspaceRenderDeps {
   return {
     refs,
     workspaceSearch: state.workspaceSearch,
@@ -220,18 +227,18 @@ function workspaceRenderDeps() {
   };
 }
 
-function approvalRenderDeps() {
+function approvalRenderDeps(): ApprovalRenderDeps {
   return {
     refs,
     passwordReady: Boolean(state.summary?.runtime?.approvalRespondEnabled),
     navigate,
     withLoading,
     actionLockKey,
-    respondApproval: (approvalId, decision) => postAndRefresh(`/admin/approvals/${encodeURIComponent(approvalId)}/respond`, { decision, secret: refs.approvalSecret.value }, `Approval ${decision}.`)
+    respondApproval: (approvalId: string, decision: "approved" | "denied") => postAndRefresh(`/admin/approvals/${encodeURIComponent(approvalId)}/respond`, { decision, secret: refs.approvalSecret.value }, `Approval ${decision}.`)
   };
 }
 
-function workspacePanelDeps() {
+function workspacePanelDeps(): WorkspacePanelDeps {
   return {
     refs,
     workspaceId: state.currentWorkspaceId,
@@ -244,8 +251,8 @@ function workspacePanelDeps() {
     closePreview: (previewId) => closePreviewAction(previewId, workspaceActionDeps()),
     openPrDraftDetails: (draftId) => Promise.resolve(navigate("pr-draft-detail", null, null, String(draftId))),
     publishPrDraft: (draftId) => publishPrDraftAction(String(draftId), prDraftActionDeps()),
-    updatePrDraft: async (draftId, target) => {
-      await withLoading(target, async () => {
+    updatePrDraft: async (draftId: string, target?: LoadingTarget) => {
+      await withLoading(target ?? null, async () => {
         const draft = await postJson(`/admin/pr-drafts/${encodeURIComponent(String(draftId))}/update`, {});
         state.selectedPrDraft = draft;
         state.selectedPrDraftLoadingId = null;
@@ -254,14 +261,14 @@ function workspacePanelDeps() {
         renderPrDraftDetailPage();
       }, actionLockKey("update-pr", draftId));
     },
-    deletePrDraft: async (draftId, target) => {
-      const draft = state.selectedPrDraft ?? (state.summary?.prDrafts ?? []).find((item) => item.id === draftId);
+    deletePrDraft: async (draftId: string, target?: LoadingTarget) => {
+      const draft = state.selectedPrDraft ?? (state.summary?.prDrafts ?? []).find((item: JsonRecord) => item.id === draftId);
       const workspaceId = draft?.workspaceId ?? state.currentWorkspaceId;
       const title = draft?.title ? ` "${draft.title}"` : "";
       if (!(await confirmAction({ title: `Delete PR draft${title}?`, message: "This removes the local draft and stored diff. Published pull requests are not affected.", confirmLabel: "Delete draft", tone: "danger" }))) {
         return;
       }
-      await withLoading(target, async () => {
+      await withLoading(target ?? null, async () => {
         await fetchJsonDelete(`/admin/pr-drafts/${encodeURIComponent(String(draftId))}`);
         toast("PR draft deleted.", "success");
         if (state.selectedPrDraftId === draftId) {
@@ -283,7 +290,7 @@ function workspacePanelDeps() {
     selectedPrDraftId: state.selectedPrDraftId,
     selectedPrDraft: state.selectedPrDraft,
     selectedPrDraftLoadingId: state.selectedPrDraftLoadingId,
-    renderPrDraftDiff: (draft, target) => renderWorkspaceDiff(String(draft.diff ?? ""), {
+    renderPrDraftDiff: (draft: JsonRecord, target: HTMLElement) => renderWorkspaceDiff(String(draft.diff ?? ""), {
       target,
       workspaceId: draft.workspaceId ?? state.currentWorkspaceId,
       copyText,
@@ -293,7 +300,7 @@ function workspacePanelDeps() {
   };
 }
 
-function workspaceActionDeps() {
+function workspaceActionDeps(): WorkspaceActionDeps {
   return { postAndRefresh, setOutput, navigate, withLoading, actionLockKey };
 }
 
@@ -307,7 +314,7 @@ function prDraftActionDeps() {
   };
 }
 
-function workspaceGitActionDeps() {
+function workspaceGitActionDeps(): WorkspaceGitActionDeps {
   return {
     currentWorkspaceId: state.currentWorkspaceId,
     refs,
@@ -316,7 +323,7 @@ function workspaceGitActionDeps() {
     postAndRefresh,
     toast,
     renderGitTab,
-    renderWorkspaceDiff: (text) => renderWorkspaceDiff(text, {
+    renderWorkspaceDiff: (text: string) => renderWorkspaceDiff(text, {
       target: refs.wsDiffOutput,
       workspaceId: state.currentWorkspaceId,
       copyText,
@@ -368,16 +375,16 @@ function cacheOrphanDeps(): cacheOrphanActions.CacheOrphanActionDeps {
   };
 }
 
-function githubIncludedRepoDeps() {
+function githubIncludedRepoDeps(): GithubIncludedReposDeps {
   return {
     refs,
     queryText: state.githubIncludedRepoQuery,
     navigate,
     withLoading,
     actionLockKey,
-    workspaceForRepo: (repo) => githubAppActions.githubWorkspaceForRepo(repo, githubAppActionDeps()),
+    workspaceForRepo: (repo: JsonRecord) => githubAppActions.githubWorkspaceForRepo(repo, githubAppActionDeps()),
     prepareWorkspace: prepareGithubWorkspace,
-    deleteRepo: (repoSourceId) => githubAppActions.deleteGithubRepo(repoSourceId, githubAppActionDeps())
+    deleteRepo: (repoSourceId: string) => githubAppActions.deleteGithubRepo(repoSourceId, githubAppActionDeps())
   };
 }
 
@@ -409,17 +416,17 @@ function githubAppActionDeps(): githubAppActions.GithubAppActionDeps {
   };
 }
 
-function githubAvailableRepoDeps() {
+function githubAvailableRepoDeps(): GithubAvailableReposDeps {
   return {
     refs,
     includedReposByName: () => githubAppActions.includedGithubReposByName(githubAppActionDeps()),
-    workspaceForRepo: (repo) => githubAppActions.githubWorkspaceForRepo(repo, githubAppActionDeps()),
+    workspaceForRepo: (repo: JsonRecord) => githubAppActions.githubWorkspaceForRepo(repo, githubAppActionDeps()),
     navigate,
     withLoading,
     actionLockKey,
-    includeRepos: (repos) => githubAppActions.includeGithubRepos(repos, githubAppActionDeps()),
+    includeRepos: (repos: JsonRecord[]) => githubAppActions.includeGithubRepos(repos, githubAppActionDeps()),
     prepareWorkspace: prepareGithubWorkspace,
-    deleteRepo: (repoSourceId) => githubAppActions.deleteGithubRepo(repoSourceId, githubAppActionDeps()),
+    deleteRepo: (repoSourceId: string) => githubAppActions.deleteGithubRepo(repoSourceId, githubAppActionDeps()),
     rerender: () => githubAppActions.renderAvailableGithubRepos(state.githubAppRepos, state.githubAppRepoOptions, githubAppActionDeps())
   };
 }
@@ -427,13 +434,13 @@ function githubAvailableRepoDeps() {
 // Global event listeners
 refs.refresh.addEventListener("click", () => void loadSummary());
 refs.copyMcp.addEventListener("click", () => void copyMcpUrl());
-refs.workspaceForm.addEventListener("submit", (event) => void createWorkspace(event));
+refs.workspaceForm.addEventListener("submit", (event: Event) => void createWorkspace(event as SubmitEvent));
 refs.workspaceSearch?.addEventListener("input", () => {
   state.workspaceSearch = (refs.workspaceSearch as HTMLInputElement).value;
   renderWorkspaces(state.summary?.workspaces ?? [], state.summary?.activeWorkspace, workspaceRenderDeps());
 });
-refs.githubRepoForm.addEventListener("submit", (event) => void addGithubRepo(event));
-refs.githubTokenForm.addEventListener("submit", (event) => event.preventDefault());
+refs.githubRepoForm.addEventListener("submit", (event: Event) => void addGithubRepo(event as SubmitEvent));
+refs.githubTokenForm.addEventListener("submit", (event: Event) => event.preventDefault());
 refs.githubAppRepoSearch?.addEventListener("input", () => {
   state.githubAppRepoQuery = (refs.githubAppRepoSearch as HTMLInputElement).value;
   githubAppActions.renderAvailableGithubRepos(state.githubAppRepos, state.githubAppRepoOptions, githubAppActionDeps());
@@ -450,46 +457,46 @@ refs.auditToolFilter?.addEventListener("input", () => {
   state.auditToolFilter = (refs.auditToolFilter as HTMLInputElement).value;
   renderAudit(filteredAuditEntries(state.summary?.audit ?? []), { refs });
 });
-refs.wsPreviewForm.addEventListener("submit", (event) => void openPreviewAction(event, workspaceActionDeps()));
-refs.approvalSecretForm.addEventListener("submit", (event) => void saveApprovalSecret(event));
-refs.approvalPolicyForm.addEventListener("submit", (event) => void saveApprovalPolicy(event));
+refs.wsPreviewForm.addEventListener("submit", (event: Event) => void openPreviewAction(event as SubmitEvent, workspaceActionDeps()));
+refs.approvalSecretForm.addEventListener("submit", (event: Event) => void saveApprovalSecret(event));
+refs.approvalPolicyForm.addEventListener("submit", (event: Event) => void saveApprovalPolicy(event));
 refs.approvalSecret.value = state.approvalSecret;
 refs.settingsLoadDiff?.addEventListener("click", () => void loadDiff());
-refs.refreshSetupCaches?.addEventListener("click", (event) => void cacheOrphanActions.loadSetupCaches(event.currentTarget, cacheOrphanDeps()));
-refs.pruneSetupCaches?.addEventListener("click", (event) => void cacheOrphanActions.pruneSetupCaches("stale", event.currentTarget, cacheOrphanDeps()));
-refs.pruneAllSetupCaches?.addEventListener("click", (event) => void cacheOrphanActions.pruneSetupCaches("all", event.currentTarget, cacheOrphanDeps()));
-refs.cleanupProcesses?.addEventListener("click", (event) => void cacheOrphanActions.cleanupRuntimeProcesses(event.currentTarget, cacheOrphanDeps()));
-refs.cleanupStaleCaches?.addEventListener("click", (event) => void cacheOrphanActions.pruneSetupCaches("stale", event.currentTarget, cacheOrphanDeps()));
-refs.refreshRuntimeOrphans?.addEventListener("click", (event) => void cacheOrphanActions.loadRuntimeOrphans(event.currentTarget, cacheOrphanDeps()));
-refs.pruneRuntimeOrphans?.addEventListener("click", (event) => void cacheOrphanActions.pruneRuntimeOrphans(event.currentTarget, cacheOrphanDeps()));
+refs.refreshSetupCaches?.addEventListener("click", (event: Event) => void cacheOrphanActions.loadSetupCaches(event.currentTarget, cacheOrphanDeps()));
+refs.pruneSetupCaches?.addEventListener("click", (event: Event) => void cacheOrphanActions.pruneSetupCaches("stale", event.currentTarget, cacheOrphanDeps()));
+refs.pruneAllSetupCaches?.addEventListener("click", (event: Event) => void cacheOrphanActions.pruneSetupCaches("all", event.currentTarget, cacheOrphanDeps()));
+refs.cleanupProcesses?.addEventListener("click", (event: Event) => void cacheOrphanActions.cleanupRuntimeProcesses(event.currentTarget, cacheOrphanDeps()));
+refs.cleanupStaleCaches?.addEventListener("click", (event: Event) => void cacheOrphanActions.pruneSetupCaches("stale", event.currentTarget, cacheOrphanDeps()));
+refs.refreshRuntimeOrphans?.addEventListener("click", (event: Event) => void cacheOrphanActions.loadRuntimeOrphans(event.currentTarget, cacheOrphanDeps()));
+refs.pruneRuntimeOrphans?.addEventListener("click", (event: Event) => void cacheOrphanActions.pruneRuntimeOrphans(event.currentTarget, cacheOrphanDeps()));
 refs.wsLoadDiff?.addEventListener("click", () => void workspaceGitActions.loadWorkspaceDiff(workspaceGitActionDeps()));
 
 // Git tab actions
-refs.wsCommitForm?.addEventListener("submit", (event) => void workspaceGitActions.commitWorkspace(event, workspaceGitActionDeps()));
+refs.wsCommitForm?.addEventListener("submit", (event: Event) => void workspaceGitActions.commitWorkspace(event as SubmitEvent, workspaceGitActionDeps()));
 byId("ws-commit-all")?.addEventListener("click", () => void workspaceGitActions.commitAllWorkspace(workspaceGitActionDeps()));
 byId("ws-refresh-origin")?.addEventListener("click", () => void workspaceGitActions.refreshOriginWorkspace(workspaceGitActionDeps()));
-refs.wsProfileForm?.addEventListener("submit", (event) => void runtimeProfilePanel.saveWorkspaceProfile(event));
-refs.wsSecretForm?.addEventListener("submit", (event) => void runtimeProfilePanel.saveWorkspaceSecret(event));
-refs.wsSetupForm?.addEventListener("submit", (event) => void runtimeProfilePanel.saveWorkspaceSetup(event));
-  refs.wsMaintenanceForm?.addEventListener("submit", (event) => void maintenanceActions.saveWorkspaceMaintenance(event, maintenanceActionDeps()));
-  refs.wsStashForm?.addEventListener("submit", (event) => void gitStashActions.saveWorkspaceStash(event, gitStashDeps()));
-  refs.wsRunSetup?.addEventListener("click", (event) => void runtimeProfilePanel.runWorkspaceSetup(event));
-  refs.wsViewSetupLog?.addEventListener("click", (event) => void runtimeProfilePanel.viewWorkspaceSetupLog(event));
-  refs.wsClearSetupCache?.addEventListener("click", (event) => void runtimeProfilePanel.clearWorkspaceSetupCache(event));
-  refs.wsRecreateRuntime?.addEventListener("click", (event) => void runtimeProfilePanel.recreateWorkspaceRuntime(event));
-  refs.wsRunMaintenance?.addEventListener("click", (event) => void maintenanceActions.runWorkspaceMaintenance(event, maintenanceActionDeps()));
-  refs.wsViewMaintenanceLog?.addEventListener("click", (event) => void maintenanceActions.viewWorkspaceMaintenanceLog(event, maintenanceActionDeps()));
-refs.wsRunSetupDoctor?.addEventListener("click", (event) => void runtimeProfilePanel.runWorkspaceSetupDoctor(event));
+refs.wsProfileForm?.addEventListener("submit", (event: Event) => void runtimeProfilePanel.saveWorkspaceProfile(event as SubmitEvent));
+refs.wsSecretForm?.addEventListener("submit", (event: Event) => void runtimeProfilePanel.saveWorkspaceSecret(event as SubmitEvent));
+refs.wsSetupForm?.addEventListener("submit", (event: Event) => void runtimeProfilePanel.saveWorkspaceSetup(event as SubmitEvent));
+refs.wsMaintenanceForm?.addEventListener("submit", (event: Event) => void maintenanceActions.saveWorkspaceMaintenance(event as SubmitEvent, maintenanceActionDeps()));
+refs.wsStashForm?.addEventListener("submit", (event: Event) => void gitStashActions.saveWorkspaceStash(event as SubmitEvent, gitStashDeps()));
+refs.wsRunSetup?.addEventListener("click", (event: Event) => void runtimeProfilePanel.runWorkspaceSetup(event));
+refs.wsViewSetupLog?.addEventListener("click", (event: Event) => void runtimeProfilePanel.viewWorkspaceSetupLog(event));
+refs.wsClearSetupCache?.addEventListener("click", (event: Event) => void runtimeProfilePanel.clearWorkspaceSetupCache(event));
+refs.wsRecreateRuntime?.addEventListener("click", (event: Event) => void runtimeProfilePanel.recreateWorkspaceRuntime(event));
+refs.wsRunMaintenance?.addEventListener("click", (event: Event) => void maintenanceActions.runWorkspaceMaintenance(event as MouseEvent, maintenanceActionDeps()));
+refs.wsViewMaintenanceLog?.addEventListener("click", (event: Event) => void maintenanceActions.viewWorkspaceMaintenanceLog(event as MouseEvent, maintenanceActionDeps()));
+refs.wsRunSetupDoctor?.addEventListener("click", (event: Event) => void runtimeProfilePanel.runWorkspaceSetupDoctor(event));
 
 // GitHub App config
 refs.saveGithubApp?.addEventListener("click", () => void githubAppActions.saveGithubAppConfig(githubAppActionDeps()));
 refs.testGithubApp?.addEventListener("click", () => void githubAppActions.testGithubAppConfig(githubAppActionDeps()));
 
 // Workspace PR Draft form
-byId("ws-pr-draft-form")?.addEventListener("submit", (event) => void createWorkspacePrDraftAction(event, prDraftActionDeps()));
+byId("ws-pr-draft-form")?.addEventListener("submit", (event: Event) => void createWorkspacePrDraftAction(event as SubmitEvent, prDraftActionDeps()));
 
 byId("overview-stop-processes")?.addEventListener("click", async () => {
-  const running = state.summary?.processes?.filter((p) => p.status === "running") ?? [];
+  const running = state.summary?.processes?.filter((p: JsonRecord) => p.status === "running") ?? [];
   if (!running.length) {
     toast("No running processes.", "info");
     return;
@@ -549,7 +556,6 @@ window.addEventListener("focus", () => {
   }
 });
 
-
 function applyRoute() {
   const route = parseHash(SCREENS, WORKSPACE_TABS);
   const previousPrDraftId = state.selectedPrDraftId;
@@ -598,11 +604,11 @@ function renderWorkspaceSidebar() {
   });
 }
 
-function findWorkspace(id) {
-  return state.summary?.workspaces?.find((w) => w.id === id);
+function findWorkspace(id: string | null | undefined): RuntimeProfilePanelWorkspace | undefined {
+  return state.summary?.workspaces?.find((w: JsonRecord) => w.id === id) as RuntimeProfilePanelWorkspace | undefined;
 }
 
-async function ensureWorkspaceSecrets(workspaceId) {
+async function ensureWorkspaceSecrets(workspaceId: string): Promise<void> {
   try {
     const secrets = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/secrets`);
     state.workspaceSecrets[workspaceId] = Array.isArray(secrets) ? secrets : [];
@@ -621,10 +627,10 @@ applyRoute();
 await loadSummary();
 await loadGithubAppConfig();
 
-async function loadSummary() {
+async function loadSummary(): Promise<void> {
   setStatus("Checking runtime state...");
   try {
-    const summary = await fetchJson("/admin/summary");
+    const summary = await fetchJson<JsonRecord>("/admin/summary");
     state.summary = summary;
     renderAll(summary);
     await Promise.all([cacheOrphanActions.loadSetupCaches(null, cacheOrphanDeps()), cacheOrphanActions.loadRuntimeOrphans(null, cacheOrphanDeps())]);
@@ -641,7 +647,7 @@ async function loadSummary() {
   }
 }
 
-async function loadGithubAppConfig() {
+async function loadGithubAppConfig(): Promise<void> {
   try {
     state.githubAppConfig = await fetchJson("/admin/github/app-config");
     githubAppActions.renderGithubApp(githubAppActionDeps());
@@ -652,11 +658,11 @@ async function loadGithubAppConfig() {
   }
 }
 
-async function refreshGithubScreen() {
+async function refreshGithubScreen(): Promise<void> {
   await Promise.all([loadSummary(), loadGithubAppConfig()]);
 }
 
-function renderAll(summary) {
+function renderAll(summary: JsonRecord): void {
   const overview = overviewDeps();
   renderStats(summary, overview);
   renderOverviewActions(summary, overview);
@@ -679,14 +685,13 @@ function renderAll(summary) {
   }
 }
 
-function filteredAuditEntries(entries) {
+function filteredAuditEntries(entries: JsonRecord[]): JsonRecord[] {
   const result = String(state.auditResultFilter ?? "");
   const tool = String(state.auditToolFilter ?? "").trim().toLowerCase();
   return entries
-    .filter((entry) => (result ? entry.result === result : true))
-    .filter((entry) => (tool ? String(entry.tool ?? "").toLowerCase().includes(tool) || String(entry.error ?? "").toLowerCase().includes(tool) : true));
+    .filter((entry: JsonRecord) => (result ? entry.result === result : true))
+    .filter((entry: JsonRecord) => (tool ? String(entry.tool ?? "").toLowerCase().includes(tool) || String(entry.error ?? "").toLowerCase().includes(tool) : true));
 }
-
 
 function renderWorkspaceDetail() {
   const workspace = findWorkspace(state.currentWorkspaceId);
@@ -738,7 +743,7 @@ function renderWorkspaceDetail() {
   renderWsPreviews(state.summary?.previews ?? [], workspacePanelDeps());
 
   // Review tab: PR drafts filtered by workspace
-  const drafts = (state.summary?.prDrafts ?? []).filter((d) => d.workspaceId === workspace.id);
+  const drafts = (state.summary?.prDrafts ?? []).filter((d: JsonRecord) => d.workspaceId === workspace.id);
   renderWsPrDrafts(drafts, workspacePanelDeps());
   prefillPrDraftFormAction(workspace);
 
@@ -749,18 +754,18 @@ function renderWorkspaceDetail() {
   void ensureWorkspaceSourceStatus(workspace.id);
 
   // Git tab
-  renderGitTab(workspace.id);
+  void renderGitTab(workspace.id);
 }
 
-async function renderGitTab(workspaceId) {
+async function renderGitTab(workspaceId: string | null | undefined): Promise<void> {
   return renderWorkspaceGitTab(String(workspaceId), { currentTab: state.currentTab, refs });
 }
 
-async function ensureWorkspaceSourceStatus(workspaceId) {
+async function ensureWorkspaceSourceStatus(workspaceId: string): Promise<void> {
   const workspace = findWorkspace(workspaceId);
   if (!workspace) return;
   try {
-    const status = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/source-status`);
+    const status = await fetchJson<JsonRecord>(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/source-status`);
     state.workspaceSourceStatuses[workspaceId] = status;
     if (state.currentWorkspaceId === workspaceId) {
       renderWsGithubSource(workspace, workspacePanelDeps(), status);
@@ -773,19 +778,15 @@ async function ensureWorkspaceSourceStatus(workspaceId) {
   }
 }
 
-
-
-function clearSourceStatus(workspaceId) {
+function clearSourceStatus(workspaceId: string | null | undefined): void {
   if (!workspaceId) return;
   delete state.workspaceSourceStatuses[String(workspaceId)];
 }
 
-
-
-async function createWorkspace(event) {
+async function createWorkspace(event: SubmitEvent): Promise<void> {
   event.preventDefault();
   const button = event.submitter;
-  const form = event.currentTarget;
+  const form = event.currentTarget as HTMLFormElement;
   const formData = new FormData(form);
   const name = formString(formData, "name");
   const projectName = formString(formData, "projectName") || undefined;
@@ -816,12 +817,10 @@ async function createWorkspace(event) {
   form.reset();
 }
 
-
-
-async function addGithubRepo(event) {
+async function addGithubRepo(event: SubmitEvent): Promise<void> {
   event.preventDefault();
   const button = event.submitter;
-  const form = event.currentTarget;
+  const form = event.currentTarget as HTMLFormElement;
   const formData = new FormData(form);
   const fullName = formString(formData, "fullName");
   await withLoading(
@@ -843,15 +842,15 @@ async function addGithubRepo(event) {
   form.reset();
 }
 
-async function prepareGithubWorkspace(repoSourceId) {
-  const workspace = await postJson(`/admin/github/repos/${encodeURIComponent(repoSourceId)}/workspace`, { authToken: refs.githubAuthToken.value || undefined });
+async function prepareGithubWorkspace(repoSourceId: string): Promise<void> {
+  const workspace = await postJson<JsonRecord>(`/admin/github/repos/${encodeURIComponent(repoSourceId)}/workspace`, { authToken: refs.githubAuthToken.value || undefined });
   refs.githubAuthToken.value = "";
   toast("Workspace ready.", "success");
   await loadSummary();
   if (workspace?.id) navigate("workspace-detail", workspace.id);
 }
 
-async function refreshGithubWorkspace(workspaceId) {
+async function refreshGithubWorkspace(workspaceId: string): Promise<void> {
   clearSourceStatus(workspaceId);
   await postAndRefresh(
     `/admin/github/workspaces/${encodeURIComponent(workspaceId)}/refresh`,
@@ -861,9 +860,7 @@ async function refreshGithubWorkspace(workspaceId) {
   refs.githubAuthToken.value = "";
 }
 
-
-
-async function saveApprovalSecret(event) {
+async function saveApprovalSecret(event?: Event): Promise<void> {
   event?.preventDefault();
   const secret = refs.approvalSecret.value.trim();
   if (!secret) {
@@ -880,7 +877,7 @@ async function saveApprovalSecret(event) {
   }, actionLockKey("approval-secret-save"));
 }
 
-async function saveApprovalPolicy(event) {
+async function saveApprovalPolicy(event?: Event): Promise<void> {
   event?.preventDefault();
   const riskThreshold = refs.approvalRiskThreshold.value || "never";
   await withLoading(refs.saveApprovalPolicy, async () => {
@@ -890,36 +887,32 @@ async function saveApprovalPolicy(event) {
   }, actionLockKey("approval-policy-save"));
 }
 
-
-
-async function loadDiff() {
+async function loadDiff(): Promise<void> {
   await withLoading(byId("load-diff"), async () => {
     const text = await fetchText("/admin/diff");
     setOutput("Active workspace git diff.", text || "No diff in the active workspace.");
   });
 }
 
-
-
-function renderPrDraftDetailPage() {
+function renderPrDraftDetailPage(): void {
   const draftId = String(state.selectedPrDraftId);
   if (!state.selectedPrDraftId) {
     refs.wsPrDetail.replaceChildren(p("empty", "PR draft not found."));
     return;
   }
-  const summaryDraft = (state.summary?.prDrafts ?? []).find((draft) => draft.id === draftId) ?? { id: draftId };
+  const summaryDraft = (state.summary?.prDrafts ?? []).find((draft: JsonRecord) => draft.id === draftId) ?? { id: draftId };
   renderWsPrDraftDetail(summaryDraft, workspacePanelDeps());
   void ensurePrDraftDetails(draftId);
 }
 
-async function ensurePrDraftDetails(draftId) {
+async function ensurePrDraftDetails(draftId: string): Promise<void> {
   if (state.selectedPrDraft?.id === draftId || state.selectedPrDraftLoadingId === draftId) {
     return;
   }
   state.selectedPrDraftLoadingId = draftId;
   renderPrDraftDetailPage();
   try {
-    const draft = await fetchJson(`/admin/pr-drafts/${encodeURIComponent(draftId)}`);
+    const draft = await fetchJson<JsonRecord>(`/admin/pr-drafts/${encodeURIComponent(draftId)}`);
     if (state.selectedPrDraftId !== draftId) return;
     state.selectedPrDraft = draft;
     state.selectedPrDraftLoadingId = null;
@@ -933,14 +926,14 @@ async function ensurePrDraftDetails(draftId) {
   }
 }
 
-function clearPrDraftDetails() {
+function clearPrDraftDetails(): void {
   state.selectedPrDraftId = null;
   state.selectedPrDraft = null;
   state.selectedPrDraftLoadingId = null;
 }
 
-function openPrDraftList() {
-  const draft = state.selectedPrDraft ?? (state.summary?.prDrafts ?? []).find((item) => item.id === state.selectedPrDraftId);
+function openPrDraftList(): void {
+  const draft = state.selectedPrDraft ?? (state.summary?.prDrafts ?? []).find((item: JsonRecord) => item.id === state.selectedPrDraftId);
   const workspaceId = draft?.workspaceId ?? state.currentWorkspaceId;
   if (workspaceId) {
     navigate("workspace-detail", workspaceId, "review");
@@ -949,9 +942,9 @@ function openPrDraftList() {
   }
 }
 
-async function postAndRefresh(url, body, successMessage) {
+async function postAndRefresh(url: string, body: unknown = {}, successMessage = "Done."): Promise<void> {
   try {
-    await postJson(url, body);
+    await postJson(url, body as JsonBody);
     toast(successMessage, "success");
     await loadSummary();
   } catch (error) {
@@ -976,8 +969,7 @@ function updateCopyMcpButton() {
   refs.copyMcp.title = url ? "Copy the client URL to clipboard" : "Start the runtime to get a URL";
 }
 
-
-async function copyText(value) {
+async function copyText(value: unknown): Promise<void> {
   return copyTextValue(String(value));
 }
 
@@ -985,7 +977,7 @@ function setOutput(subtitle: unknown, content: unknown) {
   setOutputValue({ outputSubtitle: refs.outputSubtitle, output: refs.output }, subtitle, content);
 }
 
-function setStatus(text) {
+function setStatus(text: unknown): void {
   setStatusValue({ status: refs.status }, text);
 }
 

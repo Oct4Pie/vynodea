@@ -75,7 +75,7 @@ export function renderWorkspaceStashes(workspace: JsonRecord, sourceStatus: Json
   deps.refs.wsStashCount.textContent = hasError ? "error" : String(stashes.length);
   deps.refs.wsStashCount.className = `badge ${hasError ? "danger" : stashes.length ? "warn" : "muted"}`;
   if (hasError) {
-    deps.refs.wsStashes.replaceChildren(p("empty", sourceStatus.recommendedNextAction));
+    deps.refs.wsStashes.replaceChildren(p("empty", String(sourceStatus?.recommendedNextAction ?? "Could not load stashes.")));
     return;
   }
   deps.refs.wsStashes.replaceChildren(
