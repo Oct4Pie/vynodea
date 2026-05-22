@@ -54,10 +54,10 @@ export function registerProcessTools(
           return json(await controller.listProcesses({ workspaceId: args.workspaceId, all: args.all }));
         case "logs":
           requireScope("exec:long_running");
-          return boundedText(controller, await controller.processLogs({ processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }), { maxOutputChars: args.maxOutputChars, prefix: "process-logs" });
+          return boundedText(controller, await controller.processLogs({ workspaceId: args.workspaceId, processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }), { maxOutputChars: args.maxOutputChars, prefix: "process-logs" });
         case "stop":
           requireScope("exec:long_running");
-          return json(await controller.stopProcess({ processId: required(args.processId, "processId") }));
+          return json(await controller.stopProcess({ workspaceId: args.workspaceId, processId: required(args.processId, "processId") }));
         case "cleanup":
           requireScope("exec:long_running");
           return json(await controller.cleanupProcesses({ workspaceId: args.workspaceId, processId: args.processId }));
@@ -231,6 +231,7 @@ export function registerProcessTools(
       "Read logs for a tracked long-running process.",
       {
         processId: z.string().min(1),
+        workspaceId: z.string().optional(),
         maxBytes: z.number().int().min(1).max(1_000_000).default(100_000)
       },
       async (args) => text(await controller.processLogs(args))
@@ -242,7 +243,8 @@ export function registerProcessTools(
       "exec.stop",
       "Stop a tracked long-running process.",
       {
-        processId: z.string().min(1)
+        processId: z.string().min(1),
+        workspaceId: z.string().optional()
       },
       async (args) => json(await controller.stopProcess(args)),
       () => "medium"

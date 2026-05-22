@@ -55,28 +55,28 @@ export function registerBrowserTools(
           return json(await controller.browserOpen(args));
         case "navigate":
           requireScope("browser:interact");
-          return json(await controller.browserNavigate({ url: required(args.url, "url"), timeoutMs: args.timeoutMs }));
+          return json(await controller.browserNavigate({ workspaceId: args.workspaceId, url: required(args.url, "url"), timeoutMs: args.timeoutMs }));
         case "snapshot":
           requireScope("browser:read");
-          return json(await controller.browserSnapshot({ maxTextBytes: args.maxTextBytes }));
+          return json(await controller.browserSnapshot({ workspaceId: args.workspaceId, maxTextBytes: args.maxTextBytes }));
         case "screenshot":
           requireScope("browser:read");
           return screenshotResult(await controller.browserScreenshot(args), args.attach);
         case "console":
           requireScope("browser:read");
-          return json(await controller.browserConsole({ level: args.level, maxEntries: args.maxEntries }));
+          return json(await controller.browserConsole({ workspaceId: args.workspaceId, level: args.level, maxEntries: args.maxEntries }));
         case "network":
           requireScope("browser:read");
-          return json(await controller.browserNetwork({ failedOnly: args.failedOnly, maxEntries: args.maxEntries }));
+          return json(await controller.browserNetwork({ workspaceId: args.workspaceId, failedOnly: args.failedOnly, maxEntries: args.maxEntries }));
         case "click":
           requireScope("browser:interact");
-          return json(await controller.browserClick({ selector: args.selector, text: args.text, timeoutMs: args.timeoutMs }));
+          return json(await controller.browserClick({ workspaceId: args.workspaceId, selector: args.selector, text: args.text, timeoutMs: args.timeoutMs }));
         case "type":
           requireScope("browser:interact");
-          return json(await controller.browserType({ selector: required(args.selector, "selector"), text: args.text ?? "", submit: args.submit, timeoutMs: args.timeoutMs }));
+          return json(await controller.browserType({ workspaceId: args.workspaceId, selector: required(args.selector, "selector"), text: args.text ?? "", submit: args.submit, timeoutMs: args.timeoutMs }));
         case "close":
           requireScope("browser:interact");
-          return json(await controller.browserClose());
+          return json(await controller.browserClose({ workspaceId: args.workspaceId }));
       }
       throw new PolicyDeniedError(`Unsupported browser.manage action: ${args.action}`);
     },
@@ -109,6 +109,7 @@ export function registerBrowserTools(
       "Navigate the current browser session to another local workspace preview URL.",
       {
         url: z.string().url(),
+        workspaceId: z.string().optional(),
         timeoutMs: z.number().int().min(100).max(30_000).default(10_000),
         approvalId: z.string().optional()
       },
@@ -122,6 +123,7 @@ export function registerBrowserTools(
       "browser.snapshot",
       "Return the current browser page URL, title, visible text, and common interactive controls.",
       {
+        workspaceId: z.string().optional(),
         maxTextBytes: z.number().int().min(1_000).max(100_000).default(20_000)
       },
       async (args) => json(await controller.browserSnapshot(args))
@@ -133,6 +135,7 @@ export function registerBrowserTools(
       "browser.screenshot",
       "Capture a PNG screenshot of the current browser page and optionally attach it as image content. Set saveToRepo to also copy it into the repo so fs.attach/read/stat and git tools can access it.",
       {
+        workspaceId: z.string().optional(),
         fullPage: z.boolean().default(false),
         attach: z.boolean().default(true),
         maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000),
@@ -148,6 +151,7 @@ export function registerBrowserTools(
       "browser.console",
       "Return recent browser console messages for the current browser session.",
       {
+        workspaceId: z.string().optional(),
         level: z.enum(["log", "debug", "info", "warning", "error"]).optional(),
         maxEntries: z.number().int().min(1).max(500).default(100)
       },
@@ -160,6 +164,7 @@ export function registerBrowserTools(
       "browser.network",
       "Return recent browser network requests for the current browser session without request bodies.",
       {
+        workspaceId: z.string().optional(),
         failedOnly: z.boolean().default(false),
         maxEntries: z.number().int().min(1).max(500).default(100)
       },
@@ -172,6 +177,7 @@ export function registerBrowserTools(
       "browser.click",
       "Click an element in the current browser session by CSS selector or visible text.",
       {
+        workspaceId: z.string().optional(),
         selector: z.string().optional(),
         text: z.string().optional(),
         timeoutMs: z.number().int().min(100).max(30_000).default(5_000),
@@ -187,6 +193,7 @@ export function registerBrowserTools(
       "browser.type",
       "Fill an input in the current browser session by CSS selector.",
       {
+        workspaceId: z.string().optional(),
         selector: z.string().min(1),
         text: z.string(),
         submit: z.boolean().default(false),
@@ -197,6 +204,14 @@ export function registerBrowserTools(
       () => "medium"
     );
 
-    registerTool(server, audit, "browser.close", "Close the current browser session.", { approvalId: z.string().optional() }, async () => json(await controller.browserClose()), () => "medium");
+    registerTool(
+      server,
+      audit,
+      "browser.close",
+      "Close the current browser session.",
+      { workspaceId: z.string().optional(), approvalId: z.string().optional() },
+      async (args) => json(await controller.browserClose(args)),
+      () => "medium"
+    );
   }
 }

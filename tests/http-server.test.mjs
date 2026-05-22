@@ -187,6 +187,19 @@ test("streamable HTTP keeps active workspace scoped per MCP session", async () =
 
       const pinnedAFromB = await clientB.callTool({ name: "fs_manage", arguments: { action: "read", workspaceId: workspaceAId, path: "SESSION.txt" } });
       assert.equal(pinnedAFromB.structuredContent.text, "alpha");
+
+      const processA = await clientA.callTool({ name: "exec_manage", arguments: { action: "start", cmd: "printf alpha-process; sleep 30" } });
+      const processAId = processA.structuredContent.id;
+      const logsAFromB = await clientB.callTool({ name: "exec_manage", arguments: { action: "logs", processId: processAId } });
+      assert.equal(logsAFromB.isError, true);
+      assert.match(logsAFromB.structuredContent.message, /Process not found in workspace/);
+      const stopAFromB = await clientB.callTool({ name: "exec_manage", arguments: { action: "stop", processId: processAId } });
+      assert.equal(stopAFromB.isError, true);
+      assert.match(stopAFromB.structuredContent.message, /Process not found in workspace/);
+      const stopA = await clientA.callTool({ name: "exec_manage", arguments: { action: "stop", processId: processAId } });
+      assert.equal(stopA.isError, undefined, JSON.stringify(stopA.structuredContent ?? stopA.content));
+      assert.equal(stopA.structuredContent.id, processAId);
+      assert.equal(stopA.structuredContent.status, "stopped");
     } finally {
       await transportA.close();
       await transportB.close();

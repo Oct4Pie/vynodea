@@ -120,10 +120,13 @@ export class ProcessManager {
       .map((processRecord) => withProcessHints(processRecord, this.controller.runningProcesses.has(processRecord.id)));
   }
 
-  async processLogs(input: { processId: string; maxBytes?: number }): Promise<string> {
+  async processLogs(input: { processId: string; maxBytes?: number; workspaceId?: string }): Promise<string> {
     const state = await this.controller.store.read();
     const processRecord = state.processes.find((item) => item.id === input.processId);
     if (!processRecord) throw new NotFoundError(`Process not found: ${input.processId}`);
+    if (input.workspaceId && processRecord.workspaceId !== input.workspaceId) {
+      throw new NotFoundError(`Process not found in workspace: ${input.processId}`);
+    }
     const maxBytes = input.maxBytes ?? 100_000;
     const stat = await fs.stat(processRecord.logPath).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined;
@@ -141,10 +144,13 @@ export class ProcessManager {
     }
   }
 
-  async stopProcess(input: { processId: string }): Promise<ManagedProcess> {
+  async stopProcess(input: { processId: string; workspaceId?: string }): Promise<ManagedProcess> {
     const state = await this.controller.store.read();
     const processRecord = state.processes.find((item) => item.id === input.processId);
     if (!processRecord) throw new NotFoundError(`Process not found: ${input.processId}`);
+    if (input.workspaceId && processRecord.workspaceId !== input.workspaceId) {
+      throw new NotFoundError(`Process not found in workspace: ${input.processId}`);
+    }
     const child = this.controller.runningProcesses.get(input.processId);
     if (child && !child.killed && child.exitCode === null) {
       child.kill("SIGTERM");

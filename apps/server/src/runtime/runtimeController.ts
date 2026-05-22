@@ -311,11 +311,11 @@ export class RuntimeController {
     return this.process.listProcesses(input);
   }
 
-  async processLogs(input: { processId: string; maxBytes?: number }): Promise<string> {
+  async processLogs(input: { processId: string; maxBytes?: number; workspaceId?: string }): Promise<string> {
     return this.process.processLogs(input);
   }
 
-  async stopProcess(input: { processId: string }): Promise<ManagedProcess> {
+  async stopProcess(input: { processId: string; workspaceId?: string }): Promise<ManagedProcess> {
     return this.process.stopProcess(input);
   }
 
@@ -400,11 +400,11 @@ export class RuntimeController {
     return this.browserManager.browserOpen(input);
   }
 
-  async browserNavigate(input: { url: string; timeoutMs?: number }): Promise<Record<string, unknown>> {
+  async browserNavigate(input: { url: string; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
     return this.browserManager.browserNavigate(input);
   }
 
-  async browserSnapshot(input: { maxTextBytes?: number } = {}): Promise<Record<string, unknown>> {
+  async browserSnapshot(input: { maxTextBytes?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     return this.browserManager.browserSnapshot(input);
   }
 
@@ -412,24 +412,24 @@ export class RuntimeController {
     return this.browserManager.browserScreenshot(input);
   }
 
-  async browserConsole(input: { level?: string; maxEntries?: number } = {}): Promise<Record<string, unknown>> {
+  async browserConsole(input: { level?: string; maxEntries?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     return this.browserManager.browserConsole(input);
   }
 
-  async browserNetwork(input: { failedOnly?: boolean; maxEntries?: number } = {}): Promise<Record<string, unknown>> {
+  async browserNetwork(input: { failedOnly?: boolean; maxEntries?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     return this.browserManager.browserNetwork(input);
   }
 
-  async browserClick(input: { selector?: string; text?: string; timeoutMs?: number }): Promise<Record<string, unknown>> {
+  async browserClick(input: { selector?: string; text?: string; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
     return this.browserManager.browserClick(input);
   }
 
-  async browserType(input: { selector: string; text: string; submit?: boolean; timeoutMs?: number }): Promise<Record<string, unknown>> {
+  async browserType(input: { selector: string; text: string; submit?: boolean; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
     return this.browserManager.browserType(input);
   }
 
-  async browserClose(): Promise<Record<string, unknown>> {
-    return this.browserManager.browserClose();
+  async browserClose(input: { workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+    return this.browserManager.browserClose(input);
   }
 
   // Approval Manager methods

@@ -73,6 +73,10 @@ export class BrowserSessionManager {
     return this.state();
   }
 
+  activeWorkspaceId(): string | undefined {
+    return this.workspaceId;
+  }
+
   async navigate(input: { url: string; timeoutMs?: number }): Promise<BrowserSessionState> {
     assertLocalBrowserUrl(input.url);
     const page = this.requirePage();

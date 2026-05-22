@@ -297,7 +297,7 @@ function outputSchemaForTool(name: string): z.ZodObject<any> | undefined {
     .object({
       toolStatus: z.string().optional(),
       commandStatus: z.enum(["succeeded", "failed"]).optional(),
-      exitCode: z.number().optional(),
+      exitCode: z.number().nullable().optional(),
       stdout: z.string().optional(),
       stderr: z.string().optional()
     })

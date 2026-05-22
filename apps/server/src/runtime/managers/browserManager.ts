@@ -1,5 +1,6 @@
 import type { RuntimeController } from "../runtimeController.js";
 import { normalizeWorkspaceRelativePath, resolveWorkspacePath } from "../../policy/pathPolicy.js";
+import { PolicyDeniedError } from "@vynodea/shared";
 
 export class BrowserManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -17,18 +18,21 @@ export class BrowserManager {
     return { ...state };
   }
 
-  async browserNavigate(input: { url: string; timeoutMs?: number }): Promise<Record<string, unknown>> {
+  async browserNavigate(input: { url: string; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+    this.assertBrowserWorkspace(input.workspaceId);
     const state = await this.controller.browser.navigate(input);
     this.controller.logger.debug("Browser session navigated", { url: state.url });
     return { ...state };
   }
 
-  async browserSnapshot(input: { maxTextBytes?: number } = {}): Promise<Record<string, unknown>> {
+  async browserSnapshot(input: { maxTextBytes?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+    this.assertBrowserWorkspace(input.workspaceId);
     return this.controller.browser.snapshot(input);
   }
 
   async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number; saveToRepo?: boolean; path?: string; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     const workspace = await this.controller.status(input.workspaceId);
+    this.assertBrowserWorkspace(workspace.id);
     const repoRelativePath = input.saveToRepo ? normalizeWorkspaceRelativePath(input.path ?? `artifacts/browser/screenshot-${Date.now()}.png`) : undefined;
     const repoPath = repoRelativePath ? await resolveWorkspacePath(workspace.repoPath, repoRelativePath) : undefined;
     return this.controller.browser.screenshot(workspace, {
@@ -40,29 +44,45 @@ export class BrowserManager {
     });
   }
 
-  async browserConsole(input: { level?: string; maxEntries?: number } = {}): Promise<Record<string, unknown>> {
+  async browserConsole(input: { level?: string; maxEntries?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+    this.assertBrowserWorkspace(input.workspaceId);
     return {
       entries: this.controller.browser.console(input)
     };
   }
 
-  async browserNetwork(input: { failedOnly?: boolean; maxEntries?: number } = {}): Promise<Record<string, unknown>> {
+  async browserNetwork(input: { failedOnly?: boolean; maxEntries?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+    this.assertBrowserWorkspace(input.workspaceId);
     return {
       entries: this.controller.browser.network(input)
     };
   }
 
-  async browserClick(input: { selector?: string; text?: string; timeoutMs?: number }): Promise<Record<string, unknown>> {
+  async browserClick(input: { selector?: string; text?: string; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+    this.assertBrowserWorkspace(input.workspaceId);
     return { ...(await this.controller.browser.click(input)) };
   }
 
-  async browserType(input: { selector: string; text: string; submit?: boolean; timeoutMs?: number }): Promise<Record<string, unknown>> {
+  async browserType(input: { selector: string; text: string; submit?: boolean; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+    this.assertBrowserWorkspace(input.workspaceId);
     return { ...(await this.controller.browser.type(input)) };
   }
 
-  async browserClose(): Promise<Record<string, unknown>> {
+  async browserClose(input: { workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+    this.assertBrowserWorkspace(input.workspaceId);
     const result = await this.controller.browser.close();
     this.controller.logger.info("Browser session closed", result);
     return result;
+  }
+
+  private assertBrowserWorkspace(workspaceId?: string): void {
+    if (!workspaceId) return;
+    const activeWorkspaceId = this.controller.browser.activeWorkspaceId();
+    if (!activeWorkspaceId) {
+      throw new PolicyDeniedError("No browser session is open. Call browser.open first.");
+    }
+    if (activeWorkspaceId !== workspaceId) {
+      throw new PolicyDeniedError("Browser session belongs to a different workspace. Open a browser session for this workspace first.");
+    }
   }
 }
