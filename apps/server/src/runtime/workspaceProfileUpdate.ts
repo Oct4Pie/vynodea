@@ -1,6 +1,7 @@
+import { workspaceProfileUpdateInputSchema } from "@vynodea/shared";
 import type { Workspace } from "@vynodea/shared";
 
-export interface WorkspaceProfileUpdateInput {
+export type WorkspaceProfileUpdateInput = {
   workspaceId?: string;
   approvalId?: string;
   runtimeImage?: string;
@@ -9,32 +10,42 @@ export interface WorkspaceProfileUpdateInput {
   setupPackagePresets?: string[];
   setupPackages?: string[];
   setupSecretNames?: string[];
-}
-
-type WorkspaceProfileUpdateSource = {
-  workspaceId?: unknown;
-  approvalId?: unknown;
-  runtimeImage?: unknown;
-  runtimeEnv?: unknown;
-  networkPolicy?: unknown;
-  setupPackagePresets?: unknown;
-  setupPackages?: unknown;
-  setupSecretNames?: unknown;
 };
 
-const WORKSPACE_NETWORK_POLICIES = new Set<Workspace["networkPolicy"]>(["offline", "deps", "dev", "open"]);
+export function buildWorkspaceProfileUpdateInput(input: unknown): WorkspaceProfileUpdateInput {
+  if (typeof input !== "object" || input === null) {
+    return {};
+  }
 
-export function buildWorkspaceProfileUpdateInput(input: WorkspaceProfileUpdateSource): WorkspaceProfileUpdateInput {
-  return {
-    workspaceId: stringValue(input.workspaceId),
-    approvalId: stringValue(input.approvalId),
-    runtimeImage: stringValue(input.runtimeImage),
-    runtimeEnv: stringRecordValue(input.runtimeEnv),
-    networkPolicy: workspaceNetworkPolicyValue(input.networkPolicy),
-    setupPackagePresets: stringArrayValue(input.setupPackagePresets),
-    setupPackages: stringArrayValue(input.setupPackages),
-    setupSecretNames: stringArrayValue(input.setupSecretNames)
-  };
+  const raw = input as Record<string, unknown>;
+  const cleaned: Record<string, unknown> = {};
+
+  if (typeof raw.workspaceId === "string") cleaned.workspaceId = raw.workspaceId;
+  if (typeof raw.approvalId === "string") cleaned.approvalId = raw.approvalId;
+  if (typeof raw.runtimeImage === "string") cleaned.runtimeImage = raw.runtimeImage;
+
+  if (typeof raw.runtimeEnv === "object" && raw.runtimeEnv !== null && !Array.isArray(raw.runtimeEnv)) {
+    cleaned.runtimeEnv = Object.fromEntries(
+      Object.entries(raw.runtimeEnv).filter((entry): entry is [string, string] => typeof entry[1] === "string")
+    );
+  }
+
+  if (typeof raw.networkPolicy === "string") {
+    cleaned.networkPolicy = raw.networkPolicy;
+  }
+
+  if (Array.isArray(raw.setupPackagePresets)) {
+    cleaned.setupPackagePresets = raw.setupPackagePresets.filter((item): item is string => typeof item === "string");
+  }
+  if (Array.isArray(raw.setupPackages)) {
+    cleaned.setupPackages = raw.setupPackages.filter((item): item is string => typeof item === "string");
+  }
+  if (Array.isArray(raw.setupSecretNames)) {
+    cleaned.setupSecretNames = raw.setupSecretNames.filter((item): item is string => typeof item === "string");
+  }
+
+  const parsed = workspaceProfileUpdateInputSchema.parse(cleaned);
+  return parsed as WorkspaceProfileUpdateInput;
 }
 
 export function hasWorkspaceProfileUpdateFields(input: WorkspaceProfileUpdateInput): boolean {
@@ -46,30 +57,4 @@ export function hasWorkspaceProfileUpdateFields(input: WorkspaceProfileUpdateInp
     input.setupPackages !== undefined ||
     input.setupSecretNames !== undefined
   );
-}
-
-function stringValue(input: unknown): string | undefined {
-  return typeof input === "string" ? input : undefined;
-}
-
-function stringRecordValue(input: unknown): Record<string, string> | undefined {
-  if (!isRecord(input)) return undefined;
-  const record = Object.fromEntries(Object.entries(input).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
-  return record;
-}
-
-function workspaceNetworkPolicyValue(input: unknown): Workspace["networkPolicy"] | undefined {
-  if (input === undefined) return undefined;
-  if (typeof input === "string" && WORKSPACE_NETWORK_POLICIES.has(input as Workspace["networkPolicy"])) {
-    return input as Workspace["networkPolicy"];
-  }
-  throw new Error("networkPolicy must be one of offline, deps, dev, or open.");
-}
-
-function stringArrayValue(input: unknown): string[] | undefined {
-  return Array.isArray(input) ? input.filter((item): item is string => typeof item === "string") : undefined;
-}
-
-function isRecord(input: unknown): input is Record<string, unknown> {
-  return typeof input === "object" && input !== null && !Array.isArray(input);
 }

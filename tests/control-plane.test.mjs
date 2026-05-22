@@ -597,7 +597,7 @@ test("central GitHub App install syncs repositories and serves connector-scoped 
     assert.equal(synced.connections.length, 1);
     assert.equal(synced.connections[0].accountLogin, "octo-org");
     assert.deepEqual(
-      synced.repositories.map((repo) => repo.fullName),
+      synced.repositories.map((repo) => repo.fullName).sort(),
       ["octo-org/repo-private", "octo-org/repo-public"]
     );
 

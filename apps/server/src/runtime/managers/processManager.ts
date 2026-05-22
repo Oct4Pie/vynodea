@@ -1,0 +1,327 @@
+import fs from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import path from "node:path";
+import {
+  type ManagedProcess,
+  type ExecInput,
+  type ExecResult,
+  type RuntimeState,
+  NotFoundError,
+  PolicyDeniedError
+} from "@vynodea/shared";
+import type { RuntimeController } from "../runtimeController.js";
+import { assertExecAllowedByNetworkPolicy } from "../../policy/networkPolicy.js";
+import { classifyCommandRisk } from "../../policy/riskClassifier.js";
+import { resolveWorkspacePath } from "../../policy/pathPolicy.js";
+import {
+  id,
+  commandEnv,
+  ensureRuntimeGitExcludes,
+  ensurePackageManagerShims,
+  normalizePackageManagerCommand
+} from "../helpers/sharedHelpers.js";
+
+export class ProcessManager {
+  constructor(private readonly controller: RuntimeController) {}
+
+  private findWorkspace(state: any, workspaceId?: string) {
+    const workspace = state.workspaces.find((item: any) => item.id === workspaceId);
+    if (!workspace) throw new NotFoundError("Workspace not found.");
+    return workspace;
+  }
+
+  async exec(input: Omit<ExecInput, "workspaceId"> & { workspaceId?: string }): Promise<ExecResult> {
+    const state = await this.controller.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const cmd = normalizePackageManagerCommand(input.cmd);
+    assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
+    const risk = classifyCommandRisk(cmd);
+    await this.controller.approval.requireApprovalForRisk({ approvalId: input.approvalId, action: "exec.run", risk, workspaceId: workspace.id, request: { cmd } });
+    if (input.cwd && input.cwd !== ".") {
+      await resolveWorkspacePath(workspace.repoPath, input.cwd, { mustExist: true });
+    }
+    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensurePackageManagerShims(workspace.repoPath);
+    const running = await this.controller.provider.getWorkspaceStatus(workspace);
+    if (running !== "running") {
+      throw new PolicyDeniedError("Workspace is not running. Start it first.");
+    }
+    await this.controller.workspace.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "exec", force: false });
+    this.controller.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd, cwd: input.cwd ?? ".", risk });
+    const result = await this.controller.provider.exec({ workspaceId: workspace.id, ...input, cmd, env: commandEnv({ ...workspace.runtimeEnv, ...input.env }) }, workspace);
+    this.controller.logger.info("Workspace command finished", { workspaceId: workspace.id, cmd, exitCode: result.exitCode, timedOut: result.timedOut, risk });
+    return result;
+  }
+
+  async startProcess(input: Omit<ExecInput, "workspaceId">): Promise<ManagedProcess> {
+    const workspace = await this.controller.currentWorkspace();
+    const cmd = normalizePackageManagerCommand(input.cmd);
+    assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
+    const risk = classifyCommandRisk(cmd);
+    await this.controller.approval.requireApprovalForRisk({ approvalId: input.approvalId, action: "exec.start", risk, workspaceId: workspace.id, request: { cmd } });
+    const cwd = input.cwd ?? ".";
+    if (cwd !== ".") {
+      await resolveWorkspacePath(workspace.repoPath, cwd, { mustExist: true });
+    }
+    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensurePackageManagerShims(workspace.repoPath);
+    const running = await this.controller.provider.getWorkspaceStatus(workspace);
+    if (running !== "running") {
+      throw new PolicyDeniedError("Workspace is not running. Start it first.");
+    }
+    await this.controller.workspace.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "process", force: false });
+
+    const processId = id("proc");
+    const logPath = path.join(workspace.rootPath, ".runtime", "logs", `${processId}.log`);
+    await fs.mkdir(path.dirname(logPath), { recursive: true });
+    const logStream = createWriteStream(logPath, { flags: "a" });
+    const child = await this.controller.provider.startProcess({ workspaceId: workspace.id, ...input, cmd, env: commandEnv({ ...workspace.runtimeEnv, ...input.env }) }, workspace, logPath);
+    child.stdout?.pipe(logStream, { end: false });
+    child.stderr?.pipe(logStream, { end: false });
+    this.controller.runningProcesses.set(processId, child);
+
+    const record: ManagedProcess = {
+      id: processId,
+      workspaceId: workspace.id,
+      cmd,
+      cwd,
+      status: "running",
+      risk,
+      startedAt: new Date().toISOString(),
+      logPath,
+      ...processHints(cmd),
+      runtimeOwned: true,
+      stopToolCall: { tool: "exec.manage", arguments: { action: "stop", processId } },
+      logsToolCall: { tool: "exec.manage", arguments: { action: "logs", processId } }
+    };
+    await this.upsertProcess(record);
+    this.controller.logger.info("Workspace process started", { workspaceId: workspace.id, processId, cmd, risk });
+
+    child.on("exit", (code) => {
+      void this.markProcessExited(processId, code).finally(() => {
+        this.controller.runningProcesses.delete(processId);
+        logStream.end();
+      });
+    });
+
+    return record;
+  }
+
+  async listProcesses(input: { workspaceId?: string; all?: boolean } = {}): Promise<ManagedProcess[]> {
+    const state = await this.controller.store.read();
+    const workspace = input.all ? undefined : this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    await this.reconcileProcessRecords(state, workspace?.id);
+    if (input.all) return state.processes.map((processRecord) => withProcessHints(processRecord, this.controller.runningProcesses.has(processRecord.id)));
+    return state.processes
+      .filter((processRecord) => processRecord.workspaceId === workspace?.id)
+      .map((processRecord) => withProcessHints(processRecord, this.controller.runningProcesses.has(processRecord.id)));
+  }
+
+  async processLogs(input: { processId: string; maxBytes?: number }): Promise<string> {
+    const state = await this.controller.store.read();
+    const processRecord = state.processes.find((item) => item.id === input.processId);
+    if (!processRecord) throw new NotFoundError(`Process not found: ${input.processId}`);
+    const maxBytes = input.maxBytes ?? 100_000;
+    const stat = await fs.stat(processRecord.logPath).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!stat) return "";
+    const handle = await fs.open(processRecord.logPath, "r");
+    try {
+      const bytes = Math.min(stat.size, maxBytes);
+      const buffer = Buffer.alloc(bytes);
+      await handle.read(buffer, 0, bytes, Math.max(0, stat.size - bytes));
+      return buffer.toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async stopProcess(input: { processId: string }): Promise<ManagedProcess> {
+    const state = await this.controller.store.read();
+    const processRecord = state.processes.find((item) => item.id === input.processId);
+    if (!processRecord) throw new NotFoundError(`Process not found: ${input.processId}`);
+    const child = this.controller.runningProcesses.get(input.processId);
+    if (child && !child.killed && child.exitCode === null) {
+      child.kill("SIGTERM");
+      await waitForExit(child, 2_000);
+      if (child.exitCode === null && !child.killed) {
+        child.kill("SIGKILL");
+      }
+    }
+    processRecord.status = "stopped";
+    processRecord.endedAt = new Date().toISOString();
+    await this.controller.store.write(state);
+    this.controller.logger.info("Workspace process stopped", { processId: input.processId });
+    return processRecord;
+  }
+
+  async cleanupProcesses(input: { processId?: string; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+    const state = await this.controller.store.read();
+    const wId = input.workspaceId ?? state.currentWorkspaceId;
+    if (!wId) {
+      return { stoppedProcessIds: [], markedUnknownProcessIds: [], closedPreviewIds: [] };
+    }
+    const workspace = this.findWorkspace(state, wId);
+    const now = new Date().toISOString();
+    const targetProcesses = state.processes.filter(
+      (processRecord) =>
+        processRecord.workspaceId === workspace.id &&
+        (!input.processId || processRecord.id === input.processId) &&
+        (processRecord.status === "running" || processRecord.status === "unknown")
+    );
+    if (input.processId && targetProcesses.length === 0) {
+      throw new NotFoundError(`Process not found or already stopped: ${input.processId}`);
+    }
+
+    const stoppedProcessIds: string[] = [];
+    const markedUnknownProcessIds: string[] = [];
+    for (const processRecord of targetProcesses) {
+      const child = this.controller.runningProcesses.get(processRecord.id);
+      if (child && child.exitCode === null && !child.killed) {
+        child.kill("SIGTERM");
+        await waitForExit(child, 2_000);
+        if (child.exitCode === null && !child.killed) {
+          child.kill("SIGKILL");
+        }
+        processRecord.status = "stopped";
+        processRecord.endedAt = now;
+        stoppedProcessIds.push(processRecord.id);
+        continue;
+      }
+      processRecord.status = "unknown";
+      processRecord.endedAt = processRecord.endedAt ?? now;
+      markedUnknownProcessIds.push(processRecord.id);
+    }
+
+    const openPreviewsBefore = new Set(
+      state.previews.filter((preview) => preview.workspaceId === workspace.id && preview.status === "open").map((preview) => preview.id)
+    );
+    await this.controller.service.syncPreviewMappings(state, workspace, { closeUnmapped: true });
+    const closedPreviewIds = state.previews
+      .filter((preview) => preview.workspaceId === workspace.id && preview.status === "closed" && openPreviewsBefore.has(preview.id))
+      .map((preview) => preview.id);
+
+    await this.controller.store.write(state);
+    this.controller.logger.info("Workspace process cleanup completed", {
+      workspaceId: workspace.id,
+      stoppedProcessIds,
+      markedUnknownProcessIds,
+      closedPreviewIds
+    });
+    return {
+      workspaceId: workspace.id,
+      targetedProcessIds: targetProcesses.map((processRecord) => processRecord.id),
+      stoppedProcessIds,
+      markedUnknownProcessIds,
+      closedPreviewIds,
+      remainingRunningProcessIds: state.processes
+        .filter((processRecord) => processRecord.workspaceId === workspace.id && processRecord.status === "running")
+        .map((processRecord) => processRecord.id)
+    };
+  }
+
+  async upsertProcess(processRecord: ManagedProcess): Promise<void> {
+    const state = await this.controller.store.read();
+    const index = state.processes.findIndex((item) => item.id === processRecord.id);
+    if (index >= 0) state.processes[index] = processRecord;
+    else state.processes.push(processRecord);
+    await this.controller.store.write(state);
+  }
+
+  async markProcessExited(processId: string, exitCode: number | null): Promise<void> {
+    const state = await this.controller.store.read();
+    const processRecord = state.processes.find((item) => item.id === processId);
+    if (!processRecord) return;
+    if (processRecord.status === "running") {
+      processRecord.status = exitCode === 0 ? "exited" : "error";
+    }
+    processRecord.exitCode = exitCode;
+    processRecord.endedAt = new Date().toISOString();
+    await this.controller.store.write(state);
+  }
+
+  async reconcileProcessRecords(state: RuntimeState, workspaceId?: string): Promise<void> {
+    const now = new Date().toISOString();
+    let changed = false;
+    for (const processRecord of state.processes) {
+      if (workspaceId && processRecord.workspaceId !== workspaceId) continue;
+      if (processRecord.status !== "running") continue;
+
+      const child = this.controller.runningProcesses.get(processRecord.id);
+      if (child && child.exitCode === null && !child.killed) {
+        if (processRecord.runtimeOwned !== true) {
+          processRecord.runtimeOwned = true;
+          changed = true;
+        }
+        continue;
+      }
+      if (child && child.exitCode !== null) {
+        processRecord.status = child.exitCode === 0 ? "exited" : "error";
+        processRecord.exitCode = child.exitCode;
+        processRecord.endedAt = now;
+        processRecord.runtimeOwned = false;
+        processRecord.lifecycleNote = "Process finished before the runtime reconciled the process list.";
+        changed = true;
+        continue;
+      }
+
+      processRecord.status = "unknown";
+      processRecord.endedAt = processRecord.endedAt ?? now;
+      processRecord.runtimeOwned = false;
+      processRecord.lifecycleNote = "Runtime no longer owns this process handle, usually because the runtime restarted. The process may still own its port; use cleanup or restart the service to reconcile it.";
+      changed = true;
+    }
+    if (changed) await this.controller.store.write(state);
+  }
+}
+
+// Helpers
+function detectPortFromText(text: string): number | null {
+  const patterns = [
+    /127\.0\.0\.1:(\d{2,5})/,
+    /localhost:(\d{2,5})/,
+    /--port\s+(\d{2,5})/,
+    /\bport\s+(\d{2,5})\b/i
+  ];
+  for (const pattern of patterns) {
+    const match = text.match(pattern);
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
+function isDashboardCommand(command: string): boolean {
+  return /\bdashboard\b/i.test(command);
+}
+
+function processHints(cmd: string): Pick<ManagedProcess, "portHint" | "urlHint" | "startNote"> {
+  const portHint = detectPortFromText(cmd) ?? undefined;
+  const urlHint = portHint ? `http://127.0.0.1:${portHint}` : undefined;
+  const startNote = isDashboardCommand(cmd) && portHint
+    ? "Dashboard command detected. If another dashboard already owns this port, this process may exit while the older process keeps serving it."
+    : undefined;
+  return { portHint, urlHint, startNote };
+}
+
+function withProcessHints(processRecord: ManagedProcess, runtimeOwned?: boolean): ManagedProcess {
+  return {
+    ...processHints(processRecord.cmd),
+    ...processRecord,
+    ...(runtimeOwned === undefined ? {} : { runtimeOwned })
+  };
+}
+
+function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      resolve();
+    }, timeoutMs);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}

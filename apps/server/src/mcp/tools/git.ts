@@ -1,0 +1,254 @@
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { AuditLogger } from "../../audit/auditLogger.js";
+import { RuntimeController } from "../../runtime/runtimeController.js";
+import { loadConfig } from "../../config.js";
+import { RuntimeScope } from "../../policy/scopes.js";
+import { PolicyDeniedError } from "@vynodea/shared";
+import {
+  registerTool,
+  json,
+  text,
+  boundedText,
+  diffResult,
+  required
+} from "../toolRegistry.js";
+
+export function registerGitTools(
+  server: McpServer,
+  audit: AuditLogger,
+  controller: RuntimeController,
+  config: ReturnType<typeof loadConfig>,
+  requireScope: (scope: RuntimeScope) => void,
+  toolProfile: string
+): void {
+  registerTool(
+    server,
+    audit,
+    "git.manage",
+    "Inspect and make local git changes inside the active workspace. Use status/diff/branch for read-only context and commit for local commits. Restore is destructive and high risk; push and remote-changing operations are intentionally not exposed here.",
+    {
+      action: z.enum(["status", "diff", "branch", "checkout", "commit", "restore", "stash", "stash_list", "stash_show", "stash_pop", "stash_drop", "log", "show"]).describe("Git operation to perform."),
+      branch: z.string().optional().describe("Local branch name for checkout."),
+      create: z.boolean().default(false),
+      message: z.string().optional(),
+      paths: z.array(z.string()).max(100).optional(),
+      path: z.string().optional().describe("Optional workspace-relative path for diff or required path for restore."),
+      staged: z.boolean().default(false),
+      includeUntracked: z.boolean().default(false),
+      forceRuntimeArtifacts: z.boolean().default(false),
+      ref: z.string().optional(),
+      maxCount: z.number().int().min(1).max(100).optional(),
+      maxBytes: z.number().int().min(1).optional(),
+      maxOutputChars: z.number().int().min(1).optional(),
+      approvalId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
+        case "status":
+          requireScope("git:read");
+          return text(await controller.gitStatus());
+        case "diff":
+          requireScope("git:read");
+          return boundedText(controller, await controller.gitDiff(undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, prefix: "git-diff", extension: "diff" });
+        case "branch":
+          requireScope("git:read");
+          return json(await controller.gitBranch());
+        case "checkout":
+          requireScope("git:write");
+          return text(await controller.gitCheckout({ branch: required(args.branch, "branch"), create: args.create }));
+        case "commit":
+          requireScope("git:commit");
+          return text(await controller.gitCommit({ message: required(args.message, "message"), paths: args.paths, includeUntracked: args.includeUntracked, forceRuntimeArtifacts: args.forceRuntimeArtifacts }));
+        case "restore":
+          requireScope("git:write");
+          return json(diffResult("git.restore", required(args.path, "path"), await controller.gitRestore({ path: required(args.path, "path"), staged: args.staged, approvalId: args.approvalId })));
+        case "stash":
+          requireScope("git:write");
+          return json(await controller.gitStash({ message: args.message, includeUntracked: args.includeUntracked }));
+        case "stash_list":
+          requireScope("git:read");
+          return json(await controller.gitStashList());
+        case "stash_show":
+          requireScope("git:read");
+          return boundedText(controller, await controller.gitStashShow({ ref: args.ref, maxBytes: args.maxBytes }), { maxOutputChars: args.maxOutputChars, prefix: "git-stash-show", extension: "diff" });
+        case "stash_pop":
+          requireScope("git:write");
+          return text(await controller.gitStashPop({ ref: args.ref }));
+        case "stash_drop":
+          requireScope("git:write");
+          return text(await controller.gitStashDrop({ ref: args.ref }));
+        case "log":
+          requireScope("git:read");
+          return json(await controller.gitLog({ maxCount: args.maxCount }));
+        case "show":
+          requireScope("git:read");
+          return boundedText(controller, await controller.gitShow({ ref: required(args.ref, "ref"), maxBytes: args.maxBytes }), { maxOutputChars: args.maxOutputChars, prefix: "git-show", extension: "diff" });
+      }
+      throw new PolicyDeniedError(`Unsupported git.manage action: ${args.action}`);
+    },
+    (args) => (["restore", "stash_pop", "stash_drop"].includes(args.action) ? "high" : ["checkout", "commit", "stash"].includes(args.action) ? "medium" : "safe")
+  );
+
+  registerTool(
+    server,
+    audit,
+    "github.manage",
+    "Use GitHub-connected repository sources without exposing remotes or GitHub credentials to the agent. List dashboard-included repos, inspect remote branches read-only, prepare or refresh a single-branch local workspace, and manage local PR draft metadata/diffs. Publishing a draft to GitHub is a separate dashboard/API action.",
+    {
+      action: z
+        .enum(["status", "source_status", "list_repos", "list_branches", "add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "list_pr_drafts", "get_pr_draft", "delete_pr_draft"])
+        .describe("GitHub integration operation to perform."),
+      repoSourceId: z.string().optional().describe("ID of a GitHub repository included in this runtime."),
+      workspaceId: z.string().optional(),
+      fullName: z.string().max(200).optional().describe("GitHub repository full name, for example owner/repo."),
+      cloneUrl: z.string().max(500).optional().describe("Admin-only clone URL. Usually https://github.com/owner/repo.git; local/file URLs are accepted for tests and imports."),
+      defaultBranch: z.string().max(160).optional(),
+      workspaceName: z.string().max(100).optional(),
+      projectName: z.string().max(100).optional(),
+      title: z.string().min(1).optional(),
+      description: z.string().optional(),
+      branchName: z.string().max(160).optional().describe("Suggested PR branch name. The runtime normalizes it to vynodea/*."),
+      targetBranch: z.string().max(160).optional().describe("Target branch for the future PR, usually main or develop."),
+      sourceRepo: z.string().max(300).optional().describe("Optional GitHub repo label such as owner/repo until source metadata is connected."),
+      paths: z.array(z.string()).optional().describe("Optional workspace-relative paths to include in the draft diff."),
+      localChanges: z.enum(["fail", "stash", "discard", "draft"]).default("fail").describe("How refresh_workspace should handle local changes."),
+      draftId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
+        case "status":
+          requireScope("github:read");
+          return json(await controller.githubStatus());
+        case "source_status":
+          requireScope("github:read");
+          return json(await controller.sourceStatus({ workspaceId: args.workspaceId }));
+        case "list_repos":
+          requireScope("github:read");
+          return json(await controller.listGithubRepositories());
+        case "list_branches":
+          requireScope("github:read");
+          return json(await controller.listGithubBranches({ repoSourceId: args.repoSourceId, fullName: args.fullName }));
+        case "add_repo":
+          requireScope("github:admin");
+          return json(
+            await controller.addGithubRepository({
+              fullName: required(args.fullName, "fullName"),
+              cloneUrl: args.cloneUrl,
+              defaultBranch: args.defaultBranch,
+              targetBranch: args.targetBranch
+            })
+          );
+        case "prepare_workspace":
+          requireScope("github:workspace");
+          requireScope("workspace:create");
+          return json(
+            await controller.prepareGithubWorkspace({
+              repoSourceId: args.repoSourceId,
+              fullName: args.fullName,
+              workspaceName: args.workspaceName,
+              projectName: args.projectName,
+              targetBranch: args.targetBranch
+            })
+          );
+        case "refresh_workspace":
+          requireScope("github:workspace");
+          return json(await controller.refreshGithubWorkspace({ workspaceId: args.workspaceId, localChanges: args.localChanges }));
+        case "draft_pr":
+          requireScope("github:pr_draft");
+          return json(
+            await controller.draftPullRequest({
+              workspaceId: args.workspaceId,
+              title: required(args.title, "title"),
+              description: args.description ?? "",
+              branchName: args.branchName,
+              targetBranch: args.targetBranch,
+              sourceRepo: args.sourceRepo,
+              paths: args.paths
+            })
+          );
+        case "list_pr_drafts":
+          requireScope("github:read");
+          return json(await controller.listPullRequestDrafts());
+        case "get_pr_draft":
+          requireScope("github:read");
+          return json(await controller.getPullRequestDraft({ draftId: required(args.draftId, "draftId") }));
+        case "update_pr_draft":
+          requireScope("github:pr_draft");
+          return json(await controller.updatePullRequestDraft({
+            draftId: required(args.draftId, "draftId"),
+            title: args.title,
+            description: args.description,
+            branchName: args.branchName,
+            targetBranch: args.targetBranch,
+            paths: args.paths
+          }));
+        case "delete_pr_draft":
+          requireScope("github:pr_draft");
+          return json(await controller.deletePullRequestDraft({ draftId: required(args.draftId, "draftId") }));
+      }
+      throw new PolicyDeniedError(`Unsupported github.manage action: ${args.action}`);
+    },
+    (args) => (["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "delete_pr_draft"].includes(args.action) ? "medium" : "safe")
+  );
+
+  if (toolProfile !== "compact") {
+    registerTool(server, audit, "git.status", "Return git status for the active workspace.", {}, async () => text(await controller.gitStatus()));
+
+    registerTool(
+      server,
+      audit,
+      "git.diff",
+      "Return git diff for the active workspace. Optional path limits the diff to one workspace-relative file or directory.",
+      {
+        path: z.string().optional(),
+        maxOutputChars: z.number().int().min(1).optional()
+      },
+      async (args) => boundedText(controller, await controller.gitDiff(undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, prefix: "git-diff", extension: "diff" })
+    );
+
+    registerTool(server, audit, "git.branch", "Return the current branch and local branch list.", {}, async () => json(await controller.gitBranch()));
+
+    registerTool(
+      server,
+      audit,
+      "git.checkout",
+      "Checkout an existing branch, or create and checkout a new local branch.",
+      {
+        branch: z.string().min(1).max(200),
+        create: z.boolean().default(false),
+        approvalId: z.string().optional()
+      },
+      async (args) => text(await controller.gitCheckout(args)),
+      () => "medium"
+    );
+
+    registerTool(
+      server,
+      audit,
+      "git.commit",
+      "Create a local git commit for workspace changes.",
+      {
+        message: z.string().min(1).max(500),
+        paths: z.array(z.string().min(1)).max(100).optional(),
+        approvalId: z.string().optional()
+      },
+      async (args) => text(await controller.gitCommit(args)),
+      () => "medium"
+    );
+
+    registerTool(
+      server,
+      audit,
+      "git.restore",
+      "Restore a workspace path from git. This is high risk because it discards changes.",
+      {
+        path: z.string().min(1),
+        staged: z.boolean().default(false),
+        approvalId: z.string().optional()
+      },
+      async (args) => json(diffResult("git.restore", args.path, await controller.gitRestore(args))),
+      () => "high"
+    );
+  }
+}

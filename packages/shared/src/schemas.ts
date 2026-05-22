@@ -39,3 +39,16 @@ export const fsPatchSchema = z.object({
   oldText: z.string().min(1),
   newText: z.string()
 });
+
+export const workspaceNetworkPolicySchema = z.enum(["offline", "deps", "dev", "open"]);
+
+export const workspaceProfileUpdateInputSchema = z.object({
+  workspaceId: z.string().optional(),
+  approvalId: z.string().optional(),
+  runtimeImage: z.string().optional(),
+  runtimeEnv: z.record(z.string()).optional(),
+  networkPolicy: workspaceNetworkPolicySchema.optional(),
+  setupPackagePresets: z.array(z.string()).optional(),
+  setupPackages: z.array(z.string()).optional(),
+  setupSecretNames: z.array(z.string()).optional()
+});

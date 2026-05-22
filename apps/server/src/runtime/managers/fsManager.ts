@@ -1,0 +1,595 @@
+import fs from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import crypto from "node:crypto";
+import path from "node:path";
+import readline from "node:readline";
+import { execa } from "execa";
+import {
+  NotFoundError,
+  PolicyDeniedError
+} from "@vynodea/shared";
+import type { RuntimeController } from "../runtimeController.js";
+import { resolveWorkspacePath, normalizeWorkspaceRelativePath } from "../../policy/pathPolicy.js";
+import { formatBytes, diffDelta, defaultIgnoreArgs } from "../helpers/sharedHelpers.js";
+
+type PatchBackup =
+  | { resolved: string; kind: "missing" }
+  | { resolved: string; kind: "file"; data: Buffer }
+  | { resolved: string; kind: "symlink"; target: string }
+  | { resolved: string; kind: "directory" };
+
+export class FSManager {
+  constructor(private readonly controller: RuntimeController) {}
+
+  private findWorkspace(state: any, workspaceId?: string) {
+    const workspace = state.workspaces.find((item: any) => item.id === workspaceId);
+    if (!workspace) throw new NotFoundError("Workspace not found.");
+    return workspace;
+  }
+
+  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number }): Promise<string> {
+    const workspace = await this.controller.currentWorkspace();
+    const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile()) throw new PolicyDeniedError("Folders cannot be read — select a file instead.");
+    if (input.startLine !== undefined || input.endLine !== undefined) {
+      return readTextFileLineRange(resolved, stat.size, input.startLine, input.endLine);
+    }
+    const maxBytes = input.maxBytes ?? 500_000;
+    if (stat.size > maxBytes) throw new PolicyDeniedError(`File is too large (${formatBytes(maxBytes)} limit). Use startLine/endLine to read a slice.`);
+    const buffer = await fs.readFile(resolved);
+    if (buffer.includes(0)) throw new PolicyDeniedError("Binary files cannot be read as text.");
+    return buffer.toString("utf8");
+  }
+
+  async saveToolOutput(input: { content: string; prefix?: string; extension?: string }): Promise<{ path: string; bytes: number }> {
+    const workspace = await this.controller.currentWorkspace();
+    const safePrefix = (input.prefix ?? "tool-output").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "tool-output";
+    const safeExtension = (input.extension ?? "txt").replace(/[^a-zA-Z0-9]+/g, "") || "txt";
+    const fileName = `${safePrefix}-${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}.${safeExtension}`;
+    const relativePath = path.posix.join(".runtime", "tool-output", fileName);
+    const resolved = await resolveWorkspacePath(workspace.repoPath, relativePath);
+    await fs.mkdir(path.dirname(resolved), { recursive: true });
+    await fs.writeFile(resolved, input.content, "utf8");
+    return { path: relativePath, bytes: Buffer.byteLength(input.content, "utf8") };
+  }
+
+  async readWorkspaceFile(workspaceId: string, filePath: string, maxBytes = 500_000): Promise<string> {
+    const state = await this.controller.store.read();
+    const workspace = this.findWorkspace(state, workspaceId);
+    const resolved = await resolveWorkspacePath(workspace.repoPath, filePath, { mustExist: true });
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile()) throw new PolicyDeniedError("Folders cannot be read — select a file instead.");
+    if (stat.size > maxBytes) throw new PolicyDeniedError(`File is too large (${formatBytes(maxBytes)} limit).`);
+    const buffer = await fs.readFile(resolved);
+    if (buffer.includes(0)) throw new PolicyDeniedError("Binary files cannot be read as text.");
+    return buffer.toString("utf8");
+  }
+
+  async attachFile(input: { path: string; maxBytes?: number }): Promise<Record<string, unknown>> {
+    const workspace = await this.controller.currentWorkspace();
+    const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile()) throw new PolicyDeniedError("Folders cannot be attached — select a file instead.");
+    const maxBytes = input.maxBytes ?? 5_000_000;
+    if (stat.size > maxBytes) throw new PolicyDeniedError(`File is too large (${formatBytes(maxBytes)} limit).`);
+
+    const buffer = await fs.readFile(resolved);
+    const mimeType = detectMimeType(input.path, buffer);
+    const isText = isTextMimeType(mimeType) && !buffer.includes(0);
+    return {
+      path: input.path,
+      uri: `workspace://${workspace.id}/repo/${encodeWorkspaceUriPath(input.path)}`,
+      mimeType,
+      bytes: stat.size,
+      kind: mediaKindForMimeType(mimeType),
+      data: isText ? undefined : buffer.toString("base64"),
+      text: isText ? buffer.toString("utf8") : undefined
+    };
+  }
+
+  async writeFile(input: { path: string; content: string }): Promise<string> {
+    const workspace = await this.controller.currentWorkspace();
+    const resolved = await resolveWorkspacePath(workspace.repoPath, input.path);
+    const backup = await fs.readFile(resolved).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    const before = await this.controller.git.gitDiff(workspace);
+    const tmp = `${resolved}.${process.pid}.tmp`;
+    try {
+      await fs.writeFile(tmp, input.content, "utf8");
+      await fs.rename(tmp, resolved);
+      await this.controller.workspace.assertWorkspaceQuota(workspace);
+    } catch (error) {
+      await fs.rm(tmp, { force: true }).catch(() => undefined);
+      if (backup === undefined) {
+        await fs.rm(resolved, { force: true }).catch(() => undefined);
+      } else {
+        await fs.writeFile(resolved, backup);
+      }
+      throw error;
+    }
+    const after = await this.controller.git.gitDiff(workspace);
+    return diffDelta(before, after);
+  }
+
+  async patchFile(input: { path: string; oldText: string; newText: string }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+    if (!current.includes(input.oldText)) {
+      throw new NotFoundError("The text to replace was not found in the file.");
+    }
+    return this.writeFile({ path: input.path, content: current.replace(input.oldText, input.newText) });
+  }
+
+  async replaceLines(input: { path: string; startLine: number; endLine: number; content: string }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+    const lines = splitPreserveNewlines(current);
+    if (!Number.isInteger(input.startLine) || !Number.isInteger(input.endLine) || input.startLine < 1 || input.endLine < input.startLine || input.endLine > lines.length) {
+      throw new PolicyDeniedError(`Line range must be within 1..${lines.length}.`);
+    }
+    const replacement = input.content ? splitPreserveNewlines(ensureLineEditNewline(input.content, current)) : [];
+    lines.splice(input.startLine - 1, input.endLine - input.startLine + 1, ...replacement);
+    return this.writeFile({ path: input.path, content: lines.join("") });
+  }
+
+  async patchRegex(input: { path: string; pattern: string; replacement: string; flags?: string }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+    const regex = new RegExp(input.pattern, normalizeRegexFlags(input.flags ?? ""));
+    if (!regex.test(current)) throw new NotFoundError("The regex pattern did not match the file.");
+    return this.writeFile({ path: input.path, content: current.replace(regex, input.replacement) });
+  }
+
+  async insertAround(input: { path: string; pattern: string; content: string; position: "before" | "after"; literal?: boolean }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+    const match = input.literal === false ? regexMatchRange(current, input.pattern) : literalMatchRange(current, input.pattern);
+    if (!match) throw new NotFoundError("The insertion anchor was not found in the file.");
+    const index = input.position === "before" ? match.start : match.end;
+    return this.writeFile({ path: input.path, content: `${current.slice(0, index)}${input.content}${current.slice(index)}` });
+  }
+
+  async applyPatch(input: { patch: string }): Promise<string> {
+    const workspace = await this.controller.currentWorkspace();
+    if (!input.patch.trim()) throw new PolicyDeniedError("Patch cannot be empty.");
+    const paths = extractUnifiedDiffPaths(input.patch);
+    if (!paths.length) throw new PolicyDeniedError("Patch must include file changes in standard diff format.");
+    const backups = await backupPatchPaths(workspace.repoPath, paths);
+    const before = await this.controller.git.gitDiff(workspace);
+    const patchPath = path.join(workspace.rootPath, ".runtime", `patch-${Date.now()}-${crypto.randomUUID()}.diff`);
+    await fs.mkdir(path.dirname(patchPath), { recursive: true });
+    await fs.writeFile(patchPath, input.patch, "utf8");
+    try {
+      const check = await execa("git", ["apply", "--check", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
+      if (check.exitCode !== 0) throw new PolicyDeniedError(check.stderr || check.stdout || "The patch conflicts with the current file contents.");
+      const applied = await execa("git", ["apply", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
+      if (applied.exitCode !== 0) throw new PolicyDeniedError(applied.stderr || applied.stdout || "The patch could not be applied to the current file.");
+      await this.controller.workspace.assertWorkspaceQuota(workspace);
+    } catch (error) {
+      await restorePatchBackups(backups);
+      throw error;
+    } finally {
+      await fs.rm(patchPath, { force: true }).catch(() => undefined);
+    }
+    const after = await this.controller.git.gitDiff(workspace);
+    return diffDelta(before, after);
+  }
+
+  async moveFile(input: { from: string; to: string }): Promise<string> {
+    const workspace = await this.controller.currentWorkspace();
+    const source = await resolveWorkspacePath(workspace.repoPath, input.from, { mustExist: true });
+    const target = await resolveWorkspacePath(workspace.repoPath, input.to);
+    const before = await this.controller.git.gitDiff(workspace);
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    try {
+      await fs.rename(source, target);
+      await this.controller.workspace.assertWorkspaceQuota(workspace);
+    } catch (error) {
+      const targetExists = await fs.stat(target).then(() => true).catch(() => false);
+      if (targetExists) {
+        await fs.mkdir(path.dirname(source), { recursive: true }).catch(() => undefined);
+        await fs.rename(target, source).catch(() => undefined);
+      }
+      throw error;
+    }
+    const after = await this.controller.git.gitDiff(workspace);
+    return diffDelta(before, after);
+  }
+
+  async deleteFile(input: { path: string; recursive?: boolean; approvalId?: string }): Promise<string> {
+    const workspace = await this.controller.currentWorkspace();
+    const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
+    const stat = await fs.lstat(resolved);
+    if (stat.isDirectory() && !input.recursive) {
+      throw new PolicyDeniedError("Turn on recursive mode to delete folders.");
+    }
+    if (stat.isDirectory()) {
+      await this.controller.approval.requireApprovalForRisk({
+        approvalId: input.approvalId,
+        action: "fs.delete",
+        risk: "high",
+        workspaceId: workspace.id,
+        request: { path: input.path, recursive: true }
+      });
+    }
+    const before = await this.controller.git.gitDiff(workspace);
+    await fs.rm(resolved, { recursive: input.recursive ?? false, force: false });
+    const after = await this.controller.git.gitDiff(workspace);
+    return diffDelta(before, after);
+  }
+
+  async statFile(input: { path: string }): Promise<Record<string, unknown>> {
+    const workspace = await this.controller.currentWorkspace();
+    const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
+    const stat = await fs.lstat(resolved);
+    return {
+      path: input.path,
+      type: stat.isDirectory() ? "directory" : stat.isFile() ? "file" : stat.isSymbolicLink() ? "symlink" : "other",
+      size: stat.size,
+      mode: stat.mode,
+      modifiedAt: stat.mtime.toISOString(),
+      createdAt: stat.birthtime.toISOString()
+    };
+  }
+
+  async tree(input: { path?: string; maxEntries?: number; includeIgnored?: boolean }): Promise<string[]> {
+    const workspace = await this.controller.currentWorkspace();
+    const root = input.path ? await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true }) : workspace.repoPath;
+    const maxEntries = input.maxEntries ?? 200;
+    const entries: string[] = [];
+    await walk(root, workspace.repoPath, entries, maxEntries, input.includeIgnored ?? false);
+    return entries;
+  }
+
+  async search(input: { query: string; path?: string; maxResults?: number; timeoutMs?: number; includeIgnored?: boolean; literal?: boolean }): Promise<string> {
+    const workspace = await this.controller.currentWorkspace();
+    const target = input.path ? await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true }) : workspace.repoPath;
+    const timeoutMs = input.timeoutMs ?? 10_000;
+    const result = await execa(
+      "rg",
+      [
+        "--line-number",
+        "--no-heading",
+        "--color",
+        "never",
+        "--json",
+        "--max-count",
+        String(input.maxResults ?? 100),
+        "--max-filesize",
+        "1M",
+        ...(input.literal ?? true ? ["--fixed-strings"] : []),
+        ...defaultIgnoreArgs(input.includeIgnored ?? false),
+        input.query,
+        target
+      ],
+      {
+        cwd: workspace.repoPath,
+        timeout: timeoutMs,
+        reject: false
+      }
+    ).catch(async () =>
+      execa("grep", ["-R", "-n", "--binary-files=without-match", input.query, target], {
+        cwd: workspace.repoPath,
+        timeout: timeoutMs,
+        reject: false
+      })
+    );
+
+    if (!result.stdout.trim() && result.exitCode !== 0) {
+      return "[]";
+    }
+    if (result.stdout.includes("\"type\":\"match\"")) {
+      return JSON.stringify(parseRipgrepMatches(result.stdout, workspace.repoPath), null, 2);
+    }
+    return JSON.stringify(parseGrepMatches(result.stdout, workspace.repoPath), null, 2);
+  }
+}
+
+// Helpers
+async function walk(root: string, base: string, entries: string[], maxEntries: number, includeIgnored: boolean): Promise<void> {
+  if (entries.length >= maxEntries) return;
+  const dirents = await fs.readdir(root, { withFileTypes: true });
+  const DEFAULT_IGNORED_NAMES = new Set([".git", "node_modules", ".npm-cache", ".runtime", "dist", "coverage", ".next", ".cache"]);
+  for (const dirent of dirents) {
+    if (entries.length >= maxEntries) return;
+    if (!includeIgnored && DEFAULT_IGNORED_NAMES.has(dirent.name)) continue;
+    const fullPath = path.join(root, dirent.name);
+    const relative = path.relative(base, fullPath);
+    entries.push(dirent.isDirectory() ? `${relative}/` : relative);
+    if (dirent.isDirectory()) {
+      await walk(fullPath, base, entries, maxEntries, includeIgnored);
+    }
+  }
+}
+
+function extractUnifiedDiffPaths(patch: string): string[] {
+  const paths = new Set<string>();
+  for (const line of patch.split(/\r?\n/)) {
+    if (line.startsWith("diff --git ")) {
+      for (const rawPath of splitPatchHeaderArgs(line.slice("diff --git ".length)).slice(0, 2)) {
+        const normalized = normalizePatchPath(rawPath);
+        if (normalized) paths.add(normalized);
+      }
+      continue;
+    }
+    if (line.startsWith("--- ") || line.startsWith("+++ ")) {
+      const normalized = normalizePatchPath(line.slice(4));
+      if (normalized) paths.add(normalized);
+    }
+  }
+  if (paths.size > 200) throw new PolicyDeniedError("Patch touches too many files.");
+  return [...paths];
+}
+
+function normalizePatchPath(inputPath: string): string | undefined {
+  let value = stripPatchTimestamp(inputPath.trim());
+  if (!value || value === "/dev/null") return undefined;
+  if (value.startsWith("a/") || value.startsWith("b/")) value = value.slice(2);
+  return normalizeWorkspaceRelativePath(value);
+}
+
+function stripPatchTimestamp(inputPath: string): string {
+  if (!inputPath.startsWith('"')) return inputPath.split("\t")[0] ?? inputPath;
+  const [first] = splitPatchHeaderArgs(inputPath);
+  return first ?? inputPath;
+}
+
+function splitPatchHeaderArgs(input: string): string[] {
+  const args: string[] = [];
+  let i = 0;
+  while (i < input.length) {
+    while (/\s/.test(input[i] ?? "")) i += 1;
+    if (i >= input.length) break;
+    if (input[i] === '"') {
+      let value = "";
+      i += 1;
+      while (i < input.length) {
+        const char = input[i++];
+        if (char === '"') break;
+        if (char === "\\" && i < input.length) {
+          const escaped = input[i++];
+          value += escaped === "n" ? "\n" : escaped === "t" ? "\t" : escaped;
+        } else {
+          value += char;
+        }
+      }
+      args.push(value);
+      continue;
+    }
+    const start = i;
+    while (i < input.length && !/\s/.test(input[i] ?? "")) i += 1;
+    args.push(input.slice(start, i));
+  }
+  return args;
+}
+
+async function backupPatchPaths(repoPath: string, paths: string[]): Promise<PatchBackup[]> {
+  const backups: PatchBackup[] = [];
+  for (const filePath of paths) {
+    const resolved = await resolveWorkspacePath(repoPath, filePath);
+    const stat = await fs.lstat(resolved).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (!stat) {
+      backups.push({ resolved, kind: "missing" });
+    } else if (stat.isSymbolicLink()) {
+      backups.push({ resolved, kind: "symlink", target: await fs.readlink(resolved) });
+    } else if (stat.isDirectory()) {
+      backups.push({ resolved, kind: "directory" });
+    } else {
+      backups.push({ resolved, kind: "file", data: await fs.readFile(resolved) });
+    }
+  }
+  return backups;
+}
+
+async function restorePatchBackups(backups: PatchBackup[]): Promise<void> {
+  for (const backup of backups.reverse()) {
+    if (backup.kind === "missing") {
+      await fs.rm(backup.resolved, { recursive: true, force: true }).catch(() => undefined);
+      continue;
+    }
+    await fs.rm(backup.resolved, { recursive: true, force: true }).catch(() => undefined);
+    await fs.mkdir(path.dirname(backup.resolved), { recursive: true });
+    if (backup.kind === "file") await fs.writeFile(backup.resolved, backup.data);
+    if (backup.kind === "symlink") await fs.symlink(backup.target, backup.resolved);
+    if (backup.kind === "directory") await fs.mkdir(backup.resolved, { recursive: true });
+  }
+}
+
+async function readTextFileLineRange(resolved: string, fileSize: number, startLine?: number, endLine?: number): Promise<string> {
+  const sampleHandle = await fs.open(resolved, "r");
+  try {
+    const sampleSize = Math.min(fileSize, 8192);
+    const sample = Buffer.alloc(sampleSize);
+    await sampleHandle.read(sample, 0, sampleSize, 0);
+    if (sample.includes(0)) throw new PolicyDeniedError("Binary files cannot be read as text.");
+  } finally {
+    await sampleHandle.close();
+  }
+
+  const start = Math.max(1, startLine ?? 1);
+  const end = endLine === undefined ? Number.POSITIVE_INFINITY : Math.max(start, endLine);
+  const stream = createReadStream(resolved, { encoding: "utf8" });
+  const reader = readline.createInterface({ input: stream, crlfDelay: Infinity });
+  const selected: string[] = [];
+  let lineNumber = 0;
+  try {
+    for await (const line of reader) {
+      lineNumber += 1;
+      if (lineNumber < start) continue;
+      if (lineNumber > end) break;
+      selected.push(line);
+    }
+  } finally {
+    reader.close();
+    stream.destroy();
+  }
+  return selected.length ? `${selected.join("\n")}\n` : "";
+}
+
+function parseRipgrepMatches(stdout: string, repoPath: string): Array<{ path: string; line: number; text: string }> {
+  const matches: Array<{ path: string; line: number; text: string }> = [];
+  for (const line of stdout.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as Record<string, any>;
+      if (parsed.type !== "match") continue;
+      matches.push({
+        path: normalizeMatchPath(parsed.data.path.text, repoPath),
+        line: parsed.data.line_number,
+        text: parsed.data.lines.text.replace(/\r?\n$/, "")
+      });
+    } catch {
+      continue;
+    }
+  }
+  return matches;
+}
+
+function parseGrepMatches(output: string, repoPath: string): Array<{ path: string; line: number; text: string }> {
+  const matches: Array<{ path: string; line: number; text: string }> = [];
+  for (const line of output.split("\n")) {
+    if (!line.trim()) continue;
+    const parts = line.split(":");
+    const filePath = parts[0];
+    const lineNumber = Number(parts[1]);
+    const text = parts.slice(2).join(":");
+    if (filePath && !Number.isNaN(lineNumber)) {
+      matches.push({
+        path: normalizeMatchPath(filePath, repoPath),
+        line: lineNumber,
+        text
+      });
+    }
+  }
+  return matches;
+}
+
+function normalizeMatchPath(rawPath: string, repoPath: string): string {
+  if (path.isAbsolute(rawPath)) return trimRepoPrefix(path.relative(repoPath, rawPath), rawPath);
+  if (rawPath.startsWith("./") || rawPath.startsWith("../")) {
+    return trimRepoPrefix(path.relative(repoPath, path.resolve(repoPath, rawPath)), rawPath);
+  }
+  return rawPath.replace(/^\.\//, "");
+}
+
+function trimRepoPrefix(candidate: string, rawPath: string): string {
+  if (!candidate.startsWith("..")) return candidate.replace(/^\.\//, "");
+  const normalizedRaw = rawPath.replace(/\\/g, "/");
+  const marker = "/repo/";
+  const markerIndex = normalizedRaw.lastIndexOf(marker);
+  if (markerIndex >= 0) {
+    return normalizedRaw.slice(markerIndex + marker.length);
+  }
+  return candidate.replace(/^\.\//, "");
+}
+
+function detectMimeType(filePath: string, buffer: Buffer): string {
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (buffer.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return "image/jpeg";
+  if (buffer.subarray(0, 6).toString("ascii") === "GIF87a" || buffer.subarray(0, 6).toString("ascii") === "GIF89a") return "image/gif";
+  if (buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP") return "image/webp";
+  if (buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WAVE") return "audio/wav";
+  if (buffer.subarray(0, 3).toString("ascii") === "ID3") return "audio/mpeg";
+  if (buffer.subarray(4, 8).toString("ascii") === "ftyp") {
+    const brand = buffer.subarray(8, 12).toString("ascii");
+    if (brand.startsWith("M4A")) return "audio/mp4";
+    return "video/mp4";
+  }
+
+  switch (path.extname(filePath).toLowerCase()) {
+    case ".png":
+      return "image/png";
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    case ".gif":
+      return "image/gif";
+    case ".webp":
+      return "image/webp";
+    case ".svg":
+      return "image/svg+xml";
+    case ".wav":
+      return "audio/wav";
+    case ".mp3":
+      return "audio/mpeg";
+    case ".m4a":
+      return "audio/mp4";
+    case ".ogg":
+      return "audio/ogg";
+    case ".mp4":
+      return "video/mp4";
+    case ".webm":
+      return "video/webm";
+    case ".pdf":
+      return "application/pdf";
+    case ".json":
+      return "application/json";
+    case ".js":
+    case ".mjs":
+    case ".cjs":
+      return "application/javascript";
+    case ".md":
+      return "text/markdown";
+    case ".html":
+      return "text/html";
+    case ".css":
+      return "text/css";
+    case ".txt":
+      return "text/plain";
+    default:
+      return buffer.includes(0) ? "application/octet-stream" : "text/plain";
+  }
+}
+
+function isTextMimeType(mimeType: string): boolean {
+  return mimeType.startsWith("text/") || ["application/json", "application/javascript", "application/xml", "image/svg+xml"].includes(mimeType);
+}
+
+function mediaKindForMimeType(mimeType: string): "image" | "audio" | "resource" | "text" {
+  if (isMcpImageMimeType(mimeType)) return "image";
+  if (mimeType.startsWith("audio/")) return "audio";
+  if (isTextMimeType(mimeType)) return "text";
+  return "resource";
+}
+
+function isMcpImageMimeType(mimeType: string): boolean {
+  return ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(mimeType);
+}
+
+function encodeWorkspaceUriPath(inputPath: string): string {
+  return inputPath
+    .replaceAll("\\", "/")
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
+function splitPreserveNewlines(value: string): string[] {
+  if (!value) return [];
+  const matches = value.match(/[^\n]*\n|[^\n]+$/g);
+  return matches ?? [];
+}
+
+function ensureLineEditNewline(value: string, current: string): string {
+  if (!value || value.endsWith("\n") || !current.endsWith("\n")) return value;
+  return `${value}\n`;
+}
+
+function normalizeRegexFlags(flags: string): string {
+  const allowed = new Set(["g", "i", "m", "s", "u"]);
+  const unique = [...new Set(flags.split(""))].filter((flag) => allowed.has(flag)).join("");
+  if (unique !== flags) throw new PolicyDeniedError("Regex flags may only include g, i, m, s, and u.");
+  return unique;
+}
+
+function literalMatchRange(value: string, pattern: string): { start: number; end: number } | undefined {
+  const start = value.indexOf(pattern);
+  return start < 0 ? undefined : { start, end: start + pattern.length };
+}
+
+function regexMatchRange(value: string, pattern: string): { start: number; end: number } | undefined {
+  const match = new RegExp(pattern, "m").exec(value);
+  return match?.index === undefined ? undefined : { start: match.index, end: match.index + match[0].length };
+}

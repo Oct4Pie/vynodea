@@ -9,11 +9,15 @@ import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import { normalizeApprovalRiskThreshold } from "../policy/approvalPolicy.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
-import { buildWorkspaceProfileUpdateInput } from "../runtime/workspaceProfileUpdate.js";
+import { handleWorkspaceRoutes } from "./routes/workspaceRoutes.js";
+import { handleProcessRoutes } from "./routes/processRoutes.js";
+import { handleGitRoutes } from "./routes/gitRoutes.js";
+import { handleApprovalRoutes } from "./routes/approvalRoutes.js";
+import { handleGeneralRoutes } from "./routes/generalRoutes.js";
 
-type CloudGithubTokenPurpose = "clone" | "pull_request";
+export type CloudGithubTokenPurpose = "clone" | "pull_request";
 
-interface DashboardCloudProfile {
+export interface DashboardCloudProfile {
   name: string;
   controlUrl: string;
   publicUrl: string;
@@ -24,7 +28,7 @@ interface DashboardCloudProfile {
   updatedAt: string;
 }
 
-interface DashboardCloudGithubConfig {
+export interface DashboardCloudGithubConfig {
   configured: boolean;
   profileName?: string;
   controlUrl?: string;
@@ -35,7 +39,7 @@ interface DashboardCloudGithubConfig {
   error?: string;
 }
 
-interface PendingCloudSetup {
+export interface PendingCloudSetup {
   nonce: string;
   allowedOrigin: string;
   profileName: string;
@@ -45,6 +49,17 @@ interface PendingCloudSetup {
 export interface DashboardServerHandle {
   url: string;
   close(): Promise<void>;
+}
+
+export interface AdminRequestContext {
+  req: IncomingMessage;
+  res: ServerResponse;
+  url: URL;
+  controller: RuntimeController;
+  audit: AuditLogger;
+  config: RuntimeConfig;
+  dashboardOrigin: string;
+  pendingCloudSetups: Map<string, PendingCloudSetup>;
 }
 
 export async function startDashboardServer(
@@ -158,678 +173,17 @@ async function handleAdminRequest(input: {
   dashboardOrigin: string;
   pendingCloudSetups: Map<string, PendingCloudSetup>;
 }): Promise<void> {
-  if (input.req.method === "GET" && input.url.pathname === "/admin/cloud/setup-url") {
-    const controlUrl = normalizeCloudControlUrl(input.url.searchParams.get("controlUrl") ?? "https://vynodea.dev");
-    const profileName = optionalString(input.url.searchParams.get("profile")) ?? "default";
-    const runtimeSlug = optionalRuntimeSlug(input.url.searchParams.get("runtime"));
-    const nonce = base64Url(crypto.randomBytes(24));
-    const setupUrl = new URL("/cloud/configure", input.dashboardOrigin);
-    setupUrl.searchParams.set("nonce", nonce);
-    input.pendingCloudSetups.set(nonce, {
-      nonce,
-      allowedOrigin: controlUrl,
-      profileName,
-      expiresAt: Date.now() + 15 * 60_000
-    });
-    const url = new URL(controlUrl);
-    url.searchParams.set("localSetup", setupUrl.href);
-    url.searchParams.set("nonce", nonce);
-    url.searchParams.set("profile", profileName);
-    if (runtimeSlug) url.searchParams.set("runtime", runtimeSlug);
-    sendJson(input.res, 200, {
-      url: url.href,
-      controlUrl,
-      profileName,
-      expiresAt: new Date(Date.now() + 15 * 60_000).toISOString()
-    });
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/summary") {
-    const [workspaces, approvals, auditEntries, prDrafts, githubRepos, githubStatus, processes, storage, services, previews, templates, activeWorkspace] = await Promise.all([
-      input.controller.listWorkspaces(),
-      input.controller.listApprovals(),
-      input.audit.list({ limit: 25 }),
-      input.controller.listPullRequestDrafts({ all: true }),
-      input.controller.listGithubRepositories(),
-      input.controller.githubStatus(),
-      optionalValue(() => input.controller.listProcesses({ all: true }), []),
-      optionalValue(() => input.controller.storageStatus(), null),
-      optionalValue(() => input.controller.listServices(), []),
-      optionalValue(() => input.controller.listPreviews(), []),
-      input.controller.listTemplates(),
-      optionalValue(() => input.controller.currentWorkspace(), null)
-    ]);
-    const githubCloud = await cloudGithubConfig(input.config);
-    sendJson(input.res, 200, {
-      runtime: runtimeSummary(input.config),
-      workspaces,
-      activeWorkspace,
-      approvals,
-      prDrafts,
-      githubRepos,
-      githubStatus: combineGithubStatus(githubStatus, githubCloud, githubRepos),
-      processes,
-      storage,
-      services,
-      previews,
-      templates,
-      runtimeImagePresets: input.controller.listRuntimeImagePresets(),
-      setupPackagePresets: input.controller.listSetupPackagePresets(),
-      setupScriptTemplates: input.controller.listSetupScriptTemplates(),
-      audit: auditEntries,
-      pendingApprovals: approvals.filter((approval) => approval.status === "pending").length
-    });
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/runtime") {
-    sendJson(input.res, 200, runtimeSummary(input.config));
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/setup-package-presets") {
-    sendJson(input.res, 200, input.controller.listSetupPackagePresets());
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/runtime-image-presets") {
-    sendJson(input.res, 200, input.controller.listRuntimeImagePresets());
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/setup-script-templates") {
-    sendJson(input.res, 200, input.controller.listSetupScriptTemplates());
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/approval-secret") {
-    const body = await readJson(input.req);
-    const secret = requiredString(body.secret, "approval password").trim();
-    await saveApprovalSecret(input.config, secret);
-    sendJson(input.res, 200, { ok: true, approvalRespondEnabled: true });
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/approval-policy") {
-    const body = await readJson(input.req);
-    const riskThreshold = normalizeApprovalRiskThreshold(body.riskThreshold);
-    await saveApprovalSettings(input.config, { riskThreshold });
-    sendJson(input.res, 200, { ok: true, approvalRiskThreshold: riskThreshold });
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/templates") {
-    sendJson(input.res, 200, await input.controller.listTemplates());
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/workspaces") {
-    sendJson(input.res, 200, await input.controller.listWorkspaces());
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/workspaces") {
-    const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      200,
-      await input.controller.createWorkspace({
-        name: requiredString(body.name, "name"),
-        projectName: optionalString(body.projectName),
-        template: optionalString(body.template)
-      })
-    );
-    return;
-  }
-
-  const workspaceActionMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/(switch|start|stop)$/);
-  if (input.req.method === "POST" && workspaceActionMatch) {
-    const workspaceId = decodeURIComponent(workspaceActionMatch[1]);
-    const action = workspaceActionMatch[2];
-    if (action === "switch") sendJson(input.res, 200, await input.controller.switchWorkspace(workspaceId));
-    else if (action === "start") sendJson(input.res, 200, await input.controller.startWorkspace(workspaceId));
-    else sendJson(input.res, 200, await input.controller.stopWorkspace(workspaceId));
-    return;
-  }
-
-  const workspaceRecreateMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/recreate$/);
-  if (input.req.method === "POST" && workspaceRecreateMatch) {
-    sendJson(input.res, 200, await input.controller.recreateWorkspace({ workspaceId: decodeURIComponent(workspaceRecreateMatch[1]) }));
-    return;
-  }
-
-  const workspaceProfileMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/profile$/);
-  if (input.req.method === "POST" && workspaceProfileMatch) {
-    const body = await readJson(input.req);
-    sendJson(input.res, 200, await input.controller.updateWorkspaceProfile(buildWorkspaceProfileUpdateInput({ ...body, workspaceId: decodeURIComponent(workspaceProfileMatch[1]) })));
-    return;
-  }
-
-  const workspaceSecretsMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/secrets$/);
-  if (workspaceSecretsMatch) {
-    const workspaceId = decodeURIComponent(workspaceSecretsMatch[1]);
-    if (input.req.method === "GET") {
-      sendJson(input.res, 200, await input.controller.listSecrets({ workspaceId }));
-      return;
-    }
-    if (input.req.method === "POST") {
-      const body = await readJson(input.req);
-      sendJson(
-        input.res,
-        200,
-        await input.controller.setSecret({
-          workspaceId,
-          name: requiredString(body.name, "secret name"),
-          value: requiredString(body.value, "secret value")
-        })
-      );
-      return;
-    }
-  }
-
-  const workspaceSecretMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/secrets\/([^/]+)$/);
-  if (input.req.method === "DELETE" && workspaceSecretMatch) {
-    sendJson(
-      input.res,
-      200,
-      await input.controller.deleteSecret({
-        workspaceId: decodeURIComponent(workspaceSecretMatch[1]),
-        name: decodeURIComponent(workspaceSecretMatch[2])
-      })
-    );
-    return;
-  }
-
-  const workspaceSetupMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup$/);
-  if (input.req.method === "POST" && workspaceSetupMatch) {
-    const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      200,
-      await input.controller.updateWorkspaceSetup({
-        workspaceId: decodeURIComponent(workspaceSetupMatch[1]),
-        script: typeof body.script === "string" ? body.script : "",
-        enabled: body.enabled === true,
-        cacheEnabled: body.cacheEnabled !== false
-      })
-    );
-    return;
-  }
-
-  const workspaceSetupRunMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup\/run$/);
-  if (input.req.method === "POST" && workspaceSetupRunMatch) {
-    sendJson(input.res, 200, await input.controller.runWorkspaceSetup({ workspaceId: decodeURIComponent(workspaceSetupRunMatch[1]), force: true }));
-    return;
-  }
-
-  const workspaceSetupDoctorMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup\/doctor$/);
-  if (input.req.method === "GET" && workspaceSetupDoctorMatch) {
-    sendJson(input.res, 200, await input.controller.workspaceSetupDoctor({ workspaceId: decodeURIComponent(workspaceSetupDoctorMatch[1]) }));
-    return;
-  }
-
-  const workspaceSetupLogMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup\/log$/);
-  if (input.req.method === "GET" && workspaceSetupLogMatch) {
-    const maxBytes = Number(input.url.searchParams.get("maxBytes") ?? "200000");
-    sendJson(
-      input.res,
-      200,
-      await input.controller.workspaceSetupLog({
-        workspaceId: decodeURIComponent(workspaceSetupLogMatch[1]),
-        maxBytes: Number.isFinite(maxBytes) ? maxBytes : undefined
-      })
-    );
-    return;
-  }
-
-  const workspaceMaintenanceMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/maintenance$/);
-  if (input.req.method === "POST" && workspaceMaintenanceMatch) {
-    const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      200,
-      await input.controller.updateWorkspaceMaintenance({
-        workspaceId: decodeURIComponent(workspaceMaintenanceMatch[1]),
-        script: typeof body.script === "string" ? body.script : "",
-        enabled: body.enabled === true,
-        failurePolicy: body.failurePolicy === "fail" ? "fail" : "continue"
-      })
-    );
-    return;
-  }
-
-  const workspaceMaintenanceRunMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/maintenance\/run$/);
-  if (input.req.method === "POST" && workspaceMaintenanceRunMatch) {
-    sendJson(input.res, 200, await input.controller.runWorkspaceMaintenance({ workspaceId: decodeURIComponent(workspaceMaintenanceRunMatch[1]), force: true }));
-    return;
-  }
-
-  const workspaceMaintenanceLogMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/maintenance\/log$/);
-  if (input.req.method === "GET" && workspaceMaintenanceLogMatch) {
-    const maxBytes = Number(input.url.searchParams.get("maxBytes") ?? "200000");
-    sendJson(
-      input.res,
-      200,
-      await input.controller.workspaceMaintenanceLog({
-        workspaceId: decodeURIComponent(workspaceMaintenanceLogMatch[1]),
-        maxBytes: Number.isFinite(maxBytes) ? maxBytes : 200_000
-      })
-    );
-    return;
-  }
-
-  const workspaceSetupCacheClearMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/setup\/cache\/clear$/);
-  if (input.req.method === "POST" && workspaceSetupCacheClearMatch) {
-    sendJson(input.res, 200, await input.controller.clearWorkspaceSetupCache({ workspaceId: decodeURIComponent(workspaceSetupCacheClearMatch[1]) }));
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/setup-caches") {
-    sendJson(input.res, 200, await input.controller.listWorkspaceSetupCaches());
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/setup-caches/prune") {
-    const body = await readJson(input.req);
-    sendJson(input.res, 200, await input.controller.pruneWorkspaceSetupCaches({ mode: body.mode === "all" ? "all" : "stale" }));
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/storage") {
-    sendJson(input.res, 200, await input.controller.storageStatus());
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/audit") {
-    const limit = Number(input.url.searchParams.get("limit") ?? "100");
-    sendJson(input.res, 200, await input.audit.list({
-      limit: Number.isFinite(limit) ? limit : 100,
-      result: optionalAuditResult(input.url.searchParams.get("result")),
-      risk: optionalRisk(input.url.searchParams.get("risk")),
-      tool: optionalString(input.url.searchParams.get("tool")),
-      workspaceId: optionalString(input.url.searchParams.get("workspaceId"))
-    }));
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/approvals") {
-    sendJson(input.res, 200, await input.controller.listApprovals());
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/pr-drafts") {
-    sendJson(input.res, 200, await input.controller.listPullRequestDrafts({ all: true }));
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/github/status") {
-    const [status, repos, cloud] = await Promise.all([input.controller.githubStatus(), input.controller.listGithubRepositories(), cloudGithubConfig(input.config)]);
-    sendJson(input.res, 200, combineGithubStatus(status, cloud, repos));
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/github/repos") {
-    sendJson(input.res, 200, await input.controller.listGithubRepositories());
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/github/repos") {
-    const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      200,
-      await input.controller.addGithubRepository({
-        fullName: requiredString(body.fullName, "fullName"),
-        cloneUrl: optionalString(body.cloneUrl),
-        defaultBranch: optionalString(body.defaultBranch),
-        targetBranch: optionalString(body.targetBranch),
-        installationId: optionalString(body.installationId),
-        visibility: optionalGithubVisibility(body.visibility)
-      })
-    );
-    return;
-  }
-
-  const githubWorkspaceMatch = input.url.pathname.match(/^\/admin\/github\/repos\/([^/]+)\/workspace$/);
-  if (input.req.method === "POST" && githubWorkspaceMatch) {
-    const body = await readJson(input.req);
-    const repoSourceId = decodeURIComponent(githubWorkspaceMatch[1]);
-    const repoSource = await findGithubRepoSource(input.controller, repoSourceId);
-    const authToken = optionalString(body.authToken) ?? (await cloudGithubTokenForRepo(input.config, repoSource, "clone"));
-    sendJson(
-      input.res,
-      200,
-      await input.controller.prepareGithubWorkspace({
-        repoSourceId,
-        workspaceName: optionalString(body.workspaceName),
-        projectName: optionalString(body.projectName),
-        targetBranch: optionalString(body.targetBranch),
-        authToken
-      })
-    );
-    return;
-  }
-
-  const githubWorkspaceRefreshMatch = input.url.pathname.match(/^\/admin\/github\/workspaces\/([^/]+)\/refresh$/);
-  if (input.req.method === "POST" && githubWorkspaceRefreshMatch) {
-    const body = await readJson(input.req);
-    const workspaceId = decodeURIComponent(githubWorkspaceRefreshMatch[1]);
-    const repoSource = await findGithubRepoSourceForWorkspace(input.controller, workspaceId);
-    const authToken = optionalString(body.authToken) ?? (repoSource ? await cloudGithubTokenForRepo(input.config, repoSource, "clone") : undefined);
-    sendJson(
-      input.res,
-      200,
-    await input.controller.refreshGithubWorkspace({
-      workspaceId,
-      authToken,
-      localChanges: optionalLocalChangesMode(body.localChanges)
-    })
-  );
-  return;
-}
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/github/app-config") {
-    const status = await input.controller.githubStatus();
-    const cloud = await cloudGithubConfig(input.config);
-    sendJson(input.res, 200, {
-      appId: input.config.githubAppId,
-      slug: input.config.githubAppSlug,
-      configured: status.appConfigured,
-      installUrl: status.installUrl,
-      cloud,
-      custom: {
-        configured: status.appConfigured,
-        installUrl: status.installUrl
-      }
-    });
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/github/app-config") {
-    const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      200,
-      await input.controller.saveGithubAppConfig({
-        appId: optionalString(body.appId),
-        privateKey: optionalString(body.privateKey),
-        slug: optionalString(body.slug),
-        installationToken: optionalString(body.installationToken)
-      })
-    );
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/github/app-config/test") {
-    sendJson(input.res, 200, await input.controller.testGithubAppConnection());
-    return;
-  }
-
-  const githubRepoDeleteMatch = input.url.pathname.match(/^\/admin\/github\/repos\/([^/]+)$/);
-  if (input.req.method === "DELETE" && githubRepoDeleteMatch) {
-    await input.controller.removeGithubRepository(decodeURIComponent(githubRepoDeleteMatch[1]));
-    sendJson(input.res, 200, { ok: true });
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/github/app-repos") {
-    if (input.url.searchParams.get("provider") === "custom") {
-      sendJson(input.res, 200, (await input.controller.listGithubAppRepositories()).map((repo) => ({ ...repo, source: "custom-github-app" })));
-      return;
-    }
-    const cloudRepos = await listCloudGithubRepositories(input.config);
-    sendJson(input.res, 200, cloudRepos ?? (await input.controller.listGithubAppRepositories()).map((repo) => ({ ...repo, source: "custom-github-app" })));
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/pr-drafts") {
-    const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      200,
-      await input.controller.createPullRequestDraft({
-        workspaceId: requiredString(body.workspaceId, "workspaceId"),
-        title: requiredString(body.title, "title"),
-        description: optionalString(body.description),
-        branchName: optionalString(body.branchName),
-        targetBranch: optionalString(body.targetBranch)
-      })
-    );
-    return;
-  }
-
-  const prDraftMatch = input.url.pathname.match(/^\/admin\/pr-drafts\/([^/]+)$/);
-  if (input.req.method === "GET" && prDraftMatch) {
-    sendJson(input.res, 200, await input.controller.getPullRequestDraft({ draftId: decodeURIComponent(prDraftMatch[1]) }));
-    return;
-  }
-  if (input.req.method === "DELETE" && prDraftMatch) {
-    sendJson(input.res, 200, await input.controller.deletePullRequestDraft({ draftId: decodeURIComponent(prDraftMatch[1]) }));
-    return;
-  }
-
-  const prDraftUpdateMatch = input.url.pathname.match(/^\/admin\/pr-drafts\/([^/]+)\/update$/);
-  if (input.req.method === "POST" && prDraftUpdateMatch) {
-    const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      200,
-      await input.controller.updatePullRequestDraft({
-        draftId: decodeURIComponent(prDraftUpdateMatch[1]),
-        title: optionalString(body.title),
-        description: optionalString(body.description),
-        branchName: optionalString(body.branchName),
-        targetBranch: optionalString(body.targetBranch),
-        paths: Array.isArray(body.paths) ? body.paths.filter((item): item is string => typeof item === "string") : undefined
-      })
-    );
-    return;
-  }
-
-  const prDraftPublishMatch = input.url.pathname.match(/^\/admin\/pr-drafts\/([^/]+)\/publish$/);
-  if (input.req.method === "POST" && prDraftPublishMatch) {
-    const body = await readJson(input.req);
-    const draftId = decodeURIComponent(prDraftPublishMatch[1]);
-    const installationToken = optionalString(body.installationToken) ?? (await cloudGithubTokenForPrDraft(input.config, input.controller, draftId));
-    sendJson(
-      input.res,
-      200,
-      await input.controller.publishPullRequestDraft({
-        draftId,
-        githubDraft: body.githubDraft !== false,
-        installationToken
-      })
-    );
-    return;
-  }
-
-  const workspaceGitStatusMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-status$/);
-  if (input.req.method === "GET" && workspaceGitStatusMatch) {
-    sendJson(input.res, 200, { status: await input.controller.gitStatusForWorkspace(decodeURIComponent(workspaceGitStatusMatch[1])) });
-    return;
-  }
-
-  const workspaceSourceStatusMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/source-status$/);
-  if (input.req.method === "GET" && workspaceSourceStatusMatch) {
-    sendJson(input.res, 200, await input.controller.sourceStatus({ workspaceId: decodeURIComponent(workspaceSourceStatusMatch[1]) }));
-    return;
-  }
-
-  const workspaceGitBranchMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-branch$/);
-  if (input.req.method === "GET" && workspaceGitBranchMatch) {
-    sendJson(input.res, 200, await input.controller.gitBranchForWorkspace(decodeURIComponent(workspaceGitBranchMatch[1])));
-    return;
-  }
-
-  const workspaceGitStashesMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-stashes$/);
-  if (workspaceGitStashesMatch) {
-    const workspaceId = decodeURIComponent(workspaceGitStashesMatch[1]);
-    if (input.req.method === "GET") {
-      sendJson(input.res, 200, await input.controller.gitStashList({ workspaceId }));
-      return;
-    }
-    if (input.req.method === "POST") {
-      const body = await readJson(input.req);
-      sendJson(input.res, 200, await input.controller.gitStash({ workspaceId, message: optionalString(body.message), includeUntracked: body.includeUntracked === true }));
-      return;
-    }
-  }
-
-  const workspaceGitStashShowMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-stashes\/show$/);
-  if (input.req.method === "GET" && workspaceGitStashShowMatch) {
-    const maxBytes = Number(input.url.searchParams.get("maxBytes") ?? "1000000");
-    sendText(input.res, 200, await input.controller.gitStashShow({
-      workspaceId: decodeURIComponent(workspaceGitStashShowMatch[1]),
-      ref: optionalString(input.url.searchParams.get("ref")),
-      maxBytes: Number.isFinite(maxBytes) ? maxBytes : undefined
-    }), "text/plain; charset=utf-8");
-    return;
-  }
-
-  const workspaceGitStashActionMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-stashes\/(pop|drop)$/);
-  if (input.req.method === "POST" && workspaceGitStashActionMatch) {
-    const body = await readJson(input.req);
-    const workspaceId = decodeURIComponent(workspaceGitStashActionMatch[1]);
-    const ref = optionalString(body.ref);
-    const output = workspaceGitStashActionMatch[2] === "pop"
-      ? await input.controller.gitStashPop({ workspaceId, ref })
-      : await input.controller.gitStashDrop({ workspaceId, ref });
-    sendJson(input.res, 200, { output });
-    return;
-  }
-
-  const workspaceGitCommitMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/git-commit$/);
-  if (input.req.method === "POST" && workspaceGitCommitMatch) {
-    const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      200,
-      await input.controller.gitCommitForWorkspace(
-        decodeURIComponent(workspaceGitCommitMatch[1]),
-        requiredString(body.message, "message"),
-        Array.isArray(body.paths) ? body.paths.filter((p: unknown) => typeof p === "string") : undefined,
-        body.includeUntracked === true,
-        body.forceRuntimeArtifacts === true
-      )
-    );
-    return;
-  }
-
-  const workspaceFileMatch = input.url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/files\/(.+)$/);
-  if (input.req.method === "GET" && workspaceFileMatch) {
-    const filePath = decodeURIComponent(workspaceFileMatch[2]);
-    sendText(input.res, 200, await input.controller.readWorkspaceFile(decodeURIComponent(workspaceFileMatch[1]), filePath), "text/plain; charset=utf-8");
-    return;
-  }
-
-  const approvalMatch = input.url.pathname.match(/^\/admin\/approvals\/([^/]+)\/respond$/);
-  if (input.req.method === "POST" && approvalMatch) {
-    const body = await readJson(input.req);
-    sendJson(
-      input.res,
-      200,
-      await input.controller.respondApproval({
-        approvalId: decodeURIComponent(approvalMatch[1]),
-        decision: body.decision === "denied" ? "denied" : "approved",
-        secret: typeof body.secret === "string" ? body.secret : undefined
-      })
-    );
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/diff") {
-    sendText(input.res, 200, await input.controller.gitDiff(), "text/plain; charset=utf-8");
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/services") {
-    sendJson(input.res, 200, await input.controller.listServices());
-    return;
-  }
-
-  const serviceActionMatch = input.url.pathname.match(/^\/admin\/services\/([^/]+)\/(start|stop|restart|logs)$/);
-  if (serviceActionMatch) {
-    const service = decodeURIComponent(serviceActionMatch[1]);
-    const action = serviceActionMatch[2];
-    if (input.req.method === "GET" && action === "logs") {
-      const tail = Number(input.url.searchParams.get("tail") ?? "200");
-      sendText(input.res, 200, await input.controller.serviceLogs({ service, tail: Number.isFinite(tail) ? tail : 200 }), "text/plain; charset=utf-8");
-      return;
-    }
-    if (input.req.method === "POST" && action === "start") {
-      sendJson(input.res, 200, await input.controller.startService({ service }));
-      return;
-    }
-    if (input.req.method === "POST" && action === "stop") {
-      sendJson(input.res, 200, await input.controller.stopService({ service }));
-      return;
-    }
-    if (input.req.method === "POST" && action === "restart") {
-      sendJson(input.res, 200, await input.controller.restartService({ service }));
-      return;
-    }
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/previews") {
-    sendJson(input.res, 200, await input.controller.listPreviews());
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/previews/open") {
-    const body = await readJson(input.req);
-    sendJson(input.res, 200, await input.controller.openPreview({ port: requiredPort(body.port, "port") }));
-    return;
-  }
-
-  const previewCloseMatch = input.url.pathname.match(/^\/admin\/previews\/([^/]+)\/close$/);
-  if (input.req.method === "POST" && previewCloseMatch) {
-    sendJson(input.res, 200, await input.controller.closePreview({ previewId: decodeURIComponent(previewCloseMatch[1]) }));
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/processes") {
-    const all = input.url.searchParams.get("all") !== "false";
-    sendJson(input.res, 200, await input.controller.listProcesses({ all }));
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/processes/cleanup") {
-    const body = (await readJson(input.req).catch(() => ({}))) as Record<string, unknown>;
-    sendJson(input.res, 200, await input.controller.cleanupProcesses({ processId: typeof body.processId === "string" ? body.processId : undefined }));
-    return;
-  }
-
-  if (input.req.method === "GET" && input.url.pathname === "/admin/runtime-orphans") {
-    sendJson(input.res, 200, await input.controller.listRuntimeOrphanResources());
-    return;
-  }
-
-  if (input.req.method === "POST" && input.url.pathname === "/admin/runtime-orphans/prune") {
-    sendJson(input.res, 200, await input.controller.pruneRuntimeOrphanResources());
-    return;
-  }
-
-  const processLogsMatch = input.url.pathname.match(/^\/admin\/processes\/([^/]+)\/logs$/);
-  if (input.req.method === "GET" && processLogsMatch) {
-    const maxBytes = Number(input.url.searchParams.get("maxBytes") ?? "100000");
-    sendText(
-      input.res,
-      200,
-      await input.controller.processLogs({ processId: decodeURIComponent(processLogsMatch[1]), maxBytes: Number.isFinite(maxBytes) ? maxBytes : 100_000 }),
-      "text/plain; charset=utf-8"
-    );
-    return;
-  }
-
-  const processStopMatch = input.url.pathname.match(/^\/admin\/processes\/([^/]+)\/stop$/);
-  if (input.req.method === "POST" && processStopMatch) {
-    sendJson(input.res, 200, await input.controller.stopProcess({ processId: decodeURIComponent(processStopMatch[1]) }));
-    return;
-  }
+  const ctx = input;
+  if (await handleWorkspaceRoutes(ctx)) return;
+  if (await handleProcessRoutes(ctx)) return;
+  if (await handleGitRoutes(ctx)) return;
+  if (await handleApprovalRoutes(ctx)) return;
+  if (await handleGeneralRoutes(ctx)) return;
 
   sendJson(input.res, 404, { error: "not_found" });
 }
+
+
 
 async function handleCloudConfigure(input: {
   req: IncomingMessage;
@@ -1535,3 +889,29 @@ function loginHtml(): string {
   </body>
 </html>`;
 }
+
+export {
+  sendJson,
+  sendText,
+  readJson,
+  requiredString,
+  optionalString,
+  requiredPort,
+  normalizeCloudControlUrl,
+  base64Url,
+  optionalValue,
+  cloudGithubConfig,
+  combineGithubStatus,
+  runtimeSummary,
+  saveApprovalSecret,
+  saveApprovalSettings,
+  optionalAuditResult,
+  optionalRisk,
+  cloudGithubTokenForRepo,
+  cloudGithubTokenForPrDraft,
+  findGithubRepoSource,
+  findGithubRepoSourceForWorkspace,
+  listCloudGithubRepositories,
+  optionalGithubVisibility,
+  optionalLocalChangesMode,
+};

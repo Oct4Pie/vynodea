@@ -1,0 +1,745 @@
+import { Command, Option } from "commander";
+import { execa } from "execa";
+import { constants as fsConstants } from "node:fs";
+import fs from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import net from "node:net";
+import path from "node:path";
+import { createRuntimeController, loadConfig, runDashboardServer } from "@vynodea/server";
+import { doctorCloudProfile, loadCloudProfile, startCloudLogin, type CloudDoctorCheck } from "./cloudProfile.js";
+import { loadConnectionProfile } from "./proxy.js";
+import {
+  bold,
+  dim,
+  gray,
+  style,
+  brightRed,
+  brightYellow,
+  brightWhite,
+  print,
+  printHeader,
+  printTable,
+  printNote,
+  printPair,
+  printSuccess,
+  printWarning,
+  printError,
+  printCheck,
+  separator
+} from "./terminal.js";
+
+export type DashboardCliHandle = {
+  url: string;
+  existing: boolean;
+  close(): Promise<void>;
+};
+
+export type CloudStartCliOptions = {
+  profile?: string;
+  host: string;
+  port: string;
+  cloudflaredBin: string;
+  tunnelProtocol?: "auto" | "http2" | "quic";
+  logLevel?: string;
+  runtimeLogLevel?: string;
+  autoupdate?: boolean;
+  repair?: boolean;
+  dashboard?: boolean;
+  dashboardHost: string;
+  dashboardPort: string;
+  dashboardToken?: string;
+  openDashboard?: boolean;
+};
+
+export type LoginCliOptions = {
+  cloud?: boolean;
+  controlUrl: string;
+  profile: string;
+  callbackPort?: string;
+  open?: boolean;
+};
+
+export type CliWorkspace = Awaited<ReturnType<ReturnType<typeof createRuntimeController>["status"]>>;
+export type CliService = Awaited<ReturnType<ReturnType<typeof createRuntimeController>["listServices"]>>[number];
+export type RuntimeController = ReturnType<typeof createRuntimeController>;
+export type GithubRepoSource = Awaited<ReturnType<RuntimeController["listGithubRepositories"]>>[number];
+export type CloudGithubTokenPurpose = "clone" | "pull_request";
+
+export function hiddenOption(flags: string, description: string, defaultValue?: string): Option {
+  const option = new Option(flags, description).hideHelp();
+  if (defaultValue !== undefined) option.default(defaultValue);
+  return option;
+}
+
+export function createCliRuntimeController(): ReturnType<typeof createRuntimeController> {
+  process.env.VYNODEA_LOG_LEVEL ??= "error";
+  return createRuntimeController();
+}
+
+export async function resolveWorkspaceId(controller: ReturnType<typeof createRuntimeController>, selector: string | undefined): Promise<string | undefined> {
+  if (!selector) return undefined;
+  const workspaces = await controller.listWorkspaces();
+  const workspace = workspaces.find((item) => item.id === selector || item.name === selector || item.slug === selector);
+  if (!workspace) throw new Error(`Workspace not found: ${selector}`);
+  return workspace.id;
+}
+
+export function printRuntimeStatus(workspace: CliWorkspace, services: CliService[]): void {
+  printHeader("Runtime Status");
+  printTable([
+    ["Name", workspace.name],
+    ["ID", workspace.id],
+    ["Status", workspace.status],
+    ["Provider", workspace.runtimeProvider],
+    ["Network policy", workspace.networkPolicy],
+    ["Setup", workspace.setupScriptEnabled ? "auto" : workspace.setupScript ? "manual" : "not configured"],
+    ["Setup status", workspace.setupLastStatus ?? "not run"],
+    ["Setup cache", `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`],
+    ["Setup stale reason", workspace.setupCacheStaleReason ?? ""],
+    ["Maintenance", workspace.maintenanceScriptEnabled ? `auto / ${workspace.maintenanceFailurePolicy ?? "continue"}` : workspace.maintenanceScript ? "manual" : "not configured"],
+    ["Maintenance status", workspace.maintenanceLastStatus ?? "not run"],
+    ["Path", workspace.repoPath]
+  ]);
+  if (workspace.source) {
+    print("");
+    printTable([
+      ["GitHub source", workspace.source.fullName],
+      ["Target branch", workspace.source.targetBranch],
+      ["Work branch", workspace.source.workBranch]
+    ]);
+  }
+  print("");
+  printServiceTable(services);
+}
+
+export function workspaceProfileSummary(workspace: CliWorkspace): Record<string, unknown> {
+  return {
+    workspace: workspace.name,
+    id: workspace.id,
+    image: workspace.runtimeImage ?? "default",
+    runtimeProfileStatus: workspace.runtimeProfileStatus ?? "applied",
+    network: workspace.networkPolicy,
+    env: workspace.runtimeEnv ?? {},
+    setupPackagePresets: workspace.setupPackagePresets ?? [],
+    setupPackages: workspace.setupPackages ?? [],
+    setupSecretNames: workspace.setupSecretNames ?? [],
+    setupCache: `${workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${workspace.setupCacheStatus ?? "empty"}`,
+    setupCacheStaleReason: workspace.setupCacheStaleReason ?? "",
+    maintenance: workspace.maintenanceScriptEnabled ? "auto" : workspace.maintenanceScript ? "manual" : "not configured",
+    maintenanceFailurePolicy: workspace.maintenanceFailurePolicy ?? "continue"
+  };
+}
+
+export function printSourceStatus(status: Record<string, any>): void {
+  printHeader("Workspace Source Status");
+  printTable([
+    ["Workspace", status.workspaceId],
+    ["Repository", status.repository ?? "none"],
+    ["Target branch", status.targetBranch ?? "none"],
+    ["Work branch", status.workBranch ?? "none"],
+    ["Local HEAD", status.localHead ?? ""],
+    ["Source base", status.sourceBaseSha ?? ""],
+    ["Latest source", status.remoteMainHead ?? status.sourceHeadSha ?? ""],
+    ["Ahead / behind", `${status.aheadBy ?? 0} / ${status.behindBy ?? 0}`],
+    ["Local changes", String((status.uncommittedTrackedFiles ?? []).length + (status.untrackedFiles ?? []).length)],
+    ["Runtime artifacts", status.runtimeArtifactsIgnored ? "local-only and ignored" : "visible to git"],
+    ["Stashes", String((status.stashes ?? []).length)],
+    ["PR drafts", `${(status.draftPRs ?? []).length} local / ${(status.publishedPRs ?? []).length} published`],
+    ["Safe to refresh", status.safeToRefresh ? "yes" : "no"],
+    ["Recommended", status.recommendedNextAction ?? ""]
+  ]);
+}
+
+export function printGitStashes(stashes: Array<Record<string, any>>): void {
+  if (!stashes.length) {
+    printNote("No git stashes found.");
+    return;
+  }
+  printColumnTable(
+    ["REF", "MESSAGE"],
+    stashes.map((stash) => [String(stash.ref ?? ""), String(stash.message ?? "")])
+  );
+}
+
+export function printSetupCacheTable(caches: Array<Record<string, any>>): void {
+  if (!caches.length) {
+    printNote("No setup cache images found.");
+    return;
+  }
+  for (const cache of caches) {
+    printTable([
+      ["Workspace", cache.workspaceName ?? cache.workspaceId ?? "orphaned"],
+      ["Status", `${cache.status ?? "unknown"}${cache.active ? " / active" : ""}`],
+      ["Size", typeof cache.sizeBytes === "number" ? formatBytes(cache.sizeBytes) : "unknown"],
+      ["Image", cache.image ?? ""]
+    ]);
+    if (cache.staleReason) printPair("Reason", cache.staleReason, gray);
+    print("");
+  }
+}
+
+export function printSetupPackagePresetTable(presets: Array<Record<string, any>>): void {
+  if (!presets.length) {
+    printNote("No setup package presets are available.");
+    return;
+  }
+  printColumnTable(
+    ["NAME", "LABEL", "PACKAGES"],
+    presets.map((preset) => [
+      String(preset.name ?? ""),
+      String(preset.label ?? ""),
+      Array.isArray(preset.packages) ? preset.packages.join(", ") : ""
+    ])
+  );
+}
+
+export function printRuntimeImagePresetTable(presets: Array<Record<string, any>>): void {
+  if (!presets.length) {
+    printNote("No runtime image presets are available.");
+    return;
+  }
+  printColumnTable(
+    ["NAME", "LABEL", "IMAGE"],
+    presets.map((preset) => [
+      String(preset.name ?? ""),
+      String(preset.label ?? ""),
+      String(preset.image ?? "")
+    ])
+  );
+}
+
+export function printSetupScriptTemplateTable(templates: Array<Record<string, any>>): void {
+  if (!templates.length) {
+    printNote("No setup script templates are available.");
+    return;
+  }
+  printColumnTable(
+    ["NAME", "LABEL", "SCRIPT"],
+    templates.map((template) => [
+      String(template.name ?? ""),
+      String(template.label ?? ""),
+      String(template.script ?? "").split(/\r?\n/)[0] ?? ""
+    ])
+  );
+}
+
+export function printProcessCleanupResult(result: Record<string, any>): void {
+  printHeader("Process Cleanup");
+  printTable([
+    ["Workspace", String(result.workspaceId ?? "")],
+    ["Stopped", String(result.stoppedProcessIds?.length ?? 0)],
+    ["Marked unknown", String(result.markedUnknownProcessIds?.length ?? 0)],
+    ["Closed previews", String(result.closedPreviewIds?.length ?? 0)],
+    ["Still running", String(result.remainingRunningProcessIds?.length ?? 0)]
+  ]);
+}
+
+export function printRuntimeOrphanTable(resources: Array<Record<string, any>>, title = "Orphan Resources"): void {
+  printHeader(title);
+  if (!resources.length) {
+    printNote("No orphaned runtime resources found.");
+    return;
+  }
+  printColumnTable(
+    ["TYPE", "NAME", "WORKSPACE", "STATUS"],
+    resources.map((resource) => [
+      String(resource.type ?? ""),
+      String(resource.name ?? ""),
+      String(resource.workspaceId ?? ""),
+      String(resource.status ?? "")
+    ])
+  );
+}
+
+export function formatBytes(bytes: number): string {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let amount = bytes;
+  let unit = 0;
+  while (amount >= 1024 && unit < units.length - 1) {
+    amount /= 1024;
+    unit += 1;
+  }
+  return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+export function parseLocalChangesMode(value: string): "fail" | "stash" | "discard" | "draft" {
+  if (value === "fail" || value === "stash" || value === "discard" || value === "draft") return value;
+  throw new Error(`Invalid --local-changes value: ${value}`);
+}
+
+export function parseCliEnv(entries: string[]): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const entry of entries) {
+    const index = entry.indexOf("=");
+    if (index <= 0) throw new Error(`Invalid --env value: ${entry}`);
+    env[entry.slice(0, index)] = entry.slice(index + 1);
+  }
+  return env;
+}
+
+export function printRuntimeTable(workspaces: CliWorkspace[]): void {
+  if (!workspaces.length) {
+    printNote("No workspaces yet. Create one with `vynodea workspace create <name>`.");
+    return;
+  }
+  printColumnTable(
+    ["NAME", "ID", "STATUS", "NETWORK", "PROVIDER", "PATH"],
+    workspaces.map((workspace) => [
+      workspace.name,
+      workspace.id,
+      workspace.status,
+      workspace.networkPolicy,
+      workspace.runtimeProvider,
+      workspace.repoPath
+    ])
+  );
+}
+
+export function printServiceTable(services: CliService[]): void {
+  if (!services.length) {
+    printNote("No services found for this runtime.");
+    return;
+  }
+  printColumnTable(
+    ["NAME", "ROLE", "STATUS", "IMAGE", "PORTS"],
+    services.map((service) => [service.name, service.role, service.status, service.image, formatServicePorts(service)])
+  );
+}
+
+export function printColumnTable(headers: string[], rows: string[][]): void {
+  const widths = headers.map((header, index) => Math.max(header.length, ...rows.map((row) => row[index]?.length ?? 0)));
+  const render = (values: string[]) => values.map((value, index) => value.padEnd(widths[index])).join("  ");
+  console.log(`  ${style(render(headers), dim, bold)}`);
+  for (const row of rows) {
+    console.log(`  ${render(row)}`);
+  }
+}
+
+export function formatServicePorts(service: CliService): string {
+  if (!service.ports.length) return "-";
+  return service.ports
+    .map((port) => (port.host && port.hostPort ? `${port.host}:${port.hostPort}->${port.containerPort}` : String(port.containerPort)))
+    .join(", ");
+}
+
+export function runtimeContainerName(workspace: CliWorkspace, service: string): string {
+  return service === "dev" ? workspace.containerName ?? `vynodea_${workspace.id}_dev` : `vynodea_${workspace.id}_${service}`;
+}
+
+export async function startDashboardForCli(input: {
+  enabled?: boolean;
+  host: string;
+  port: number;
+  token?: string;
+  open?: boolean;
+}): Promise<DashboardCliHandle | undefined> {
+  if (input.enabled === false) return undefined;
+  if (input.token) process.env.VYNODEA_DASHBOARD_TOKEN = input.token;
+
+  for (let offset = 0; offset < 20; offset += 1) {
+    const port = input.port + offset;
+    const healthUrl = localDashboardUrl(input.host, port);
+    if (await isDashboardHealthy(healthUrl)) {
+      if (input.open) await openUrl(healthUrl);
+      return {
+        url: healthUrl,
+        existing: true,
+        close: async () => {}
+      };
+    }
+    try {
+      const handle = await runDashboardServer({ host: input.host, port });
+      if (input.open) await openUrl(handle.url);
+      return {
+        ...handle,
+        existing: false
+      };
+    } catch (error) {
+      if (!isAddressInUse(error) || offset === 19) throw error;
+    }
+  }
+  throw new Error(`Could not find an available dashboard port near ${input.port}.`);
+}
+
+export async function isDashboardHealthy(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(600) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+export function localDashboardUrl(host: string, port: number): string {
+  const connectHost = host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "::1" : host;
+  const displayHost = connectHost.includes(":") && !connectHost.startsWith("[") ? `[${connectHost}]` : connectHost;
+  return `http://${displayHost}:${port}`;
+}
+
+export function isAddressInUse(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && (error as { code?: string }).code === "EADDRINUSE";
+}
+
+export async function waitForShutdown(close: () => Promise<void>): Promise<void> {
+  await new Promise<void>((resolve) => {
+    const shutdown = () => {
+      process.off("SIGINT", shutdown);
+      process.off("SIGTERM", shutdown);
+      void close().finally(resolve);
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+  });
+}
+
+export async function closeHandles(...handles: Array<{ close(): Promise<void> } | undefined>): Promise<void> {
+  for (const handle of handles) {
+    if (handle) await handle.close();
+  }
+}
+
+export async function openUrl(url: string): Promise<void> {
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  await execa(command, args, { reject: false, detached: true, stdio: "ignore" });
+}
+
+export function parsePortOption(value: string | undefined, flag: string): number | undefined {
+  if (value === undefined) return undefined;
+  return parseRequiredPortOption(value, flag);
+}
+
+export function parseRequiredPortOption(value: string, flag: string): number {
+  const trimmed = value.trim();
+  const port = Number(trimmed);
+  if (!/^\d+$/u.test(trimmed) || !Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw new Error(`${flag} must be a TCP port number between 1 and 65535.`);
+  }
+  return port;
+}
+
+export function parsePositiveIntegerOption(value: string, flag: string): number {
+  const trimmed = value.trim();
+  const parsed = Number(trimmed);
+  if (!/^\d+$/u.test(trimmed) || !Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`${flag} must be a positive integer.`);
+  }
+  return parsed;
+}
+
+export async function checkCommand(command: string, args: string[], label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
+  const result = await execa(command, args, { reject: false, timeout: 10_000 });
+  return {
+    level: result.exitCode === 0 ? "ok" : "fail",
+    label,
+    detail: result.exitCode === 0 ? (result.stdout || result.stderr).trim() : (result.stderr || result.shortMessage || "command failed").trim()
+  };
+}
+
+export async function checkRemote(remote: string): Promise<Array<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }>> {
+  const mcpUrl = normalizeMcpUrl(remote);
+  const origin = new URL(mcpUrl);
+  const checks: Array<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> = [];
+
+  const health = await fetchCheck(new URL("/health", origin), "Remote health endpoint");
+  checks.push(health);
+
+  const protectedResourceUrl = new URL("/.well-known/oauth-protected-resource", origin);
+  const protectedResource = await fetchJsonCheck(protectedResourceUrl, "Protected resource metadata");
+  checks.push(protectedResource.check);
+
+  const issuer = protectedResource.body?.authorization_servers?.[0];
+  if (typeof issuer === "string") {
+    const metadata = await fetchJsonCheck(new URL("/.well-known/oauth-authorization-server", issuer), "Authorization server metadata");
+    checks.push(metadata.check);
+    checks.push({
+      level: metadata.body?.authorization_endpoint && metadata.body?.token_endpoint ? "ok" : "fail",
+      label: "OAuth endpoints",
+      detail: metadata.body?.token_endpoint ? "authorization and token endpoints advertised" : "missing authorization or token endpoint"
+    });
+    checks.push({
+      level: metadata.body?.registration_endpoint ? "ok" : "fail",
+      label: "Dynamic client registration",
+      detail: metadata.body?.registration_endpoint ?? "registration endpoint not advertised"
+    });
+  } else {
+    checks.push({ level: "fail", label: "Authorization server metadata", detail: "protected resource metadata has no authorization_servers entry" });
+  }
+
+  const unauthorized = await fetch(mcpUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}"
+  }).catch((error: unknown) => error);
+  if (unauthorized instanceof Response) {
+    checks.push({
+      level: unauthorized.status === 401 && /Bearer/i.test(unauthorized.headers.get("www-authenticate") ?? "") ? "ok" : "fail",
+      label: "MCP auth challenge",
+      detail: `HTTP ${unauthorized.status}${unauthorized.headers.get("www-authenticate") ? ` ${unauthorized.headers.get("www-authenticate")}` : ""}`
+    });
+  } else {
+    checks.push({ level: "fail", label: "MCP auth challenge", detail: unauthorized instanceof Error ? unauthorized.message : String(unauthorized) });
+  }
+
+  return checks;
+}
+
+export function printConnectorReadinessWarning(checks: CloudDoctorCheck[]): void {
+  const firstProblem = checks.find((check) => check.level !== "ok");
+  printWarning("Connector is still running locally, but the hosted route is not reachable yet.");
+  if (firstProblem) {
+    printError(`${firstProblem.label}${firstProblem.detail ? ` — ${firstProblem.detail}` : ""}`);
+    if (firstProblem.fix) printNote(`Fix: ${firstProblem.fix}`);
+  }
+  printNote("If this repeats while Cloudflare WARP is enabled, allow outbound TCP 7844 to Cloudflare Tunnel or exclude the Tunnel destinations from WARP Split Tunnels.");
+  printNote("Press Ctrl-C to stop it, or leave it running and retry `vynodea doctor --cloud` in another terminal.");
+}
+
+export function normalizeMcpUrl(value: string): string {
+  const url = new URL(value);
+  if (url.pathname === "/" || url.pathname === "") url.pathname = "/mcp";
+  return url.href;
+}
+
+export async function fetchCheck(url: URL, label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
+  try {
+    const response = await fetch(url);
+    return { level: response.ok ? "ok" : "fail", label, detail: `HTTP ${response.status}` };
+  } catch (error) {
+    return { level: "fail", label, detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export async function fetchJsonCheck(url: URL, label: string): Promise<{ check: { level: "ok" | "warn" | "fail"; label: string; detail?: string }; body?: any }> {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return { check: { level: "fail", label, detail: `HTTP ${response.status}` } };
+    const body = await response.json();
+    return { check: { level: "ok", label, detail: url.href }, body };
+  } catch (error) {
+    return { check: { level: "fail", label, detail: error instanceof Error ? error.message : String(error) } };
+  }
+}
+
+export async function checkWritable(dir: string, label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.access(dir, fsConstants.W_OK);
+    return { level: "ok", label, detail: dir };
+  } catch (error) {
+    return { level: "fail", label, detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export async function checkPort(port: number, label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once("error", (error) => resolve({ level: "fail", label, detail: error.message }));
+    server.once("listening", () => {
+      server.close(() => resolve({ level: "ok", label, detail: "available" }));
+    });
+    server.listen(port, "127.0.0.1");
+  });
+}
+
+export async function checkPlaywrightChromium(): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+  const result = await execa(
+    "node",
+    [
+      "-e",
+      "import('playwright').then(async ({ chromium }) => { const browser = await chromium.launch({ headless: true }); await browser.close(); console.log('chromium launch ok'); })"
+    ],
+    {
+      cwd: path.join(repoRoot, "apps/server"),
+      reject: false,
+      timeout: 15_000
+    }
+  );
+  if (result.exitCode === 0) return { level: "ok", label: "Playwright Chromium", detail: result.stdout.trim() };
+  return {
+    level: "warn",
+    label: "Playwright Chromium",
+    detail: "browser tools need: pnpm --filter @vynodea/server exec playwright install chromium"
+  };
+}
+
+export async function checkDockerSecurity(requireRootlessDocker: boolean): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
+  const result = await execa("docker", ["info", "--format", "{{json .}}"], { reject: false, timeout: 10_000 });
+  if (result.exitCode !== 0) {
+    return { level: "fail", label: "Docker security profile", detail: (result.stderr || result.shortMessage || "docker info failed").trim() };
+  }
+  try {
+    const info = JSON.parse(result.stdout) as { SecurityOptions?: string[]; Rootless?: boolean };
+    const rootless = Boolean(info.Rootless);
+    const security = info.SecurityOptions ?? [];
+    const seccomp = security.some((item) => item.includes("seccomp"));
+    const apparmor = security.some((item) => item.includes("apparmor"));
+    const detail = `rootless=${rootless ? "yes" : "no"}, seccomp=${seccomp ? "yes" : "no"}, apparmor=${apparmor ? "yes" : "no"}`;
+    if (requireRootlessDocker && !rootless) {
+      return { level: "fail", label: "Docker security profile", detail };
+    }
+    if (!rootless) {
+      return { level: "warn", label: "Docker security profile", detail };
+    }
+    return { level: "ok", label: "Docker security profile", detail };
+  } catch (error) {
+    return { level: "fail", label: "Docker security profile", detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+export function redactProfile(profile: Awaited<ReturnType<typeof loadConnectionProfile>>): Record<string, unknown> {
+  return {
+    ...profile,
+    accessToken: profile.accessToken ? "<redacted>" : undefined,
+    refreshToken: profile.refreshToken ? "<redacted>" : undefined,
+    clientSecret: profile.clientSecret ? "<redacted>" : undefined
+  };
+}
+
+export async function loadCloudProfileIfPresent(profileName?: string): Promise<Awaited<ReturnType<typeof loadCloudProfile>> | undefined> {
+  try {
+    return await loadCloudProfile(profileName);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function shouldUseCloudGithub(options: { cloud?: boolean; selfHosted?: boolean; profile?: string }): Promise<boolean> {
+  if (options.cloud && options.selfHosted) throw new Error("Choose either --cloud or --self-hosted, not both.");
+  if (options.selfHosted) return false;
+  if (options.cloud) return true;
+  return Boolean(await loadCloudProfileIfPresent(options.profile));
+}
+
+export async function syncCloudGithubRepositories(profileName: string | undefined): Promise<void> {
+  const profile = await loadCloudProfile(profileName);
+  const repos = await fetchCloudGithubRepositories(profile);
+  const controller = createRuntimeController();
+  for (const repo of repos) {
+    const fullName = String(repo.fullName ?? "");
+    if (!fullName) continue;
+    await controller.addGithubRepository({
+      fullName,
+      cloneUrl: typeof repo.cloneUrl === "string" ? repo.cloneUrl : undefined,
+      defaultBranch: typeof repo.defaultBranch === "string" ? repo.defaultBranch : undefined,
+      installationId: typeof repo.installationId === "string" ? repo.installationId : undefined,
+      visibility: repo.private === true ? "private" : "public"
+    });
+  }
+  printSuccess(`Imported ${repos.length} repo source${repos.length === 1 ? "" : "s"} from Vynodea Cloud.`);
+  if (repos.length) {
+    printTable(
+      repos.slice(0, 8).map((repo) => [String(repo.fullName ?? "unknown"), String(repo.defaultBranch ?? "main")]),
+      dim,
+      brightWhite
+    );
+    if (repos.length > 8) printNote(`+${repos.length - 8} more`);
+  }
+}
+
+export async function cloudGithubTokenForRepo(controller: RuntimeController, repo: string, profileName: string | undefined, purpose: CloudGithubTokenPurpose): Promise<string> {
+  const source = await resolveGithubSource(controller, repo, profileName);
+  return cloudGithubInstallationToken(profileName, source, purpose);
+}
+
+export async function cloudGithubTokenForWorkspace(controller: RuntimeController, workspaceId: string | undefined, profileName: string | undefined, purpose: CloudGithubTokenPurpose): Promise<string> {
+  const workspace = await controller.status(workspaceId);
+  const fullName = workspace.source?.fullName;
+  if (!fullName) throw new Error("This workspace is not linked to a GitHub repo.");
+  return cloudGithubTokenForRepo(controller, fullName, profileName, purpose);
+}
+
+export async function cloudGithubTokenForPrDraft(controller: RuntimeController, draftId: string, profileName: string | undefined): Promise<string> {
+  const draft = await controller.getPullRequestDraft({ draftId });
+  if (!draft.sourceRepo) throw new Error("This PR draft is not linked to a GitHub repo.");
+  return cloudGithubTokenForRepo(controller, draft.sourceRepo, profileName, "pull_request");
+}
+
+export async function resolveGithubSource(controller: RuntimeController, repo: string, profileName: string | undefined): Promise<GithubRepoSource> {
+  const sources = await controller.listGithubRepositories();
+  const local = sources.find((source) => source.id === repo || source.fullName.toLowerCase() === repo.toLowerCase());
+  if (local) return local;
+  if (!repo.includes("/")) throw new Error(`GitHub repo source not found: ${repo}`);
+  const profile = await loadCloudProfile(profileName);
+  const cloudRepos = await fetchCloudGithubRepositories(profile);
+  const cloudRepo = cloudRepos.find((source) => String(source.fullName ?? "").toLowerCase() === repo.toLowerCase());
+  if (!cloudRepo) throw new Error(`Cloud GitHub App does not list ${repo}. Run vynodea github connect --cloud and install the app on that repo.`);
+  return controller.addGithubRepository({
+    fullName: String(cloudRepo.fullName),
+    cloneUrl: typeof cloudRepo.cloneUrl === "string" ? cloudRepo.cloneUrl : undefined,
+    defaultBranch: typeof cloudRepo.defaultBranch === "string" ? cloudRepo.defaultBranch : undefined,
+    installationId: typeof cloudRepo.installationId === "string" ? cloudRepo.installationId : undefined,
+    visibility: cloudRepo.private === true ? "private" : "public"
+  });
+}
+
+export async function fetchCloudGithubRepositories(profile: Awaited<ReturnType<typeof loadCloudProfile>>): Promise<Array<Record<string, unknown>>> {
+  const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
+  if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea login --cloud again.`);
+  const response = await fetch(`${profile.controlUrl}/api/connectors/${encodeURIComponent(slug)}/github/repositories`, {
+    headers: { authorization: `Bearer ${profile.connectorToken}` }
+  });
+  const body = (await response.json().catch(() => ({}))) as { repositories?: Array<Record<string, unknown>>; error?: string };
+  if (!response.ok) throw new Error(body.error ?? `GitHub repository sync failed with HTTP ${response.status}`);
+  return Array.isArray(body.repositories) ? body.repositories : [];
+}
+
+export async function cloudGithubInstallationToken(profileName: string | undefined, source: GithubRepoSource, purpose: CloudGithubTokenPurpose): Promise<string> {
+  if (!source.installationId) throw new Error(`${source.fullName} does not have a GitHub App installation id. Open the dashboard GitHub screen and reconnect the repository.`);
+  const profile = await loadCloudProfile(profileName);
+  const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
+  if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea login --cloud again.`);
+  const response = await fetch(`${profile.controlUrl}/api/connectors/${encodeURIComponent(slug)}/github/installations/${encodeURIComponent(source.installationId)}/access-token`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${profile.connectorToken}`,
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({ fullName: source.fullName, purpose })
+  });
+  const body = (await response.json().catch(() => ({}))) as { token?: string; error?: string };
+  if (!response.ok || !body.token) throw new Error(body.error ?? `Could not mint GitHub token: HTTP ${response.status}`);
+  return body.token;
+}
+
+export function runtimeSlugFromPublicUrl(publicUrl: string): string | undefined {
+  try {
+    const [label] = new URL(publicUrl).hostname.split(".");
+    const slug = label?.endsWith("-rt") ? label.slice(0, -"rt".length - 1) : label?.startsWith("rt-") ? label.slice("rt-".length) : label;
+    return slug || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function refreshOutdatedRuntimeProfileIfNeeded(profileName: string | undefined): Promise<void> {
+  const profile = await loadCloudProfile(profileName);
+  const outdatedSlug = outdatedRuntimeSlugFromProfile(profile.publicUrl, profile.controlUrl);
+  if (!outdatedSlug) return;
+  const controlHost = new URL(profile.controlUrl).hostname;
+  console.error(style(`Vynodea runtime URLs now use https://${outdatedSlug}-rt.${controlHost}/mcp.`, brightYellow));
+  console.error(style("Opening Vynodea to refresh this machine before starting the connector.", dim));
+  await startCloudLogin({
+    controlUrl: profile.controlUrl,
+    profileName: profile.name,
+    runtimeSlug: outdatedSlug
+  });
+}
+
+export function outdatedRuntimeSlugFromProfile(publicUrl: string, controlUrl: string): string | undefined {
+  try {
+    const publicHost = new URL(publicUrl).hostname.toLowerCase();
+    const controlHost = new URL(controlUrl).hostname.toLowerCase();
+    const suffix = `.${controlHost}`;
+    if (!publicHost.endsWith(suffix)) return undefined;
+    if (publicHost.endsWith(`-rt${suffix}`) && !publicHost.slice(0, -suffix.length).includes(".")) return undefined;
+    const nestedSuffix = `.rt${suffix}`;
+    const label = publicHost.slice(0, -suffix.length);
+    const slug = publicHost.endsWith(nestedSuffix) ? publicHost.slice(0, -nestedSuffix.length) : label.startsWith("rt-") ? label.slice("rt-".length) : label;
+    if (!slug || slug.includes(".") || slug === "rt" || !/^[a-z0-9-]+$/u.test(slug)) return undefined;
+    return slug;
+  } catch {
+    return undefined;
+  }
+}
