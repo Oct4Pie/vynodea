@@ -135,9 +135,7 @@ async function handlePost(input: {
   let transport = sessionId ? input.transports[sessionId] : undefined;
 
   if (!transport && !sessionId && isInitializeRequest(body)) {
-    const sessionState: McpSessionState = {
-      currentWorkspaceId: (await input.controller.currentWorkspace().catch(() => undefined))?.id
-    };
+    const sessionState: McpSessionState = {};
     transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,

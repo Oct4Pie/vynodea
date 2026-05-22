@@ -155,6 +155,14 @@ test("streamable HTTP keeps active workspace scoped per MCP session", async () =
     await clientB.connect(transportB);
 
     try {
+      const detached = await clientA.callTool({ name: "workspace_manage", arguments: { action: "current" } });
+      assert.equal(detached.structuredContent.attached, false);
+      assert.equal(detached.structuredContent.workspaceId, null);
+
+      const unpinnedBeforeAttach = await clientA.callTool({ name: "fs_manage", arguments: { action: "read", path: "SESSION.txt" } });
+      assert.equal(unpinnedBeforeAttach.isError, true);
+      assert.equal(unpinnedBeforeAttach.structuredContent.blockedBy, "session_state");
+
       const workspaceA = await clientA.callTool({ name: "workspace_manage", arguments: { action: "create", name: "alpha" } });
       const workspaceB = await clientB.callTool({ name: "workspace_manage", arguments: { action: "create", name: "beta" } });
       const workspaceAId = workspaceA.structuredContent.id;

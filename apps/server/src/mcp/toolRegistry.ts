@@ -155,6 +155,7 @@ function toolErrorEnvelope(error: unknown, tool: string): Record<string, unknown
   const message = error instanceof Error ? error.message : String(error);
   const blockedBy =
     message.includes("Approval required") || message.includes("Approval ") ? "vynodea_policy" :
+    message.includes("No workspace is attached to this MCP session") ? "session_state" :
     message.includes("Network policy") || message.includes("Path traversal") || message.includes("Unsafe") || error instanceof PolicyDeniedError ? "vynodea_policy" :
     message.includes("ENOENT") || message.includes("no such file") || message.includes("not found") ? "runtime_os" :
     message.toLowerCase().includes("git ") || tool.startsWith("git.") || tool === "git.manage" ? "git" :
@@ -171,6 +172,9 @@ function toolErrorEnvelope(error: unknown, tool: string): Record<string, unknown
 }
 
 function nextActionForError(message: string, blockedBy: string): string {
+  if (blockedBy === "session_state") {
+    return "call workspace_manage with action=switch and a workspace id/name, or pass workspaceId explicitly";
+  }
   if (blockedBy === "vynodea_policy") {
     if (message.includes("Approval required")) {
       const match = message.match(/approvalId: ([a-z0-9-]+)/i);

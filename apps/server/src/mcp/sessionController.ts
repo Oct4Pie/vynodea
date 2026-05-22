@@ -1,9 +1,9 @@
-import { NotFoundError, type Workspace } from "@vynodea/shared";
+import { NotFoundError, PolicyDeniedError, type Workspace } from "@vynodea/shared";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 
 export interface McpSessionState {
   id?: string;
-  currentWorkspaceId?: string;
+  attachedWorkspaceId?: string;
 }
 
 type RuntimeControllerLike = RuntimeController & Record<string, any>;
@@ -77,7 +77,7 @@ const objectWorkspaceInputMethods = new Set([
   "writeFile"
 ]);
 
-const optionalWorkspaceIdMethods = new Set([
+const scalarWorkspaceIdMethods = new Set([
   "networkStatus",
   "startWorkspace",
   "status",
@@ -88,34 +88,40 @@ export function createSessionRuntimeController(controller: RuntimeController, se
   const target = controller as RuntimeControllerLike;
   const resolveWorkspaceId = async (explicit?: string): Promise<string> => {
     if (explicit) return explicit;
-    if (session.currentWorkspaceId) return session.currentWorkspaceId;
-    return (await controller.currentWorkspace()).id;
+    if (session.attachedWorkspaceId) return session.attachedWorkspaceId;
+    throw new PolicyDeniedError("No workspace is attached to this MCP session. Call workspace.manage switch with a workspace id/name or pass workspaceId explicitly.");
   };
 
   const proxy = new Proxy(target, {
     get(original, prop, receiver) {
       if (prop === "currentWorkspace") {
-        return async () => controller.status(await resolveWorkspaceId());
+        return async () => {
+          if (!session.attachedWorkspaceId) return detachedWorkspaceStatus();
+          return {
+            ...(await controller.status(session.attachedWorkspaceId)),
+            attached: true
+          };
+        };
       }
       if (prop === "switchWorkspace") {
         return async (workspaceIdOrName: string) => {
           const workspace = await findWorkspace(controller, workspaceIdOrName);
-          session.currentWorkspaceId = workspace.id;
-          return workspace;
+          session.attachedWorkspaceId = workspace.id;
+          return { ...workspace, attached: true };
         };
       }
       if (prop === "createWorkspace") {
         return async (input: { name: string; projectName?: string; template?: string }) => {
           const workspace = await controller.createWorkspace(input);
-          session.currentWorkspaceId = workspace.id;
-          return workspace;
+          session.attachedWorkspaceId = workspace.id;
+          return { ...workspace, attached: true };
         };
       }
       if (prop === "prepareGithubWorkspace") {
         return async (input: Record<string, unknown>) => {
           const workspace = await (original as RuntimeControllerLike).prepareGithubWorkspace(input);
-          session.currentWorkspaceId = workspace.id;
-          return workspace;
+          session.attachedWorkspaceId = workspace.id;
+          return { ...workspace, attached: true };
         };
       }
       if (prop === "exec") {
@@ -137,7 +143,7 @@ export function createSessionRuntimeController(controller: RuntimeController, se
         const method = String(prop);
         return async (input: Record<string, unknown> = {}) => (original as RuntimeControllerLike)[method]({ ...input, workspaceId: await resolveWorkspaceId(input.workspaceId as string | undefined) });
       }
-      if (optionalWorkspaceIdMethods.has(String(prop))) {
+      if (scalarWorkspaceIdMethods.has(String(prop))) {
         const method = String(prop);
         return async (workspaceId?: string) => (original as RuntimeControllerLike)[method](await resolveWorkspaceId(workspaceId));
       }
@@ -150,8 +156,7 @@ export function createSessionRuntimeController(controller: RuntimeController, se
 
 export async function mcpSessionWorkspaceId(controller: RuntimeController, session?: McpSessionState, explicit?: string): Promise<string | undefined> {
   if (explicit) return explicit;
-  if (session?.currentWorkspaceId) return session.currentWorkspaceId;
-  return (await controller.currentWorkspace().catch(() => undefined))?.id;
+  return session?.attachedWorkspaceId;
 }
 
 async function findWorkspace(controller: RuntimeController, workspaceIdOrName: string): Promise<Workspace> {
@@ -159,4 +164,12 @@ async function findWorkspace(controller: RuntimeController, workspaceIdOrName: s
   const workspace = workspaces.find((item) => item.id === workspaceIdOrName || item.name === workspaceIdOrName || item.slug === workspaceIdOrName);
   if (!workspace) throw new NotFoundError("Workspace not found.");
   return workspace;
+}
+
+function detachedWorkspaceStatus(): Record<string, unknown> {
+  return {
+    attached: false,
+    workspaceId: null,
+    message: "No workspace is attached to this MCP session. Call workspace.manage switch with a workspace id/name or pass workspaceId explicitly."
+  };
 }
