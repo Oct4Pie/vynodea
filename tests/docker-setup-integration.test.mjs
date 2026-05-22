@@ -57,10 +57,37 @@ test("Docker setup installs packages as root then runs user setup as workspace u
   } finally {
     if (workspace) await provider.destroyWorkspace(workspace).catch(() => undefined);
     await controller.pruneWorkspaceSetupCaches({ mode: "all" }).catch(() => undefined);
-    await fs.rm(dataDir, { recursive: true, force: true });
+    await removeDockerDataDir(dataDir);
     if (mock) await mock.cleanup().catch(() => undefined);
   }
 });
+
+async function removeDockerDataDir(dataDir) {
+  try {
+    await fs.rm(dataDir, { recursive: true, force: true });
+    return;
+  } catch (error) {
+    if (error?.code !== "EACCES" && error?.code !== "EPERM") throw error;
+  }
+
+  const uid = String(typeof process.getuid === "function" ? process.getuid() : 1000);
+  const gid = String(typeof process.getgid === "function" ? process.getgid() : 1000);
+  spawnSync(
+    "docker",
+    [
+      "run",
+      "--rm",
+      "-v",
+      `${dataDir}:/cleanup-target`,
+      "debian:bookworm-slim",
+      "sh",
+      "-lc",
+      `chown -R ${uid}:${gid} /cleanup-target || chmod -R a+rwX /cleanup-target`
+    ],
+    { stdio: "ignore" }
+  );
+  await fs.rm(dataDir, { recursive: true, force: true });
+}
 
 function dockerAvailable() {
   const result = spawnSync("docker", ["info"], { stdio: "ignore" });

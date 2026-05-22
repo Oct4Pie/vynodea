@@ -12,7 +12,7 @@ import {
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
 import { resolveWorkspacePath, normalizeWorkspaceRelativePath } from "../../policy/pathPolicy.js";
-import { formatBytes, diffDelta, defaultIgnoreArgs } from "../helpers/sharedHelpers.js";
+import { formatBytes, diffDelta, defaultIgnoreArgs, DEFAULT_IGNORED_NAMES } from "../helpers/sharedHelpers.js";
 
 type PatchBackup =
   | { resolved: string; kind: "missing" }
@@ -277,7 +277,7 @@ export class FSManager {
     );
 
     if (!result.stdout.trim() && result.exitCode !== 0) {
-      return "[]";
+      return JSON.stringify(await searchFilesFallback(target, workspace.repoPath, input), null, 2);
     }
     if (result.stdout.includes("\"type\":\"match\"")) {
       return JSON.stringify(parseRipgrepMatches(result.stdout, workspace.repoPath), null, 2);
@@ -290,7 +290,6 @@ export class FSManager {
 async function walk(root: string, base: string, entries: string[], maxEntries: number, includeIgnored: boolean): Promise<void> {
   if (entries.length >= maxEntries) return;
   const dirents = await fs.readdir(root, { withFileTypes: true });
-  const DEFAULT_IGNORED_NAMES = new Set([".git", "node_modules", ".npm-cache", ".runtime", "dist", "coverage", ".next", ".cache"]);
   for (const dirent of dirents) {
     if (entries.length >= maxEntries) return;
     if (!includeIgnored && DEFAULT_IGNORED_NAMES.has(dirent.name)) continue;
@@ -301,6 +300,50 @@ async function walk(root: string, base: string, entries: string[], maxEntries: n
       await walk(fullPath, base, entries, maxEntries, includeIgnored);
     }
   }
+}
+
+async function searchFilesFallback(
+  root: string,
+  base: string,
+  input: { query: string; maxResults?: number; includeIgnored?: boolean; literal?: boolean }
+): Promise<Array<{ path: string; line: number; text: string }>> {
+  const matches: Array<{ path: string; line: number; text: string }> = [];
+  const maxResults = input.maxResults ?? 100;
+  const includeIgnored = input.includeIgnored ?? false;
+  const isMatch =
+    input.literal ?? true
+      ? (line: string) => line.includes(input.query)
+      : ((regex) => (line: string) => regex.test(line))(new RegExp(input.query));
+
+  async function visit(current: string): Promise<void> {
+    if (matches.length >= maxResults) return;
+    const stat = await fs.lstat(current);
+    const relative = path.relative(base, current);
+    if (!includeIgnored && relative && relative.split(path.sep).some((segment) => DEFAULT_IGNORED_NAMES.has(segment))) return;
+    if (stat.isSymbolicLink()) return;
+    if (stat.isDirectory()) {
+      const entries = await fs.readdir(current, { withFileTypes: true });
+      for (const entry of entries) {
+        if (matches.length >= maxResults) return;
+        await visit(path.join(current, entry.name));
+      }
+      return;
+    }
+    if (!stat.isFile() || stat.size > 1_000_000) return;
+
+    const content = await fs.readFile(current, "utf8").catch(() => undefined);
+    if (content === undefined || content.includes("\0")) return;
+    const lines = content.split(/\r?\n/);
+    for (let index = 0; index < lines.length && matches.length < maxResults; index += 1) {
+      const line = lines[index] ?? "";
+      if (isMatch(line)) {
+        matches.push({ path: normalizeMatchPath(current, base), line: index + 1, text: line });
+      }
+    }
+  }
+
+  await visit(root);
+  return matches;
 }
 
 function extractUnifiedDiffPaths(patch: string): string[] {
