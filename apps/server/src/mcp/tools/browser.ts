@@ -29,6 +29,7 @@ export function registerBrowserTools(
       action: z.enum(["open", "navigate", "snapshot", "screenshot", "console", "network", "click", "type", "close"]).describe("Browser operation to perform."),
       url: z.string().url().optional().describe("Local preview URL to open or navigate to."),
       previewId: z.string().optional().describe("Preview id returned by preview.manage open/list."),
+      workspaceId: z.string().optional(),
       port: z.number().int().min(1).max(65535).optional(),
       width: z.number().int().min(320).max(3840).default(1280),
       height: z.number().int().min(240).max(2160).default(800),

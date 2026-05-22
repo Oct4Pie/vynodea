@@ -124,19 +124,19 @@ export class ServiceManager {
     return this.controller.provider.listServices(workspace);
   }
 
-  async listPreviews(): Promise<Preview[]> {
+  async listPreviews(input: { workspaceId?: string } = {}): Promise<Preview[]> {
     const state = await this.controller.store.read();
-    const workspace = await this.controller.currentWorkspace();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     await this.syncPreviewMappings(state, workspace);
     return state.previews.filter((preview) => preview.workspaceId === workspace.id).map((preview) => withPreviewHints(preview, state));
   }
 
-  async openPreview(input: { port: number }): Promise<Preview> {
+  async openPreview(input: { port: number; workspaceId?: string }): Promise<Preview> {
     if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535) {
       throw new PolicyDeniedError("Port must be a number between 1 and 65535.");
     }
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertPreviewAllowedByNetworkPolicy(workspace.networkPolicy);
     const running = await this.controller.provider.getWorkspaceStatus(workspace);
     if (running !== "running") {
@@ -165,9 +165,9 @@ export class ServiceManager {
     return withPreviewHints(preview, state);
   }
 
-  async closePreview(input: { previewId?: string; port?: number }): Promise<Preview> {
+  async closePreview(input: { previewId?: string; port?: number; workspaceId?: string }): Promise<Preview> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     const preview = state.previews.find(
       (item) =>
         item.workspaceId === workspace.id &&
@@ -183,9 +183,9 @@ export class ServiceManager {
     return preview;
   }
 
-  async verifyPreview(input: { port?: number; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+  async verifyPreview(input: { port?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     await this.syncPreviewMappings(state, workspace);
     const services = await this.controller.provider.listServices(workspace);
     const devService = services.find((service) => service.name === "dev");
@@ -217,9 +217,9 @@ export class ServiceManager {
     };
   }
 
-  async portStatus(input: { port: number; timeoutMs?: number }): Promise<Record<string, unknown>> {
+  async portStatus(input: { port: number; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     await this.syncPreviewMappings(state, workspace);
     const services = await this.controller.provider.listServices(workspace);
     const matchingService = services.find((service) =>
@@ -267,8 +267,9 @@ export class ServiceManager {
     };
   }
 
-  async detectDevServer(input: { timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
-    const workspace = await this.controller.currentWorkspace();
+  async detectDevServer(input: { timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+    const state = await this.controller.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     const services = await this.controller.provider.listServices(workspace);
     const devService = services.find((service) => service.name === "dev");
     const processes = (await this.controller.process.listProcesses({ workspaceId: workspace.id }))
@@ -287,7 +288,7 @@ export class ServiceManager {
       devService?.ports.find((port) => port.host && port.hostPort)?.containerPort ??
       null;
 
-    const preview = await this.verifyPreview({ port: hintedPort ?? undefined, timeoutMs: input.timeoutMs });
+    const preview = await this.verifyPreview({ workspaceId: workspace.id, port: hintedPort ?? undefined, timeoutMs: input.timeoutMs });
     const logHint = extractDevServerLogHint(logs);
     return {
       framework,
@@ -335,8 +336,8 @@ export class ServiceManager {
     }
   }
 
-  async resolvePreviewUrl(port?: number, timeoutMs?: number): Promise<string> {
-    const preview = await this.verifyPreview({ port, timeoutMs });
+  async resolvePreviewUrl(port?: number, timeoutMs?: number, workspaceId?: string): Promise<string> {
+    const preview = await this.verifyPreview({ workspaceId, port, timeoutMs });
     if (typeof preview.url !== "string" || !preview.url) {
       throw new PolicyDeniedError("No preview URL is available. Open a preview port or detect the dev server first.");
     }

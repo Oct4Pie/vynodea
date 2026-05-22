@@ -38,6 +38,7 @@ export function registerGitTools(
       includeUntracked: z.boolean().default(false),
       forceRuntimeArtifacts: z.boolean().default(false),
       ref: z.string().optional(),
+      workspaceId: z.string().optional(),
       maxCount: z.number().int().min(1).max(100).optional(),
       maxBytes: z.number().int().min(1).optional(),
       maxOutputChars: z.number().int().min(1).optional(),
@@ -47,43 +48,43 @@ export function registerGitTools(
       switch (args.action) {
         case "status":
           requireScope("git:read");
-          return text(await controller.gitStatus());
+          return text(await controller.gitStatus({ workspaceId: args.workspaceId }));
         case "diff":
           requireScope("git:read");
-          return boundedText(controller, await controller.gitDiff(undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, prefix: "git-diff", extension: "diff" });
+          return boundedText(controller, await controller.gitDiff(args.workspaceId ? await controller.status(args.workspaceId) : undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, prefix: "git-diff", extension: "diff" });
         case "branch":
           requireScope("git:read");
-          return json(await controller.gitBranch());
+          return json(await controller.gitBranch({ workspaceId: args.workspaceId }));
         case "checkout":
           requireScope("git:write");
-          return text(await controller.gitCheckout({ branch: required(args.branch, "branch"), create: args.create }));
+          return text(await controller.gitCheckout({ workspaceId: args.workspaceId, branch: required(args.branch, "branch"), create: args.create }));
         case "commit":
           requireScope("git:commit");
-          return text(await controller.gitCommit({ message: required(args.message, "message"), paths: args.paths, includeUntracked: args.includeUntracked, forceRuntimeArtifacts: args.forceRuntimeArtifacts }));
+          return text(await controller.gitCommit({ workspaceId: args.workspaceId, message: required(args.message, "message"), paths: args.paths, includeUntracked: args.includeUntracked, forceRuntimeArtifacts: args.forceRuntimeArtifacts }));
         case "restore":
           requireScope("git:write");
-          return json(diffResult("git.restore", required(args.path, "path"), await controller.gitRestore({ path: required(args.path, "path"), staged: args.staged, approvalId: args.approvalId })));
+          return json(diffResult("git.restore", required(args.path, "path"), await controller.gitRestore({ workspaceId: args.workspaceId, path: required(args.path, "path"), staged: args.staged, approvalId: args.approvalId })));
         case "stash":
           requireScope("git:write");
-          return json(await controller.gitStash({ message: args.message, includeUntracked: args.includeUntracked }));
+          return json(await controller.gitStash({ workspaceId: args.workspaceId, message: args.message, includeUntracked: args.includeUntracked }));
         case "stash_list":
           requireScope("git:read");
-          return json(await controller.gitStashList());
+          return json(await controller.gitStashList({ workspaceId: args.workspaceId }));
         case "stash_show":
           requireScope("git:read");
-          return boundedText(controller, await controller.gitStashShow({ ref: args.ref, maxBytes: args.maxBytes }), { maxOutputChars: args.maxOutputChars, prefix: "git-stash-show", extension: "diff" });
+          return boundedText(controller, await controller.gitStashShow({ workspaceId: args.workspaceId, ref: args.ref, maxBytes: args.maxBytes }), { maxOutputChars: args.maxOutputChars, prefix: "git-stash-show", extension: "diff" });
         case "stash_pop":
           requireScope("git:write");
-          return text(await controller.gitStashPop({ ref: args.ref }));
+          return text(await controller.gitStashPop({ workspaceId: args.workspaceId, ref: args.ref }));
         case "stash_drop":
           requireScope("git:write");
-          return text(await controller.gitStashDrop({ ref: args.ref }));
+          return text(await controller.gitStashDrop({ workspaceId: args.workspaceId, ref: args.ref }));
         case "log":
           requireScope("git:read");
-          return json(await controller.gitLog({ maxCount: args.maxCount }));
+          return json(await controller.gitLog({ workspaceId: args.workspaceId, maxCount: args.maxCount }));
         case "show":
           requireScope("git:read");
-          return boundedText(controller, await controller.gitShow({ ref: required(args.ref, "ref"), maxBytes: args.maxBytes }), { maxOutputChars: args.maxOutputChars, prefix: "git-show", extension: "diff" });
+          return boundedText(controller, await controller.gitShow({ workspaceId: args.workspaceId, ref: required(args.ref, "ref"), maxBytes: args.maxBytes }), { maxOutputChars: args.maxOutputChars, prefix: "git-show", extension: "diff" });
       }
       throw new PolicyDeniedError(`Unsupported git.manage action: ${args.action}`);
     },

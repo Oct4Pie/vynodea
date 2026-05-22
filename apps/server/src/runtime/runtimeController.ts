@@ -221,28 +221,28 @@ export class RuntimeController {
     return this.workspace.recreateWorkspace(input);
   }
 
-  async detectDependencies(): Promise<{ packageManager: string; evidence: string[]; availableOnPath: boolean; recommendedCommand?: string; scripts?: string[]; knownIssues?: string[] }> {
-    return this.workspace.detectDependencies();
+  async detectDependencies(input: { workspaceId?: string } = {}): Promise<{ packageManager: string; evidence: string[]; availableOnPath: boolean; recommendedCommand?: string; scripts?: string[]; knownIssues?: string[] }> {
+    return this.workspace.detectDependencies(input);
   }
 
-  async installDependencies(input: { packageManager?: string; approvalId?: string } = {}): Promise<ExecResult> {
+  async installDependencies(input: { packageManager?: string; approvalId?: string; workspaceId?: string } = {}): Promise<ExecResult> {
     return this.workspace.installDependencies(input);
   }
 
-  async addDependency(input: { name: string; dev?: boolean; packageManager?: string; approvalId?: string }): Promise<ExecResult> {
+  async addDependency(input: { name: string; dev?: boolean; packageManager?: string; approvalId?: string; workspaceId?: string }): Promise<ExecResult> {
     return this.workspace.addDependency(input);
   }
 
-  async runPackageScript(input: { script: string; packageManager?: string; args?: string[]; approvalId?: string }): Promise<ExecResult> {
+  async runPackageScript(input: { script: string; packageManager?: string; args?: string[]; approvalId?: string; workspaceId?: string }): Promise<ExecResult> {
     return this.workspace.runPackageScript(input);
   }
 
   // FS Manager methods
-  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number }): Promise<string> {
+  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number; workspaceId?: string }): Promise<string> {
     return this.fs.readFile(input);
   }
 
-  async saveToolOutput(input: { content: string; prefix?: string; extension?: string }): Promise<{ path: string; bytes: number }> {
+  async saveToolOutput(input: { content: string; prefix?: string; extension?: string; workspaceId?: string }): Promise<{ path: string; bytes: number }> {
     return this.fs.saveToolOutput(input);
   }
 
@@ -250,51 +250,51 @@ export class RuntimeController {
     return this.fs.readWorkspaceFile(workspaceId, filePath, maxBytes);
   }
 
-  async attachFile(input: { path: string; maxBytes?: number }): Promise<Record<string, unknown>> {
+  async attachFile(input: { path: string; maxBytes?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
     return this.fs.attachFile(input);
   }
 
-  async writeFile(input: { path: string; content: string }): Promise<string> {
+  async writeFile(input: { path: string; content: string; workspaceId?: string }): Promise<string> {
     return this.fs.writeFile(input);
   }
 
-  async patchFile(input: { path: string; oldText: string; newText: string }): Promise<string> {
+  async patchFile(input: { path: string; oldText: string; newText: string; workspaceId?: string }): Promise<string> {
     return this.fs.patchFile(input);
   }
 
-  async replaceLines(input: { path: string; startLine: number; endLine: number; content: string }): Promise<string> {
+  async replaceLines(input: { path: string; startLine: number; endLine: number; content: string; workspaceId?: string }): Promise<string> {
     return this.fs.replaceLines(input);
   }
 
-  async patchRegex(input: { path: string; pattern: string; replacement: string; flags?: string }): Promise<string> {
+  async patchRegex(input: { path: string; pattern: string; replacement: string; flags?: string; workspaceId?: string }): Promise<string> {
     return this.fs.patchRegex(input);
   }
 
-  async insertAround(input: { path: string; pattern: string; content: string; position: "before" | "after"; literal?: boolean }): Promise<string> {
+  async insertAround(input: { path: string; pattern: string; content: string; position: "before" | "after"; literal?: boolean; workspaceId?: string }): Promise<string> {
     return this.fs.insertAround(input);
   }
 
-  async applyPatch(input: { patch: string }): Promise<string> {
+  async applyPatch(input: { patch: string; workspaceId?: string }): Promise<string> {
     return this.fs.applyPatch(input);
   }
 
-  async moveFile(input: { from: string; to: string }): Promise<string> {
+  async moveFile(input: { from: string; to: string; workspaceId?: string }): Promise<string> {
     return this.fs.moveFile(input);
   }
 
-  async deleteFile(input: { path: string; recursive?: boolean; approvalId?: string }): Promise<string> {
+  async deleteFile(input: { path: string; recursive?: boolean; approvalId?: string; workspaceId?: string }): Promise<string> {
     return this.fs.deleteFile(input);
   }
 
-  async statFile(input: { path: string }): Promise<Record<string, unknown>> {
+  async statFile(input: { path: string; workspaceId?: string }): Promise<Record<string, unknown>> {
     return this.fs.statFile(input);
   }
 
-  async tree(input: { path?: string; maxEntries?: number; includeIgnored?: boolean }): Promise<string[]> {
+  async tree(input: { path?: string; maxEntries?: number; includeIgnored?: boolean; workspaceId?: string }): Promise<string[]> {
     return this.fs.tree(input);
   }
 
-  async search(input: { query: string; path?: string; maxResults?: number; timeoutMs?: number; includeIgnored?: boolean; literal?: boolean }): Promise<string> {
+  async search(input: { query: string; path?: string; maxResults?: number; timeoutMs?: number; includeIgnored?: boolean; literal?: boolean; workspaceId?: string }): Promise<string> {
     return this.fs.search(input);
   }
 
@@ -303,7 +303,7 @@ export class RuntimeController {
     return this.process.exec(input);
   }
 
-  async startProcess(input: Omit<ExecInput, "workspaceId">): Promise<ManagedProcess> {
+  async startProcess(input: Omit<ExecInput, "workspaceId"> & { workspaceId?: string }): Promise<ManagedProcess> {
     return this.process.startProcess(input);
   }
 
@@ -371,32 +371,32 @@ export class RuntimeController {
     return this.service.restartService(input);
   }
 
-  async listPreviews(): Promise<Preview[]> {
-    return this.service.listPreviews();
+  async listPreviews(input: { workspaceId?: string } = {}): Promise<Preview[]> {
+    return this.service.listPreviews(input);
   }
 
-  async openPreview(input: { port: number }): Promise<Preview> {
+  async openPreview(input: { port: number; workspaceId?: string }): Promise<Preview> {
     return this.service.openPreview(input);
   }
 
-  async closePreview(input: { previewId?: string; port?: number }): Promise<Preview> {
+  async closePreview(input: { previewId?: string; port?: number; workspaceId?: string }): Promise<Preview> {
     return this.service.closePreview(input);
   }
 
-  async verifyPreview(input: { port?: number; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+  async verifyPreview(input: { port?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     return this.service.verifyPreview(input);
   }
 
-  async portStatus(input: { port: number; timeoutMs?: number }): Promise<Record<string, unknown>> {
+  async portStatus(input: { port: number; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
     return this.service.portStatus(input);
   }
 
-  async detectDevServer(input: { timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+  async detectDevServer(input: { timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     return this.service.detectDevServer(input);
   }
 
   // Browser Manager methods
-  async browserOpen(input: { url?: string; port?: number; previewId?: string; width?: number; height?: number; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+  async browserOpen(input: { url?: string; port?: number; previewId?: string; width?: number; height?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     return this.browserManager.browserOpen(input);
   }
 
@@ -408,7 +408,7 @@ export class RuntimeController {
     return this.browserManager.browserSnapshot(input);
   }
 
-  async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number; saveToRepo?: boolean; path?: string } = {}): Promise<Record<string, unknown>> {
+  async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number; saveToRepo?: boolean; path?: string; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     return this.browserManager.browserScreenshot(input);
   }
 
@@ -586,19 +586,19 @@ export class RuntimeController {
     return this.git.gitCommitForWorkspace(workspaceId, message, paths, includeUntracked, forceRuntimeArtifacts);
   }
 
-  async gitStatus(): Promise<string> {
-    return this.git.gitStatus();
+  async gitStatus(input: { workspaceId?: string } = {}): Promise<string> {
+    return this.git.gitStatus(input);
   }
 
-  async gitBranch(): Promise<{ current: string | null; branches: string[]; detached: boolean }> {
-    return this.git.gitBranch();
+  async gitBranch(input: { workspaceId?: string } = {}): Promise<{ current: string | null; branches: string[]; detached: boolean }> {
+    return this.git.gitBranch(input);
   }
 
-  async gitCheckout(input: { branch: string; create?: boolean }): Promise<string> {
+  async gitCheckout(input: { branch: string; create?: boolean; workspaceId?: string }): Promise<string> {
     return this.git.gitCheckout(input);
   }
 
-  async gitCommit(input: { message: string; paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean }): Promise<string> {
+  async gitCommit(input: { message: string; paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean; workspaceId?: string }): Promise<string> {
     return this.git.gitCommit(input);
   }
 
@@ -622,15 +622,15 @@ export class RuntimeController {
     return this.git.gitStashDrop(input);
   }
 
-  async gitLog(input: { maxCount?: number } = {}): Promise<Array<{ sha: string; subject: string; author: string; date: string }>> {
+  async gitLog(input: { maxCount?: number; workspaceId?: string } = {}): Promise<Array<{ sha: string; subject: string; author: string; date: string }>> {
     return this.git.gitLog(input);
   }
 
-  async gitShow(input: { ref: string; maxBytes?: number }): Promise<string> {
+  async gitShow(input: { ref: string; maxBytes?: number; workspaceId?: string }): Promise<string> {
     return this.git.gitShow(input);
   }
 
-  async gitRestore(input: { path: string; staged?: boolean; approvalId?: string }): Promise<string> {
+  async gitRestore(input: { path: string; staged?: boolean; approvalId?: string; workspaceId?: string }): Promise<string> {
     return this.git.gitRestore(input);
   }
 

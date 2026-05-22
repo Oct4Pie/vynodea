@@ -59,15 +59,20 @@ export class GitCommandManager {
     return result.stdout;
   }
 
-  async gitStatus(): Promise<string> {
-    const workspace = await this.controller.currentWorkspace();
+  private async workspace(workspaceId?: string): Promise<Workspace> {
+    const state = await this.controller.store.read();
+    return this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+  }
+
+  async gitStatus(input: { workspaceId?: string } = {}): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
     await ensureRuntimeGitExcludes(workspace.repoPath);
     const result = await execa("git", ["status", "--short"], { cwd: workspace.repoPath, reject: false });
     return result.stdout;
   }
 
-  async gitBranch(): Promise<{ current: string | null; branches: string[]; detached: boolean }> {
-    const workspace = await this.controller.currentWorkspace();
+  async gitBranch(input: { workspaceId?: string } = {}): Promise<{ current: string | null; branches: string[]; detached: boolean }> {
+    const workspace = await this.workspace(input.workspaceId);
     const result = await execa("git", ["branch", "--show-current"], { cwd: workspace.repoPath, reject: false });
     const branches = await execa("git", ["branch", "--list"], { cwd: workspace.repoPath, reject: false });
     return {
@@ -80,17 +85,17 @@ export class GitCommandManager {
     };
   }
 
-  async gitCheckout(input: { branch: string; create?: boolean }): Promise<string> {
+  async gitCheckout(input: { branch: string; create?: boolean; workspaceId?: string }): Promise<string> {
     assertSafeGitRef(input.branch);
-    const workspace = await this.controller.currentWorkspace();
+    const workspace = await this.workspace(input.workspaceId);
     const args = input.create ? ["checkout", "-b", input.branch] : ["checkout", input.branch];
     const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
     if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "Git checkout failed");
     return result.stdout || result.stderr;
   }
 
-  async gitCommit(input: { message: string; paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean }): Promise<string> {
-    const workspace = await this.controller.currentWorkspace();
+  async gitCommit(input: { message: string; paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean; workspaceId?: string }): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
     if (!input.message.trim()) throw new PolicyDeniedError("Please enter a commit message.");
     const preflight = await this.stageForCommit(workspace, input);
     const result = await execa("git", ["commit", "-m", input.message], {
@@ -178,8 +183,8 @@ export class GitCommandManager {
     return result.stdout || result.stderr;
   }
 
-  async gitLog(input: { maxCount?: number } = {}): Promise<Array<{ sha: string; subject: string; author: string; date: string }>> {
-    const workspace = await this.controller.currentWorkspace();
+  async gitLog(input: { maxCount?: number; workspaceId?: string } = {}): Promise<Array<{ sha: string; subject: string; author: string; date: string }>> {
+    const workspace = await this.workspace(input.workspaceId);
     const maxCount = Math.min(Math.max(input.maxCount ?? 10, 1), 100);
     const result = await execa("git", ["log", `--max-count=${maxCount}`, "--format=%H%x1f%s%x1f%an%x1f%cI"], { cwd: workspace.repoPath, reject: false });
     if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || "git log failed");
@@ -192,16 +197,16 @@ export class GitCommandManager {
       });
   }
 
-  async gitShow(input: { ref: string; maxBytes?: number }): Promise<string> {
-    const workspace = await this.controller.currentWorkspace();
+  async gitShow(input: { ref: string; maxBytes?: number; workspaceId?: string }): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
     assertSafeGitRef(input.ref);
     const result = await execa("git", ["show", "--stat", "--patch", input.ref], { cwd: workspace.repoPath, reject: false, maxBuffer: input.maxBytes ?? 1_000_000 });
     if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git show failed");
     return result.stdout;
   }
 
-  async gitRestore(input: { path: string; staged?: boolean; approvalId?: string }): Promise<string> {
-    const workspace = await this.controller.currentWorkspace();
+  async gitRestore(input: { path: string; staged?: boolean; approvalId?: string; workspaceId?: string }): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
     await this.controller.workspaces.resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     await this.controller.approval.requireApprovalForRisk({
       approvalId: input.approvalId,

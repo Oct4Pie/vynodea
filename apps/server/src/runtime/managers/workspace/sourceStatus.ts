@@ -58,7 +58,7 @@ export class WorkspaceSourceStatusManager {
     };
   }
 
-  async detectDependencies(): Promise<{
+  async detectDependencies(input: { workspaceId?: string } = {}): Promise<{
     packageManager: string;
     evidence: string[];
     availableOnPath: boolean;
@@ -66,7 +66,8 @@ export class WorkspaceSourceStatusManager {
     scripts?: string[];
     knownIssues?: string[];
   }> {
-    const workspace = await this.controller.workspace.currentWorkspace();
+    const state = await this.controller.store.read();
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     const checks: Array<[string, string[]]> = [
       ["pnpm", ["pnpm-lock.yaml", "package.json"]],
       ["npm", ["package-lock.json", "package.json"]],
@@ -130,13 +131,14 @@ export class WorkspaceSourceStatusManager {
     }
   }
 
-  async installDependencies(input: { packageManager?: string; approvalId?: string } = {}): Promise<ExecResult> {
-    const workspace = await this.controller.workspace.currentWorkspace();
+  async installDependencies(input: { packageManager?: string; approvalId?: string; workspaceId?: string } = {}): Promise<ExecResult> {
+    const state = await this.controller.store.read();
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
-    const detected = await this.detectDependencies();
+    const detected = await this.detectDependencies({ workspaceId: workspace.id });
     const packageManager = input.packageManager ?? detected.packageManager;
     const cmd = installCommand(packageManager);
-    return this.controller.process.exec({ cmd, approvalId: input.approvalId });
+    return this.controller.process.exec({ workspaceId: workspace.id, cmd, approvalId: input.approvalId });
   }
 
   async addDependency(input: {
@@ -144,13 +146,15 @@ export class WorkspaceSourceStatusManager {
     dev?: boolean;
     packageManager?: string;
     approvalId?: string;
+    workspaceId?: string;
   }): Promise<ExecResult> {
-    const workspace = await this.controller.workspace.currentWorkspace();
+    const state = await this.controller.store.read();
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
-    const detected = await this.detectDependencies();
+    const detected = await this.detectDependencies({ workspaceId: workspace.id });
     const packageManager = input.packageManager ?? detected.packageManager;
     const cmd = addCommand(packageManager, input.name, input.dev ?? false);
-    return this.controller.process.exec({ cmd, approvalId: input.approvalId });
+    return this.controller.process.exec({ workspaceId: workspace.id, cmd, approvalId: input.approvalId });
   }
 
   async runPackageScript(input: {
@@ -158,8 +162,10 @@ export class WorkspaceSourceStatusManager {
     packageManager?: string;
     args?: string[];
     approvalId?: string;
+    workspaceId?: string;
   }): Promise<ExecResult> {
-    const workspace = await this.controller.workspace.currentWorkspace();
+    const state = await this.controller.store.read();
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
     const script = input.script.trim();
     if (!/^[a-zA-Z0-9:_-]+$/.test(script)) throw new PolicyDeniedError("Script name contains unsupported characters.");
@@ -167,10 +173,10 @@ export class WorkspaceSourceStatusManager {
     for (const arg of args) {
       if (!/^[a-zA-Z0-9@._/=:,-]+$/.test(arg)) throw new PolicyDeniedError("Script argument contains unsupported characters.");
     }
-    const detected = await this.detectDependencies();
+    const detected = await this.detectDependencies({ workspaceId: workspace.id });
     const packageManager = input.packageManager ?? detected.packageManager;
     const cmd = runScriptCommand(packageManager, script, args);
-    return this.controller.process.exec({ cmd, approvalId: input.approvalId });
+    return this.controller.process.exec({ workspaceId: workspace.id, cmd, approvalId: input.approvalId });
   }
 }
 

@@ -4,9 +4,9 @@ import { normalizeWorkspaceRelativePath, resolveWorkspacePath } from "../../poli
 export class BrowserManager {
   constructor(private readonly controller: RuntimeController) {}
 
-  async browserOpen(input: { url?: string; port?: number; previewId?: string; width?: number; height?: number; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
-    const workspace = await this.controller.currentWorkspace();
-    const url = input.url ?? (input.previewId ? await this.controller.service.previewUrlById(input.previewId) : await this.controller.service.resolvePreviewUrl(input.port, input.timeoutMs));
+  async browserOpen(input: { url?: string; port?: number; previewId?: string; width?: number; height?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+    const workspace = await this.controller.status(input.workspaceId);
+    const url = input.url ?? (input.previewId ? await this.controller.service.previewUrlById(input.previewId) : await this.controller.service.resolvePreviewUrl(input.port, input.timeoutMs, workspace.id));
     const state = await this.controller.browser.open(workspace, {
       url,
       width: input.width,
@@ -27,8 +27,8 @@ export class BrowserManager {
     return this.controller.browser.snapshot(input);
   }
 
-  async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number; saveToRepo?: boolean; path?: string } = {}): Promise<Record<string, unknown>> {
-    const workspace = await this.controller.currentWorkspace();
+  async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number; saveToRepo?: boolean; path?: string; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+    const workspace = await this.controller.status(input.workspaceId);
     const repoRelativePath = input.saveToRepo ? normalizeWorkspaceRelativePath(input.path ?? `artifacts/browser/screenshot-${Date.now()}.png`) : undefined;
     const repoPath = repoRelativePath ? await resolveWorkspacePath(workspace.repoPath, repoRelativePath) : undefined;
     return this.controller.browser.screenshot(workspace, {

@@ -145,6 +145,47 @@ test("full tool profile also exposes legacy granular tools", async () => {
   }
 });
 
+test("streamable HTTP keeps active workspace scoped per MCP session", async () => {
+  await withHttpServer(async ({ url }) => {
+    const clientA = new Client({ name: "http-session-a", version: "0.0.0" });
+    const clientB = new Client({ name: "http-session-b", version: "0.0.0" });
+    const transportA = new StreamableHTTPClientTransport(new URL(url));
+    const transportB = new StreamableHTTPClientTransport(new URL(url));
+    await clientA.connect(transportA);
+    await clientB.connect(transportB);
+
+    try {
+      const workspaceA = await clientA.callTool({ name: "workspace_manage", arguments: { action: "create", name: "alpha" } });
+      const workspaceB = await clientB.callTool({ name: "workspace_manage", arguments: { action: "create", name: "beta" } });
+      const workspaceAId = workspaceA.structuredContent.id;
+      const workspaceBId = workspaceB.structuredContent.id;
+      assert.notEqual(workspaceAId, workspaceBId);
+
+      await clientA.callTool({ name: "workspace_manage", arguments: { action: "switch", workspace: workspaceAId } });
+      await clientB.callTool({ name: "workspace_manage", arguments: { action: "switch", workspace: workspaceBId } });
+
+      const currentA = await clientA.callTool({ name: "workspace_manage", arguments: { action: "current" } });
+      const currentB = await clientB.callTool({ name: "workspace_manage", arguments: { action: "current" } });
+      assert.equal(currentA.structuredContent.id, workspaceAId);
+      assert.equal(currentB.structuredContent.id, workspaceBId);
+
+      await clientA.callTool({ name: "fs_manage", arguments: { action: "write", path: "SESSION.txt", content: "alpha" } });
+      await clientB.callTool({ name: "fs_manage", arguments: { action: "write", path: "SESSION.txt", content: "beta" } });
+
+      const readA = await clientA.callTool({ name: "fs_manage", arguments: { action: "read", path: "SESSION.txt" } });
+      const readB = await clientB.callTool({ name: "fs_manage", arguments: { action: "read", path: "SESSION.txt" } });
+      assert.equal(readA.structuredContent.text, "alpha");
+      assert.equal(readB.structuredContent.text, "beta");
+
+      const pinnedAFromB = await clientB.callTool({ name: "fs_manage", arguments: { action: "read", workspaceId: workspaceAId, path: "SESSION.txt" } });
+      assert.equal(pinnedAFromB.structuredContent.text, "alpha");
+    } finally {
+      await transportA.close();
+      await transportB.close();
+    }
+  });
+});
+
 test("streamable HTTP rejects missing bearer token when configured", async () => {
   await withHttpServer(
     async ({ url }) => {

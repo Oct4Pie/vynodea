@@ -29,8 +29,13 @@ export class FSManager {
     return workspace;
   }
 
-  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number }): Promise<string> {
-    const workspace = await this.controller.currentWorkspace();
+  private async workspace(workspaceId?: string): Promise<Workspace> {
+    const state = await this.controller.store.read();
+    return this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+  }
+
+  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number; workspaceId?: string }): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.stat(resolved);
     if (!stat.isFile()) throw new PolicyDeniedError("Folders cannot be read — select a file instead.");
@@ -44,8 +49,8 @@ export class FSManager {
     return buffer.toString("utf8");
   }
 
-  async saveToolOutput(input: { content: string; prefix?: string; extension?: string }): Promise<{ path: string; bytes: number }> {
-    const workspace = await this.controller.currentWorkspace();
+  async saveToolOutput(input: { content: string; prefix?: string; extension?: string; workspaceId?: string }): Promise<{ path: string; bytes: number }> {
+    const workspace = await this.workspace(input.workspaceId);
     const safePrefix = (input.prefix ?? "tool-output").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "tool-output";
     const safeExtension = (input.extension ?? "txt").replace(/[^a-zA-Z0-9]+/g, "") || "txt";
     const fileName = `${safePrefix}-${new Date().toISOString().replace(/[:.]/g, "-")}-${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}.${safeExtension}`;
@@ -68,8 +73,8 @@ export class FSManager {
     return buffer.toString("utf8");
   }
 
-  async attachFile(input: { path: string; maxBytes?: number }): Promise<Record<string, unknown>> {
-    const workspace = await this.controller.currentWorkspace();
+  async attachFile(input: { path: string; maxBytes?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+    const workspace = await this.workspace(input.workspaceId);
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.stat(resolved);
     if (!stat.isFile()) throw new PolicyDeniedError("Folders cannot be attached — select a file instead.");
@@ -90,8 +95,8 @@ export class FSManager {
     };
   }
 
-  async writeFile(input: { path: string; content: string }): Promise<string> {
-    const workspace = await this.controller.currentWorkspace();
+  async writeFile(input: { path: string; content: string; workspaceId?: string }): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path);
     const backup = await fs.readFile(resolved).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return undefined;
@@ -116,42 +121,42 @@ export class FSManager {
     return diffDelta(before, after);
   }
 
-  async patchFile(input: { path: string; oldText: string; newText: string }): Promise<string> {
-    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+  async patchFile(input: { path: string; oldText: string; newText: string; workspaceId?: string }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000, workspaceId: input.workspaceId });
     if (!current.includes(input.oldText)) {
       throw new NotFoundError("The text to replace was not found in the file.");
     }
-    return this.writeFile({ path: input.path, content: current.replace(input.oldText, input.newText) });
+    return this.writeFile({ path: input.path, content: current.replace(input.oldText, input.newText), workspaceId: input.workspaceId });
   }
 
-  async replaceLines(input: { path: string; startLine: number; endLine: number; content: string }): Promise<string> {
-    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+  async replaceLines(input: { path: string; startLine: number; endLine: number; content: string; workspaceId?: string }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000, workspaceId: input.workspaceId });
     const lines = splitPreserveNewlines(current);
     if (!Number.isInteger(input.startLine) || !Number.isInteger(input.endLine) || input.startLine < 1 || input.endLine < input.startLine || input.endLine > lines.length) {
       throw new PolicyDeniedError(`Line range must be within 1..${lines.length}.`);
     }
     const replacement = input.content ? splitPreserveNewlines(ensureLineEditNewline(input.content, current)) : [];
     lines.splice(input.startLine - 1, input.endLine - input.startLine + 1, ...replacement);
-    return this.writeFile({ path: input.path, content: lines.join("") });
+    return this.writeFile({ path: input.path, content: lines.join(""), workspaceId: input.workspaceId });
   }
 
-  async patchRegex(input: { path: string; pattern: string; replacement: string; flags?: string }): Promise<string> {
-    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+  async patchRegex(input: { path: string; pattern: string; replacement: string; flags?: string; workspaceId?: string }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000, workspaceId: input.workspaceId });
     const regex = new RegExp(input.pattern, normalizeRegexFlags(input.flags ?? ""));
     if (!regex.test(current)) throw new NotFoundError("The regex pattern did not match the file.");
-    return this.writeFile({ path: input.path, content: current.replace(regex, input.replacement) });
+    return this.writeFile({ path: input.path, content: current.replace(regex, input.replacement), workspaceId: input.workspaceId });
   }
 
-  async insertAround(input: { path: string; pattern: string; content: string; position: "before" | "after"; literal?: boolean }): Promise<string> {
-    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000 });
+  async insertAround(input: { path: string; pattern: string; content: string; position: "before" | "after"; literal?: boolean; workspaceId?: string }): Promise<string> {
+    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000, workspaceId: input.workspaceId });
     const match = input.literal === false ? regexMatchRange(current, input.pattern) : literalMatchRange(current, input.pattern);
     if (!match) throw new NotFoundError("The insertion anchor was not found in the file.");
     const index = input.position === "before" ? match.start : match.end;
-    return this.writeFile({ path: input.path, content: `${current.slice(0, index)}${input.content}${current.slice(index)}` });
+    return this.writeFile({ path: input.path, content: `${current.slice(0, index)}${input.content}${current.slice(index)}`, workspaceId: input.workspaceId });
   }
 
-  async applyPatch(input: { patch: string }): Promise<string> {
-    const workspace = await this.controller.currentWorkspace();
+  async applyPatch(input: { patch: string; workspaceId?: string }): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
     if (!input.patch.trim()) throw new PolicyDeniedError("Patch cannot be empty.");
     const paths = extractUnifiedDiffPaths(input.patch);
     if (!paths.length) throw new PolicyDeniedError("Patch must include file changes in standard diff format.");
@@ -176,8 +181,8 @@ export class FSManager {
     return diffDelta(before, after);
   }
 
-  async moveFile(input: { from: string; to: string }): Promise<string> {
-    const workspace = await this.controller.currentWorkspace();
+  async moveFile(input: { from: string; to: string; workspaceId?: string }): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
     const source = await resolveWorkspacePath(workspace.repoPath, input.from, { mustExist: true });
     const target = await resolveWorkspacePath(workspace.repoPath, input.to);
     const before = await this.controller.git.gitDiff(workspace);
@@ -197,8 +202,8 @@ export class FSManager {
     return diffDelta(before, after);
   }
 
-  async deleteFile(input: { path: string; recursive?: boolean; approvalId?: string }): Promise<string> {
-    const workspace = await this.controller.currentWorkspace();
+  async deleteFile(input: { path: string; recursive?: boolean; approvalId?: string; workspaceId?: string }): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.lstat(resolved);
     if (stat.isDirectory() && !input.recursive) {
@@ -219,8 +224,8 @@ export class FSManager {
     return diffDelta(before, after);
   }
 
-  async statFile(input: { path: string }): Promise<Record<string, unknown>> {
-    const workspace = await this.controller.currentWorkspace();
+  async statFile(input: { path: string; workspaceId?: string }): Promise<Record<string, unknown>> {
+    const workspace = await this.workspace(input.workspaceId);
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.lstat(resolved);
     return {
@@ -233,8 +238,8 @@ export class FSManager {
     };
   }
 
-  async tree(input: { path?: string; maxEntries?: number; includeIgnored?: boolean }): Promise<string[]> {
-    const workspace = await this.controller.currentWorkspace();
+  async tree(input: { path?: string; maxEntries?: number; includeIgnored?: boolean; workspaceId?: string }): Promise<string[]> {
+    const workspace = await this.workspace(input.workspaceId);
     const root = input.path ? await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true }) : workspace.repoPath;
     const maxEntries = input.maxEntries ?? 200;
     const entries: string[] = [];
@@ -242,8 +247,8 @@ export class FSManager {
     return entries;
   }
 
-  async search(input: { query: string; path?: string; maxResults?: number; timeoutMs?: number; includeIgnored?: boolean; literal?: boolean }): Promise<string> {
-    const workspace = await this.controller.currentWorkspace();
+  async search(input: { query: string; path?: string; maxResults?: number; timeoutMs?: number; includeIgnored?: boolean; literal?: boolean; workspaceId?: string }): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
     const target = input.path ? await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true }) : workspace.repoPath;
     const timeoutMs = input.timeoutMs ?? 10_000;
     const result = await execa(

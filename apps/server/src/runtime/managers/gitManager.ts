@@ -223,19 +223,19 @@ export class GitManager {
     return this.command.gitCommitForWorkspace(workspaceId, message, paths, includeUntracked, forceRuntimeArtifacts);
   }
 
-  async gitStatus() {
-    return this.command.gitStatus();
+  async gitStatus(input: { workspaceId?: string } = {}) {
+    return this.command.gitStatus(input);
   }
 
-  async gitBranch() {
-    return this.command.gitBranch();
+  async gitBranch(input: { workspaceId?: string } = {}) {
+    return this.command.gitBranch(input);
   }
 
-  async gitCheckout(input: { branch: string; create?: boolean }) {
+  async gitCheckout(input: { branch: string; create?: boolean; workspaceId?: string }) {
     return this.command.gitCheckout(input);
   }
 
-  async gitCommit(input: { message: string; paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean }) {
+  async gitCommit(input: { message: string; paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean; workspaceId?: string }) {
     return this.command.gitCommit(input);
   }
 
@@ -259,15 +259,15 @@ export class GitManager {
     return this.command.gitStashDrop(input);
   }
 
-  async gitLog(input: { maxCount?: number } = {}) {
+  async gitLog(input: { maxCount?: number; workspaceId?: string } = {}) {
     return this.command.gitLog(input);
   }
 
-  async gitShow(input: { ref: string; maxBytes?: number }) {
+  async gitShow(input: { ref: string; maxBytes?: number; workspaceId?: string }) {
     return this.command.gitShow(input);
   }
 
-  async gitRestore(input: { path: string; staged?: boolean; approvalId?: string }) {
+  async gitRestore(input: { path: string; staged?: boolean; approvalId?: string; workspaceId?: string }) {
     return this.command.gitRestore(input);
   }
 

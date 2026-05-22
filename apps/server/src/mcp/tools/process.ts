@@ -45,10 +45,10 @@ export function registerProcessTools(
       switch (args.action) {
         case "run":
           requireScope("exec:run");
-          return commandResult(controller, await controller.exec({ cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), args.maxOutputChars);
+          return commandResult(controller, await controller.exec({ workspaceId: args.workspaceId, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), args.maxOutputChars);
         case "start":
           requireScope("exec:long_running");
-          return json(await controller.startProcess({ cmd: required(args.cmd, "cmd"), cwd: args.cwd, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
+          return json(await controller.startProcess({ workspaceId: args.workspaceId, cmd: required(args.cmd, "cmd"), cwd: args.cwd, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
         case "list":
           requireScope("exec:long_running");
           return json(await controller.listProcesses({ workspaceId: args.workspaceId, all: args.all }));
@@ -60,7 +60,7 @@ export function registerProcessTools(
           return json(await controller.stopProcess({ processId: required(args.processId, "processId") }));
         case "cleanup":
           requireScope("exec:long_running");
-          return json(await controller.cleanupProcesses({ processId: args.processId }));
+          return json(await controller.cleanupProcesses({ workspaceId: args.workspaceId, processId: args.processId }));
       }
       throw new PolicyDeniedError(`Unsupported exec.manage action: ${args.action}`);
     },
@@ -75,6 +75,7 @@ export function registerProcessTools(
     {
       action: z.enum(["list", "logs", "start", "stop", "restart", "detect_devserver"]).describe("Service operation to perform."),
       service: z.string().default("dev").describe("Workspace service name, usually dev unless a template defines sidecars."),
+      workspaceId: z.string().optional(),
       tail: z.number().int().min(1).max(5000).default(200),
       timeoutMs: z.number().int().min(100).max(10_000).default(2_000),
       approvalId: z.string().optional()
@@ -83,7 +84,7 @@ export function registerProcessTools(
       switch (args.action) {
         case "list":
           requireScope("service:read");
-          return json(await controller.listServices());
+          return json(await controller.listServices({ workspaceId: args.workspaceId }));
         case "logs":
           requireScope("service:read");
           return text((await controller.serviceLogs(args)) || "No logs available for this service yet.");
@@ -98,7 +99,7 @@ export function registerProcessTools(
           return json(await controller.restartService(args));
         case "detect_devserver":
           requireScope("service:read");
-          return json(await controller.detectDevServer({ timeoutMs: args.timeoutMs }));
+          return json(await controller.detectDevServer({ workspaceId: args.workspaceId, timeoutMs: args.timeoutMs }));
       }
       throw new PolicyDeniedError(`Unsupported service.manage action: ${args.action}`);
     },
@@ -114,6 +115,7 @@ export function registerProcessTools(
       action: z.enum(["list", "port_status", "verify", "open", "close"]).describe("Preview operation to perform."),
       port: z.number().int().min(1).max(65535).optional().describe("Container port to map or inspect, for example 5173 for Vite."),
       previewId: z.string().optional(),
+      workspaceId: z.string().optional(),
       timeoutMs: z.number().int().min(100).max(10_000).default(2_000),
       approvalId: z.string().optional()
     },
@@ -121,19 +123,19 @@ export function registerProcessTools(
       switch (args.action) {
         case "list":
           requireScope("preview:read");
-          return json(await controller.listPreviews());
+          return json(await controller.listPreviews({ workspaceId: args.workspaceId }));
         case "port_status":
           requireScope("preview:read");
-          return json(await controller.portStatus({ port: required(args.port, "port"), timeoutMs: args.timeoutMs }));
+          return json(await controller.portStatus({ workspaceId: args.workspaceId, port: required(args.port, "port"), timeoutMs: args.timeoutMs }));
         case "verify":
           requireScope("preview:read");
-          return json(await controller.verifyPreview({ port: args.port, timeoutMs: args.timeoutMs }));
+          return json(await controller.verifyPreview({ workspaceId: args.workspaceId, port: args.port, timeoutMs: args.timeoutMs }));
         case "open":
           requireScope("preview:open");
-          return json(await controller.openPreview({ port: required(args.port, "port") }));
+          return json(await controller.openPreview({ workspaceId: args.workspaceId, port: required(args.port, "port") }));
         case "close":
           requireScope("preview:open");
-          return json(await controller.closePreview({ previewId: args.previewId, port: args.port }));
+          return json(await controller.closePreview({ workspaceId: args.workspaceId, previewId: args.previewId, port: args.port }));
       }
       throw new PolicyDeniedError(`Unsupported preview.manage action: ${args.action}`);
     },
@@ -152,22 +154,23 @@ export function registerProcessTools(
       script: z.string().optional().describe("Package script name for run_script."),
       args: z.array(z.string()).default([]),
       dev: z.boolean().default(false),
+      workspaceId: z.string().optional(),
       approvalId: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
         case "detect":
           requireScope("deps:read");
-          return json(await controller.detectDependencies());
+          return json(await controller.detectDependencies({ workspaceId: args.workspaceId }));
         case "install":
           requireScope("deps:install");
-          return commandResult(controller, await controller.installDependencies({ packageManager: args.packageManager, approvalId: args.approvalId }));
+          return commandResult(controller, await controller.installDependencies({ workspaceId: args.workspaceId, packageManager: args.packageManager, approvalId: args.approvalId }));
         case "add":
           requireScope("deps:add");
-          return commandResult(controller, await controller.addDependency({ name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager, approvalId: args.approvalId }));
+          return commandResult(controller, await controller.addDependency({ workspaceId: args.workspaceId, name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager, approvalId: args.approvalId }));
         case "run_script":
           requireScope("exec:run");
-          return commandResult(controller, await controller.runPackageScript({ script: required(args.script, "script"), packageManager: args.packageManager, args: args.args, approvalId: args.approvalId }));
+          return commandResult(controller, await controller.runPackageScript({ workspaceId: args.workspaceId, script: required(args.script, "script"), packageManager: args.packageManager, args: args.args, approvalId: args.approvalId }));
       }
       throw new PolicyDeniedError(`Unsupported deps.manage action: ${args.action}`);
     },

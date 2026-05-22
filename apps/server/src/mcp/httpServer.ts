@@ -8,8 +8,10 @@ import type { Logger } from "../logging/logger.js";
 import { ALL_SCOPES } from "../policy/scopes.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 import { createMcpServer } from "./toolRegistry.js";
+import type { McpSessionState } from "./sessionController.js";
 
 type TransportMap = Record<string, StreamableHTTPServerTransport>;
+type SessionStateMap = Record<string, McpSessionState>;
 
 export interface HttpServerHandle {
   url: string;
@@ -18,6 +20,7 @@ export interface HttpServerHandle {
 
 export async function startHttpServer(controller: RuntimeController, config: RuntimeConfig, logger?: Logger): Promise<HttpServerHandle> {
   const transports: TransportMap = {};
+  const sessions: SessionStateMap = {};
   const oauth = config.oauthEnabled ? await createOAuthRuntime(config) : undefined;
   const requireBearer = config.oauthEnabled || !isLoopbackHost(config.httpHost) || Boolean(config.httpBearerToken);
   if (requireBearer && !config.httpBearerToken) {
@@ -75,7 +78,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
       if (req.method === "POST") {
         const scopes = await authenticateRequest({ req, res, config, oauth, requireBearer });
         if (!scopes) return;
-        await handlePost({ req, res, transports, controller, scopes, logger });
+        await handlePost({ req, res, transports, sessions, controller, scopes, logger });
         return;
       }
       if (req.method === "GET" || req.method === "DELETE") {
@@ -122,6 +125,7 @@ async function handlePost(input: {
   req: IncomingMessage;
   res: ServerResponse;
   transports: TransportMap;
+  sessions: SessionStateMap;
   controller: RuntimeController;
   scopes: string[];
   logger?: Logger;
@@ -131,19 +135,27 @@ async function handlePost(input: {
   let transport = sessionId ? input.transports[sessionId] : undefined;
 
   if (!transport && !sessionId && isInitializeRequest(body)) {
+    const sessionState: McpSessionState = {
+      currentWorkspaceId: (await input.controller.currentWorkspace().catch(() => undefined))?.id
+    };
     transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableJsonResponse: true,
       onsessioninitialized: (newSessionId) => {
+        sessionState.id = newSessionId;
         input.transports[newSessionId] = transport!;
+        input.sessions[newSessionId] = sessionState;
       }
     });
     transport.onclose = () => {
       const closedSessionId = transport?.sessionId;
-      if (closedSessionId) delete input.transports[closedSessionId];
+      if (closedSessionId) {
+        delete input.transports[closedSessionId];
+        delete input.sessions[closedSessionId];
+      }
     };
     input.logger?.debug("Initializing MCP session", { scopes: input.scopes });
-    await createMcpServer(input.controller, { scopes: input.scopes }, input.logger).connect(transport);
+    await createMcpServer(input.controller, { scopes: input.scopes }, input.logger, sessionState).connect(transport);
   }
 
   if (!transport) {

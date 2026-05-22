@@ -10,6 +10,7 @@ import type { RuntimeController } from "../runtime/runtimeController.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { ALL_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope } from "../policy/scopes.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
+import { createSessionRuntimeController, mcpSessionWorkspaceId, type McpSessionState } from "./sessionController.js";
 
 // Import categorized tool registers
 import { registerWorkspaceTools } from "./tools/workspace.js";
@@ -43,15 +44,18 @@ export interface McpAuthContext {
   scopes: string[];
 }
 
-export function createMcpServer(controller: RuntimeController, auth: McpAuthContext = { scopes: [...ALL_SCOPES] }, logger?: Logger): McpServer {
+export function createMcpServer(controller: RuntimeController, auth: McpAuthContext = { scopes: [...ALL_SCOPES] }, logger?: Logger, session?: McpSessionState): McpServer {
   const config = loadConfig();
+  const scopedController = session ? createSessionRuntimeController(controller, session) : controller;
   const server = new McpServer({
     name: "vynodea",
     version: "0.1.0"
   });
   (server as unknown as { authContext: McpAuthContext }).authContext = auth;
   (server as unknown as { logger?: Logger }).logger = logger;
-  (server as unknown as { runtimeController?: RuntimeController }).runtimeController = controller;
+  (server as unknown as { runtimeController?: RuntimeController }).runtimeController = scopedController;
+  (server as unknown as { baseRuntimeController?: RuntimeController }).baseRuntimeController = controller;
+  (server as unknown as { mcpSessionState?: McpSessionState }).mcpSessionState = session;
   const audit = new AuditLogger(config.auditLogPath);
   const toolProfile = (process.env.VYNODEA_TOOL_PROFILE ?? "compact").toLowerCase();
   const requireScope = (scope: RuntimeScope): void => {
@@ -60,13 +64,13 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     }
   };
 
-  registerWorkspaceTools(server, audit, controller, config, requireScope, toolProfile);
-  registerFsTools(server, audit, controller, config, requireScope, toolProfile);
-  registerGitTools(server, audit, controller, config, requireScope, toolProfile);
-  registerProcessTools(server, audit, controller, config, requireScope, toolProfile);
-  registerSecretsTools(server, audit, controller, config, requireScope, toolProfile);
-  registerBrowserTools(server, audit, controller, config, requireScope, toolProfile);
-  registerApprovalTools(server, audit, controller, config, requireScope, toolProfile);
+  registerWorkspaceTools(server, audit, scopedController, config, requireScope, toolProfile);
+  registerFsTools(server, audit, scopedController, config, requireScope, toolProfile);
+  registerGitTools(server, audit, scopedController, config, requireScope, toolProfile);
+  registerProcessTools(server, audit, scopedController, config, requireScope, toolProfile);
+  registerSecretsTools(server, audit, scopedController, config, requireScope, toolProfile);
+  registerBrowserTools(server, audit, scopedController, config, requireScope, toolProfile);
+  registerApprovalTools(server, audit, scopedController, config, requireScope, toolProfile);
 
   return server;
 }
@@ -82,6 +86,8 @@ export function registerTool(
 ): void {
   const logger = (server as unknown as { logger?: Logger }).logger;
   const controller = (server as unknown as { runtimeController?: RuntimeController }).runtimeController;
+  const baseController = (server as unknown as { baseRuntimeController?: RuntimeController }).baseRuntimeController ?? controller;
+  const session = (server as unknown as { mcpSessionState?: McpSessionState }).mcpSessionState;
   const requiredScope = TOOL_SCOPES[name];
   const authContext = (server as unknown as { authContext?: McpAuthContext }).authContext ?? { scopes: [...ALL_SCOPES] };
   const authorized = requiredScope ? hasScope(authContext.scopes, requiredScope) : false;
@@ -103,13 +109,14 @@ export function registerTool(
       const computedRisk = risk(args);
       logger?.info("MCP tool call", { tool: name, risk: computedRisk });
       logger?.verbose("MCP tool args", { tool: name, args });
+      const workspaceId = controller ? await mcpSessionWorkspaceId(baseController ?? controller, session, typeof args?.workspaceId === "string" ? args.workspaceId : undefined) : undefined;
       try {
         if (controller && !controllerHandlesApproval(name, args) && !name.startsWith("approval.") && name !== "approval.manage") {
           await controller.requireApprovalForRisk({
             approvalId: typeof args?.approvalId === "string" ? args.approvalId : undefined,
             action: name,
             risk: computedRisk,
-            workspaceId: typeof args?.workspaceId === "string" ? args.workspaceId : undefined,
+            workspaceId,
             request: args && typeof args === "object" ? args : {}
           });
         }
@@ -118,7 +125,7 @@ export function registerTool(
         await audit.record({
           tool: name,
           args,
-          workspaceId: typeof args?.workspaceId === "string" ? args.workspaceId : undefined,
+          workspaceId,
           risk: computedRisk,
           result: normalized.auditResult ?? "success",
           error: normalized.auditError
@@ -128,7 +135,7 @@ export function registerTool(
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const envelope = toolErrorEnvelope(error, name);
-        await audit.record({ tool: name, args, workspaceId: typeof args?.workspaceId === "string" ? args.workspaceId : undefined, risk: computedRisk, result: "error", error: message });
+        await audit.record({ tool: name, args, workspaceId, risk: computedRisk, result: "error", error: message });
         logger?.warn("MCP tool error", { tool: name, risk: computedRisk, message, blockedBy: envelope.blockedBy });
         return {
           isError: true,

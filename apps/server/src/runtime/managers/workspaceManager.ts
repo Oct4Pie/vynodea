@@ -115,7 +115,7 @@ export class WorkspaceManager {
     return this.sourceStatusManager.sourceStatus(input);
   }
 
-  async detectDependencies(): Promise<{
+  async detectDependencies(input: { workspaceId?: string } = {}): Promise<{
     packageManager: string;
     evidence: string[];
     availableOnPath: boolean;
@@ -123,10 +123,10 @@ export class WorkspaceManager {
     scripts?: string[];
     knownIssues?: string[];
   }> {
-    return this.sourceStatusManager.detectDependencies();
+    return this.sourceStatusManager.detectDependencies(input);
   }
 
-  async installDependencies(input: { packageManager?: string; approvalId?: string } = {}): Promise<ExecResult> {
+  async installDependencies(input: { packageManager?: string; approvalId?: string; workspaceId?: string } = {}): Promise<ExecResult> {
     return this.sourceStatusManager.installDependencies(input);
   }
 
@@ -135,6 +135,7 @@ export class WorkspaceManager {
     dev?: boolean;
     packageManager?: string;
     approvalId?: string;
+    workspaceId?: string;
   }): Promise<ExecResult> {
     return this.sourceStatusManager.addDependency(input);
   }
@@ -144,6 +145,7 @@ export class WorkspaceManager {
     packageManager?: string;
     args?: string[];
     approvalId?: string;
+    workspaceId?: string;
   }): Promise<ExecResult> {
     return this.sourceStatusManager.runPackageScript(input);
   }

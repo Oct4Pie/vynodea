@@ -55,8 +55,9 @@ export class ProcessManager {
     return result;
   }
 
-  async startProcess(input: Omit<ExecInput, "workspaceId">): Promise<ManagedProcess> {
-    const workspace = await this.controller.currentWorkspace();
+  async startProcess(input: Omit<ExecInput, "workspaceId"> & { workspaceId?: string }): Promise<ManagedProcess> {
+    const state = await this.controller.store.read();
+    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
     const cmd = normalizePackageManagerCommand(input.cmd);
     assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
     const risk = classifyCommandRisk(cmd);
