@@ -3,6 +3,7 @@ import {
   sendJson,
   sendText,
   readJson,
+  requiredString,
 } from "../dashboardServer.js";
 
 export async function handleProcessRoutes(ctx: AdminRequestContext): Promise<boolean> {
@@ -16,7 +17,7 @@ export async function handleProcessRoutes(ctx: AdminRequestContext): Promise<boo
 
   if (req.method === "POST" && url.pathname === "/admin/processes/cleanup") {
     const body = (await readJson(req).catch(() => ({}))) as Record<string, unknown>;
-    sendJson(res, 200, await controller.cleanupProcesses({ processId: typeof body.processId === "string" ? body.processId : undefined }));
+    sendJson(res, 200, await controller.cleanupProcesses({ workspaceId: requiredString(body.workspaceId ?? url.searchParams.get("workspaceId"), "workspaceId"), processId: typeof body.processId === "string" ? body.processId : undefined }));
     return true;
   }
 
@@ -26,7 +27,7 @@ export async function handleProcessRoutes(ctx: AdminRequestContext): Promise<boo
     sendText(
       res,
       200,
-      await controller.processLogs({ processId: decodeURIComponent(processLogsMatch[1]), maxBytes: Number.isFinite(maxBytes) ? maxBytes : 100_000 }),
+      await controller.processLogs({ workspaceId: requiredString(url.searchParams.get("workspaceId"), "workspaceId"), processId: decodeURIComponent(processLogsMatch[1]), maxBytes: Number.isFinite(maxBytes) ? maxBytes : 100_000 }),
       "text/plain; charset=utf-8"
     );
     return true;
@@ -34,7 +35,8 @@ export async function handleProcessRoutes(ctx: AdminRequestContext): Promise<boo
 
   const processStopMatch = url.pathname.match(/^\/admin\/processes\/([^/]+)\/stop$/);
   if (req.method === "POST" && processStopMatch) {
-    sendJson(res, 200, await controller.stopProcess({ processId: decodeURIComponent(processStopMatch[1]) }));
+    const body = (await readJson(req).catch(() => ({}))) as Record<string, unknown>;
+    sendJson(res, 200, await controller.stopProcess({ workspaceId: requiredString(body.workspaceId ?? url.searchParams.get("workspaceId"), "workspaceId"), processId: decodeURIComponent(processStopMatch[1]) }));
     return true;
   }
 

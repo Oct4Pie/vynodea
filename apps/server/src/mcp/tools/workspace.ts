@@ -27,9 +27,9 @@ export function registerWorkspaceTools(
     server,
     audit,
     "workspace.manage",
-    "Manage workspace lifecycle and recovery. Use this for creating or switching workspaces, checking the current workspace, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
+    "Manage workspace lifecycle and recovery. Use this for creating workspaces, attaching this MCP session to a workspace, checking the session attachment, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["list", "current", "create", "switch", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_doctor", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "maintenance_update", "maintenance_run", "maintenance_log", "setup_clear_cache", "setup_cache_list", "setup_cache_prune", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
+      action: z.enum(["list", "attached", "create", "attach", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_doctor", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "maintenance_update", "maintenance_run", "maintenance_log", "setup_clear_cache", "setup_cache_list", "setup_cache_prune", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
@@ -56,15 +56,15 @@ export function registerWorkspaceTools(
         case "list":
           requireScope("workspace:read");
           return json(await controller.listWorkspaces());
-        case "current":
+        case "attached":
           requireScope("workspace:read");
-          return json(await controller.currentWorkspace());
+          return json(await controller.workspaceAttachmentStatus());
         case "create":
           requireScope("workspace:create");
           return json(await controller.createWorkspace({ name: required(args.name, "name"), projectName: args.projectName, template: args.template }));
-        case "switch":
-          requireScope("workspace:switch");
-          return json(await controller.switchWorkspace(required(args.workspace ?? args.workspaceId, "workspace")));
+        case "attach":
+          requireScope("workspace:attach");
+          return json(await controller.attachWorkspace(required(args.workspace ?? args.workspaceId, "workspace")));
         case "status":
           requireScope("workspace:read");
           return json(await controller.status(args.workspaceId));
@@ -168,7 +168,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.create",
-      "Create a new Docker-backed workspace and make it active.",
+      "Create a new Docker-backed workspace and attach this MCP session to it.",
       {
         name: z.string().min(1).max(80),
         projectName: z.string().min(1).max(80).optional(),
@@ -180,21 +180,21 @@ export function registerWorkspaceTools(
     registerTool(
       server,
       audit,
-      "workspace.switch",
-      "Switch the active workspace by id, name, or slug.",
+      "workspace.attach",
+      "Attach a workspace by id, name, or slug.",
       {
         workspace: z.string().min(1)
       },
-      async (args) => json(await controller.switchWorkspace(args.workspace))
+      async (args) => json(await controller.attachWorkspace(args.workspace))
     );
 
-    registerTool(server, audit, "workspace.current", "Return the active workspace.", {}, async () => json(await controller.currentWorkspace()));
+    registerTool(server, audit, "workspace.attached", "Return the workspace attached to this MCP session, or detached status.", {}, async () => json(await controller.workspaceAttachmentStatus()));
 
     registerTool(
       server,
       audit,
       "workspace.status",
-      "Inspect the active or selected workspace runtime status.",
+      "Inspect workspace runtime status. Pass workspaceId or attach this MCP session first.",
       {
         workspaceId: z.string().optional(),
         approvalId: z.string().optional()
@@ -218,7 +218,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.start",
-      "Start the active or selected workspace container.",
+      "Start a workspace container. Pass workspaceId or attach this MCP session first.",
       {
         workspaceId: z.string().optional(),
         approvalId: z.string().optional()
@@ -231,7 +231,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.stop",
-      "Stop the active or selected workspace container.",
+      "Stop a workspace container. Pass workspaceId or attach this MCP session first.",
       {
         workspaceId: z.string().optional(),
         approvalId: z.string().optional()
@@ -244,7 +244,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.recreate",
-      "Recreate the active or selected dev container from the current workspace image/cache.",
+      "Recreate a dev container from the workspace image/cache. Pass workspaceId or attach this MCP session first.",
       {
         workspaceId: z.string().optional(),
         approvalId: z.string().optional()
@@ -257,7 +257,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.setup_run",
-      "Run the active or selected workspace setup script now.",
+      "Run the attached workspace setup script now.",
       {
         workspaceId: z.string().optional(),
         approvalId: z.string().optional()
@@ -283,7 +283,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.setup_clear_cache",
-      "Clear the active or selected workspace setup cache image.",
+      "Clear the attached workspace setup cache image.",
       {
         workspaceId: z.string().optional(),
         approvalId: z.string().optional()
@@ -317,7 +317,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.profile",
-      "Inspect or update the active or selected workspace runtime profile: image, network policy, runtime env, setup package presets, and setup secret names.",
+      "Inspect or update the attached workspace runtime profile: image, network policy, runtime env, setup package presets, and setup secret names.",
       {
         workspaceId: z.string().optional(),
         runtimeImage: z.string().optional(),
@@ -346,7 +346,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.archive",
-      "Archive the active or selected workspace without deleting files.",
+      "Archive the attached workspace without deleting files.",
       {
         workspaceId: z.string().optional(),
         approvalId: z.string().optional()
@@ -372,7 +372,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.snapshots",
-      "List snapshots for the active or selected workspace.",
+      "List snapshots for the attached workspace.",
       {
         workspaceId: z.string().optional()
       },
@@ -383,7 +383,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.snapshot",
-      "Create a filesystem snapshot for the active or selected workspace.",
+      "Create a filesystem snapshot for the attached workspace.",
       {
         workspaceId: z.string().optional(),
         label: z.string().min(1).max(120).optional(),

@@ -15,7 +15,7 @@ This repo is at a reasonable local MVP boundary.
 - Docker-backed isolated workspaces.
 - SQLite runtime state.
 - Audit JSONL logging.
-- Workspace create/list/switch/start/stop/archive/delete.
+- Workspace create/list/attach/start/stop/archive/delete.
 - Workspace snapshot/list/restore with approval-gated rollback.
 - Workspace storage accounting and configurable repo quota enforcement for controller-managed file writes.
 - Template-seeded workspaces with starter `.gitignore` files for dependency caches, build output, and runtime noise.
@@ -44,7 +44,7 @@ This repo is at a reasonable local MVP boundary.
 - No GitHub tokens or Git remotes are exposed to agent workspaces prepared from GitHub repo sources.
 - Workspace containers run as non-root with dropped capabilities.
 - Paths are workspace-relative and symlink escapes are blocked.
-- Process listing defaults to the active workspace; cross-workspace listing is explicit.
+- Process listing requires an explicit workspace or an MCP session attachment; cross-workspace listing is explicit.
 - Recursive deletes, workspace deletes, and git restore require approval.
 - Blocked command patterns include Docker, Podman, mount, nsenter, sudo, and privileged container flags.
 - Offline network policy blocks outbound network commands, package manager commands, dependency tools, and previews.

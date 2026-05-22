@@ -22,13 +22,13 @@ import {
 import { loadCloudProfile } from "../cloudProfile.js";
 
 export function registerGitCommands(program: Command): void {
-  const gitCli = program.command("git").description("Manage Git state for the active workspace.");
+  const gitCli = program.command("git").description("Manage Git state for a workspace.");
   const gitStashCli = gitCli.command("stash").description("Save, inspect, apply, and drop workspace stashes.");
 
   gitStashCli
     .command("push")
     .alias("save")
-    .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+    .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--message <message>", "Stash message")
     .option("--include-untracked", "Include untracked files")
     .option("--json", "Print JSON output")
@@ -44,7 +44,7 @@ export function registerGitCommands(program: Command): void {
   gitStashCli
     .command("list")
     .alias("ls")
-    .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+    .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--json", "Print JSON output")
     .description("List git stashes for the workspace.")
     .action(async (options: { workspace?: string; json?: boolean }) => {
@@ -58,7 +58,7 @@ export function registerGitCommands(program: Command): void {
   gitStashCli
     .command("show")
     .argument("[ref]", "Stash ref", "stash@{0}")
-    .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+    .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--max-bytes <bytes>", "Maximum output bytes", "1000000")
     .description("Show a stash patch.")
     .action(async (ref: string, options: { workspace?: string; maxBytes: string }) => {
@@ -70,7 +70,7 @@ export function registerGitCommands(program: Command): void {
   gitStashCli
     .command("pop")
     .argument("[ref]", "Stash ref", "stash@{0}")
-    .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+    .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .description("Apply and remove a git stash.")
     .action(async (ref: string, options: { workspace?: string }) => {
       const controller = createCliRuntimeController();
@@ -81,7 +81,7 @@ export function registerGitCommands(program: Command): void {
   gitStashCli
     .command("drop")
     .argument("[ref]", "Stash ref", "stash@{0}")
-    .option("--workspace <workspace>", "Workspace id, name, or slug. Defaults to active workspace")
+    .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .description("Delete a git stash without applying it.")
     .action(async (ref: string, options: { workspace?: string }) => {
       const controller = createCliRuntimeController();
@@ -273,7 +273,7 @@ export function registerGitCommands(program: Command): void {
 
   github
     .command("refresh")
-    .option("--workspace <id>", "Workspace id. Defaults to active workspace")
+    .requiredOption("--workspace <id>", "Workspace id")
     .option("--local-changes <mode>", "How to handle local changes: fail, stash, discard, or draft", "fail")
     .option("--auth-token <token>", "Short-lived app-layer token used for this fetch only")
     .option("--cloud", "Use a short-lived token from the central Vynodea GitHub App")
@@ -288,7 +288,7 @@ export function registerGitCommands(program: Command): void {
 
   github
     .command("source-status")
-    .option("--workspace <id>", "Workspace id. Defaults to active workspace")
+    .requiredOption("--workspace <id>", "Workspace id")
     .option("--json", "Print JSON output")
     .description("Show GitHub source, refresh safety, stashes, and PR draft state for a workspace.")
     .action(async (options: { workspace?: string; json?: boolean }) => {
@@ -302,7 +302,7 @@ export function registerGitCommands(program: Command): void {
 
   githubPrDraft
     .command("list")
-    .option("--workspace <id>", "Workspace id. Defaults to active workspace")
+    .requiredOption("--workspace <id>", "Workspace id")
     .option("--all", "List drafts for all workspaces")
     .description("List local and published PR draft records.")
     .action(async (options: { workspace?: string; all?: boolean }) => {
@@ -336,7 +336,7 @@ export function registerGitCommands(program: Command): void {
     .option("--branch <branch>", "Update suggested PR branch name")
     .option("--target-branch <branch>", "Update target branch")
     .option("--path <path...>", "Workspace-relative paths to include. Omit to keep existing scope.")
-    .description("Refresh a local PR draft's stored diff from current workspace changes.")
+    .description("Refresh a local PR draft's stored diff from workspace changes.")
     .action(async (draftId: string, options: { title?: string; description?: string; branch?: string; targetBranch?: string; path?: string[] }) => {
       const controller = createCliRuntimeController();
       console.log(JSON.stringify(await controller.updatePullRequestDraft({
@@ -353,7 +353,7 @@ export function registerGitCommands(program: Command): void {
     .command("create")
     .requiredOption("--title <title>", "Draft title")
     .option("--description <description>", "Draft description", "")
-    .option("--workspace <id>", "Workspace id. Defaults to active workspace")
+    .requiredOption("--workspace <id>", "Workspace id")
     .option("--branch <branch>", "Suggested PR branch name")
     .option("--target-branch <branch>", "Target branch")
     .option("--source-repo <repo>", "Source repo label, for example owner/repo")

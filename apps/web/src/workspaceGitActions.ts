@@ -4,7 +4,7 @@ import { errorMessage } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
 export interface WorkspaceGitActionDeps {
-  currentWorkspaceId: string | null | undefined;
+  routeWorkspaceId: string | null | undefined;
   refs: JsonRecord;
   withLoading: (target: LoadingTarget, asyncFn: () => Promise<unknown>, actionKey?: string) => Promise<unknown>;
   actionLockKey: (action: string, ...parts: unknown[]) => string;
@@ -25,12 +25,12 @@ export async function commitWorkspace(event: SubmitEvent, deps: WorkspaceGitActi
   const paths = pathsRaw ? pathsRaw.split(",").map((s) => s.trim()).filter(Boolean) : undefined;
   try {
     await deps.withLoading(button, async () => {
-      await postJson(`/admin/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/git-commit`, { message, paths });
-      deps.clearSourceStatus?.(deps.currentWorkspaceId);
+      await postJson(`/admin/workspaces/${encodeURIComponent(String(deps.routeWorkspaceId))}/git-commit`, { message, paths });
+      deps.clearSourceStatus?.(deps.routeWorkspaceId);
       deps.toast("Changes committed.", "success");
       form.reset();
-      await deps.renderGitTab(deps.currentWorkspaceId);
-    }, deps.actionLockKey("workspace-commit", deps.currentWorkspaceId, "single"));
+      await deps.renderGitTab(deps.routeWorkspaceId);
+    }, deps.actionLockKey("workspace-commit", deps.routeWorkspaceId, "single"));
   } catch (error) {
     deps.toast(errorMessage(error), "error");
   }
@@ -46,12 +46,12 @@ export async function commitAllWorkspace(deps: WorkspaceGitActionDeps): Promise<
     await deps.withLoading(
       byId("ws-commit-all"),
       async () => {
-        await postJson(`/admin/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/git-commit`, { message: message.trim(), includeUntracked: true });
-        deps.clearSourceStatus?.(deps.currentWorkspaceId);
+        await postJson(`/admin/workspaces/${encodeURIComponent(String(deps.routeWorkspaceId))}/git-commit`, { message: message.trim(), includeUntracked: true });
+        deps.clearSourceStatus?.(deps.routeWorkspaceId);
         deps.toast("All changes committed.", "success");
-        await deps.renderGitTab(deps.currentWorkspaceId);
+        await deps.renderGitTab(deps.routeWorkspaceId);
       },
-      deps.actionLockKey("workspace-commit", deps.currentWorkspaceId, "all")
+      deps.actionLockKey("workspace-commit", deps.routeWorkspaceId, "all")
     );
   } catch (error) {
     deps.toast(errorMessage(error), "error");
@@ -63,12 +63,12 @@ export async function refreshOriginWorkspace(deps: WorkspaceGitActionDeps): Prom
     const select = deps.refs.wsRefreshLocalChanges as HTMLSelectElement | undefined;
     const localChanges = select?.value || "fail";
     await deps.postAndRefresh(
-      `/admin/github/workspaces/${encodeURIComponent(String(deps.currentWorkspaceId))}/refresh`,
+      `/admin/github/workspaces/${encodeURIComponent(String(deps.routeWorkspaceId))}/refresh`,
       { localChanges },
       "Refreshed from the connected GitHub source. Raw git remotes stay unavailable in the workspace."
     );
-    deps.clearSourceStatus?.(deps.currentWorkspaceId);
-    await deps.renderGitTab(deps.currentWorkspaceId);
+    deps.clearSourceStatus?.(deps.routeWorkspaceId);
+    await deps.renderGitTab(deps.routeWorkspaceId);
   } catch (error) {
     deps.toast(errorMessage(error), "error");
   }
@@ -76,7 +76,8 @@ export async function refreshOriginWorkspace(deps: WorkspaceGitActionDeps): Prom
 
 export async function loadWorkspaceDiff(deps: WorkspaceGitActionDeps): Promise<void> {
   await deps.withLoading(deps.refs.wsLoadDiff, async () => {
-    const text = await fetchText("/admin/diff");
+    if (!deps.routeWorkspaceId) throw new Error("Open a workspace route before loading a diff.");
+    const text = await fetchText(`/admin/diff?workspaceId=${encodeURIComponent(String(deps.routeWorkspaceId))}`);
     deps.renderWorkspaceDiff(text || "");
   });
 }

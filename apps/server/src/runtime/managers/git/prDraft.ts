@@ -22,6 +22,7 @@ export class PrDraftManager {
   constructor(private readonly controller: RuntimeController) {}
 
   private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    if (!workspaceId) throw new PolicyDeniedError("workspaceId is required.");
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
@@ -37,7 +38,7 @@ export class PrDraftManager {
     sourceRepo?: string;
   }): Promise<PullRequestDraft & { diff: string; warnings: string[]; lifecycleStatus: "local_draft" | "published"; includedPaths?: string[]; excludedPaths: string[]; headSha: string }> {
     const state = await this.controller.store.read();
-    const workspace = input.workspaceId ? this.findWorkspace(state, input.workspaceId) : await this.controller.currentWorkspace();
+    const workspace = this.findWorkspace(state, input.workspaceId);
     await ensureRuntimeGitExcludes(workspace.repoPath);
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
     const repoSource = workspaceSource ? state.githubRepoSources.find((source) => source.id === workspaceSource.repoSourceId) : undefined;
@@ -95,8 +96,9 @@ export class PrDraftManager {
   async listPullRequestDrafts(input: { workspaceId?: string; all?: boolean } = {}): Promise<PullRequestDraft[]> {
     const state = await this.controller.store.read();
     if (input.all) return state.pullRequestDrafts;
-    const workspaceId = input.workspaceId ?? state.currentWorkspaceId;
-    return state.pullRequestDrafts.filter((draft) => !workspaceId || draft.workspaceId === workspaceId);
+    const workspaceId = input.workspaceId;
+    if (!workspaceId) throw new PolicyDeniedError("workspaceId is required.");
+    return state.pullRequestDrafts.filter((draft) => draft.workspaceId === workspaceId);
   }
 
   async getPullRequestDraft(input: { draftId: string }): Promise<PullRequestDraft & { diff: string; warnings: string[]; lifecycleStatus: "local_draft" | "published"; includedPaths?: string[]; excludedPaths: string[]; headSha?: string }> {

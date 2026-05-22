@@ -26,7 +26,7 @@ export function registerGitTools(
     server,
     audit,
     "git.manage",
-    "Inspect and make local git changes inside the active workspace. Use status/diff/branch for read-only context and commit for local commits. Restore is destructive and high risk; push and remote-changing operations are intentionally not exposed here.",
+    "Inspect and make local git changes inside the attached workspace. Use status/diff/branch for read-only context and commit for local commits. Restore is destructive and high risk; push and remote-changing operations are intentionally not exposed here.",
     {
       action: z.enum(["status", "diff", "branch", "checkout", "commit", "restore", "stash", "stash_list", "stash_show", "stash_pop", "stash_drop", "log", "show"]).describe("Git operation to perform."),
       branch: z.string().optional().describe("Local branch name for checkout."),
@@ -194,13 +194,13 @@ export function registerGitTools(
   );
 
   if (toolProfile !== "compact") {
-    registerTool(server, audit, "git.status", "Return git status for the active workspace.", {}, async () => text(await controller.gitStatus()));
+    registerTool(server, audit, "git.status", "Return git status for the attached workspace.", {}, async () => text(await controller.gitStatus()));
 
     registerTool(
       server,
       audit,
       "git.diff",
-      "Return git diff for the active workspace. Optional path limits the diff to one workspace-relative file or directory.",
+      "Return git diff for the attached workspace. Optional path limits the diff to one workspace-relative file or directory.",
       {
         path: z.string().optional(),
         maxOutputChars: z.number().int().min(1).optional()

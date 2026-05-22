@@ -1,7 +1,7 @@
 export const DEFAULT_AI_SCOPES = [
   "workspace:read",
   "workspace:create",
-  "workspace:switch",
+  "workspace:attach",
   "workspace:start",
   "workspace:stop",
   "fs:read",
@@ -64,12 +64,12 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "network.manage": "network:read",
 
   "workspace.list": "workspace:read",
-  "workspace.current": "workspace:read",
+  "workspace.attached": "workspace:read",
   "workspace.status": "workspace:read",
   "workspace.profile": "workspace:read",
   "workspace.storage": "workspace:read",
   "workspace.create": "workspace:create",
-  "workspace.switch": "workspace:switch",
+  "workspace.attach": "workspace:attach",
   "workspace.start": "workspace:start",
   "workspace.stop": "workspace:stop",
   "workspace.recreate": "workspace:start",

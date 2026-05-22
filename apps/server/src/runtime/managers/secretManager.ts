@@ -19,6 +19,7 @@ export class SecretManager {
   constructor(private readonly controller: RuntimeController) {}
 
   private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    if (!workspaceId) throw new PolicyDeniedError("workspaceId is required.");
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
@@ -26,13 +27,13 @@ export class SecretManager {
 
   async listSecrets(input: { workspaceId?: string } = {}): Promise<SecretMetadata[]> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     return this.controller.secrets.list(workspace.id);
   }
 
   async setSecret(input: { workspaceId?: string; name: string; value: string; approvalId?: string }): Promise<SecretMetadata> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     assertSecretName(input.name);
     await this.controller.approval.requireApprovalForRisk({
       approvalId: input.approvalId,
@@ -52,7 +53,7 @@ export class SecretManager {
 
   async deleteSecret(input: { workspaceId?: string; name: string; approvalId?: string }): Promise<{ ok: true; workspaceId: string; name: string; removed: boolean }> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     assertSecretName(input.name);
     await this.controller.approval.requireApprovalForRisk({
       approvalId: input.approvalId,
@@ -84,13 +85,14 @@ export class SecretManager {
     approvalId?: string;
   }): Promise<ExecResult & { usedSecrets: string[] }> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     assertSecretName(input.name);
     const envName = input.envName ?? input.name;
     assertEnvName(envName);
     const secret = await this.controller.secrets.get(workspace.id, input.name);
     if (!secret) throw new NotFoundError(`Secret not found: ${input.name}`);
     const result = await this.controller.exec({
+      workspaceId: workspace.id,
       cmd: input.cmd,
       cwd: input.cwd,
       timeoutMs: input.timeoutMs,

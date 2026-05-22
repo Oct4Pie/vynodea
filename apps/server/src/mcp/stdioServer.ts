@@ -5,7 +5,7 @@ import type { RuntimeController } from "../runtime/runtimeController.js";
 
 export async function startStdioServer(controller: RuntimeController, logger?: Logger): Promise<void> {
   logger?.info("Starting MCP stdio server");
-  const server = createMcpServer(controller, undefined, logger);
+  const server = createMcpServer(controller, undefined, logger, {});
   const transport = new StdioServerTransport();
   await server.connect(transport);
   logger?.info("MCP stdio server connected");

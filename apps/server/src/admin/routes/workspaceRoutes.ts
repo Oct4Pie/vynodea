@@ -30,12 +30,11 @@ export async function handleWorkspaceRoutes(ctx: AdminRequestContext): Promise<b
     return true;
   }
 
-  const workspaceActionMatch = url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/(switch|start|stop)$/);
+  const workspaceActionMatch = url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/(start|stop)$/);
   if (req.method === "POST" && workspaceActionMatch) {
     const workspaceId = decodeURIComponent(workspaceActionMatch[1]);
     const action = workspaceActionMatch[2];
-    if (action === "switch") sendJson(res, 200, await controller.switchWorkspace(workspaceId));
-    else if (action === "start") sendJson(res, 200, await controller.startWorkspace(workspaceId));
+    if (action === "start") sendJson(res, 200, await controller.startWorkspace(workspaceId));
     else sendJson(res, 200, await controller.stopWorkspace(workspaceId));
     return true;
   }

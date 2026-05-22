@@ -916,10 +916,6 @@ select:focus {
   box-shadow: var(--shadow-md);
   transform: translateY(-2px);
 }
-.workspace-card.active {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 2px var(--primary-soft), var(--shadow-md);
-}
 .workspace-card-header {
   display: flex;
   align-items: center;
@@ -1421,34 +1417,34 @@ code {
 }
 
 /* Active workspace mini card */
-.active-workspace-mini {
+.open-workspace-mini {
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
   padding: var(--space-md);
 }
-.active-workspace-mini .mini-header {
+.open-workspace-mini .mini-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-sm);
 }
-.active-workspace-mini .mini-header strong {
+.open-workspace-mini .mini-header strong {
   font-size: 1rem;
 }
-.active-workspace-mini .mini-meta {
+.open-workspace-mini .mini-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
 }
-.active-workspace-mini .mini-path {
+.open-workspace-mini .mini-path {
   font-family: var(--font-mono);
   font-size: 0.78rem;
   color: var(--text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.active-workspace-mini .mini-actions {
+.open-workspace-mini .mini-actions {
   display: flex;
   gap: 0.35rem;
   margin-top: var(--space-xs);

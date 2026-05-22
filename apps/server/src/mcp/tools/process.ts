@@ -110,7 +110,7 @@ export function registerProcessTools(
     server,
     audit,
     "preview.manage",
-    "Open, list, close, and verify local preview URLs for services in the active workspace. Use port_status or verify when a dev server restarts, because host ports can change. Public previews are not created by this tool; it only exposes local runtime URLs.",
+    "Open, list, close, and verify local preview URLs for services in the attached workspace. Use port_status or verify when a dev server restarts, because host ports can change. Public previews are not created by this tool; it only exposes local runtime URLs.",
     {
       action: z.enum(["list", "port_status", "verify", "open", "close"]).describe("Preview operation to perform."),
       port: z.number().int().min(1).max(65535).optional().describe("Container port to map or inspect, for example 5173 for Vite."),
@@ -182,7 +182,7 @@ export function registerProcessTools(
       server,
       audit,
       "exec.run",
-      "Run a bounded command in the active workspace container.",
+      "Run a bounded command in the attached workspace container.",
       {
         cmd: z.string().min(1),
         cwd: z.string().default("."),
@@ -200,7 +200,7 @@ export function registerProcessTools(
       server,
       audit,
       "exec.start",
-      "Start a long-running command in the active workspace container and write logs to the workspace runtime log directory.",
+      "Start a long-running command in the attached workspace container and write logs to the workspace runtime log directory.",
       {
         cmd: z.string().min(1),
         cwd: z.string().default("."),
@@ -216,7 +216,7 @@ export function registerProcessTools(
       server,
       audit,
       "exec.list",
-      "List tracked long-running processes. Defaults to the active workspace.",
+      "List tracked long-running processes. Uses the attached workspace.",
       {
         workspaceId: z.string().optional(),
         all: z.boolean().default(false)
@@ -254,7 +254,7 @@ export function registerProcessTools(
       server,
       audit,
       "exec.cleanup",
-      "Reconcile and clean up tracked long-running processes for the active workspace or a specific process id.",
+      "Reconcile and clean up tracked long-running processes for the attached workspace or a specific process id.",
       {
         processId: z.string().min(1).optional()
       },
@@ -262,7 +262,7 @@ export function registerProcessTools(
       () => "medium"
     );
 
-    registerTool(server, audit, "service.list", "List services in the active workspace.", {}, async () => json(await controller.listServices()));
+    registerTool(server, audit, "service.list", "List services in the attached workspace.", {}, async () => json(await controller.listServices()));
 
     registerTool(
       server,
@@ -323,7 +323,7 @@ export function registerProcessTools(
       async (args) => json(await controller.detectDevServer(args))
     );
 
-    registerTool(server, audit, "preview.list", "List previews for the active workspace.", {}, async () => json(await controller.listPreviews()));
+    registerTool(server, audit, "preview.list", "List previews for the attached workspace.", {}, async () => json(await controller.listPreviews()));
 
     registerTool(
       server,
@@ -376,7 +376,7 @@ export function registerProcessTools(
       () => "medium"
     );
 
-    registerTool(server, audit, "deps.detect", "Detect the active workspace dependency manager.", {}, async () => json(await controller.detectDependencies()));
+    registerTool(server, audit, "deps.detect", "Detect the attached workspace dependency manager.", {}, async () => json(await controller.detectDependencies()));
 
     registerTool(
       server,

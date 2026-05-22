@@ -32,7 +32,7 @@ import type { WorkspaceActionDeps } from "./workspaceActions.js";
 import type { WorkspaceGitActionDeps } from "./workspaceGitActions.js";
 import type { WorkspacePanelDeps } from "./workspacePanels.js";
 import type { WorkspaceRenderDeps } from "./workspaces.js";
-import { renderActiveWorkspaceCard, renderTemplates, renderWorkspaces } from "./workspaces.js";
+import { renderOpenWorkspaceCard, renderTemplates, renderWorkspaces } from "./workspaces.js";
 import { findExistingWorkspace } from "./workspaceIdentity.js";
 import { renderWsGithubSource, renderWsPrDraftDetail, renderWsPrDrafts, renderWsPreviews, renderWsProcesses, renderWsServices } from "./workspacePanels.js";
 import type { ButtonLike, DomChild, JsonRecord, LoadingTarget, RouteScreen } from "./types.js";
@@ -41,7 +41,7 @@ const state: JsonRecord = {
   summary: null,
   approvalSecret: sessionStorage.getItem("vynodea.approvalSecret") ?? "",
   currentScreen: "overview",
-  currentWorkspaceId: null,
+  routeWorkspaceId: null,
   currentTab: "overview",
   selectedPrDraftId: null,
   selectedPrDraft: null,
@@ -80,7 +80,7 @@ const refs: JsonRecord = {
   setupList: byId("setup-list"),
   clientSetupState: byId("client-setup-state"),
   clientSetupCards: byId("client-setup-cards"),
-  activeWorkspaceCard: byId("active-workspace-card"),
+  openWorkspaceCard: byId("open-workspace-card"),
   recentAudit: byId("recent-audit"),
   recentAuditCount: byId("recent-audit-count"),
   workspaceCount: byId("workspace-count"),
@@ -243,7 +243,7 @@ function approvalRenderDeps(): ApprovalRenderDeps {
 function workspacePanelDeps(): WorkspacePanelDeps {
   return {
     refs,
-    workspaceId: state.currentWorkspaceId,
+    workspaceId: state.routeWorkspaceId,
     withLoading,
     actionLockKey,
     loadProcessLogs: (processId) => loadProcessLogsAction(processId, workspaceActionDeps()),
@@ -265,7 +265,7 @@ function workspacePanelDeps(): WorkspacePanelDeps {
     },
     deletePrDraft: async (draftId: string, target?: LoadingTarget) => {
       const draft = state.selectedPrDraft ?? (state.summary?.prDrafts ?? []).find((item: JsonRecord) => item.id === draftId);
-      const workspaceId = draft?.workspaceId ?? state.currentWorkspaceId;
+      const workspaceId = draft?.workspaceId ?? state.routeWorkspaceId;
       const title = draft?.title ? ` "${draft.title}"` : "";
       if (!(await confirmAction({ title: `Delete PR draft${title}?`, message: "This removes the local draft and stored diff. Published pull requests are not affected.", confirmLabel: "Delete draft", tone: "danger" }))) {
         return;
@@ -294,7 +294,7 @@ function workspacePanelDeps(): WorkspacePanelDeps {
     selectedPrDraftLoadingId: state.selectedPrDraftLoadingId,
     renderPrDraftDiff: (draft: JsonRecord, target: HTMLElement) => renderWorkspaceDiff(String(draft.diff ?? ""), {
       target,
-      workspaceId: draft.workspaceId ?? state.currentWorkspaceId,
+      workspaceId: draft.workspaceId ?? state.routeWorkspaceId,
       copyText,
       fetchText,
       toast
@@ -303,12 +303,12 @@ function workspacePanelDeps(): WorkspacePanelDeps {
 }
 
 function workspaceActionDeps(): WorkspaceActionDeps {
-  return { postAndRefresh, setOutput, navigate, withLoading, actionLockKey };
+  return { workspaceId: state.routeWorkspaceId, postAndRefresh, setOutput, navigate, withLoading, actionLockKey };
 }
 
 function prDraftActionDeps() {
   return {
-    currentWorkspaceId: state.currentWorkspaceId,
+    routeWorkspaceId: state.routeWorkspaceId,
     withLoading,
     toast,
     loadSummary,
@@ -318,7 +318,7 @@ function prDraftActionDeps() {
 
 function workspaceGitActionDeps(): WorkspaceGitActionDeps {
   return {
-    currentWorkspaceId: state.currentWorkspaceId,
+    routeWorkspaceId: state.routeWorkspaceId,
     refs,
     withLoading,
     actionLockKey,
@@ -327,7 +327,7 @@ function workspaceGitActionDeps(): WorkspaceGitActionDeps {
     renderGitTab,
     renderWorkspaceDiff: (text: string) => renderWorkspaceDiff(text, {
       target: refs.wsDiffOutput,
-      workspaceId: state.currentWorkspaceId,
+      workspaceId: state.routeWorkspaceId,
       copyText,
       fetchText,
       toast
@@ -338,7 +338,7 @@ function workspaceGitActionDeps(): WorkspaceGitActionDeps {
 
 function gitStashDeps(): gitStashActions.GitStashActionDeps {
   return {
-    currentWorkspaceId: state.currentWorkspaceId,
+    routeWorkspaceId: state.routeWorkspaceId,
     refs,
     withLoading,
     actionLockKey,
@@ -356,7 +356,7 @@ function gitStashDeps(): gitStashActions.GitStashActionDeps {
 
 function maintenanceActionDeps(): maintenanceActions.MaintenanceActionDeps {
   return {
-    currentWorkspaceId: state.currentWorkspaceId,
+    routeWorkspaceId: state.routeWorkspaceId,
     refs,
     withLoading,
     actionLockKey,
@@ -449,7 +449,7 @@ refs.copyMcp.addEventListener("click", () => void copyMcpUrl());
 refs.workspaceForm.addEventListener("submit", (event: Event) => void createWorkspace(event as SubmitEvent));
 refs.workspaceSearch?.addEventListener("input", () => {
   state.workspaceSearch = (refs.workspaceSearch as HTMLInputElement).value;
-  renderWorkspaces(state.summary?.workspaces ?? [], state.summary?.activeWorkspace, workspaceRenderDeps());
+  renderWorkspaces(state.summary?.workspaces ?? [], findWorkspace(state.routeWorkspaceId), workspaceRenderDeps());
 });
 refs.githubRepoForm.addEventListener("submit", (event: Event) => void addGithubRepo(event as SubmitEvent));
 refs.githubTokenForm.addEventListener("submit", (event: Event) => event.preventDefault());
@@ -540,8 +540,8 @@ document.querySelector(".workspace-tabs")?.addEventListener("click", (e) => {
   const tab = eventElement(e)?.closest<HTMLElement>(".ws-tab");
   if (!tab) return;
   e.preventDefault();
-  if (state.currentWorkspaceId) {
-    navigate("workspace-detail", state.currentWorkspaceId, tab.dataset.tab);
+  if (state.routeWorkspaceId) {
+    navigate("workspace-detail", state.routeWorkspaceId, tab.dataset.tab);
   }
 });
 
@@ -572,7 +572,7 @@ function applyRoute() {
   const route = parseHash(SCREENS, WORKSPACE_TABS);
   const previousPrDraftId = state.selectedPrDraftId;
   state.currentScreen = route.screen;
-  state.currentWorkspaceId = route.workspaceId;
+  state.routeWorkspaceId = route.workspaceId;
   state.currentTab = route.tab || "overview";
   if (route.screen === "pr-draft-detail") {
     state.selectedPrDraftId = route.detailId;
@@ -609,7 +609,7 @@ function applyRoute() {
 }
 
 function renderWorkspaceSidebar() {
-  populateWorkspaceSidebar(findWorkspace(state.currentWorkspaceId), {
+  populateWorkspaceSidebar(findWorkspace(state.routeWorkspaceId), {
     wsDetailName: refs.wsDetailName,
     wsDetailStatus: refs.wsDetailStatus,
     wsDetailMark: refs.wsDetailMark
@@ -624,7 +624,7 @@ async function ensureWorkspaceSecrets(workspaceId: string): Promise<void> {
   try {
     const secrets = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/secrets`);
     state.workspaceSecrets[workspaceId] = Array.isArray(secrets) ? secrets : [];
-    if (state.currentWorkspaceId === workspaceId) {
+    if (state.routeWorkspaceId === workspaceId) {
       const workspace = findWorkspace(workspaceId);
       if (workspace) runtimeProfilePanel.renderWorkspaceSecrets(workspace, state.workspaceSecrets[workspaceId]);
     }
@@ -676,13 +676,15 @@ async function refreshGithubScreen(): Promise<void> {
 
 function renderAll(summary: JsonRecord): void {
   const overview = overviewDeps();
-  renderStats(summary, overview);
-  renderOverviewActions(summary, overview);
-  renderSetup(summary, overview);
-  renderClientSetup(summary, overview);
+  const routeWorkspace = findWorkspace(state.routeWorkspaceId);
+  const routeSummary = { ...summary, routeWorkspace };
+  renderStats(routeSummary, overview);
+  renderOverviewActions(routeSummary, overview);
+  renderSetup(routeSummary, overview);
+  renderClientSetup(routeSummary, overview);
   renderTemplates(summary.templates ?? [], { refs });
-  renderWorkspaces(summary.workspaces ?? [], summary.activeWorkspace, workspaceRenderDeps());
-  renderActiveWorkspaceCard(summary.activeWorkspace, workspaceRenderDeps());
+  renderWorkspaces(summary.workspaces ?? [], routeWorkspace, workspaceRenderDeps());
+  renderOpenWorkspaceCard(routeWorkspace, workspaceRenderDeps());
   renderRecentAudit(summary.audit ?? [], { refs });
   renderApprovals(summary.approvals ?? [], approvalRenderDeps());
   refs.approvalRiskThreshold.value = String(summary.runtime?.approvalRiskThreshold ?? "never");
@@ -706,7 +708,7 @@ function filteredAuditEntries(entries: JsonRecord[]): JsonRecord[] {
 }
 
 function renderWorkspaceDetail() {
-  const workspace = findWorkspace(state.currentWorkspaceId);
+  const workspace = findWorkspace(state.routeWorkspaceId);
   if (!workspace) {
     refs.wsInfo.replaceChildren(div("empty", ["Workspace not found."]));
     return;
@@ -779,14 +781,14 @@ async function ensureWorkspaceSourceStatus(workspaceId: string): Promise<void> {
   try {
     const status = await fetchJson<JsonRecord>(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/source-status`);
     state.workspaceSourceStatuses[workspaceId] = status;
-    if (state.currentWorkspaceId === workspaceId) {
+    if (state.routeWorkspaceId === workspaceId) {
       renderWsGithubSource(workspace, workspacePanelDeps(), status);
       renderWsGithubSource({ ...workspace }, { ...workspacePanelDeps(), refs: { ...refs, wsGithubSource: refs.wsSourceSummary } }, status);
       gitStashActions.renderWorkspaceStashes(workspace, status, gitStashDeps());
     }
   } catch (error) {
     state.workspaceSourceStatuses[workspaceId] = { recommendedNextAction: errorMessage(error) };
-    if (state.currentWorkspaceId === workspaceId) gitStashActions.renderWorkspaceStashes(workspace, state.workspaceSourceStatuses[workspaceId], gitStashDeps());
+    if (state.routeWorkspaceId === workspaceId) gitStashActions.renderWorkspaceStashes(workspace, state.workspaceSourceStatuses[workspaceId], gitStashDeps());
   }
 }
 
@@ -806,7 +808,6 @@ async function createWorkspace(event: SubmitEvent): Promise<void> {
   const existing = findExistingWorkspace(state.summary?.workspaces ?? [], name);
   if (existing) {
     await withLoading(button, async () => {
-      await postJson(`/admin/workspaces/${encodeURIComponent(existing.id)}/switch`, {});
       await loadSummary();
       navigate("workspace-detail", existing.id);
       form.reset();
@@ -893,8 +894,9 @@ async function saveApprovalPolicy(event?: Event): Promise<void> {
 
 async function loadDiff(): Promise<void> {
   await withLoading(byId("load-diff"), async () => {
-    const text = await fetchText("/admin/diff");
-    setOutput("Active workspace git diff.", text || "No diff in the active workspace.");
+    if (!state.routeWorkspaceId) throw new Error("Open a workspace route before loading a diff.");
+    const text = await fetchText(`/admin/diff?workspaceId=${encodeURIComponent(String(state.routeWorkspaceId))}`);
+    setOutput("Workspace git diff.", text || "No diff in the workspace.");
   });
 }
 
@@ -938,7 +940,7 @@ function clearPrDraftDetails(): void {
 
 function openPrDraftList(): void {
   const draft = state.selectedPrDraft ?? (state.summary?.prDrafts ?? []).find((item: JsonRecord) => item.id === state.selectedPrDraftId);
-  const workspaceId = draft?.workspaceId ?? state.currentWorkspaceId;
+  const workspaceId = draft?.workspaceId ?? state.routeWorkspaceId;
   if (workspaceId) {
     navigate("workspace-detail", workspaceId, "review");
   } else {

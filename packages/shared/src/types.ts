@@ -132,7 +132,6 @@ export interface RuntimeState {
   githubRepoSources: GitHubRepoSource[];
   gitWorkspaceSources: GitWorkspaceSource[];
   pullRequestDrafts: PullRequestDraft[];
-  currentWorkspaceId?: string;
 }
 
 export interface ExecInput {

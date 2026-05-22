@@ -60,7 +60,7 @@ export interface RuntimeProfilePanelWorkspace extends JsonRecord {
 
 export interface RuntimeProfilePanelState {
   summary: JsonRecord | null;
-  currentWorkspaceId: string | null | undefined;
+  routeWorkspaceId: string | null | undefined;
   workspaceSecrets: Record<string, JsonRecord[]>;
 }
 
@@ -253,7 +253,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
 
   async function saveWorkspaceSecret(event: Event): Promise<void> {
     event.preventDefault();
-    const workspaceId = deps.state.currentWorkspaceId;
+    const workspaceId = deps.state.routeWorkspaceId;
     if (!workspaceId) return;
     const name = String(deps.refs.wsSecretName.value ?? "").trim();
     const value = String(deps.refs.wsSecretValue.value ?? "");
@@ -283,7 +283,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
   }
 
   async function deleteWorkspaceSecret(name: string, target: LoadingTarget): Promise<void> {
-    const workspaceId = deps.state.currentWorkspaceId;
+    const workspaceId = deps.state.routeWorkspaceId;
     if (!workspaceId) return;
     if (!(await confirmAction({ title: `Delete secret ${name}?`, message: "This removes the stored value. Setup references to this secret are removed too.", confirmLabel: "Delete secret", tone: "danger" }))) return;
     await deps.withLoading(target, async () => {
@@ -296,7 +296,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
 
   async function saveWorkspaceProfile(event: Event): Promise<void> {
     event.preventDefault();
-    const workspaceId = deps.state.currentWorkspaceId;
+    const workspaceId = deps.state.routeWorkspaceId;
     if (!workspaceId) return;
     await deps.withLoading(loadingTargetFromEvent(event), async () => {
       await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/profile`, {
@@ -363,7 +363,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
 
   async function saveWorkspaceSetup(event: Event): Promise<void> {
     event.preventDefault();
-    const workspaceId = deps.state.currentWorkspaceId;
+    const workspaceId = deps.state.routeWorkspaceId;
     if (!workspaceId) return;
     await deps.withLoading(loadingTargetFromEvent(event), async () => {
       await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup`, {
@@ -377,7 +377,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
   }
 
   async function runWorkspaceSetupDoctor(event: Event): Promise<void> {
-    const workspaceId = deps.state.currentWorkspaceId;
+    const workspaceId = deps.state.routeWorkspaceId;
     if (!workspaceId) return;
     await deps.withLoading(loadingTargetFromEvent(event), async () => {
       const result = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/doctor`);
@@ -403,7 +403,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
   }
 
   async function runWorkspaceSetup(event: Event): Promise<void> {
-    const workspaceId = deps.state.currentWorkspaceId;
+    const workspaceId = deps.state.routeWorkspaceId;
     if (!workspaceId) return;
     await deps.withLoading(loadingTargetFromEvent(event), async () => {
       await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup`, {
@@ -419,7 +419,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
   }
 
   async function viewWorkspaceSetupLog(event: Event): Promise<void> {
-    const workspaceId = deps.state.currentWorkspaceId;
+    const workspaceId = deps.state.routeWorkspaceId;
     if (!workspaceId) return;
     await deps.withLoading(loadingTargetFromEvent(event), async () => {
       const result = await fetchJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/log`);
@@ -428,7 +428,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
   }
 
   async function clearWorkspaceSetupCache(event: Event): Promise<void> {
-    const workspaceId = deps.state.currentWorkspaceId;
+    const workspaceId = deps.state.routeWorkspaceId;
     if (!workspaceId) return;
     await deps.withLoading(loadingTargetFromEvent(event), async () => {
       await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/setup/cache/clear`, {});
@@ -438,7 +438,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
   }
 
   async function recreateWorkspaceRuntime(event: Event): Promise<void> {
-    const workspaceId = deps.state.currentWorkspaceId;
+    const workspaceId = deps.state.routeWorkspaceId;
     if (!workspaceId) return;
     await deps.withLoading(loadingTargetFromEvent(event), async () => {
       await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/recreate`, {});

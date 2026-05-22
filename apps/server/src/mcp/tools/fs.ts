@@ -28,7 +28,7 @@ export function registerFsTools(
     server,
     audit,
     "fs.manage",
-    "Read, search, attach, and edit files in the active workspace. All paths are workspace-relative and are checked against traversal and symlink escapes. Prefer search/tree before reading many files; write/patch/apply_patch/replace_lines/patch_regex/insert_before/insert_after/move/delete return bounded diffs when they change files.",
+    "Read, search, attach, and edit files in the attached workspace. All paths are workspace-relative and are checked against traversal and symlink escapes. Prefer search/tree before reading many files; write/patch/apply_patch/replace_lines/patch_regex/insert_before/insert_after/move/delete return bounded diffs when they change files.",
     {
       action: z.enum(["tree", "read", "attach", "write", "patch", "apply_patch", "replace_lines", "patch_regex", "insert_before", "insert_after", "move", "delete", "stat", "search"]).describe("Filesystem operation to perform."),
       workspaceId: z.string().optional(),
@@ -110,7 +110,7 @@ export function registerFsTools(
       server,
       audit,
       "fs.tree",
-      "List files under the active workspace. Paths are workspace-relative.",
+      "List files under the attached workspace. Paths are workspace-relative.",
       {
         path: z.string().optional(),
         maxEntries: z.number().int().min(1).max(1000).default(200),
@@ -124,7 +124,7 @@ export function registerFsTools(
       server,
       audit,
       "fs.read",
-      "Read a text file from the active workspace. Path must be workspace-relative.",
+      "Read a text file from the attached workspace. Path must be workspace-relative.",
       {
         path: z.string().min(1),
         maxBytes: z.number().int().min(1).optional(),
@@ -153,7 +153,7 @@ export function registerFsTools(
       server,
       audit,
       "fs.write",
-      "Atomically write a text file in the active workspace and return the resulting diff.",
+      "Atomically write a text file in the attached workspace and return the resulting diff.",
       {
         path: z.string().min(1),
         content: z.string(),
@@ -184,7 +184,7 @@ export function registerFsTools(
       server,
       audit,
       "fs.apply_patch",
-      "Apply a unified diff patch inside the active workspace and return the resulting diff.",
+      "Apply a unified diff patch inside the attached workspace and return the resulting diff.",
       {
         patch: z.string().min(1),
         workspaceId: z.string().optional(),
@@ -240,7 +240,7 @@ export function registerFsTools(
       server,
       audit,
       "fs.search",
-      "Search text in the active workspace with ripgrep.",
+      "Search text in the attached workspace with ripgrep.",
       {
         query: z.string().min(1),
         path: z.string().optional(),

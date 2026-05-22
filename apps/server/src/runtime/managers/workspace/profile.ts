@@ -56,7 +56,7 @@ export class WorkspaceProfileManager {
     approvalId?: string;
   }): Promise<Workspace> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     if (workspace.networkPolicy !== input.policy) {
       await this.controller.approval.requireApprovalForRisk({
         approvalId: input.approvalId,
@@ -90,7 +90,7 @@ export class WorkspaceProfileManager {
     approvalId?: string;
   }): Promise<Workspace> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     let changed = false;
 
     if (input.networkPolicy && workspace.networkPolicy !== input.networkPolicy) {
@@ -161,7 +161,7 @@ export class WorkspaceProfileManager {
     cacheEnabled?: boolean;
   }): Promise<Workspace> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     const script = normalizeSetupScript(input.script);
     workspace.setupScript = script || undefined;
     workspace.setupScriptEnabled = Boolean(input.enabled && script);
@@ -199,7 +199,7 @@ export class WorkspaceProfileManager {
     failurePolicy?: "continue" | "fail";
   }): Promise<Workspace> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     const script = normalizeSetupScript(input.script);
     workspace.maintenanceScript = script || undefined;
     workspace.maintenanceScriptEnabled = Boolean(input.enabled && script);
@@ -223,7 +223,7 @@ export class WorkspaceProfileManager {
     ExecResult & { workspaceId: string; skipped?: boolean; logPath?: string }
   > {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     return this.runWorkspaceSetupForWorkspace(workspace, { trigger: "manual", force: input.force ?? true });
   }
 
@@ -231,7 +231,7 @@ export class WorkspaceProfileManager {
     ExecResult & { workspaceId: string; skipped?: boolean; logPath?: string }
   > {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     return this.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "manual", force: input.force ?? true });
   }
 
@@ -241,7 +241,7 @@ export class WorkspaceProfileManager {
     content: string;
   }> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     if (!workspace.setupLastLogPath) return { workspaceId: workspace.id, content: "No workspace setup log is available yet." };
     assertWorkspaceRuntimeLogPath(workspace, workspace.setupLastLogPath);
     const maxBytes = Math.min(Math.max(input.maxBytes ?? 200_000, 1_000), 1_000_000);
@@ -255,7 +255,7 @@ export class WorkspaceProfileManager {
     content: string;
   }> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     if (!workspace.maintenanceLastLogPath) {
       return { workspaceId: workspace.id, content: "No workspace maintenance log is available yet." };
     }
@@ -271,12 +271,12 @@ export class WorkspaceProfileManager {
     const state = await this.controller.store.read();
     let workspace: Workspace;
     try {
-      workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
-      checks.push({ level: "ok", label: "Workspace selected", detail: `${workspace.name} (${workspace.id})` });
+      workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
+      checks.push({ level: "ok", label: "Workspace resolved", detail: `${workspace.name} (${workspace.id})` });
     } catch (error) {
       checks.push({
         level: "fail",
-        label: "Workspace selected",
+        label: "Workspace resolved",
         detail: error instanceof Error ? error.message : String(error)
       });
       nextActions.push("Create or switch to a workspace, then rerun setup doctor.");
@@ -378,7 +378,7 @@ export class WorkspaceProfileManager {
 
   async clearWorkspaceSetupCache(input: { workspaceId?: string } = {}): Promise<Workspace> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     await this.controller.provider.clearSetupCache(workspace);
     workspace.setupCacheImage = undefined;
     workspace.setupCacheCreatedAt = undefined;

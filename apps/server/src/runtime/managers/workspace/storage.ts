@@ -29,19 +29,19 @@ export class WorkspaceStorageManager {
 
   async snapshots(input: { workspaceId?: string } = {}): Promise<WorkspaceSnapshot[]> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     return listWorkspaceSnapshots(workspace);
   }
 
   async storageStatus(input: { workspaceId?: string } = {}): Promise<WorkspaceStorageStatus> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     return measureWorkspaceStorage(workspace, this.controller.config.workspaceQuotaBytes);
   }
 
   async createSnapshot(input: { workspaceId?: string; label?: string } = {}): Promise<WorkspaceSnapshot> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     const snapshotId = id("snap");
     const now = new Date().toISOString();
     const snapshotDir = snapshotDirectory(workspace, snapshotId);
@@ -79,7 +79,7 @@ export class WorkspaceStorageManager {
     approvalId?: string;
   }): Promise<{ workspace: Workspace; snapshot: WorkspaceSnapshot }> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     const snapshots = await listWorkspaceSnapshots(workspace);
     const snapshot = input.snapshotId
       ? snapshots.find((item) => item.id === input.snapshotId)

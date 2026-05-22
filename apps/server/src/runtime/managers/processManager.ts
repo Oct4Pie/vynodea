@@ -27,6 +27,7 @@ export class ProcessManager {
   constructor(private readonly controller: RuntimeController) {}
 
   private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    if (!workspaceId) throw new PolicyDeniedError("workspaceId is required.");
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
@@ -34,7 +35,7 @@ export class ProcessManager {
 
   async exec(input: Omit<ExecInput, "workspaceId"> & { workspaceId?: string }): Promise<ExecResult> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     const cmd = normalizePackageManagerCommand(input.cmd);
     assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
     const risk = classifyCommandRisk(cmd);
@@ -57,7 +58,7 @@ export class ProcessManager {
 
   async startProcess(input: Omit<ExecInput, "workspaceId"> & { workspaceId?: string }): Promise<ManagedProcess> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     const cmd = normalizePackageManagerCommand(input.cmd);
     assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
     const risk = classifyCommandRisk(cmd);
@@ -112,7 +113,7 @@ export class ProcessManager {
 
   async listProcesses(input: { workspaceId?: string; all?: boolean } = {}): Promise<ManagedProcess[]> {
     const state = await this.controller.store.read();
-    const workspace = input.all ? undefined : this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = input.all ? undefined : this.findWorkspace(state, input.workspaceId);
     await this.reconcileProcessRecords(state, workspace?.id);
     if (input.all) return state.processes.map((processRecord) => withProcessHints(processRecord, this.controller.runningProcesses.has(processRecord.id)));
     return state.processes
@@ -168,10 +169,8 @@ export class ProcessManager {
 
   async cleanupProcesses(input: { processId?: string; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     const state = await this.controller.store.read();
-    const wId = input.workspaceId ?? state.currentWorkspaceId;
-    if (!wId) {
-      return { stoppedProcessIds: [], markedUnknownProcessIds: [], closedPreviewIds: [] };
-    }
+    const wId = input.workspaceId;
+    if (!wId) throw new PolicyDeniedError("workspaceId is required.");
     const workspace = this.findWorkspace(state, wId);
     const now = new Date().toISOString();
     const targetProcesses = state.processes.filter(

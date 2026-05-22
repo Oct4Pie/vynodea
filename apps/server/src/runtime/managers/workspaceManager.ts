@@ -68,8 +68,8 @@ export class WorkspaceManager {
     return this.lifecycle.listWorkspaces();
   }
 
-  async currentWorkspace(): Promise<Workspace> {
-    return this.lifecycle.currentWorkspace();
+  async workspaceAttachmentStatus(): Promise<Record<string, unknown>> {
+    return this.lifecycle.workspaceAttachmentStatus();
   }
 
   async createWorkspace(input: { name: string; projectName?: string; template?: string }): Promise<Workspace> {
@@ -80,8 +80,8 @@ export class WorkspaceManager {
     return this.lifecycle.listTemplates();
   }
 
-  async switchWorkspace(workspaceIdOrName: string): Promise<Workspace> {
-    return this.lifecycle.switchWorkspace(workspaceIdOrName);
+  async attachWorkspace(workspaceIdOrName: string): Promise<Workspace> {
+    return this.lifecycle.attachWorkspace(workspaceIdOrName);
   }
 
   async startWorkspace(workspaceId?: string): Promise<Workspace> {

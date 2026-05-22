@@ -26,6 +26,7 @@ export class GitCommandManager {
   constructor(private readonly controller: RuntimeController) {}
 
   private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    if (!workspaceId) throw new PolicyDeniedError("workspaceId is required.");
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
@@ -61,7 +62,8 @@ export class GitCommandManager {
 
   private async workspace(workspaceId?: string): Promise<Workspace> {
     const state = await this.controller.store.read();
-    return this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+    if (!workspaceId) throw new PolicyDeniedError("workspaceId is required.");
+    return this.findWorkspace(state, workspaceId);
   }
 
   async gitStatus(input: { workspaceId?: string } = {}): Promise<string> {
@@ -137,7 +139,7 @@ export class GitCommandManager {
 
   async gitStash(input: { message?: string; includeUntracked?: boolean; workspaceId?: string } = {}): Promise<{ ref: string; message: string; stdout: string }> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     const message = input.message?.trim() || `vynodea stash ${new Date().toISOString()}`;
     const args = ["stash", "push", ...(input.includeUntracked ? ["-u"] : []), "-m", message];
     const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
@@ -149,13 +151,13 @@ export class GitCommandManager {
 
   async gitStashList(input: { workspaceId?: string } = {}): Promise<Array<{ ref: string; message: string }>> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     return this.gitStashListForRepo(workspace.repoPath);
   }
 
   async gitStashShow(input: { ref?: string; maxBytes?: number; workspaceId?: string } = {}): Promise<string> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     const result = await execa("git", ["stash", "show", "--include-untracked", "--patch", "--stat", ref], { cwd: workspace.repoPath, reject: false, maxBuffer: input.maxBytes ?? 1_000_000 });
@@ -165,7 +167,7 @@ export class GitCommandManager {
 
   async gitStashPop(input: { ref?: string; workspaceId?: string } = {}): Promise<string> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     const result = await execa("git", ["stash", "pop", ref], { cwd: workspace.repoPath, reject: false });
@@ -175,7 +177,7 @@ export class GitCommandManager {
 
   async gitStashDrop(input: { ref?: string; workspaceId?: string } = {}): Promise<string> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     const result = await execa("git", ["stash", "drop", ref], { cwd: workspace.repoPath, reject: false });
@@ -229,7 +231,8 @@ export class GitCommandManager {
   }
 
   async gitDiff(workspace = undefined as Workspace | undefined, input: { path?: string; baseRef?: string } = {}): Promise<string> {
-    const current = workspace ?? (await this.controller.currentWorkspace());
+    if (!workspace) throw new PolicyDeniedError("workspaceId is required.");
+    const current = workspace;
     const pathspec = input.path ? this.controller.workspaces.normalizeWorkspaceRelativePath(input.path) : ".";
     const diffArgs = input.baseRef ? ["diff", input.baseRef, "--", pathspec] : ["diff", "--", pathspec];
     const result = await execa("git", diffArgs, { cwd: current.repoPath, reject: false, stripFinalNewline: false });

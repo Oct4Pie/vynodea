@@ -173,7 +173,7 @@ function toolErrorEnvelope(error: unknown, tool: string): Record<string, unknown
 
 function nextActionForError(message: string, blockedBy: string): string {
   if (blockedBy === "session_state") {
-    return "call workspace_manage with action=switch and a workspace id/name, or pass workspaceId explicitly";
+    return "call workspace_manage with action=attach and a workspace id/name, or pass workspaceId explicitly";
   }
   if (blockedBy === "vynodea_policy") {
     if (message.includes("Approval required")) {
@@ -209,7 +209,7 @@ function annotationsForTool(name: string): ToolAnnotations {
   const title = titleForTool(name);
   const readOnlyTools = new Set([
     "workspace.list",
-    "workspace.current",
+    "workspace.attached",
     "workspace.status",
     "workspace.storage",
     "workspace.snapshots",

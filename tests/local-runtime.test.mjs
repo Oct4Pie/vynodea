@@ -192,18 +192,18 @@ function assertDependencyDetails(actual, expected) {
 test("filesystem policy blocks traversal, symlink escape, and binary reads", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "policy" });
-    await controller.writeFile({ path: "src/app.txt", content: "hello" });
-    assert.equal(await controller.readFile({ path: "src/app.txt", maxBytes: 1000 }), "hello");
-    await controller.writeFile({ path: "src/lines.txt", content: "one\ntwo\nthree\nfour\n" });
-    assert.equal(await controller.readFile({ path: "src/lines.txt", startLine: 2, endLine: 3 }), "two\nthree\n");
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/app.txt", content: "hello" });
+    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/app.txt", maxBytes: 1000 }), "hello");
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/lines.txt", content: "one\ntwo\nthree\nfour\n" });
+    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/lines.txt", startLine: 2, endLine: 3 }), "two\nthree\n");
 
-    await assert.rejects(() => controller.readFile({ path: "../state.json", maxBytes: 1000 }), /Path traversal/);
+    await assert.rejects(() => controller.readFile({ workspaceId: workspace.id, path: "../state.json", maxBytes: 1000 }), /Path traversal/);
 
     await fs.symlink("/etc/passwd", path.join(workspace.repoPath, "passwd-link"));
-    await assert.rejects(() => controller.readFile({ path: "passwd-link", maxBytes: 1000 }), /leaves the workspace/);
+    await assert.rejects(() => controller.readFile({ workspaceId: workspace.id, path: "passwd-link", maxBytes: 1000 }), /leaves the workspace/);
 
     await fs.writeFile(path.join(workspace.repoPath, "binary.dat"), Buffer.from([0, 1, 2, 3]));
-    await assert.rejects(() => controller.readFile({ path: "binary.dat", maxBytes: 1000 }), /Binary files/);
+    await assert.rejects(() => controller.readFile({ workspaceId: workspace.id, path: "binary.dat", maxBytes: 1000 }), /Binary files/);
   });
 });
 
@@ -213,7 +213,7 @@ test("fs attach returns base64 media metadata for binary workspace files", async
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
     await fs.writeFile(path.join(workspace.repoPath, "pixel.png"), png);
 
-    const attached = await controller.attachFile({ path: "pixel.png" });
+    const attached = await controller.attachFile({ workspaceId: workspace.id, path: "pixel.png" });
     assert.equal(attached.mimeType, "image/png");
     assert.equal(attached.kind, "image");
     assert.equal(attached.data, png.toString("base64"));
@@ -225,9 +225,9 @@ test("fs attach returns base64 media metadata for binary workspace files", async
 test("fs attach returns embedded text resource metadata for text workspace files", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "attach-text" });
-    await controller.writeFile({ path: "notes.md", content: "# Notes\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "notes.md", content: "# Notes\n" });
 
-    const attached = await controller.attachFile({ path: "notes.md" });
+    const attached = await controller.attachFile({ workspaceId: workspace.id, path: "notes.md" });
     assert.equal(attached.mimeType, "text/markdown");
     assert.equal(attached.kind, "text");
     assert.equal(attached.text, "# Notes\n");
@@ -240,41 +240,41 @@ test("fs attach enforces size limits", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "attach-limit" });
     await fs.writeFile(path.join(workspace.repoPath, "large.bin"), Buffer.alloc(16));
-    await assert.rejects(() => controller.attachFile({ path: "large.bin", maxBytes: 8 }), /File is too large/);
+    await assert.rejects(() => controller.attachFile({ workspaceId: workspace.id, path: "large.bin", maxBytes: 8 }), /File is too large/);
   });
 });
 
 test("network policy blocks offline network activity and dependency installation", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "offline" });
-    await controller.setNetworkPolicy({ policy: "offline" });
-    assert.deepEqual(await controller.networkStatus(), {
-      workspaceId: (await controller.currentWorkspace()).id,
+    const workspace = await controller.createWorkspace({ name: "offline" });
+    await controller.setNetworkPolicy({ workspaceId: workspace.id, policy: "offline" });
+    assert.deepEqual(await controller.networkStatus(workspace.id), {
+      workspaceId: workspace.id,
       policy: "offline",
       status: "running"
     });
 
-    await assert.rejects(() => controller.exec({ cmd: "curl https://example.com" }), /offline/);
-    await assert.rejects(() => controller.exec({ cmd: "npm install" }), /offline/);
-    await assert.rejects(() => controller.installDependencies(), /offline/);
-    await assert.rejects(() => controller.openPreview({ port: 3000 }), /offline/);
+    await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "curl https://example.com" }), /offline/);
+    await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "npm install" }), /offline/);
+    await assert.rejects(() => controller.installDependencies({ workspaceId: workspace.id }), /offline/);
+    await assert.rejects(() => controller.openPreview({ workspaceId: workspace.id, port: 3000 }), /offline/);
 
-    const safe = await controller.exec({ cmd: "ls" });
+    const safe = await controller.exec({ workspaceId: workspace.id, cmd: "ls" });
     assert.equal(safe.exitCode, 0);
   });
 });
 
 test("deps network policy allows dependency tools but blocks direct network commands", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "deps-policy", template: "blank-fullstack" });
-    await controller.setNetworkPolicy({ policy: "deps" });
+    const workspace = await controller.createWorkspace({ name: "deps-policy", template: "blank-fullstack" });
+    await controller.setNetworkPolicy({ workspaceId: workspace.id, policy: "deps" });
 
-    await assert.rejects(() => controller.exec({ cmd: "wget https://example.com/file" }), /deps/);
-    await assert.rejects(() => controller.openPreview({ port: 3000 }), /deps/);
-    await assert.rejects(() => controller.startService({ service: "postgres" }), /sidecar services require dev or open policy/);
-    await assert.rejects(() => controller.restartService({ service: "redis" }), /sidecar services require dev or open policy/);
+    await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "wget https://example.com/file" }), /deps/);
+    await assert.rejects(() => controller.openPreview({ workspaceId: workspace.id, port: 3000 }), /deps/);
+    await assert.rejects(() => controller.startService({ workspaceId: workspace.id, service: "postgres" }), /sidecar services require dev or open policy/);
+    await assert.rejects(() => controller.restartService({ workspaceId: workspace.id, service: "redis" }), /sidecar services require dev or open policy/);
 
-    const result = await controller.installDependencies({ packageManager: "npm" });
+    const result = await controller.installDependencies({ workspaceId: workspace.id, packageManager: "npm" });
     assert.equal(result.exitCode, 0);
     assert.match(result.stdout, /npm install/);
   });
@@ -282,8 +282,8 @@ test("deps network policy allows dependency tools but blocks direct network comm
 
 test("exec normalizes pinned package manager commands through corepack", async () => {
   await withController(async (controller, _config, provider) => {
-    await controller.createWorkspace({ name: "corepack" });
-    const result = await controller.exec({ cmd: "pnpm test" });
+    const workspace = await controller.createWorkspace({ name: "corepack" });
+    const result = await controller.exec({ workspaceId: workspace.id, cmd: "pnpm test" });
     assert.equal(result.stdout, "ran:corepack pnpm test");
     assert.equal(provider.execCalls.at(-1).cmd, "corepack pnpm test");
   });
@@ -293,13 +293,13 @@ test("open network policy requires approval and applies provider policy", async 
   await withController(
     async (controller, _config, provider) => {
       const workspace = await controller.createWorkspace({ name: "open-policy" });
-      await assert.rejects(() => controller.setNetworkPolicy({ policy: "open" }), /Approval required/);
+      await assert.rejects(() => controller.setNetworkPolicy({ workspaceId: workspace.id, policy: "open" }), /Approval required/);
       const [approval] = await controller.listApprovals();
       await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
-      const updated = await controller.setNetworkPolicy({ policy: "open", approvalId: approval.id });
+      const updated = await controller.setNetworkPolicy({ workspaceId: workspace.id, policy: "open", approvalId: approval.id });
       assert.equal(updated.networkPolicy, "open");
       assert.deepEqual(provider.appliedPolicies.at(-1), { workspaceId: workspace.id, policy: "open" });
-      assert.equal((await controller.networkStatus()).policy, "open");
+      assert.equal((await controller.networkStatus(workspace.id)).policy, "open");
       assert.equal(workspace.id, updated.id);
     },
     { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
@@ -308,10 +308,10 @@ test("open network policy requires approval and applies provider policy", async 
 
 test("dependency detection respects lockfiles", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "deps" });
-    await controller.writeFile({ path: "package.json", content: "{\"scripts\":{}}\n" });
-    await controller.writeFile({ path: "pnpm-lock.yaml", content: "lockfileVersion: '9.0'\n" });
-    assertDependencyDetails(await controller.detectDependencies(), {
+    const workspace = await controller.createWorkspace({ name: "deps" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "package.json", content: "{\"scripts\":{}}\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "pnpm-lock.yaml", content: "lockfileVersion: '9.0'\n" });
+    assertDependencyDetails(await controller.detectDependencies({ workspaceId: workspace.id }), {
       packageManager: "pnpm",
       evidence: ["pnpm-lock.yaml", "package.json"]
     });
@@ -321,29 +321,29 @@ test("dependency detection respects lockfiles", async () => {
 test("fs search returns structured matches and tree ignores cache directories by default", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "searchable" });
-    await controller.writeFile({ path: "src/main.jsx", content: "import React from 'react';\nconsole.log(React);\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/main.jsx", content: "import React from 'react';\nconsole.log(React);\n" });
     await fs.mkdir(path.join(workspace.repoPath, ".npm-cache"), { recursive: true });
     await fs.writeFile(path.join(workspace.repoPath, ".npm-cache", "ignored.txt"), "React should be ignored\n");
 
-    const tree = await controller.tree({});
+    const tree = await controller.tree({ workspaceId: workspace.id,});
     assert.ok(tree.includes("src/"));
     assert.ok(!tree.some((entry) => entry.startsWith(".npm-cache")));
 
-    const results = JSON.parse(await controller.search({ query: "React", path: "src" }));
+    const results = JSON.parse(await controller.search({ workspaceId: workspace.id, query: "React", path: "src" }));
     assert.deepEqual(results, [
       { path: "src/main.jsx", line: 1, text: "import React from 'react';" },
       { path: "src/main.jsx", line: 2, text: "console.log(React);" }
     ]);
 
-    const phraseResults = JSON.parse(await controller.search({ query: "import React", path: "src" }));
+    const phraseResults = JSON.parse(await controller.search({ workspaceId: workspace.id, query: "import React", path: "src" }));
     assert.deepEqual(phraseResults, [{ path: "src/main.jsx", line: 1, text: "import React from 'react';" }]);
 
-    const regexResults = JSON.parse(await controller.search({ query: "console\\.log\\(.+\\)", path: "src", literal: false }));
+    const regexResults = JSON.parse(await controller.search({ workspaceId: workspace.id, query: "console\\.log\\(.+\\)", path: "src", literal: false }));
     assert.deepEqual(regexResults, [{ path: "src/main.jsx", line: 2, text: "console.log(React);" }]);
 
-    const saved = await controller.saveToolOutput({ content: "large output\n", prefix: "test-output" });
+    const saved = await controller.saveToolOutput({ workspaceId: workspace.id, content: "large output\n", prefix: "test-output" });
     assert.match(saved.path, /^\.runtime\/tool-output\/test-output-/);
-    assert.equal(await controller.readFile({ path: saved.path }), "large output\n");
+    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: saved.path }), "large output\n");
   });
 });
 
@@ -354,11 +354,11 @@ test("templates can seed new workspaces", async () => {
     assert.ok(templates.some((template) => template.name === "blank-fullstack"));
     assert.ok(templates.some((template) => template.name === "next-express-postgres"));
     assert.ok(templates.some((template) => template.name === "vite-fastapi-postgres"));
-    await controller.createWorkspace({ name: "templated", template: "blank-node" });
-    const packageJson = await controller.readFile({ path: "package.json", maxBytes: 10_000 });
+    const workspace = await controller.createWorkspace({ name: "templated", template: "blank-node" });
+    const packageJson = await controller.readFile({ workspaceId: workspace.id, path: "package.json", maxBytes: 10_000 });
     assert.match(packageJson, /blank-node/);
-    assert.match(await controller.readFile({ path: ".gitignore", maxBytes: 10_000 }), /node_modules/);
-    assertDependencyDetails(await controller.detectDependencies(), {
+    assert.match(await controller.readFile({ workspaceId: workspace.id, path: ".gitignore", maxBytes: 10_000 }), /node_modules/);
+    assertDependencyDetails(await controller.detectDependencies({ workspaceId: workspace.id }), {
       packageManager: "npm",
       evidence: ["package.json"]
     });
@@ -373,18 +373,18 @@ test("multi-service templates persist service metadata and support sidecar lifec
     assert.equal(metadata.services[1].name, "postgres");
     assert.equal(metadata.services[2].name, "redis");
 
-    const initialServices = await controller.listServices();
+    const initialServices = await controller.listServices({ workspaceId: workspace.id });
     assert.equal(initialServices.length, 3);
     assert.equal(initialServices[1].name, "postgres");
     assert.equal(initialServices[1].status, "created");
     assert.equal(initialServices[2].name, "redis");
     assert.equal(initialServices[2].status, "created");
 
-    const started = await controller.startService({ service: "postgres" });
+    const started = await controller.startService({ workspaceId: workspace.id, service: "postgres" });
     assert.equal(started.find((service) => service.name === "postgres")?.status, "running");
     assert.equal(started.find((service) => service.name === "redis")?.status, "created");
 
-    const stopped = await controller.stopService({ service: "postgres" });
+    const stopped = await controller.stopService({ workspaceId: workspace.id, service: "postgres" });
     assert.equal(stopped.find((service) => service.name === "postgres")?.status, "stopped");
   });
 });
@@ -392,20 +392,20 @@ test("multi-service templates persist service metadata and support sidecar lifec
 test("workspace snapshots capture and restore repo state", async () => {
   await withController(
     async (controller) => {
-      await controller.createWorkspace({ name: "snapshot", template: "blank-node" });
-      await controller.writeFile({ path: "notes.txt", content: "before\n" });
-      const snapshot = await controller.createSnapshot({ label: "before-change" });
+      const workspace = await controller.createWorkspace({ name: "snapshot", template: "blank-node" });
+      await controller.writeFile({ workspaceId: workspace.id, path: "notes.txt", content: "before\n" });
+      const snapshot = await controller.createSnapshot({ workspaceId: workspace.id, label: "before-change" });
       assert.equal(snapshot.label, "before-change");
-      assert.equal((await controller.snapshots()).length, 1);
+      assert.equal((await controller.snapshots({ workspaceId: workspace.id })).length, 1);
 
-      await controller.writeFile({ path: "notes.txt", content: "after\n" });
-      await assert.rejects(() => controller.restoreSnapshot({}), /Approval required/);
+      await controller.writeFile({ workspaceId: workspace.id, path: "notes.txt", content: "after\n" });
+      await assert.rejects(() => controller.restoreSnapshot({ workspaceId: workspace.id,}), /Approval required/);
 
       const [approval] = await controller.listApprovals();
       await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
-      const restored = await controller.restoreSnapshot({ approvalId: approval.id });
+      const restored = await controller.restoreSnapshot({ workspaceId: workspace.id, approvalId: approval.id });
       assert.equal(restored.snapshot.id, snapshot.id);
-      assert.equal(await controller.readFile({ path: "notes.txt", maxBytes: 1000 }), "before\n");
+      assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "notes.txt", maxBytes: 1000 }), "before\n");
     },
     { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
   );
@@ -414,21 +414,21 @@ test("workspace snapshots capture and restore repo state", async () => {
 test("workspace storage reports quota usage and prunes older snapshots", async () => {
   await withController(
     async (controller) => {
-      await controller.createWorkspace({ name: "storage" });
-      await controller.writeFile({ path: "a.txt", content: "one" });
-      const first = await controller.createSnapshot({ label: "one" });
-      await controller.writeFile({ path: "a.txt", content: "two" });
-      const second = await controller.createSnapshot({ label: "two" });
-      await controller.writeFile({ path: "a.txt", content: "three" });
-      const third = await controller.createSnapshot({ label: "three" });
+      const workspace = await controller.createWorkspace({ name: "storage" });
+      await controller.writeFile({ workspaceId: workspace.id, path: "a.txt", content: "one" });
+      const first = await controller.createSnapshot({ workspaceId: workspace.id, label: "one" });
+      await controller.writeFile({ workspaceId: workspace.id, path: "a.txt", content: "two" });
+      const second = await controller.createSnapshot({ workspaceId: workspace.id, label: "two" });
+      await controller.writeFile({ workspaceId: workspace.id, path: "a.txt", content: "three" });
+      const third = await controller.createSnapshot({ workspaceId: workspace.id, label: "three" });
 
-      const snapshots = await controller.snapshots();
+      const snapshots = await controller.snapshots({ workspaceId: workspace.id });
       assert.deepEqual(
         snapshots.map((snapshot) => snapshot.id),
         [third.id, second.id]
       );
 
-      const storage = await controller.storageStatus();
+      const storage = await controller.storageStatus({ workspaceId: workspace.id });
       assert.equal(storage.snapshotCount, 2);
       assert.equal(storage.quotaBytes, 100_000);
       assert.match(JSON.stringify(storage), /repoBytes/);
@@ -443,13 +443,13 @@ test("workspace storage reports quota usage and prunes older snapshots", async (
 test("workspace quota rejects oversized controller-managed writes and restores previous content", async () => {
   await withController(
     async (controller) => {
-      await controller.createWorkspace({ name: "quota" });
-      await controller.writeFile({ path: "small.txt", content: "ok" });
-      await assert.rejects(() => controller.writeFile({ path: "small.txt", content: "x".repeat(200_000) }), /quota exceeded/i);
-      assert.equal(await controller.readFile({ path: "small.txt", maxBytes: 100 }), "ok");
+      const workspace = await controller.createWorkspace({ name: "quota" });
+      await controller.writeFile({ workspaceId: workspace.id, path: "small.txt", content: "ok" });
+      await assert.rejects(() => controller.writeFile({ workspaceId: workspace.id, path: "small.txt", content: "x".repeat(200_000) }), /quota exceeded/i);
+      assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "small.txt", maxBytes: 100 }), "ok");
 
-      await assert.rejects(() => controller.writeFile({ path: "too-big.txt", content: "y".repeat(200_000) }), /quota exceeded/i);
-      await assert.rejects(() => controller.readFile({ path: "too-big.txt", maxBytes: 100 }), /no such file/i);
+      await assert.rejects(() => controller.writeFile({ workspaceId: workspace.id, path: "too-big.txt", content: "y".repeat(200_000) }), /quota exceeded/i);
+      await assert.rejects(() => controller.readFile({ workspaceId: workspace.id, path: "too-big.txt", maxBytes: 100 }), /no such file/i);
     },
     { workspaceQuotaBytes: 100_000 }
   );
@@ -458,29 +458,29 @@ test("workspace quota rejects oversized controller-managed writes and restores p
 test("workspace secrets can be listed, injected into commands, and never returned raw", async () => {
   await withController(
     async (controller, _config, provider) => {
-      await controller.createWorkspace({ name: "secrets" });
-      await assert.rejects(() => controller.setSecret({ name: "DATABASE_URL", value: "postgres://secret" }), /Approval required/);
+      const workspace = await controller.createWorkspace({ name: "secrets" });
+      await assert.rejects(() => controller.setSecret({ workspaceId: workspace.id, name: "DATABASE_URL", value: "postgres://secret" }), /Approval required/);
       const [approval] = await controller.listApprovals();
       await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
 
-      const metadata = await controller.setSecret({ name: "DATABASE_URL", value: "postgres://secret", approvalId: approval.id });
+      const metadata = await controller.setSecret({ workspaceId: workspace.id, name: "DATABASE_URL", value: "postgres://secret", approvalId: approval.id });
       assert.equal(metadata.name, "DATABASE_URL");
-      assert.deepEqual(await controller.listSecrets(), [{ workspaceId: metadata.workspaceId, name: "DATABASE_URL", updatedAt: metadata.updatedAt }]);
+      assert.deepEqual(await controller.listSecrets({ workspaceId: workspace.id }), [{ workspaceId: metadata.workspaceId, name: "DATABASE_URL", updatedAt: metadata.updatedAt }]);
 
-      const result = await controller.useSecret({ name: "DATABASE_URL", cmd: "print-secret" });
+      const result = await controller.useSecret({ workspaceId: workspace.id, name: "DATABASE_URL", cmd: "print-secret" });
       assert.equal(result.exitCode, 0);
       assert.deepEqual(result.usedSecrets, ["DATABASE_URL"]);
       assert.equal(provider.execCalls.at(-1).env.DATABASE_URL, "postgres://secret");
       assert.equal(result.stdout, "[REDACTED]");
       assert.doesNotMatch(JSON.stringify(result), /postgres:\/\/secret/);
 
-      await assert.rejects(() => controller.deleteSecret({ name: "DATABASE_URL" }), /Approval required/);
+      await assert.rejects(() => controller.deleteSecret({ workspaceId: workspace.id, name: "DATABASE_URL" }), /Approval required/);
       const deleteApproval = (await controller.listApprovals()).find((item) => item.action === "secrets.delete");
       assert.ok(deleteApproval);
       await controller.respondApproval({ approvalId: deleteApproval.id, decision: "approved", secret: "test-secret" });
-      const deleted = await controller.deleteSecret({ name: "DATABASE_URL", approvalId: deleteApproval.id });
+      const deleted = await controller.deleteSecret({ workspaceId: workspace.id, name: "DATABASE_URL", approvalId: deleteApproval.id });
       assert.equal(deleted.removed, true);
-      assert.deepEqual(await controller.listSecrets(), []);
+      assert.deepEqual(await controller.listSecrets({ workspaceId: workspace.id }), []);
     },
     { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
   );
@@ -488,8 +488,8 @@ test("workspace secrets can be listed, injected into commands, and never returne
 
 test("high-risk exec commands run without duplicate runtime approval", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "approval" });
-    const result = await controller.exec({ cmd: "echo git reset --hard" });
+    const workspace = await controller.createWorkspace({ name: "approval" });
+    const result = await controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard" });
     assert.equal(result.exitCode, 0);
     assert.match(result.stdout, /git reset --hard/);
     const approvals = await controller.listApprovals();
@@ -499,8 +499,8 @@ test("high-risk exec commands run without duplicate runtime approval", async () 
 
 test("high-risk long-running commands run without duplicate runtime approval", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "approved" });
-    const processRecord = await controller.startProcess({ cmd: "echo git reset --hard" });
+    const workspace = await controller.createWorkspace({ name: "approved" });
+    const processRecord = await controller.startProcess({ workspaceId: workspace.id, cmd: "echo git reset --hard" });
     assert.equal(processRecord.cmd, "echo git reset --hard");
     const approvals = await controller.listApprovals();
     assert.equal(approvals.length, 0);
@@ -509,8 +509,8 @@ test("high-risk long-running commands run without duplicate runtime approval", a
 
 test("blocked-classified commands run by default", async () => {
   await withController(async (controller, _config, provider) => {
-    await controller.createWorkspace({ name: "blocked" });
-    const result = await controller.exec({ cmd: "echo docker ps" });
+    const workspace = await controller.createWorkspace({ name: "blocked" });
+    const result = await controller.exec({ workspaceId: workspace.id, cmd: "echo docker ps" });
     assert.equal(result.exitCode, 0);
     assert.equal(provider.execCalls.length, 1);
   });
@@ -519,7 +519,7 @@ test("blocked-classified commands run by default", async () => {
 test("workspace commands provide package-manager shims on PATH", async () => {
   await withController(async (controller, _config, provider) => {
     const workspace = await controller.createWorkspace({ name: "package-shims" });
-    await controller.exec({ cmd: "echo ok" });
+    await controller.exec({ workspaceId: workspace.id, cmd: "echo ok" });
     assert.match(provider.execCalls.at(-1).env.PATH, /\/workspace\/repo\/\.runtime\/bin/);
     const pnpmShim = await fs.readFile(path.join(workspace.repoPath, ".runtime", "bin", "pnpm"), "utf8");
     assert.match(pnpmShim, /\.corepack\/v1\/pnpm/);
@@ -531,7 +531,7 @@ test("dev service restart restores package-manager shims for existing workspaces
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "restart-shims" });
     await fs.rm(path.join(workspace.repoPath, ".runtime", "bin"), { recursive: true, force: true });
-    await controller.restartService({ service: "dev" });
+    await controller.restartService({ workspaceId: workspace.id, service: "dev" });
     const pnpmShim = await fs.readFile(path.join(workspace.repoPath, ".runtime", "bin", "pnpm"), "utf8");
     assert.match(pnpmShim, /\.corepack\/v1\/pnpm/);
   });
@@ -555,7 +555,7 @@ test("workspace setup scripts save and run on start and dev restart", async () =
     assert.equal(provider.execCalls.at(-1).root, false);
     assert.equal(provider.execCalls.at(-1).env.VYNODEA_SETUP_TRIGGER, "workspace.start");
 
-    await controller.restartService({ service: "dev" });
+    await controller.restartService({ workspaceId: workspace.id, service: "dev" });
     assert.equal(provider.execCalls.at(-1).env.VYNODEA_SETUP_TRIGGER, "service.restart");
     const manual = await controller.runWorkspaceSetup({ workspaceId: workspace.id });
     assert.equal(manual.exitCode, 0);
@@ -731,11 +731,11 @@ test("setup package presets and runtime orphan resources are explicit controller
 test("configured approval risk threshold gates commands", async () => {
   await withController(
     async (controller) => {
-      await controller.createWorkspace({ name: "risk-threshold" });
-      await assert.rejects(() => controller.exec({ cmd: "echo git reset --hard" }), /Approval required for high-risk action/);
+      const workspace = await controller.createWorkspace({ name: "risk-threshold" });
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard" }), /Approval required for high-risk action/);
       const [approval] = await controller.listApprovals();
       await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
-      const result = await controller.exec({ cmd: "echo git reset --hard", approvalId: approval.id });
+      const result = await controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard", approvalId: approval.id });
       assert.equal(result.exitCode, 0);
     },
     { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
@@ -744,8 +744,8 @@ test("configured approval risk threshold gates commands", async () => {
 
 test("long-running process tracking writes logs", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "process" });
-    const processRecord = await controller.startProcess({ cmd: "printf process-log && sleep 0.1" });
+    const workspace = await controller.createWorkspace({ name: "process" });
+    const processRecord = await controller.startProcess({ workspaceId: workspace.id, cmd: "printf process-log && sleep 0.1" });
     assert.equal(processRecord.status, "running");
     const logs = await waitForLogs(controller, processRecord.id, /process-log/);
     assert.match(logs, /process-log/);
@@ -754,23 +754,23 @@ test("long-running process tracking writes logs", async () => {
 
 test("process records include port and dashboard lifecycle hints", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "process-hints" });
-    const processRecord = await controller.startProcess({ cmd: "node -e \"setInterval(() => {}, 1000)\" dashboard --host 0.0.0.0 --port 3000 --token preview-token" });
+    const workspace = await controller.createWorkspace({ name: "process-hints" });
+    const processRecord = await controller.startProcess({ workspaceId: workspace.id, cmd: "node -e \"setInterval(() => {}, 1000)\" dashboard --host 0.0.0.0 --port 3000 --token preview-token" });
     assert.equal(processRecord.portHint, 3000);
     assert.equal(processRecord.urlHint, "http://127.0.0.1:3000");
     assert.match(processRecord.startNote, /already owns this port/);
     assert.equal(processRecord.runtimeOwned, true);
-    const [listed] = await controller.listProcesses();
+    const [listed] = await controller.listProcesses({ workspaceId: workspace.id });
     assert.equal(listed.portHint, 3000);
     assert.equal(listed.runtimeOwned, true);
-    await controller.cleanupProcesses({ processId: processRecord.id });
+    await controller.cleanupProcesses({ workspaceId: workspace.id, processId: processRecord.id });
   });
 });
 
 test("process listing reconciles records after runtime restart", async () => {
   await withController(async (controller, config) => {
     const workspace = await controller.createWorkspace({ name: "stale-process" });
-    const processRecord = await controller.startProcess({ cmd: "sleep 30" });
+    const processRecord = await controller.startProcess({ workspaceId: workspace.id, cmd: "sleep 30" });
 
     const restarted = new RuntimeController(config, new FakeProvider());
     const [listed] = await restarted.listProcesses({ workspaceId: workspace.id });
@@ -779,41 +779,38 @@ test("process listing reconciles records after runtime restart", async () => {
     assert.equal(listed.runtimeOwned, false);
     assert.match(listed.lifecycleNote, /Runtime no longer owns this process handle/);
 
-    await controller.cleanupProcesses({ processId: processRecord.id });
+    await controller.cleanupProcesses({ workspaceId: workspace.id, processId: processRecord.id });
   });
 });
 
 test("exec cleanup stops tracked processes and port status reports mapped preview state", async () => {
   await withController(async (controller, _config, provider) => {
-    await controller.createWorkspace({ name: "cleanup" });
-    const processRecord = await controller.startProcess({ cmd: "sleep 30" });
-    const preview = await controller.openPreview({ port: 3000 });
+    const workspace = await controller.createWorkspace({ name: "cleanup" });
+    const processRecord = await controller.startProcess({ workspaceId: workspace.id, cmd: "sleep 30" });
+    const preview = await controller.openPreview({ workspaceId: workspace.id, port: 3000 });
 
-    const port = await controller.portStatus({ port: 3000, timeoutMs: 50 });
+    const port = await controller.portStatus({ workspaceId: workspace.id, port: 3000, timeoutMs: 50 });
     assert.equal(port.service, "dev");
     assert.equal(port.containerPort, 3000);
     assert.equal(port.hostPort, provider.devHostPort);
     assert.equal(port.preview.id, preview.id);
 
-    const cleanup = await controller.cleanupProcesses({ processId: processRecord.id });
+    const cleanup = await controller.cleanupProcesses({ workspaceId: workspace.id, processId: processRecord.id });
     assert.deepEqual(cleanup.stoppedProcessIds, [processRecord.id]);
     assert.deepEqual(cleanup.remainingRunningProcessIds, []);
-    const settled = (await controller.listProcesses()).find((item) => item.id === processRecord.id);
+    const settled = (await controller.listProcesses({ workspaceId: workspace.id })).find((item) => item.id === processRecord.id);
     assert.equal(settled?.status, "stopped");
   });
 });
 
-test("exec list defaults to the active workspace and can include all processes", async () => {
+test("exec list requires a workspace unless all processes are requested", async () => {
   await withController(async (controller) => {
     const first = await controller.createWorkspace({ name: "proc-one" });
-    const firstProcess = await controller.startProcess({ cmd: "sleep 30" });
+    const firstProcess = await controller.startProcess({ workspaceId: first.id, cmd: "sleep 30" });
     const second = await controller.createWorkspace({ name: "proc-two" });
-    const secondProcess = await controller.startProcess({ cmd: "sleep 30" });
+    const secondProcess = await controller.startProcess({ workspaceId: second.id, cmd: "sleep 30" });
 
-    assert.deepEqual(
-      (await controller.listProcesses()).map((processRecord) => processRecord.id),
-      [secondProcess.id]
-    );
+    await assert.rejects(() => controller.listProcesses(), /workspaceId is required/);
     assert.deepEqual(
       (await controller.listProcesses({ workspaceId: first.id })).map((processRecord) => processRecord.id),
       [firstProcess.id]
@@ -823,24 +820,21 @@ test("exec list defaults to the active workspace and can include all processes",
       new Set([firstProcess.id, secondProcess.id])
     );
 
-    await controller.switchWorkspace(first.id);
-    await controller.cleanupProcesses();
-    await controller.switchWorkspace(second.id);
-    await controller.cleanupProcesses();
+    await controller.cleanupProcesses({ workspaceId: first.id });
+    await controller.cleanupProcesses({ workspaceId: second.id });
   });
 });
 
 test("sqlite state persists across controller instances", async () => {
   await withController(async (controller, config) => {
     const workspace = await controller.createWorkspace({ name: "persisted" });
-    await controller.writeFile({ path: "package.json", content: "{}\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "package.json", content: "{}\n" });
     await controller.requestApproval({ action: "exec.run", reason: "manual", risk: "high", workspaceId: workspace.id });
 
     const restarted = new RuntimeController(config, new FakeProvider());
-    assert.equal((await restarted.currentWorkspace()).id, workspace.id);
     assert.equal((await restarted.listWorkspaces()).length, 1);
     assert.equal((await restarted.listApprovals()).length, 1);
-    assertDependencyDetails(await restarted.detectDependencies(), {
+    assertDependencyDetails(await restarted.detectDependencies({ workspaceId: workspace.id }), {
       packageManager: "npm",
       evidence: ["package.json"]
     });
@@ -849,54 +843,54 @@ test("sqlite state persists across controller instances", async () => {
 
 test("service and preview tools use provider boundary and persist preview records", async () => {
   await withController(async (controller, config, provider) => {
-    await controller.createWorkspace({ name: "preview" });
-    const services = await controller.listServices();
+    const workspace = await controller.createWorkspace({ name: "preview" });
+    const services = await controller.listServices({ workspaceId: workspace.id });
     assert.equal(services[0].name, "dev");
-    assert.match(await controller.serviceLogs({ service: "dev" }), /logs:dev/);
+    assert.match(await controller.serviceLogs({ workspaceId: workspace.id, service: "dev" }), /logs:dev/);
 
-    const preview = await controller.openPreview({ port: 3000 });
+    const preview = await controller.openPreview({ workspaceId: workspace.id, port: 3000 });
     assert.equal(preview.status, "open");
     assert.match(preview.url, /^http:\/\/127\.0\.0\.1:/);
     assert.equal(preview.authRequired, false);
     assert.match(preview.authHint, /Browser tools/);
-    assert.equal((await controller.listPreviews()).length, 1);
-    const verified = await controller.verifyPreview({ port: 3000, timeoutMs: 50 });
+    assert.equal((await controller.listPreviews({ workspaceId: workspace.id })).length, 1);
+    const verified = await controller.verifyPreview({ workspaceId: workspace.id, port: 3000, timeoutMs: 50 });
     assert.equal(verified.port, 3000);
     assert.equal(verified.url, `http://127.0.0.1:${provider.devHostPort}`);
     assert.equal(verified.source, "current-service-port-map");
-    const restartedServices = await controller.restartService({ service: "dev" });
+    const restartedServices = await controller.restartService({ workspaceId: workspace.id, service: "dev" });
     assert.equal(restartedServices[0].ports[0].hostPort, provider.devHostPort);
-    const refreshedPreview = (await controller.listPreviews())[0];
+    const refreshedPreview = (await controller.listPreviews({ workspaceId: workspace.id }))[0];
     assert.equal(refreshedPreview.hostPort, provider.devHostPort);
     assert.equal(refreshedPreview.url, `http://127.0.0.1:${provider.devHostPort}`);
 
     const restarted = new RuntimeController(config, new FakeProvider());
-    assert.equal((await restarted.listPreviews()).length, 1);
+    assert.equal((await restarted.listPreviews({ workspaceId: workspace.id })).length, 1);
 
-    const closed = await restarted.closePreview({ port: 3000 });
+    const closed = await restarted.closePreview({ workspaceId: workspace.id, port: 3000 });
     assert.equal(closed.status, "closed");
   });
 });
 
 test("dashboard previews report token auth requirements", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "dashboard-auth-preview" });
-    const processRecord = await controller.startProcess({ cmd: "node -e \"setInterval(() => {}, 1000)\" dashboard --host 0.0.0.0 --port 3000 --token preview-token" });
-    const preview = await controller.openPreview({ port: 3000 });
+    const workspace = await controller.createWorkspace({ name: "dashboard-auth-preview" });
+    const processRecord = await controller.startProcess({ workspaceId: workspace.id, cmd: "node -e \"setInterval(() => {}, 1000)\" dashboard --host 0.0.0.0 --port 3000 --token preview-token" });
+    const preview = await controller.openPreview({ workspaceId: workspace.id, port: 3000 });
     assert.equal(preview.authRequired, true);
     assert.equal(preview.tokenParamSupported, false);
     assert.match(preview.authHint, /Dashboard token required/);
     assert.equal(preview.loginSelector, "input[name=\"token\"]");
-    const [listed] = await controller.listPreviews();
+    const [listed] = await controller.listPreviews({ workspaceId: workspace.id });
     assert.equal(listed.authRequired, true);
-    await controller.cleanupProcesses({ processId: processRecord.id });
+    await controller.cleanupProcesses({ workspaceId: workspace.id, processId: processRecord.id });
   });
 });
 
 test("devserver detection reports framework and current mapped URL", async () => {
   await withController(async (controller, _config, provider) => {
-    await controller.createWorkspace({ name: "detect" });
-    await controller.writeFile({
+    const workspace = await controller.createWorkspace({ name: "detect" });
+    await controller.writeFile({ workspaceId: workspace.id,
       path: "package.json",
       content: JSON.stringify(
         {
@@ -910,7 +904,7 @@ test("devserver detection reports framework and current mapped URL", async () =>
       )
     });
 
-    const detection = await controller.detectDevServer({ timeoutMs: 50 });
+    const detection = await controller.detectDevServer({ workspaceId: workspace.id, timeoutMs: 50 });
     assert.equal(detection.framework, "vite");
     assert.equal(detection.containerPort, 3000);
     assert.equal(detection.hostUrl, `http://127.0.0.1:${provider.devHostPort}`);
@@ -941,42 +935,42 @@ test("browser tools inspect and interact with the current local preview", async 
   try {
     await withController(async (controller, _config, provider) => {
       provider.devHostPort = hostPort;
-      await controller.createWorkspace({ name: "browser" });
-      const opened = await controller.browserOpen({ port: 3000, timeoutMs: 5_000 });
+      const workspace = await controller.createWorkspace({ name: "browser" });
+      const opened = await controller.browserOpen({ workspaceId: workspace.id, port: 3000, timeoutMs: 5_000 });
       assert.equal(opened.title, "Browser Tool Test");
 
-      const snapshot = await controller.browserSnapshot();
+      const snapshot = await controller.browserSnapshot({ workspaceId: workspace.id });
       assert.match(snapshot.text, /Counter: 0/);
       assert.ok(snapshot.controls.some((control) => control.id === "inc"));
 
-      await controller.browserClick({ selector: "#inc" });
-      const afterClick = await controller.browserSnapshot();
+      await controller.browserClick({ workspaceId: workspace.id, selector: "#inc" });
+      const afterClick = await controller.browserSnapshot({ workspaceId: workspace.id });
       assert.match(afterClick.text, /Counter: 1/);
 
-      await controller.browserType({ selector: "#name", text: "Ada" });
-      const afterType = await controller.browserSnapshot();
+      await controller.browserType({ workspaceId: workspace.id, selector: "#name", text: "Ada" });
+      const afterType = await controller.browserSnapshot({ workspaceId: workspace.id });
       assert.ok(afterType.controls.some((control) => control.id === "name" && control.text === "Ada"));
 
-      const consoleEntries = await controller.browserConsole();
+      const consoleEntries = await controller.browserConsole({ workspaceId: workspace.id });
       assert.ok(consoleEntries.entries.some((entry) => entry.text === "preview loaded"));
       assert.ok(consoleEntries.entries.some((entry) => entry.text === "clicked inc"));
 
-      const networkEntries = await controller.browserNetwork();
+      const networkEntries = await controller.browserNetwork({ workspaceId: workspace.id });
       assert.ok(networkEntries.entries.some((entry) => entry.url === `http://127.0.0.1:${hostPort}/` && entry.status === 200));
 
-      const screenshot = await controller.browserScreenshot();
+      const screenshot = await controller.browserScreenshot({ workspaceId: workspace.id });
       assert.equal(screenshot.mimeType, "image/png");
       assert.ok(screenshot.bytes > 0);
       assert.match(screenshot.data, /^[A-Za-z0-9+/]+=*$/);
 
-      const repoScreenshot = await controller.browserScreenshot({ saveToRepo: true, path: "artifacts/browser/test.png", attach: false });
+      const repoScreenshot = await controller.browserScreenshot({ workspaceId: workspace.id, saveToRepo: true, path: "artifacts/browser/test.png", attach: false });
       assert.equal(repoScreenshot.path, "artifacts/browser/test.png");
-      const attached = await controller.attachFile({ path: "artifacts/browser/test.png" });
+      const attached = await controller.attachFile({ workspaceId: workspace.id, path: "artifacts/browser/test.png" });
       assert.equal(attached.kind, "image");
       assert.equal(attached.mimeType, "image/png");
       assert.match(String(attached.data), /^[A-Za-z0-9+/]+=*$/);
 
-      assert.deepEqual(await controller.browserClose(), { closed: true });
+      assert.deepEqual(await controller.browserClose({ workspaceId: workspace.id }), { closed: true });
     });
   } finally {
     await new Promise((resolve) => server.close(resolve));
@@ -986,17 +980,17 @@ test("browser tools inspect and interact with the current local preview", async 
 test("file move stat and delete preserve path policy", async () => {
   await withController(
     async (controller) => {
-      await controller.createWorkspace({ name: "files" });
-      await controller.writeFile({ path: "a.txt", content: "a" });
-      await controller.moveFile({ from: "a.txt", to: "nested/b.txt" });
-      const stat = await controller.statFile({ path: "nested/b.txt" });
+      const workspace = await controller.createWorkspace({ name: "files" });
+      await controller.writeFile({ workspaceId: workspace.id, path: "a.txt", content: "a" });
+      await controller.moveFile({ workspaceId: workspace.id, from: "a.txt", to: "nested/b.txt" });
+      const stat = await controller.statFile({ workspaceId: workspace.id, path: "nested/b.txt" });
       assert.equal(stat.type, "file");
-      assert.equal(await controller.readFile({ path: "nested/b.txt", maxBytes: 100 }), "a");
-      await controller.deleteFile({ path: "nested/b.txt" });
-      await assert.rejects(() => controller.readFile({ path: "nested/b.txt", maxBytes: 100 }), /no such file/i);
+      assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "nested/b.txt", maxBytes: 100 }), "a");
+      await controller.deleteFile({ workspaceId: workspace.id, path: "nested/b.txt" });
+      await assert.rejects(() => controller.readFile({ workspaceId: workspace.id, path: "nested/b.txt", maxBytes: 100 }), /no such file/i);
 
-      await controller.writeFile({ path: "dir/c.txt", content: "c" });
-      await assert.rejects(() => controller.deleteFile({ path: "dir", recursive: true }), /Approval required/);
+      await controller.writeFile({ workspaceId: workspace.id, path: "dir/c.txt", content: "c" });
+      await assert.rejects(() => controller.deleteFile({ workspaceId: workspace.id, path: "dir", recursive: true }), /Approval required/);
     },
     { approvalRiskThreshold: "high" }
   );
@@ -1010,7 +1004,7 @@ test("nested new-file writes return useful diffs even when cache directories exi
     await fs.mkdir(path.join(workspace.repoPath, ".npm-cache", "noisy"), { recursive: true });
     await fs.writeFile(path.join(workspace.repoPath, ".npm-cache", "noisy", "ignored.txt"), "noise\n");
 
-    const diff = await controller.writeFile({ path: "agentic-audit/test1-summary.md", content: "# Summary\n\nNested file diff works.\n" });
+    const diff = await controller.writeFile({ workspaceId: workspace.id, path: "agentic-audit/test1-summary.md", content: "# Summary\n\nNested file diff works.\n" });
     assert.match(diff, /agentic-audit\/test1-summary\.md/);
     assert.match(diff, /\+Nested file diff works\./);
     assert.doesNotMatch(diff, /node_modules/);
@@ -1020,10 +1014,10 @@ test("nested new-file writes return useful diffs even when cache directories exi
 
 test("unified diff patches apply inside the workspace and reject escapes", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "apply-patch" });
-    await controller.writeFile({ path: "src/app.txt", content: "hello\n" });
+    const workspace = await controller.createWorkspace({ name: "apply-patch" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/app.txt", content: "hello\n" });
 
-    const diff = await controller.applyPatch({
+    const diff = await controller.applyPatch({ workspaceId: workspace.id,
       patch: [
         "diff --git a/src/app.txt b/src/app.txt",
         "--- a/src/app.txt",
@@ -1041,14 +1035,14 @@ test("unified diff patches apply inside the workspace and reject escapes", async
       ].join("\n")
     });
 
-    assert.equal(await controller.readFile({ path: "src/app.txt", maxBytes: 100 }), "hello from patch\n");
-    assert.equal(await controller.readFile({ path: "src/new.txt", maxBytes: 100 }), "new file\n");
+    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/app.txt", maxBytes: 100 }), "hello from patch\n");
+    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/new.txt", maxBytes: 100 }), "new file\n");
     assert.match(diff, /src\/app\.txt/);
     assert.match(diff, /src\/new\.txt/);
 
     await assert.rejects(
       () =>
-        controller.applyPatch({
+        controller.applyPatch({ workspaceId: workspace.id,
           patch: ["diff --git a/../outside.txt b/../outside.txt", "--- a/../outside.txt", "+++ b/../outside.txt", "@@ -0,0 +1 @@", "+nope", ""].join("\n")
         }),
       /Path traversal/
@@ -1058,35 +1052,35 @@ test("unified diff patches apply inside the workspace and reject escapes", async
 
 test("safer file edit helpers support line range regex and anchored inserts", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "safe-edits" });
-    await controller.writeFile({ path: "src/app.ts", content: "one\ntwo\nthree\n" });
+    const workspace = await controller.createWorkspace({ name: "safe-edits" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/app.ts", content: "one\ntwo\nthree\n" });
 
-    await controller.replaceLines({ path: "src/app.ts", startLine: 2, endLine: 2, content: "TWO\n" });
-    assert.equal(await controller.readFile({ path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\nthree\n");
+    await controller.replaceLines({ workspaceId: workspace.id, path: "src/app.ts", startLine: 2, endLine: 2, content: "TWO\n" });
+    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\nthree\n");
 
-    await controller.patchRegex({ path: "src/app.ts", pattern: "^three$", replacement: "THREE", flags: "m" });
-    assert.equal(await controller.readFile({ path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\nTHREE\n");
+    await controller.patchRegex({ workspaceId: workspace.id, path: "src/app.ts", pattern: "^three$", replacement: "THREE", flags: "m" });
+    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\nTHREE\n");
 
-    await controller.insertAround({ path: "src/app.ts", pattern: "TWO\n", content: "inserted\n", position: "after" });
-    assert.equal(await controller.readFile({ path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\ninserted\nTHREE\n");
-    await assert.rejects(() => controller.replaceLines({ path: "src/app.ts", startLine: 10, endLine: 10, content: "" }), /Line range/);
+    await controller.insertAround({ workspaceId: workspace.id, path: "src/app.ts", pattern: "TWO\n", content: "inserted\n", position: "after" });
+    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\ninserted\nTHREE\n");
+    await assert.rejects(() => controller.replaceLines({ workspaceId: workspace.id, path: "src/app.ts", startLine: 10, endLine: 10, content: "" }), /Line range/);
   });
 });
 
 test("git diff can be scoped to a workspace-relative path", async () => {
   await withController(async (controller) => {
-    await controller.createWorkspace({ name: "git-diff-scope" });
-    await controller.writeFile({ path: "src/a.txt", content: "a\n" });
-    await controller.writeFile({ path: "src/b.txt", content: "b\n" });
-    await controller.gitCommit({ message: "initial", includeUntracked: true });
+    const workspace = await controller.createWorkspace({ name: "git-diff-scope" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/a.txt", content: "a\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/b.txt", content: "b\n" });
+    await controller.gitCommit({ workspaceId: workspace.id, message: "initial", includeUntracked: true });
 
-    await controller.writeFile({ path: "src/a.txt", content: "changed a\n" });
-    await controller.writeFile({ path: "src/b.txt", content: "changed b\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/a.txt", content: "changed a\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/b.txt", content: "changed b\n" });
 
-    const scoped = await controller.gitDiff(undefined, { path: "src/a.txt" });
+    const scoped = await controller.gitDiff(await controller.status(workspace.id), { path: "src/a.txt" });
     assert.match(scoped, /src\/a\.txt/);
     assert.doesNotMatch(scoped, /src\/b\.txt/);
-    await assert.rejects(() => controller.gitDiff(undefined, { path: "../outside.txt" }), /Path traversal/);
+    await assert.rejects(async () => controller.gitDiff(await controller.status(workspace.id), { path: "../outside.txt" }), /Path traversal/);
   });
 });
 
@@ -1144,8 +1138,6 @@ test("github repo sources prepare single-branch workspaces without remotes", asy
       assert.match(featureWorkspace.source?.workBranch ?? "", /^vynodea\/work\/feature-read-only-/);
       assert.equal(await fs.readFile(path.join(featureWorkspace.repoPath, "FEATURE.md"), "utf8"), "feature branch only\n");
       assert.equal((await controller.listWorkspaces()).filter((item) => item.source?.repoSourceId === source.id).length, 2);
-      await controller.switchWorkspace(workspace.id);
-
       const [listed] = await controller.listWorkspaces();
       assert.equal(listed.source?.repoSourceId, source.id);
 
@@ -1166,7 +1158,7 @@ test("github repo sources prepare single-branch workspaces without remotes", asy
       const stashed = await controller.refreshGithubWorkspace({ workspaceId: workspace.id, localChanges: "stash" });
       assert.equal(stashed.localChangesAction, "stashed");
       assert.match(stashed.stashRef ?? "", /^stash@\{0\}$/);
-      const stashes = await controller.gitStashList();
+      const stashes = await controller.gitStashList({ workspaceId: workspace.id });
       assert.equal(stashes.length, 1);
       assert.equal(stashes[0].ref, "stash@{0}");
       assert.match(stashes[0].message, /vynodea refresh/);
@@ -1200,8 +1192,8 @@ test("github pr drafts publish through app-layer installation token and create a
             installationId: "123"
           });
           const workspace = await controller.prepareGithubWorkspace({ repoSourceId: source.id });
-          await controller.writeFile({ path: "README.md", content: "publish me\n" });
-          const draft = await controller.draftPullRequest({
+          await controller.writeFile({ workspaceId: workspace.id, path: "README.md", content: "publish me\n" });
+          const draft = await controller.draftPullRequest({ workspaceId: workspace.id,
             title: "Add publish feature",
             description: "Created through app-layer publishing.",
             branchName: "publish feature"
@@ -1303,10 +1295,10 @@ test("pull request drafts after restart use the source head when persisted base 
 test("pull request drafts capture normalized branch metadata and workspace diff", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "pr-draft" });
-    await controller.writeFile({ path: "src/feature.txt", content: "new feature\n" });
-    await controller.writeFile({ path: "src/ignore.txt", content: "not in scoped draft\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/feature.txt", content: "new feature\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/ignore.txt", content: "not in scoped draft\n" });
 
-    const draft = await controller.draftPullRequest({
+    const draft = await controller.draftPullRequest({ workspaceId: workspace.id,
       title: "Add Feature",
       description: "Implements the feature for review.",
       branchName: "add feature",
@@ -1322,13 +1314,13 @@ test("pull request drafts capture normalized branch metadata and workspace diff"
     assert.match(draft.diff, /src\/feature\.txt/);
     assert.doesNotMatch(draft.diff, /src\/ignore\.txt/);
 
-    const listed = await controller.listPullRequestDrafts();
+    const listed = await controller.listPullRequestDrafts({ workspaceId: workspace.id });
     assert.equal(listed.length, 1);
     assert.equal(listed[0].id, draft.id);
 
     const detail = await controller.getPullRequestDraft({ draftId: draft.id });
     assert.match(detail.diff, /new feature/);
-    await controller.writeFile({ path: "src/feature.txt", content: "updated feature\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "src/feature.txt", content: "updated feature\n" });
     const updatedDraft = await controller.updatePullRequestDraft({ draftId: draft.id });
     assert.match(updatedDraft.diff, /updated feature/);
     assert.equal(updatedDraft.baseSha, draft.baseSha);
@@ -1337,33 +1329,33 @@ test("pull request drafts capture normalized branch metadata and workspace diff"
     const deleted = await controller.deletePullRequestDraft({ draftId: draft.id });
     assert.equal(deleted.ok, true);
     assert.equal(deleted.draftId, draft.id);
-    assert.equal((await controller.listPullRequestDrafts()).length, 0);
+    assert.equal((await controller.listPullRequestDrafts({ workspaceId: workspace.id })).length, 0);
     await assert.rejects(() => controller.getPullRequestDraft({ draftId: draft.id }), /PR draft not found/);
     await assert.rejects(() => fs.access(draft.diffPath));
 
-    await assert.rejects(() => controller.draftPullRequest({ title: "Bad", description: "", paths: ["../outside"] }), /Path traversal/);
+    await assert.rejects(() => controller.draftPullRequest({ workspaceId: workspace.id, title: "Bad", description: "", paths: ["../outside"] }), /Path traversal/);
   });
 });
 
 test("git branch checkout commit and restore approval flow", async () => {
   await withController(
     async (controller) => {
-      await controller.createWorkspace({ name: "git" });
-      await controller.writeFile({ path: "one.txt", content: "one\n" });
-      const commit = await controller.gitCommit({ message: "initial", includeUntracked: true });
+      const workspace = await controller.createWorkspace({ name: "git" });
+      await controller.writeFile({ workspaceId: workspace.id, path: "one.txt", content: "one\n" });
+      const commit = await controller.gitCommit({ workspaceId: workspace.id, message: "initial", includeUntracked: true });
       assert.match(commit, /initial|root-commit|\[.+\]/);
 
-      await controller.gitCheckout({ branch: "feature/test", create: true });
-      const branch = await controller.gitBranch();
+      await controller.gitCheckout({ workspaceId: workspace.id, branch: "feature/test", create: true });
+      const branch = await controller.gitBranch({ workspaceId: workspace.id });
       assert.equal(branch.current, "feature/test");
       assert.ok(branch.branches.includes("feature/test"));
 
-      await controller.writeFile({ path: "one.txt", content: "changed\n" });
-      await assert.rejects(() => controller.gitRestore({ path: "one.txt" }), /Approval required/);
+      await controller.writeFile({ workspaceId: workspace.id, path: "one.txt", content: "changed\n" });
+      await assert.rejects(() => controller.gitRestore({ workspaceId: workspace.id, path: "one.txt" }), /Approval required/);
       const [approval] = await controller.listApprovals();
       await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
-      await controller.gitRestore({ path: "one.txt", approvalId: approval.id });
-      assert.equal(await controller.readFile({ path: "one.txt", maxBytes: 100 }), "one\n");
+      await controller.gitRestore({ workspaceId: workspace.id, path: "one.txt", approvalId: approval.id });
+      assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "one.txt", maxBytes: 100 }), "one\n");
     },
     { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
   );

@@ -26,17 +26,14 @@ export interface WorkspaceRenderDeps extends WorkspaceTemplateDeps {
   refreshGithubWorkspace: (workspaceId: string) => Promise<unknown>;
 }
 
-export function renderWorkspaces(workspaces: JsonRecord[], activeWorkspace: JsonRecord | null | undefined, deps: WorkspaceRenderDeps): void {
+export function renderWorkspaces(workspaces: JsonRecord[], _routeWorkspace: JsonRecord | null | undefined, deps: WorkspaceRenderDeps): void {
   const query = normalizeSearchQuery(deps.workspaceSearch);
   const visible = query.length ? workspaces.filter((workspace) => workspaceMatchesSearch(workspace, query)) : workspaces;
-  const activeId = activeWorkspace?.id;
   const sorted = [...visible].sort((a, b) => {
-    if (a.id === activeId) return -1;
-    if (b.id === activeId) return 1;
     return String(a.name).localeCompare(String(b.name), undefined, { sensitivity: "base" });
   });
   deps.refs.workspaceCount.textContent = String(sorted.length);
-  deps.refs.workspaces.replaceChildren(...sorted.map((w) => workspaceCard(w, activeId === w.id, deps)));
+  deps.refs.workspaces.replaceChildren(...sorted.map((w) => workspaceCard(w, deps)));
   if (!workspaces.length) {
     deps.refs.workspaces.append(emptyState("No workspaces yet", "Create a local workspace from a template or connect a GitHub repository to get started."));
     return;
@@ -62,10 +59,10 @@ function workspaceMatchesSearch(workspace: JsonRecord, query: string[]): boolean
   return query.every((part) => haystack.includes(part));
 }
 
-function workspaceCard(workspace: JsonRecord, isActive: boolean, deps: WorkspaceRenderDeps): HTMLDivElement {
+function workspaceCard(workspace: JsonRecord, deps: WorkspaceRenderDeps): HTMLDivElement {
   const source = workspace.source;
   const card = document.createElement("div");
-  card.className = `workspace-card${isActive ? " active" : ""}`;
+  card.className = "workspace-card";
 
   const header = document.createElement("div");
   header.className = "workspace-card-header";
@@ -88,12 +85,12 @@ function workspaceCard(workspace: JsonRecord, isActive: boolean, deps: Workspace
   const actions = document.createElement("div");
   actions.className = "workspace-card-actions";
 
-  const switchBtn = document.createElement("button");
-  switchBtn.type = "button";
-  switchBtn.className = "btn-primary";
-  switchBtn.setAttribute("data-action", "switch");
-  switchBtn.textContent = "Activate";
-  actions.appendChild(switchBtn);
+  const openBtn = document.createElement("button");
+  openBtn.type = "button";
+  openBtn.className = "btn-primary";
+  openBtn.setAttribute("data-action", "open");
+  openBtn.textContent = "Open";
+  actions.appendChild(openBtn);
 
   const stateBtn = document.createElement("button");
   stateBtn.type = "button";
@@ -121,7 +118,9 @@ function workspaceCard(workspace: JsonRecord, isActive: boolean, deps: Workspace
     deps.navigate("workspace-detail", workspace.id);
   });
 
-  wireWorkspaceAction(card, "switch", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/switch`, {}, "Workspace switched."));
+  card.querySelector('[data-action="open"]')?.addEventListener("click", () => {
+    deps.navigate("workspace-detail", workspace.id);
+  });
   wireWorkspaceAction(card, "start", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/start`, {}, "Workspace started."));
   wireWorkspaceAction(card, "stop", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/stop`, {}, "Workspace stopped."));
   wireWorkspaceAction(card, "refresh", deps, workspace, () => deps.refreshGithubWorkspace(String(workspace.id)));
@@ -144,12 +143,12 @@ function normalizeSearchQuery(value: unknown): string[] {
     .filter(Boolean);
 }
 
-export function renderActiveWorkspaceCard(workspace: JsonRecord | null | undefined, deps: WorkspaceRenderDeps): void {
+export function renderOpenWorkspaceCard(workspace: JsonRecord | null | undefined, deps: WorkspaceRenderDeps): void {
   if (!workspace) {
-    deps.refs.activeWorkspaceCard.replaceChildren(
+    deps.refs.openWorkspaceCard.replaceChildren(
       emptyState(
-        "No workspace selected yet.",
-        "Create a workspace or connect a GitHub repository to get started.",
+        "No workspace open.",
+        "Open a workspace or connect a GitHub repository to get started.",
         { label: "Open Workspaces", href: "#workspaces" }
       )
     );
@@ -157,7 +156,7 @@ export function renderActiveWorkspaceCard(workspace: JsonRecord | null | undefin
   }
   const source = workspace.source;
   const card = document.createElement("div");
-  card.className = "active-workspace-mini";
+  card.className = "open-workspace-mini";
 
   const header = document.createElement("div");
   header.className = "mini-header";
@@ -180,13 +179,6 @@ export function renderActiveWorkspaceCard(workspace: JsonRecord | null | undefin
   const actions = document.createElement("div");
   actions.className = "mini-actions";
 
-  const switchBtn = document.createElement("button");
-  switchBtn.type = "button";
-  switchBtn.className = "btn-primary";
-  switchBtn.setAttribute("data-action", "switch");
-  switchBtn.textContent = "Activate";
-  actions.appendChild(switchBtn);
-
   const stateBtn = document.createElement("button");
   stateBtn.type = "button";
   if (workspace.status === "running") {
@@ -206,9 +198,8 @@ export function renderActiveWorkspaceCard(workspace: JsonRecord | null | undefin
   actions.appendChild(viewBtn);
 
   card.append(header, meta, pathDiv, actions);
-  deps.refs.activeWorkspaceCard.replaceChildren(card);
+  deps.refs.openWorkspaceCard.replaceChildren(card);
 
-  wireWorkspaceAction(card, "switch", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/switch`, {}, "Workspace switched."));
   wireWorkspaceAction(card, "start", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/start`, {}, "Workspace started."));
   wireWorkspaceAction(card, "stop", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/stop`, {}, "Workspace stopped."));
   card.querySelector('[data-action="view"]')?.addEventListener("click", () => {

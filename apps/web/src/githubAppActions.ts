@@ -88,8 +88,8 @@ export function githubWorkspaceForRepo(repo: JsonRecord, deps: GithubAppActionDe
     && (!targetBranch || workspace.source?.targetBranch === targetBranch)
   ));
   if (!matches.length) return null;
-  const activeId = deps.state.summary?.activeWorkspace?.id;
-  return matches.find((workspace: JsonRecord) => workspace.id === activeId) ?? matches[0];
+  const routeWorkspaceId = deps.state.routeWorkspaceId;
+  return matches.find((workspace: JsonRecord) => workspace.id === routeWorkspaceId) ?? matches[0];
 }
 
 export async function includeGithubRepos(repos: JsonRecord[], deps: GithubAppActionDeps): Promise<void> {

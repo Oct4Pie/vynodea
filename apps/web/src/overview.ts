@@ -15,20 +15,20 @@ export interface OverviewRenderDeps {
 export function renderOverviewActions(summary: JsonRecord, deps: OverviewRenderDeps): void {
   const { refs, navigate } = deps;
   if (!refs.overviewActions) return;
-  const active = summary.activeWorkspace;
+  const routeWorkspace = summary.routeWorkspace;
   const pendingApprovals = (summary.approvals ?? []).filter((approval: JsonRecord) => approval.status === "pending").length;
   const expiredApprovals = (summary.approvals ?? []).filter((approval: JsonRecord) => approval.status === "expired").length;
   const approvalButton = actionButton(pendingApprovals ? `Review ${pendingApprovals} approval${pendingApprovals === 1 ? "" : "s"}` : expiredApprovals ? "View expired approvals" : "Approvals", () => navigate("settings"), pendingApprovals ? "primary" : expiredApprovals ? "danger" : "");
-  const workspaceButton = actionButton(active ? "Open active workspace" : "Go to workspaces", () => {
-    if (active) navigate("workspace-detail", active.id);
+  const workspaceButton = actionButton(routeWorkspace ? "Open workspace" : "Go to workspaces", () => {
+    if (routeWorkspace) navigate("workspace-detail", routeWorkspace.id);
     else navigate("workspaces");
   }, pendingApprovals ? "" : "primary");
   const githubReady = (summary.githubRepos?.length ?? 0) > 0 || Boolean(summary.githubStatus?.cloud?.configured || summary.githubStatus?.installUrl);
   const githubButton = actionButton(githubReady ? "Manage GitHub" : "Connect GitHub", () => navigate("github"));
   const changesButton = actionButton("Review Changes", () => {
-    if (active) navigate("workspace-detail", active.id, "git");
-  }, active && !pendingApprovals ? "primary" : "");
-  changesButton.disabled = !active;
+    if (routeWorkspace) navigate("workspace-detail", routeWorkspace.id, "git");
+  }, routeWorkspace && !pendingApprovals ? "primary" : "");
+  changesButton.disabled = !routeWorkspace;
   refs.overviewActions.replaceChildren(approvalButton, workspaceButton, githubButton, changesButton);
 }
 
@@ -37,11 +37,11 @@ export function renderStats(summary: JsonRecord, deps: OverviewRenderDeps): void
   const runningProcesses = (summary.processes ?? []).filter((p: JsonRecord) => p.status === "running").length;
   const pendingApprovals = (summary.approvals ?? []).filter((approval: JsonRecord) => approval.status === "pending").length;
   const expiredApprovals = (summary.approvals ?? []).filter((approval: JsonRecord) => approval.status === "expired").length;
-  const active = summary.activeWorkspace;
+  const routeWorkspace = summary.routeWorkspace;
   const clientUrl = preferredClientUrl(summary);
   refs.overviewStats.replaceChildren(
     stat("Agent URL", clientUrl ?? "Not running yet", remoteMcpUrl(summary) ? "Public connection URL for hosted clients." : "Local connection URL for clients on this machine."),
-    stat("Active Workspace", active ? active.name : "none", active ? active.status : "Create or select a workspace."),
+    stat("Workspace", routeWorkspace ? routeWorkspace.name : String(summary.workspaces?.length ?? 0), routeWorkspace ? routeWorkspace.status : "Open a workspace route to inspect it."),
     stat("Approvals", pendingApprovals ? String(pendingApprovals) : expiredApprovals ? `${expiredApprovals} expired` : "0", approvalStatusDetail(summary, pendingApprovals, expiredApprovals)),
     stat(
       "Processes",
@@ -63,7 +63,7 @@ export function renderSetup(summary: JsonRecord, deps: OverviewRenderDeps): void
   const items = [
     { label: "Dashboard", state: "done", detail: window.location.origin },
     { label: "Local environment", state: summary.runtime?.mcpUrl ? "done" : "todo", detail: summary.runtime?.mcpUrl ?? "Run vynodea start or vynodea start --cloud." },
-    { label: "Workspace", state: (summary.workspaces?.length ?? 0) > 0 ? "done" : "todo", detail: summary.activeWorkspace ? `${summary.activeWorkspace.name} is active.` : "Create a local workspace from a template to get started." },
+    { label: "Workspace", state: (summary.workspaces?.length ?? 0) > 0 ? "done" : "todo", detail: summary.routeWorkspace ? `${summary.routeWorkspace.name} is open.` : "Create or open a workspace to get started." },
     { label: "Agent setup", state: clientUrl ? "done" : "todo", detail: clientUrl ? "Copy the agent URL below into your MCP client." : "Start the runtime to reveal the agent URL." }
   ];
   const done = items.filter((i) => i.state === "done").length;

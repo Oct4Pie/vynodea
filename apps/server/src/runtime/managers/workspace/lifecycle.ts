@@ -23,6 +23,7 @@ export class WorkspaceLifecycleManager {
   constructor(private readonly controller: RuntimeController) {}
 
   findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    if (!workspaceId) throw new PolicyDeniedError("workspaceId is required.");
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
@@ -33,11 +34,12 @@ export class WorkspaceLifecycleManager {
     return attachWorkspaceSources(state);
   }
 
-  async currentWorkspace(): Promise<Workspace> {
-    const state = await this.controller.store.read();
-    const workspace = state.workspaces.find((item) => item.id === state.currentWorkspaceId);
-    if (!workspace) throw new NotFoundError("No workspace is active. Create or switch to one first.");
-    return attachWorkspaceSource(workspace, state);
+  async workspaceAttachmentStatus(): Promise<Record<string, unknown>> {
+    return {
+      attached: false,
+      workspaceId: null,
+      message: "No MCP session workspace is attached. Pass workspaceId explicitly or attach the MCP session first."
+    };
   }
 
   async createWorkspace(input: { name: string; projectName?: string; template?: string }): Promise<Workspace> {
@@ -89,7 +91,6 @@ export class WorkspaceLifecycleManager {
     );
     if (existingWorkspace) {
       existingWorkspace.lastUsedAt = now;
-      state.currentWorkspaceId = existingWorkspace.id;
       await this.controller.store.write(state);
       this.controller.logger.info("Workspace already exists, reused", {
         workspaceId: existingWorkspace.id,
@@ -134,7 +135,6 @@ export class WorkspaceLifecycleManager {
     });
 
     state.workspaces.push(workspace);
-    state.currentWorkspaceId = workspace.id;
     await this.controller.store.write(state);
     return workspace;
   }
@@ -186,22 +186,21 @@ export class WorkspaceLifecycleManager {
     return metadata;
   }
 
-  async switchWorkspace(workspaceIdOrName: string): Promise<Workspace> {
+  async attachWorkspace(workspaceIdOrName: string): Promise<Workspace> {
     const state = await this.controller.store.read();
     const workspace = state.workspaces.find(
       (item) => item.id === workspaceIdOrName || item.name === workspaceIdOrName || slugify(item.name) === slugify(workspaceIdOrName)
     );
     if (!workspace) throw new NotFoundError("Workspace not found.");
     workspace.lastUsedAt = new Date().toISOString();
-    state.currentWorkspaceId = workspace.id;
     await this.controller.store.write(state);
-    this.controller.logger.info("Workspace switched", { workspaceId: workspace.id, name: workspace.name });
+    this.controller.logger.info("Workspace resolved for attachment", { workspaceId: workspace.id, name: workspace.name });
     return attachWorkspaceSource(workspace, state);
   }
 
   async startWorkspace(workspaceId?: string): Promise<Workspace> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, workspaceId);
     await ensureRuntimeGitExcludes(workspace.repoPath);
     await ensurePackageManagerShims(workspace.repoPath);
     await this.controller.provider.startWorkspace(workspace);
@@ -216,7 +215,7 @@ export class WorkspaceLifecycleManager {
 
   async stopWorkspace(workspaceId?: string): Promise<Workspace> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, workspaceId);
     await this.controller.process.reconcileProcessRecords(state, workspace.id);
     await this.controller.process.cleanupProcesses({ workspaceId: workspace.id });
     await this.controller.provider.stopWorkspace(workspace);
@@ -230,7 +229,7 @@ export class WorkspaceLifecycleManager {
 
   async status(workspaceId?: string): Promise<Workspace> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, workspaceId);
     const providerStatus = await this.controller.provider.getWorkspaceStatus(workspace);
     if (workspace.status !== providerStatus) {
       workspace.status = providerStatus;
@@ -244,7 +243,7 @@ export class WorkspaceLifecycleManager {
     approvalId?: string;
   }): Promise<{ deletedWorkspaceId: string }> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     await this.controller.approval.requireApprovalForRisk({
       approvalId: input.approvalId,
       action: "workspace.deleteWorkspace",
@@ -264,9 +263,6 @@ export class WorkspaceLifecycleManager {
     state.gitWorkspaceSources = state.gitWorkspaceSources.filter((item) => item.workspaceId !== workspace.id);
     state.previews = state.previews.filter((item) => item.workspaceId !== workspace.id);
     state.processes = state.processes.filter((item) => item.workspaceId !== workspace.id);
-    if (state.currentWorkspaceId === workspace.id) {
-      state.currentWorkspaceId = state.workspaces[0]?.id;
-    }
     await this.controller.store.write(state);
     this.controller.logger.info("Workspace deleted", { workspaceId: workspace.id });
     return { deletedWorkspaceId: workspace.id };
@@ -274,7 +270,7 @@ export class WorkspaceLifecycleManager {
 
   async archiveWorkspace(input: { workspaceId?: string }): Promise<Workspace> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     await this.controller.process.reconcileProcessRecords(state, workspace.id);
     await this.controller.process.cleanupProcesses({ workspaceId: workspace.id });
     await this.controller.provider.stopWorkspace(workspace);
@@ -284,9 +280,6 @@ export class WorkspaceLifecycleManager {
     if (project) {
       project.archivedAt = new Date().toISOString();
     }
-    if (state.currentWorkspaceId === workspace.id) {
-      state.currentWorkspaceId = state.workspaces.find((item) => item.id !== workspace.id)?.id;
-    }
     await this.controller.store.write(state);
     await this.controller.service.syncPreviewMappings(state, workspace, { closeUnmapped: true });
     this.controller.logger.info("Workspace archived", { workspaceId: workspace.id });
@@ -295,14 +288,13 @@ export class WorkspaceLifecycleManager {
 
   async recreateWorkspace(input: { workspaceId?: string } = {}): Promise<Workspace> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     await ensureRuntimeGitExcludes(workspace.repoPath);
     await ensurePackageManagerShims(workspace.repoPath);
     await this.controller.provider.recreateWorkspace(workspace);
     workspace.status = "running";
     workspace.runtimeProfileAppliedFingerprint = runtimeProfileFingerprint(workspace);
     workspace.lastUsedAt = new Date().toISOString();
-    state.currentWorkspaceId = workspace.id;
     await this.controller.store.write(state);
     await this.controller.service.syncPreviewMappings(state, workspace, { closeUnmapped: true });
     this.controller.logger.info("Workspace runtime recreated", { workspaceId: workspace.id });

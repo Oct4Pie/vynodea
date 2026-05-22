@@ -98,12 +98,12 @@ export function createSessionRuntimeController(controller: RuntimeController, se
   const resolveWorkspaceId = async (explicit?: string): Promise<string> => {
     if (explicit) return explicit;
     if (session.attachedWorkspaceId) return session.attachedWorkspaceId;
-    throw new PolicyDeniedError("No workspace is attached to this MCP session. Call workspace.manage switch with a workspace id/name or pass workspaceId explicitly.");
+    throw new PolicyDeniedError("No workspace is attached to this MCP session. Call workspace_manage with action=attach and a workspace id/name, or pass workspaceId explicitly.");
   };
 
   const proxy = new Proxy(target, {
     get(original, prop, receiver) {
-      if (prop === "currentWorkspace") {
+      if (prop === "workspaceAttachmentStatus") {
         return async () => {
           if (!session.attachedWorkspaceId) return detachedWorkspaceStatus();
           return {
@@ -112,7 +112,7 @@ export function createSessionRuntimeController(controller: RuntimeController, se
           };
         };
       }
-      if (prop === "switchWorkspace") {
+      if (prop === "attachWorkspace") {
         return async (workspaceIdOrName: string) => {
           const workspace = await findWorkspace(controller, workspaceIdOrName);
           session.attachedWorkspaceId = workspace.id;
@@ -179,6 +179,6 @@ function detachedWorkspaceStatus(): Record<string, unknown> {
   return {
     attached: false,
     workspaceId: null,
-    message: "No workspace is attached to this MCP session. Call workspace.manage switch with a workspace id/name or pass workspaceId explicitly."
+    message: "No workspace is attached to this MCP session. Call workspace_manage with action=attach and a workspace id/name, or pass workspaceId explicitly."
   };
 }

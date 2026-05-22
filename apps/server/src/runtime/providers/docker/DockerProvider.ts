@@ -162,25 +162,25 @@ export class DockerProvider implements RuntimeProvider {
   }
 
   async listOrphanResources(workspaces: Workspace[]): Promise<RuntimeOrphanResource[]> {
-    const activeWorkspaceIds = new Set(workspaces.map((workspace) => workspace.id));
+    const knownWorkspaceIds = new Set(workspaces.map((workspace) => workspace.id));
     const resources: RuntimeOrphanResource[] = [];
     const containers = await execa("docker", ["ps", "-a", "--format", "{{.Names}}\t{{.Status}}"], { reject: false });
     for (const line of containers.stdout.split(/\r?\n/u).filter(Boolean)) {
       const [name, status] = line.split("\t");
       const workspaceId = dockerWorkspaceId(name);
-      if (workspaceId && !activeWorkspaceIds.has(workspaceId)) resources.push({ type: "container", name, workspaceId, status });
+      if (workspaceId && !knownWorkspaceIds.has(workspaceId)) resources.push({ type: "container", name, workspaceId, status });
     }
 
     const networks = await execa("docker", ["network", "ls", "--format", "{{.Name}}"], { reject: false });
     for (const name of networks.stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean)) {
       const workspaceId = dockerWorkspaceId(name);
-      if (workspaceId && !activeWorkspaceIds.has(workspaceId)) resources.push({ type: "network", name, workspaceId });
+      if (workspaceId && !knownWorkspaceIds.has(workspaceId)) resources.push({ type: "network", name, workspaceId });
     }
 
     const volumes = await execa("docker", ["volume", "ls", "--format", "{{.Name}}"], { reject: false });
     for (const name of volumes.stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean)) {
       const workspaceId = dockerWorkspaceId(name);
-      if (workspaceId && !activeWorkspaceIds.has(workspaceId)) resources.push({ type: "volume", name, workspaceId });
+      if (workspaceId && !knownWorkspaceIds.has(workspaceId)) resources.push({ type: "volume", name, workspaceId });
     }
     return resources.sort((left, right) => `${left.type}:${left.name}`.localeCompare(`${right.type}:${right.name}`));
   }

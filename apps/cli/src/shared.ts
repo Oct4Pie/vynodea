@@ -77,7 +77,7 @@ export function createCliRuntimeController(): ReturnType<typeof createRuntimeCon
 }
 
 export async function resolveWorkspaceId(controller: ReturnType<typeof createRuntimeController>, selector: string | undefined): Promise<string | undefined> {
-  if (!selector) return undefined;
+  if (!selector) throw new Error("Workspace id, name, or slug is required. Pass --workspace or the workspace argument explicitly.");
   const workspaces = await controller.listWorkspaces();
   const workspace = workspaces.find((item) => item.id === selector || item.name === selector || item.slug === selector);
   if (!workspace) throw new Error(`Workspace not found: ${selector}`);

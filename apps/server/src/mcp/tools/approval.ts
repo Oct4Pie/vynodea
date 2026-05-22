@@ -58,7 +58,7 @@ export function registerApprovalTools(
     server,
     audit,
     "network.manage",
-    "Inspect or update the active workspace network policy. Policies are offline, deps, dev, and open; offline blocks outbound work, deps allows dependency tools, dev allows normal local development, and open is high risk. Prefer status before changing policy.",
+    "Inspect or update the attached workspace network policy. Policies are offline, deps, dev, and open; offline blocks outbound work, deps allows dependency tools, dev allows normal local development, and open is high risk. Prefer status before changing policy.",
     {
       action: z.enum(["status", "set_policy"]).describe("Network policy operation to perform."),
       policy: z.enum(["offline", "deps", "dev", "open"]).optional().describe("Target network policy for set_policy."),
@@ -154,13 +154,13 @@ export function registerApprovalTools(
       () => "high"
     );
 
-    registerTool(server, audit, "network.status", "Return the active workspace network policy and runtime status.", {}, async () => json(await controller.networkStatus()));
+    registerTool(server, audit, "network.status", "Return the attached workspace network policy and runtime status.", {}, async () => json(await controller.networkStatus()));
 
     registerTool(
       server,
       audit,
       "network.set_policy",
-      "Set the active workspace network policy. The open policy is high risk and may require approval depending on the runtime approval policy.",
+      "Set the attached workspace network policy. The open policy is high risk and may require approval depending on the runtime approval policy.",
       {
         policy: z.enum(["offline", "deps", "dev", "open"]),
         approvalId: z.string().optional()

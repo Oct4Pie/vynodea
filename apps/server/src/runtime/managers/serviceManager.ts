@@ -62,6 +62,7 @@ export class ServiceManager {
   constructor(private readonly controller: RuntimeController) {}
 
   private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    if (!workspaceId) throw new PolicyDeniedError("workspaceId is required.");
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
@@ -69,13 +70,13 @@ export class ServiceManager {
 
   async listServices(input: { workspaceId?: string } = {}): Promise<Service[]> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     return this.controller.provider.listServices(workspace);
   }
 
   async startService(input: { workspaceId?: string; service?: string }): Promise<Service[]> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     if ((input.service ?? "dev") === "dev") {
       await ensureRuntimeGitExcludes(workspace.repoPath);
@@ -92,7 +93,7 @@ export class ServiceManager {
 
   async stopService(input: { workspaceId?: string; service?: string }): Promise<Service[]> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     await this.controller.provider.stopService({ workspace, service: input.service ?? "dev" });
     if ((input.service ?? "dev") === "dev") {
       await this.syncPreviewMappings(state, workspace, { closeUnmapped: true });
@@ -103,13 +104,13 @@ export class ServiceManager {
 
   async serviceLogs(input: { workspaceId?: string; service?: string; tail?: number }): Promise<string> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     return this.controller.provider.getServiceLogs({ workspace, service: input.service ?? "dev", tail: input.tail });
   }
 
   async restartService(input: { workspaceId?: string; service?: string }): Promise<Service[]> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     if ((input.service ?? "dev") === "dev") {
       await ensureRuntimeGitExcludes(workspace.repoPath);
@@ -126,7 +127,7 @@ export class ServiceManager {
 
   async listPreviews(input: { workspaceId?: string } = {}): Promise<Preview[]> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     await this.syncPreviewMappings(state, workspace);
     return state.previews.filter((preview) => preview.workspaceId === workspace.id).map((preview) => withPreviewHints(preview, state));
   }
@@ -136,7 +137,7 @@ export class ServiceManager {
       throw new PolicyDeniedError("Port must be a number between 1 and 65535.");
     }
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     assertPreviewAllowedByNetworkPolicy(workspace.networkPolicy);
     const running = await this.controller.provider.getWorkspaceStatus(workspace);
     if (running !== "running") {
@@ -167,7 +168,7 @@ export class ServiceManager {
 
   async closePreview(input: { previewId?: string; port?: number; workspaceId?: string }): Promise<Preview> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     const preview = state.previews.find(
       (item) =>
         item.workspaceId === workspace.id &&
@@ -185,7 +186,7 @@ export class ServiceManager {
 
   async verifyPreview(input: { port?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     await this.syncPreviewMappings(state, workspace);
     const services = await this.controller.provider.listServices(workspace);
     const devService = services.find((service) => service.name === "dev");
@@ -219,7 +220,7 @@ export class ServiceManager {
 
   async portStatus(input: { port: number; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     await this.syncPreviewMappings(state, workspace);
     const services = await this.controller.provider.listServices(workspace);
     const matchingService = services.find((service) =>
@@ -269,7 +270,7 @@ export class ServiceManager {
 
   async detectDevServer(input: { timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     const services = await this.controller.provider.listServices(workspace);
     const devService = services.find((service) => service.name === "dev");
     const processes = (await this.controller.process.listProcesses({ workspaceId: workspace.id }))
@@ -344,9 +345,9 @@ export class ServiceManager {
     return preview.url;
   }
 
-  async previewUrlById(previewId: string): Promise<string> {
+  async previewUrlById(previewId: string, workspaceId?: string): Promise<string> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, workspaceId);
     const preview = state.previews.find((item) => item.workspaceId === workspace.id && item.id === previewId && item.status === "open");
     if (!preview) throw new NotFoundError(`Open preview not found: ${previewId}`);
     return preview.url;

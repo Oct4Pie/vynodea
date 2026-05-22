@@ -20,7 +20,7 @@ export class WorkspaceSourceStatusManager {
 
   async sourceStatus(input: { workspaceId?: string } = {}): Promise<WorkspaceSourceStatus> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
     const branch = await this.controller.git.gitCurrentBranch(workspace);
     const localHead = await this.controller.git.gitHeadSha(workspace);
@@ -67,7 +67,7 @@ export class WorkspaceSourceStatusManager {
     knownIssues?: string[];
   }> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     const checks: Array<[string, string[]]> = [
       ["pnpm", ["pnpm-lock.yaml", "package.json"]],
       ["npm", ["package-lock.json", "package.json"]],
@@ -133,7 +133,7 @@ export class WorkspaceSourceStatusManager {
 
   async installDependencies(input: { packageManager?: string; approvalId?: string; workspaceId?: string } = {}): Promise<ExecResult> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
     const detected = await this.detectDependencies({ workspaceId: workspace.id });
     const packageManager = input.packageManager ?? detected.packageManager;
@@ -149,7 +149,7 @@ export class WorkspaceSourceStatusManager {
     workspaceId?: string;
   }): Promise<ExecResult> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
     const detected = await this.detectDependencies({ workspaceId: workspace.id });
     const packageManager = input.packageManager ?? detected.packageManager;
@@ -165,7 +165,7 @@ export class WorkspaceSourceStatusManager {
     workspaceId?: string;
   }): Promise<ExecResult> {
     const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
     const script = input.script.trim();
     if (!/^[a-zA-Z0-9:_-]+$/.test(script)) throw new PolicyDeniedError("Script name contains unsupported characters.");

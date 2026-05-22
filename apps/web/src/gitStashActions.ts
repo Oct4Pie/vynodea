@@ -3,7 +3,7 @@ import { actionButton, badge, div, item, meta, p, row, titleLine } from "./dom.j
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
 export interface GitStashActionDeps {
-  currentWorkspaceId: string | null | undefined;
+  routeWorkspaceId: string | null | undefined;
   refs: JsonRecord;
   withLoading: (target: LoadingTarget, asyncFn: () => Promise<unknown>, actionKey?: string) => Promise<unknown>;
   actionLockKey: (action: string, ...parts: unknown[]) => string;
@@ -20,7 +20,7 @@ export interface GitStashActionDeps {
 
 export async function saveWorkspaceStash(event: SubmitEvent, deps: GitStashActionDeps): Promise<void> {
   event.preventDefault();
-  const workspaceId = deps.currentWorkspaceId;
+  const workspaceId = deps.routeWorkspaceId;
   if (!workspaceId) return;
   await deps.withLoading(event.submitter, async () => {
     await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/git-stashes`, {
@@ -35,7 +35,7 @@ export async function saveWorkspaceStash(event: SubmitEvent, deps: GitStashActio
 }
 
 export async function showWorkspaceStash(ref: string, target: LoadingTarget, deps: GitStashActionDeps): Promise<void> {
-  const workspaceId = deps.currentWorkspaceId;
+  const workspaceId = deps.routeWorkspaceId;
   if (!workspaceId) return;
   await deps.withLoading(target, async () => {
     const text = await fetchText(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/git-stashes/show?ref=${encodeURIComponent(String(ref))}`);
@@ -44,7 +44,7 @@ export async function showWorkspaceStash(ref: string, target: LoadingTarget, dep
 }
 
 export async function popWorkspaceStash(ref: string, target: LoadingTarget, deps: GitStashActionDeps): Promise<void> {
-  const workspaceId = deps.currentWorkspaceId;
+  const workspaceId = deps.routeWorkspaceId;
   if (!workspaceId) return;
   if (!(await deps.confirmAction({ title: `Pop ${ref}?`, message: "This applies the stash to the workspace and removes it from the stash list. Conflicts may require manual resolution.", confirmLabel: "Pop stash", tone: "danger" }))) return;
   await deps.withLoading(target, async () => {
@@ -57,7 +57,7 @@ export async function popWorkspaceStash(ref: string, target: LoadingTarget, deps
 }
 
 export async function dropWorkspaceStash(ref: string, target: LoadingTarget, deps: GitStashActionDeps): Promise<void> {
-  const workspaceId = deps.currentWorkspaceId;
+  const workspaceId = deps.routeWorkspaceId;
   if (!workspaceId) return;
   if (!(await deps.confirmAction({ title: `Drop ${ref}?`, message: "This permanently removes the stash entry without applying it.", confirmLabel: "Drop stash", tone: "danger" }))) return;
   await deps.withLoading(target, async () => {

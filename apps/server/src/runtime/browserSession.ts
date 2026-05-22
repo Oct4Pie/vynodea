@@ -73,7 +73,7 @@ export class BrowserSessionManager {
     return this.state();
   }
 
-  activeWorkspaceId(): string | undefined {
+  workspaceIdForOpenPage(): string | undefined {
     return this.workspaceId;
   }
 

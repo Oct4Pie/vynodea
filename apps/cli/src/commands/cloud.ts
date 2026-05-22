@@ -222,7 +222,6 @@ async function printLocalStatus(): Promise<void> {
     controller.listApprovals(),
     controller.listGithubRepositories()
   ]);
-  const currentWorkspace = await controller.currentWorkspace().catch(() => undefined);
   printHeader("Local Runtime Status");
   printTable([
     ["Data directory", config.dataDir],
@@ -232,11 +231,6 @@ async function printLocalStatus(): Promise<void> {
   ]);
   print("");
   printPair("Workspaces", String(workspaces.length), brightWhite);
-  if (currentWorkspace) {
-    printPair("  Active", currentWorkspace.name, brightGreen);
-    printPair("  Status", currentWorkspace.status, gray);
-    printPair("  Path", currentWorkspace.repoPath, gray);
-  }
   printPair("Pending approvals", String(approvals.filter((approval) => approval.status === "pending").length), brightYellow);
   printPair("GitHub repo sources", String(githubRepos.length), brightWhite);
   print("");

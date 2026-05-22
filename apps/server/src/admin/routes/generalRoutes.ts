@@ -53,7 +53,7 @@ export async function handleGeneralRoutes(ctx: AdminRequestContext): Promise<boo
   }
 
   if (req.method === "GET" && url.pathname === "/admin/summary") {
-    const [workspaces, approvals, auditEntries, prDrafts, githubRepos, githubStatus, processes, storage, services, previews, templates, activeWorkspace] = await Promise.all([
+    const [workspaces, approvals, auditEntries, prDrafts, githubRepos, githubStatus, processes, templates] = await Promise.all([
       controller.listWorkspaces(),
       controller.listApprovals(),
       audit.list({ limit: 25 }),
@@ -61,25 +61,20 @@ export async function handleGeneralRoutes(ctx: AdminRequestContext): Promise<boo
       controller.listGithubRepositories(),
       controller.githubStatus(),
       optionalValue(() => controller.listProcesses({ all: true }), []),
-      optionalValue(() => controller.storageStatus(), null),
-      optionalValue(() => controller.listServices(), []),
-      optionalValue(() => controller.listPreviews(), []),
-      controller.listTemplates(),
-      optionalValue(() => controller.currentWorkspace(), null)
+      controller.listTemplates()
     ]);
     const githubCloud = await cloudGithubConfig(config);
     sendJson(res, 200, {
       runtime: runtimeSummary(config),
       workspaces,
-      activeWorkspace,
       approvals,
       prDrafts,
       githubRepos,
       githubStatus: combineGithubStatus(githubStatus, githubCloud, githubRepos),
       processes,
-      storage,
-      services,
-      previews,
+      storage: null,
+      services: [],
+      previews: [],
       templates,
       runtimeImagePresets: controller.listRuntimeImagePresets(),
       setupPackagePresets: controller.listSetupPackagePresets(),
@@ -132,7 +127,7 @@ export async function handleGeneralRoutes(ctx: AdminRequestContext): Promise<boo
   }
 
   if (req.method === "GET" && url.pathname === "/admin/storage") {
-    sendJson(res, 200, await controller.storageStatus());
+    sendJson(res, 200, await controller.storageStatus({ workspaceId: requiredString(url.searchParams.get("workspaceId"), "workspaceId") }));
     return true;
   }
 
@@ -149,7 +144,7 @@ export async function handleGeneralRoutes(ctx: AdminRequestContext): Promise<boo
   }
 
   if (req.method === "GET" && url.pathname === "/admin/services") {
-    sendJson(res, 200, await controller.listServices());
+    sendJson(res, 200, await controller.listServices({ workspaceId: requiredString(url.searchParams.get("workspaceId"), "workspaceId") }));
     return true;
   }
 
@@ -159,37 +154,38 @@ export async function handleGeneralRoutes(ctx: AdminRequestContext): Promise<boo
     const action = serviceActionMatch[2];
     if (req.method === "GET" && action === "logs") {
       const tail = Number(url.searchParams.get("tail") ?? "200");
-      sendText(res, 200, await controller.serviceLogs({ service, tail: Number.isFinite(tail) ? tail : 200 }), "text/plain; charset=utf-8");
+      sendText(res, 200, await controller.serviceLogs({ workspaceId: requiredString(url.searchParams.get("workspaceId"), "workspaceId"), service, tail: Number.isFinite(tail) ? tail : 200 }), "text/plain; charset=utf-8");
       return true;
     }
     if (req.method === "POST" && action === "start") {
-      sendJson(res, 200, await controller.startService({ service }));
+      sendJson(res, 200, await controller.startService({ workspaceId: requiredString(url.searchParams.get("workspaceId"), "workspaceId"), service }));
       return true;
     }
     if (req.method === "POST" && action === "stop") {
-      sendJson(res, 200, await controller.stopService({ service }));
+      sendJson(res, 200, await controller.stopService({ workspaceId: requiredString(url.searchParams.get("workspaceId"), "workspaceId"), service }));
       return true;
     }
     if (req.method === "POST" && action === "restart") {
-      sendJson(res, 200, await controller.restartService({ service }));
+      sendJson(res, 200, await controller.restartService({ workspaceId: requiredString(url.searchParams.get("workspaceId"), "workspaceId"), service }));
       return true;
     }
   }
 
   if (req.method === "GET" && url.pathname === "/admin/previews") {
-    sendJson(res, 200, await controller.listPreviews());
+    sendJson(res, 200, await controller.listPreviews({ workspaceId: requiredString(url.searchParams.get("workspaceId"), "workspaceId") }));
     return true;
   }
 
   if (req.method === "POST" && url.pathname === "/admin/previews/open") {
     const body = await readJson(req);
-    sendJson(res, 200, await controller.openPreview({ port: requiredPort(body.port, "port") }));
+    sendJson(res, 200, await controller.openPreview({ workspaceId: requiredString(body.workspaceId, "workspaceId"), port: requiredPort(body.port, "port") }));
     return true;
   }
 
   const previewCloseMatch = url.pathname.match(/^\/admin\/previews\/([^/]+)\/close$/);
   if (req.method === "POST" && previewCloseMatch) {
-    sendJson(res, 200, await controller.closePreview({ previewId: decodeURIComponent(previewCloseMatch[1]) }));
+    const body = (await readJson(req).catch(() => ({}))) as Record<string, unknown>;
+    sendJson(res, 200, await controller.closePreview({ workspaceId: requiredString(body.workspaceId ?? url.searchParams.get("workspaceId"), "workspaceId"), previewId: decodeURIComponent(previewCloseMatch[1]) }));
     return true;
   }
 

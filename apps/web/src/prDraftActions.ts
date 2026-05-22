@@ -4,7 +4,7 @@ import { errorMessage } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
 export interface PrDraftActionDeps {
-  currentWorkspaceId: string | null | undefined;
+  routeWorkspaceId: string | null | undefined;
   withLoading: (target: LoadingTarget, asyncFn: () => Promise<unknown>, actionKey?: string) => Promise<unknown>;
   toast: (message: string, type?: string) => void;
   loadSummary: () => Promise<unknown>;
@@ -28,9 +28,9 @@ export async function createWorkspacePrDraft(event: SubmitEvent, deps: PrDraftAc
   const button = event.submitter;
   const form = event.currentTarget as HTMLFormElement;
   const formData = new FormData(form);
-  const workspaceId = deps.currentWorkspaceId;
+  const workspaceId = deps.routeWorkspaceId;
   if (!workspaceId) {
-    deps.toast("No workspace selected.", "error");
+    deps.toast("Open a workspace before creating a draft.", "error");
     return;
   }
   try {

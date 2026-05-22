@@ -7,7 +7,7 @@ export class BrowserManager {
 
   async browserOpen(input: { url?: string; port?: number; previewId?: string; width?: number; height?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     const workspace = await this.controller.status(input.workspaceId);
-    const url = input.url ?? (input.previewId ? await this.controller.service.previewUrlById(input.previewId) : await this.controller.service.resolvePreviewUrl(input.port, input.timeoutMs, workspace.id));
+    const url = input.url ?? (input.previewId ? await this.controller.service.previewUrlById(input.previewId, workspace.id) : await this.controller.service.resolvePreviewUrl(input.port, input.timeoutMs, workspace.id));
     const state = await this.controller.browser.open(workspace, {
       url,
       width: input.width,
@@ -76,12 +76,14 @@ export class BrowserManager {
   }
 
   private assertBrowserWorkspace(workspaceId?: string): void {
-    if (!workspaceId) return;
-    const activeWorkspaceId = this.controller.browser.activeWorkspaceId();
-    if (!activeWorkspaceId) {
+    if (!workspaceId) {
+      throw new PolicyDeniedError("workspaceId is required.");
+    }
+    const browserWorkspaceId = this.controller.browser.workspaceIdForOpenPage();
+    if (!browserWorkspaceId) {
       throw new PolicyDeniedError("No browser session is open. Call browser.open first.");
     }
-    if (activeWorkspaceId !== workspaceId) {
+    if (browserWorkspaceId !== workspaceId) {
       throw new PolicyDeniedError("Browser session belongs to a different workspace. Open a browser session for this workspace first.");
     }
   }

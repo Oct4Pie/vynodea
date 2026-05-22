@@ -46,8 +46,7 @@ export class StateStore {
       previews: db.prepare("select * from previews order by created_at").all().map(previewFromRow),
       githubRepoSources: db.prepare("select * from github_repo_sources order by created_at").all().map(githubRepoSourceFromRow),
       gitWorkspaceSources: db.prepare("select * from git_workspace_sources order by prepared_at").all().map(gitWorkspaceSourceFromRow),
-      pullRequestDrafts: db.prepare("select * from pull_request_drafts order by created_at").all().map(pullRequestDraftFromRow),
-      currentWorkspaceId: getSetting(db, "current_workspace_id")
+      pullRequestDrafts: db.prepare("select * from pull_request_drafts order by created_at").all().map(pullRequestDraftFromRow)
     };
     return state;
   }
@@ -291,9 +290,6 @@ export class StateStore {
         );
       }
 
-      if (state.currentWorkspaceId) {
-        db.prepare("insert into runtime_settings (key, value) values ('current_workspace_id', ?)").run(state.currentWorkspaceId);
-      }
       db.exec("commit");
     } catch (error) {
       db.exec("rollback");
@@ -387,8 +383,7 @@ function normalizeState(state: Partial<RuntimeState>): RuntimeState {
     previews: state.previews ?? emptyState.previews,
     githubRepoSources: state.githubRepoSources ?? emptyState.githubRepoSources,
     gitWorkspaceSources: state.gitWorkspaceSources ?? emptyState.gitWorkspaceSources,
-    pullRequestDrafts: state.pullRequestDrafts ?? emptyState.pullRequestDrafts,
-    currentWorkspaceId: state.currentWorkspaceId
+    pullRequestDrafts: state.pullRequestDrafts ?? emptyState.pullRequestDrafts
   };
 }
 

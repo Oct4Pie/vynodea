@@ -64,7 +64,7 @@ export function registerSecretsTools(
       server,
       audit,
       "secrets.list",
-      "List secret names available to the active or selected workspace. Secret values are never returned.",
+      "List secret names available to the attached workspace. Secret values are never returned.",
       {
         workspaceId: z.string().optional()
       },

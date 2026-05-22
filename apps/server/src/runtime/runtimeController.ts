@@ -80,8 +80,8 @@ export class RuntimeController {
     return this.workspace.listWorkspaces();
   }
 
-  async currentWorkspace(): Promise<Workspace> {
-    return this.workspace.currentWorkspace();
+  async workspaceAttachmentStatus(): Promise<Record<string, unknown>> {
+    return this.workspace.workspaceAttachmentStatus();
   }
 
   async createWorkspace(input: { name: string; projectName?: string; template?: string }): Promise<Workspace> {
@@ -92,8 +92,8 @@ export class RuntimeController {
     return this.workspace.listTemplates();
   }
 
-  async switchWorkspace(workspaceIdOrName: string): Promise<Workspace> {
-    return this.workspace.switchWorkspace(workspaceIdOrName);
+  async attachWorkspace(workspaceIdOrName: string): Promise<Workspace> {
+    return this.workspace.attachWorkspace(workspaceIdOrName);
   }
 
   async startWorkspace(workspaceId?: string): Promise<Workspace> {

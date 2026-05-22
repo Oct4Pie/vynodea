@@ -24,6 +24,7 @@ export class FSManager {
   constructor(private readonly controller: RuntimeController) {}
 
   private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    if (!workspaceId) throw new PolicyDeniedError("workspaceId is required.");
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
@@ -31,7 +32,7 @@ export class FSManager {
 
   private async workspace(workspaceId?: string): Promise<Workspace> {
     const state = await this.controller.store.read();
-    return this.findWorkspace(state, workspaceId ?? state.currentWorkspaceId);
+    return this.findWorkspace(state, workspaceId);
   }
 
   async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number; workspaceId?: string }): Promise<string> {

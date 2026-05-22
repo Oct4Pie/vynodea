@@ -292,7 +292,8 @@ export async function handleGitRoutes(ctx: AdminRequestContext): Promise<boolean
   }
 
   if (req.method === "GET" && url.pathname === "/admin/diff") {
-    sendText(res, 200, await controller.gitDiff(), "text/plain; charset=utf-8");
+    const workspaceId = requiredString(url.searchParams.get("workspaceId"), "workspaceId");
+    sendText(res, 200, await controller.gitDiff(await controller.status(workspaceId)), "text/plain; charset=utf-8");
     return true;
   }
 

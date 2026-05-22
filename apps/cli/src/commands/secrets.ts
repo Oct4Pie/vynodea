@@ -1,42 +1,49 @@
 import { Command } from "commander";
-import { createCliRuntimeController } from "../shared.js";
+import { createCliRuntimeController, resolveWorkspaceId } from "../shared.js";
 
 export function registerSecretsCommands(program: Command): void {
-  const secrets = program.command("secrets", { hidden: true }).description("Manage secrets for the active workspace.");
+  const secrets = program.command("secrets", { hidden: true }).description("Manage secrets for a workspace.");
 
   secrets
     .command("list")
-    .description("List secret names for the active workspace.")
-    .action(async () => {
+    .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
+    .description("List secret names for a workspace.")
+    .action(async (options: { workspace?: string }) => {
       const controller = createCliRuntimeController();
-      console.log(JSON.stringify(await controller.listSecrets(), null, 2));
+      const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+      console.log(JSON.stringify(await controller.listSecrets({ workspaceId }), null, 2));
     });
 
   secrets
     .command("set")
     .argument("<name>", "Secret name")
+    .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .requiredOption("--value <value>", "Secret value")
     .requiredOption("--approval-id <approvalId>", "Approved secrets.set approval id")
     .description("Create or update a workspace secret.")
-    .action(async (name: string, options: { value: string; approvalId: string }) => {
+    .action(async (name: string, options: { workspace?: string; value: string; approvalId: string }) => {
       const controller = createCliRuntimeController();
-      console.log(JSON.stringify(await controller.setSecret({ name, value: options.value, approvalId: options.approvalId }), null, 2));
+      const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+      console.log(JSON.stringify(await controller.setSecret({ workspaceId, name, value: options.value, approvalId: options.approvalId }), null, 2));
     });
 
   secrets
     .command("delete")
     .argument("<name>", "Secret name")
+    .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--approval-id <approvalId>", "Approved secrets.delete approval id")
     .description("Delete a workspace secret.")
-    .action(async (name: string, options: { approvalId?: string }) => {
+    .action(async (name: string, options: { workspace?: string; approvalId?: string }) => {
       const controller = createCliRuntimeController();
-      console.log(JSON.stringify(await controller.deleteSecret({ name, approvalId: options.approvalId }), null, 2));
+      const workspaceId = await resolveWorkspaceId(controller, options.workspace);
+      console.log(JSON.stringify(await controller.deleteSecret({ workspaceId, name, approvalId: options.approvalId }), null, 2));
     });
 
   secrets
     .command("use")
     .argument("<name>", "Secret name")
     .argument("<cmd>", "Command to run with the secret injected")
+    .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--env-name <envName>", "Environment variable name. Defaults to the secret name")
     .option("--cwd <cwd>", "Workspace-relative working directory")
     .option("--timeout-ms <timeoutMs>", "Command timeout in milliseconds")
@@ -47,12 +54,14 @@ export function registerSecretsCommands(program: Command): void {
       async (
         name: string,
         cmd: string,
-        options: { envName?: string; cwd?: string; timeoutMs?: string; maxOutputBytes?: string; service?: string }
+        options: { workspace?: string; envName?: string; cwd?: string; timeoutMs?: string; maxOutputBytes?: string; service?: string }
       ) => {
         const controller = createCliRuntimeController();
+        const workspaceId = await resolveWorkspaceId(controller, options.workspace);
         console.log(
           JSON.stringify(
             await controller.useSecret({
+              workspaceId,
               name,
               cmd,
               envName: options.envName,

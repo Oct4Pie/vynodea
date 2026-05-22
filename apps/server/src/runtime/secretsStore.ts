@@ -14,7 +14,7 @@ export class SecretsStore {
     const data = await this.readAll();
     return data
       .filter((secret) => secret.workspaceId === workspaceId)
-      .map(({ workspaceId: currentWorkspaceId, name, updatedAt }) => ({ workspaceId: currentWorkspaceId, name, updatedAt }))
+      .map(({ workspaceId: secretWorkspaceId, name, updatedAt }) => ({ workspaceId: secretWorkspaceId, name, updatedAt }))
       .sort((left, right) => left.name.localeCompare(right.name));
   }
 

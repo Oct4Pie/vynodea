@@ -56,7 +56,6 @@ try {
   const read = await client.callTool({ name: "fs_manage", arguments: { action: "read", path: "SMOKE.md" } });
   assert.match(read.content[0].text, /local stdio ok/);
   const attached = await client.callTool({ name: "fs_manage", arguments: { action: "attach", path: "SMOKE.md" } });
-  console.log("DEBUG attached:", JSON.stringify(attached, null, 2));
   assert.equal(attached.content[0].type, "resource");
   assert.match(attached.content[0].resource.text, /local stdio ok/);
 

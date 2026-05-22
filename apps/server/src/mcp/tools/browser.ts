@@ -88,7 +88,7 @@ export function registerBrowserTools(
       server,
       audit,
       "browser.open",
-      "Open a headless browser session against the active workspace preview or a local preview URL.",
+      "Open a headless browser session against the attached workspace preview or a local preview URL.",
       {
         url: z.string().url().optional(),
         previewId: z.string().optional(),

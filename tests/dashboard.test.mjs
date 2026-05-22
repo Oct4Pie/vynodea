@@ -67,9 +67,9 @@ test("dashboard serves static app and local admin endpoints", async () => {
   const config = configFor(dataDir, port);
   const controller = new RuntimeController(config, new FakeProvider());
   const workspace = await controller.createWorkspace({ name: "dashboard-test", template: "blank-node" });
-  await controller.writeFile({ path: "DASHBOARD.md", content: "dashboard smoke\n" });
+  await controller.writeFile({ workspaceId: workspace.id, path: "DASHBOARD.md", content: "dashboard smoke\n" });
   const approval = await controller.requestApproval({ action: "test.action", reason: "dashboard test", risk: "high", workspaceId: workspace.id });
-  const draft = await controller.draftPullRequest({ title: "Dashboard draft", description: "Review this change.", branchName: "dashboard draft", sourceRepo: "acme/dashboard" });
+  const draft = await controller.draftPullRequest({ workspaceId: workspace.id, title: "Dashboard draft", description: "Review this change.", branchName: "dashboard draft", sourceRepo: "acme/dashboard" });
   await new AuditLogger(config.auditLogPath).record({ tool: "fs.write", args: { path: "DASHBOARD.md" }, risk: "medium", result: "success" });
 
   const handle = await startDashboardServer(controller, config, { port });
@@ -107,18 +107,18 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(repos.length, 1);
     assert.equal(repos[0].cloneUrl, "https://github.com/acme/dashboard.git");
 
-    const diff = await fetch(`${handle.url}/admin/diff`).then((response) => response.text());
+    const diff = await fetch(`${handle.url}/admin/diff?workspaceId=${workspace.id}`).then((response) => response.text());
     assert.match(diff, /DASHBOARD.md/);
 
     const draftDetail = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`).then((response) => response.json());
     assert.equal(draftDetail.branchName, "vynodea/dashboard-draft");
     assert.match(draftDetail.diff, /DASHBOARD.md/);
-    await controller.writeFile({ path: "DASHBOARD.md", content: "dashboard smoke\nupdated draft\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "DASHBOARD.md", content: "dashboard smoke\nupdated draft\n" });
     const updatedDraft = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}/update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((response) => response.json());
     assert.match(updatedDraft.diff, /updated draft/);
 
     await controller.gitCommitForWorkspace(workspace.id, "baseline for stash", undefined, true);
-    await controller.writeFile({ path: "STASH.md", content: "stash this\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "STASH.md", content: "stash this\n" });
     const stash = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/git-stashes`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -208,10 +208,10 @@ test("dashboard serves static app and local admin endpoints", async () => {
     const deletedSecret = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/secrets/NPM_TOKEN`, { method: "DELETE" }).then((response) => response.json());
     assert.equal(deletedSecret.removed, true);
 
-    const storage = await fetch(`${handle.url}/admin/storage`).then((response) => response.json());
+    const storage = await fetch(`${handle.url}/admin/storage?workspaceId=${workspace.id}`).then((response) => response.json());
     assert.equal(storage.workspaceId, workspace.id);
     assert.match(JSON.stringify(storage), /quotaBytes/);
-    const cleanup = await fetch(`${handle.url}/admin/processes/cleanup`, { method: "POST" }).then((response) => response.json());
+    const cleanup = await fetch(`${handle.url}/admin/processes/cleanup`, { method: "POST", body: JSON.stringify({ workspaceId: workspace.id }) }).then((response) => response.json());
     assert.equal(cleanup.workspaceId, workspace.id);
     const runtimeOrphans = await fetch(`${handle.url}/admin/runtime-orphans`).then((response) => response.json());
     assert.deepEqual(runtimeOrphans.resources.map((resource) => resource.name), ["vynodea_ws_deleted_dev"]);
@@ -307,7 +307,7 @@ test("dashboard supports token-authenticated remote mode", async () => {
   const config = configFor(dataDir, port);
   config.dashboardToken = "dashboard-secret";
   const controller = new RuntimeController(config, new FakeProvider());
-  await controller.createWorkspace({ name: "dashboard-auth", template: "blank-node" });
+  const workspace = await controller.createWorkspace({ name: "dashboard-auth", template: "blank-node" });
 
   const handle = await startDashboardServer(controller, config, { host: "127.0.0.1", port });
   try {

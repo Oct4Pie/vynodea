@@ -125,7 +125,7 @@ vynodea git stash pop stash@{0}
 
 The default MCP tool surface is compact and action-oriented:
 
-- `workspace_manage` creates, switches, starts, stops, snapshots, restores, and inspects workspaces.
+- `workspace_manage` creates, attaches MCP sessions to explicit workspaces, starts, stops, snapshots, restores, and inspects workspaces.
 - `fs_manage` reads, writes, replaces text, applies unified diffs, moves, deletes, searches, and attaches files.
 - `exec_manage` runs commands, tracks long-running processes, and streams logs through policy checks.
 - `git_manage` reports status, scoped diffs, branch changes, commits, and restore operations.

@@ -23,6 +23,7 @@ export class RepoSourceManager {
   constructor(private readonly controller: RuntimeController) {}
 
   private findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
+    if (!workspaceId) throw new PolicyDeniedError("workspaceId is required.");
     const workspace = state.workspaces.find((item) => item.id === workspaceId);
     if (!workspace) throw new NotFoundError("Workspace not found.");
     return workspace;
@@ -63,7 +64,7 @@ export class RepoSourceManager {
 
   async refreshGithubWorkspace(input: { workspaceId?: string; authToken?: string; localChanges?: "fail" | "stash" | "discard" | "draft" } = {}): Promise<Workspace & { refreshed: boolean; sourceHeadSha: string; localChangesAction?: string; stashRef?: string; draftId?: string }> {
     const state = await this.controller.store.read();
-    const workspace = this.findWorkspace(state, input.workspaceId ?? state.currentWorkspaceId);
+    const workspace = this.findWorkspace(state, input.workspaceId);
     await ensureRuntimeGitExcludes(workspace.repoPath);
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
     if (!workspaceSource) throw new NotFoundError("This workspace is not linked to a GitHub repo. Link one in the GitHub screen first.");
@@ -194,7 +195,6 @@ export class RepoSourceManager {
     if (existingWorkspace) {
       const now = new Date().toISOString();
       existingWorkspace.lastUsedAt = now;
-      state.currentWorkspaceId = existingWorkspace.id;
       await this.controller.store.write(state);
       this.controller.logger.info("GitHub workspace already prepared", { workspaceId: existingWorkspace.id, repoSourceId: source.id, targetBranch });
       return this.controller.workspaces.attachWorkspaceSource(existingWorkspace, state);
@@ -237,7 +237,6 @@ export class RepoSourceManager {
     const existingWorkspace = existingWorkspaceSource ? state.workspaces.find((workspace) => workspace.id === existingWorkspaceSource.workspaceId) : undefined;
     if (existingWorkspace) {
       existingWorkspace.lastUsedAt = new Date().toISOString();
-      state.currentWorkspaceId = existingWorkspace.id;
       await this.controller.store.write(state);
       this.controller.logger.info("GitHub workspace already prepared (post-lock)", { workspaceId: existingWorkspace.id, repoSourceId: source.id, targetBranch });
       return this.controller.workspaces.attachWorkspaceSource(existingWorkspace, state);
@@ -307,7 +306,6 @@ export class RepoSourceManager {
       source.updatedAt = now;
       state.workspaces.push(workspace);
       state.gitWorkspaceSources.push(workspaceSource);
-      state.currentWorkspaceId = workspace.id;
       await this.controller.provider.createWorkspace(workspace);
       await this.controller.store.write(state);
       this.controller.logger.info("GitHub workspace prepared", { workspaceId: workspace.id, repoSourceId: source.id, targetBranch, workBranch });

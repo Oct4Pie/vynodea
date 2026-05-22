@@ -145,7 +145,7 @@ test("full tool profile also exposes legacy granular tools", async () => {
   }
 });
 
-test("streamable HTTP keeps active workspace scoped per MCP session", async () => {
+test("streamable HTTP keeps attached workspace scoped per MCP session", async () => {
   await withHttpServer(async ({ url }) => {
     const clientA = new Client({ name: "http-session-a", version: "0.0.0" });
     const clientB = new Client({ name: "http-session-b", version: "0.0.0" });
@@ -155,7 +155,7 @@ test("streamable HTTP keeps active workspace scoped per MCP session", async () =
     await clientB.connect(transportB);
 
     try {
-      const detached = await clientA.callTool({ name: "workspace_manage", arguments: { action: "current" } });
+      const detached = await clientA.callTool({ name: "workspace_manage", arguments: { action: "attached" } });
       assert.equal(detached.structuredContent.attached, false);
       assert.equal(detached.structuredContent.workspaceId, null);
 
@@ -169,13 +169,13 @@ test("streamable HTTP keeps active workspace scoped per MCP session", async () =
       const workspaceBId = workspaceB.structuredContent.id;
       assert.notEqual(workspaceAId, workspaceBId);
 
-      await clientA.callTool({ name: "workspace_manage", arguments: { action: "switch", workspace: workspaceAId } });
-      await clientB.callTool({ name: "workspace_manage", arguments: { action: "switch", workspace: workspaceBId } });
+      await clientA.callTool({ name: "workspace_manage", arguments: { action: "attach", workspace: workspaceAId } });
+      await clientB.callTool({ name: "workspace_manage", arguments: { action: "attach", workspace: workspaceBId } });
 
-      const currentA = await clientA.callTool({ name: "workspace_manage", arguments: { action: "current" } });
-      const currentB = await clientB.callTool({ name: "workspace_manage", arguments: { action: "current" } });
-      assert.equal(currentA.structuredContent.id, workspaceAId);
-      assert.equal(currentB.structuredContent.id, workspaceBId);
+      const attachedA = await clientA.callTool({ name: "workspace_manage", arguments: { action: "attached" } });
+      const attachedB = await clientB.callTool({ name: "workspace_manage", arguments: { action: "attached" } });
+      assert.equal(attachedA.structuredContent.id, workspaceAId);
+      assert.equal(attachedB.structuredContent.id, workspaceBId);
 
       await clientA.callTool({ name: "fs_manage", arguments: { action: "write", path: "SESSION.txt", content: "alpha" } });
       await clientB.callTool({ name: "fs_manage", arguments: { action: "write", path: "SESSION.txt", content: "beta" } });

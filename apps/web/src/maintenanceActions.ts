@@ -3,7 +3,7 @@ import { detail } from "./dom.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
 export interface MaintenanceActionDeps {
-  currentWorkspaceId: string | null | undefined;
+  routeWorkspaceId: string | null | undefined;
   refs: JsonRecord;
   withLoading: (target: LoadingTarget, asyncFn: () => Promise<unknown>, actionKey?: string) => Promise<unknown>;
   actionLockKey: (action: string, ...parts: unknown[]) => string;
@@ -31,7 +31,7 @@ export function renderWorkspaceMaintenance(workspace: JsonRecord, deps: Maintena
 
 export async function saveWorkspaceMaintenance(event: SubmitEvent, deps: MaintenanceActionDeps): Promise<void> {
   event.preventDefault();
-  const workspaceId = deps.currentWorkspaceId;
+  const workspaceId = deps.routeWorkspaceId;
   if (!workspaceId) return;
   await deps.withLoading(event.submitter, async () => {
     await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/maintenance`, {
@@ -45,7 +45,7 @@ export async function saveWorkspaceMaintenance(event: SubmitEvent, deps: Mainten
 }
 
 export async function runWorkspaceMaintenance(event: MouseEvent, deps: MaintenanceActionDeps): Promise<void> {
-  const workspaceId = deps.currentWorkspaceId;
+  const workspaceId = deps.routeWorkspaceId;
   if (!workspaceId) return;
   await deps.withLoading(event.currentTarget as LoadingTarget, async () => {
     await postJson(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/maintenance`, {
@@ -61,7 +61,7 @@ export async function runWorkspaceMaintenance(event: MouseEvent, deps: Maintenan
 }
 
 export async function viewWorkspaceMaintenanceLog(event: MouseEvent, deps: MaintenanceActionDeps): Promise<void> {
-  const workspaceId = deps.currentWorkspaceId;
+  const workspaceId = deps.routeWorkspaceId;
   if (!workspaceId) return;
   await deps.withLoading(event.currentTarget as LoadingTarget, async () => {
     const result = await fetchJson<JsonRecord>(`/admin/workspaces/${encodeURIComponent(String(workspaceId))}/maintenance/log`);

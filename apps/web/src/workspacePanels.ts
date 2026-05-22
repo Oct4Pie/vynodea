@@ -121,7 +121,7 @@ export function renderWsPrDrafts(drafts: JsonRecord[], deps: WorkspacePanelDeps)
       return card;
     })
   );
-  if (!drafts.length) deps.refs.wsPrDrafts.append(emptyState("No pull request drafts yet", "Create a draft from the current workspace changes when you are ready to review or publish."));
+  if (!drafts.length) deps.refs.wsPrDrafts.append(emptyState("No pull request drafts yet", "Create a draft from the workspace changes when you are ready to review or publish."));
 }
 
 export function renderWsPrDraftDetail(summary: JsonRecord, deps: WorkspacePanelDeps): void {
