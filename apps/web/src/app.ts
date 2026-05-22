@@ -8,7 +8,6 @@ import { errorMessage, formatBytes, formatDate, pluralize, riskTone, statusBadge
 import { renderGithubAppConfig } from "./githubAppConfig.js";
 import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
 import { renderAvailableGithubRepos as renderGithubAvailableRepoPicker } from "./githubAvailableRepos.js";
-import * as githubRepoActions from "./githubRepoActions.js";
 import { renderGithubIncludedRepos } from "./githubIncludedRepos.js";
 import { filterGithubRepos, normalizeSearchQuery } from "./githubFilters.js";
 import { renderGitTab as renderWorkspaceGitTab } from "./gitTab.js";
@@ -17,6 +16,7 @@ import * as workspaceGitActions from "./workspaceGitActions.js";
 import * as gitStashActions from "./gitStashActions.js";
 import * as maintenanceActions from "./maintenanceActions.js";
 import * as githubAppActions from "./githubAppActions.js";
+import * as githubBranchActions from "./githubBranchActions.js";
 import * as cacheOrphanActions from "./cacheOrphanActions.js";
 import { actionLockKey, confirmAction, copyText as copyTextValue, setOutput as setOutputValue, setStatus as setStatusValue, toast as showToast, withLoading as runWithLoading } from "./uiState.js";
 import { createWorkspacePrDraft as createWorkspacePrDraftAction, prefillPrDraftForm as prefillPrDraftFormAction, publishPrDraft as publishPrDraftAction } from "./prDraftActions.js";
@@ -48,6 +48,8 @@ const state: JsonRecord = {
   selectedPrDraftLoadingId: null,
   githubAppConfig: null,
   githubRepoSelection: new Set(),
+  githubRepoBranchSelections: {},
+  githubRepoBranchStates: {},
   workspaceSearch: "",
   githubAppRepos: [],
   githubAppRepoOptions: { state: "idle", message: "" },
@@ -382,21 +384,13 @@ function githubIncludedRepoDeps(): GithubIncludedReposDeps {
     navigate,
     withLoading,
     actionLockKey,
-    workspaceForRepo: (repo: JsonRecord) => githubAppActions.githubWorkspaceForRepo(repo, githubAppActionDeps()),
-    prepareWorkspace: prepareGithubWorkspace,
+    workspaceForRepo: (repo: JsonRecord, targetBranch?: string) => githubAppActions.githubWorkspaceForRepo(repo, githubAppActionDeps(), targetBranch),
+    selectedBranch: (repo) => githubBranchActions.selectedGithubRepoBranch(repo, githubBranchActionDeps()),
+    setSelectedBranch: (repoSourceId, branch) => githubBranchActions.setSelectedGithubRepoBranch(repoSourceId, branch, githubBranchActionDeps()),
+    branchState: (repoSourceId: string) => state.githubRepoBranchStates[repoSourceId],
+    loadBranches: (repoSourceId, target) => githubBranchActions.loadGithubRepoBranches(repoSourceId, target ?? null, githubBranchActionDeps()),
+    prepareWorkspace: (repoSourceId, targetBranch) => githubAppActions.prepareGithubWorkspace(repoSourceId, targetBranch, githubAppActionDeps()),
     deleteRepo: (repoSourceId: string) => githubAppActions.deleteGithubRepo(repoSourceId, githubAppActionDeps())
-  };
-}
-
-function githubRepoActionDeps() {
-  return {
-    selection: state.githubRepoSelection,
-    loadSummary,
-    discoverGithubRepos: () => githubAppActions.discoverGithubRepos(githubAppActionDeps()),
-    postAndRefresh,
-    toast,
-    navigate,
-    confirm: confirmAction
   };
 }
 
@@ -408,6 +402,7 @@ function githubAppActionDeps(): githubAppActions.GithubAppActionDeps {
     actionLockKey,
     toast,
     loadSummary,
+    navigate,
     setStatus,
     confirmAction,
     errorMessage,
@@ -420,15 +415,32 @@ function githubAvailableRepoDeps(): GithubAvailableReposDeps {
   return {
     refs,
     includedReposByName: () => githubAppActions.includedGithubReposByName(githubAppActionDeps()),
-    workspaceForRepo: (repo: JsonRecord) => githubAppActions.githubWorkspaceForRepo(repo, githubAppActionDeps()),
+    workspaceForRepo: (repo: JsonRecord, targetBranch?: string) => githubAppActions.githubWorkspaceForRepo(repo, githubAppActionDeps(), targetBranch),
     navigate,
     withLoading,
     actionLockKey,
     includeRepos: (repos: JsonRecord[]) => githubAppActions.includeGithubRepos(repos, githubAppActionDeps()),
-    prepareWorkspace: prepareGithubWorkspace,
+    prepareWorkspace: (repoSourceId, targetBranch) => githubAppActions.prepareGithubWorkspace(repoSourceId, targetBranch, githubAppActionDeps()),
     deleteRepo: (repoSourceId: string) => githubAppActions.deleteGithubRepo(repoSourceId, githubAppActionDeps()),
     rerender: () => githubAppActions.renderAvailableGithubRepos(state.githubAppRepos, state.githubAppRepoOptions, githubAppActionDeps())
   };
+}
+
+function githubBranchActionDeps(): githubBranchActions.GithubBranchActionDeps {
+  return {
+    state,
+    refs,
+    withLoading,
+    actionLockKey,
+    toast,
+    errorMessage,
+    renderGithubRepos
+  };
+}
+
+function renderGithubRepos(): void {
+  renderGithubIncludedRepos(state.summary?.githubRepos ?? [], state.summary?.githubStatus, githubIncludedRepoDeps());
+  githubAppActions.renderAvailableGithubRepos(state.githubAppRepos, state.githubAppRepoOptions, githubAppActionDeps());
 }
 
 // Global event listeners
@@ -840,14 +852,6 @@ async function addGithubRepo(event: SubmitEvent): Promise<void> {
     actionLockKey("github-repo-add", fullName)
   );
   form.reset();
-}
-
-async function prepareGithubWorkspace(repoSourceId: string): Promise<void> {
-  const workspace = await postJson<JsonRecord>(`/admin/github/repos/${encodeURIComponent(repoSourceId)}/workspace`, { authToken: refs.githubAuthToken.value || undefined });
-  refs.githubAuthToken.value = "";
-  toast("Workspace ready.", "success");
-  await loadSummary();
-  if (workspace?.id) navigate("workspace-detail", workspace.id);
 }
 
 async function refreshGithubWorkspace(workspaceId: string): Promise<void> {

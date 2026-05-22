@@ -1138,6 +1138,14 @@ test("github repo sources prepare single-branch workspaces without remotes", asy
         [workspace.source?.workBranch]
       );
 
+      const featureWorkspace = await controller.prepareGithubWorkspace({ repoSourceId: source.id, workspaceName: "acme-feature", targetBranch: "feature/read-only" });
+      assert.notEqual(featureWorkspace.id, workspace.id);
+      assert.equal(featureWorkspace.source?.targetBranch, "feature/read-only");
+      assert.match(featureWorkspace.source?.workBranch ?? "", /^vynodea\/work\/feature-read-only-/);
+      assert.equal(await fs.readFile(path.join(featureWorkspace.repoPath, "FEATURE.md"), "utf8"), "feature branch only\n");
+      assert.equal((await controller.listWorkspaces()).filter((item) => item.source?.repoSourceId === source.id).length, 2);
+      await controller.switchWorkspace(workspace.id);
+
       const [listed] = await controller.listWorkspaces();
       assert.equal(listed.source?.repoSourceId, source.id);
 

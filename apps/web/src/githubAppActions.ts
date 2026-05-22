@@ -12,6 +12,7 @@ export interface GithubAppActionDeps {
   actionLockKey: (action: string, ...parts: unknown[]) => string;
   toast: (message: string, type?: string) => void;
   loadSummary: () => Promise<unknown>;
+  navigate: (screen: string, workspaceId?: string, tab?: string) => void;
   setStatus: (text: unknown) => void;
   confirmAction: (options: { title: string; message: string; confirmLabel: string; tone?: "danger" | "primary" }) => Promise<boolean>;
   errorMessage: (error: unknown) => string;
@@ -80,9 +81,12 @@ export function includedGithubReposByName(deps: GithubAppActionDeps): Map<string
   return new Map<string, JsonRecord>((deps.state.summary?.githubRepos ?? []).map((repo: JsonRecord) => [String(repo.fullName).toLowerCase(), repo]));
 }
 
-export function githubWorkspaceForRepo(repo: JsonRecord, deps: GithubAppActionDeps): JsonRecord | null {
+export function githubWorkspaceForRepo(repo: JsonRecord, deps: GithubAppActionDeps, targetBranch?: string): JsonRecord | null {
   const workspaces = deps.state.summary?.workspaces ?? [];
-  const matches = workspaces.filter((workspace: JsonRecord) => workspace.source?.repoSourceId === repo.id);
+  const matches = workspaces.filter((workspace: JsonRecord) => (
+    workspace.source?.repoSourceId === repo.id
+    && (!targetBranch || workspace.source?.targetBranch === targetBranch)
+  ));
   if (!matches.length) return null;
   const activeId = deps.state.summary?.activeWorkspace?.id;
   return matches.find((workspace: JsonRecord) => workspace.id === activeId) ?? matches[0];
@@ -151,6 +155,17 @@ export async function testGithubAppConfig(deps: GithubAppActionDeps): Promise<vo
 
 export async function deleteGithubRepo(repoSourceId: string, deps: GithubAppActionDeps): Promise<void> {
   await removeGithubRepoFromRuntime(repoSourceId, { confirmRemoval: true }, deps);
+}
+
+export async function prepareGithubWorkspace(repoSourceId: string, targetBranch: string | undefined, deps: GithubAppActionDeps): Promise<void> {
+  const workspace = await postJson<JsonRecord>(`/admin/github/repos/${encodeURIComponent(repoSourceId)}/workspace`, {
+    authToken: deps.refs.githubAuthToken.value || undefined,
+    targetBranch: targetBranch || undefined
+  });
+  deps.refs.githubAuthToken.value = "";
+  deps.toast(`Workspace ready${targetBranch ? ` for ${targetBranch}` : ""}.`, "success");
+  await deps.loadSummary();
+  if (workspace?.id) deps.navigate("workspace-detail", workspace.id);
 }
 
 export async function removeGithubRepoFromRuntime(repoSourceId: string, options: { confirmRemoval?: boolean }, deps: GithubAppActionDeps): Promise<void> {

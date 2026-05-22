@@ -12,12 +12,12 @@ export interface GithubRepoPickerState {
 export interface GithubAvailableReposDeps {
   refs: JsonRecord;
   includedReposByName: () => Map<string, JsonRecord>;
-  workspaceForRepo: (repo: JsonRecord) => JsonRecord | null;
+  workspaceForRepo: (repo: JsonRecord, targetBranch?: string) => JsonRecord | null;
   navigate: (screen: string, workspaceId?: string, tab?: string) => void;
   withLoading: (target: LoadingTarget, asyncFn: () => Promise<unknown>, actionKey?: string) => Promise<unknown>;
   actionLockKey: (action: string, ...parts: unknown[]) => string;
   includeRepos: (repos: JsonRecord[]) => Promise<unknown>;
-  prepareWorkspace: (repoSourceId: string) => Promise<unknown>;
+  prepareWorkspace: (repoSourceId: string, targetBranch?: string) => Promise<unknown>;
   deleteRepo: (repoSourceId: string) => Promise<unknown>;
   rerender: () => void;
 }

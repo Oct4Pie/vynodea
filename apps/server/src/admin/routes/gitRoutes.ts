@@ -148,6 +148,16 @@ export async function handleGitRoutes(ctx: AdminRequestContext): Promise<boolean
     return true;
   }
 
+  const githubRepoBranchesMatch = url.pathname.match(/^\/admin\/github\/repos\/([^/]+)\/branches$/);
+  if ((req.method === "GET" || req.method === "POST") && githubRepoBranchesMatch) {
+    const repoSourceId = decodeURIComponent(githubRepoBranchesMatch[1]);
+    const repoSource = await findGithubRepoSource(controller, repoSourceId);
+    const body = req.method === "POST" ? await readJson(req) : {};
+    const authToken = optionalString(body.authToken) ?? (await cloudGithubTokenForRepo(config, repoSource, "clone"));
+    sendJson(res, 200, await controller.listGithubBranches({ repoSourceId, authToken }));
+    return true;
+  }
+
   if (req.method === "POST" && url.pathname === "/admin/pr-drafts") {
     const body = await readJson(req);
     sendJson(
