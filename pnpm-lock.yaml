@@ -11,6 +11,9 @@ importers:
       '@types/node':
         specifier: ^22.15.3
         version: 22.19.17
+      playwright:
+        specifier: ^1.59.1
+        version: 1.59.1
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
@@ -29,12 +32,12 @@ importers:
 
   apps/control-plane:
     dependencies:
-      '@vynodea/shared':
-        specifier: workspace:^
-        version: link:../../packages/shared
       '@hono/zod-validator':
         specifier: ^0.7.6
         version: 0.7.6(hono@4.12.16)(zod@4.4.2)
+      '@vynodea/shared':
+        specifier: workspace:^
+        version: link:../../packages/shared
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.2(@cloudflare/workers-types@4.20260503.1)
@@ -81,12 +84,12 @@ importers:
 
   apps/server:
     dependencies:
-      '@vynodea/shared':
-        specifier: workspace:*
-        version: link:../../packages/shared
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.29.0(zod@3.25.76)
+      '@vynodea/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       execa:
         specifier: ^9.6.1
         version: 9.6.1
@@ -105,6 +108,8 @@ importers:
       zod-to-json-schema:
         specifier: ^3.25.0
         version: 3.25.2(zod@3.25.76)
+
+  apps/web: {}
 
   packages/shared:
     dependencies:

@@ -105,11 +105,11 @@ test("dashboard playwright smoke test", async (t) => {
 
     // Navigate to workspaces screen
     await page.click('a[data-screen="workspaces"]');
-    await page.waitForSelector("#workspaces", { timeout: 10000 });
+    await page.waitForSelector("#screen-workspaces.active", { timeout: 10000 });
 
     // Navigate to settings screen
     await page.click('a[data-screen="settings"]');
-    await page.waitForSelector("#settings", { timeout: 10000 });
+    await page.waitForSelector("#screen-settings.active", { timeout: 10000 });
 
     // Assert no browser console/runtime errors occurred
     if (consoleErrors.length > 0) {
