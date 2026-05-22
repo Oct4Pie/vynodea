@@ -16,6 +16,15 @@ try {
   process.exit(1);
 }
 
+console.log('Checking: git diff --check HEAD~1..HEAD...');
+try {
+  execSync('git diff --check HEAD~1..HEAD', { stdio: 'inherit', cwd: ROOT_DIR });
+  console.log('✓ git diff --check HEAD~1..HEAD passed.');
+} catch (error) {
+  console.error('✗ git diff --check HEAD~1..HEAD failed.');
+  process.exit(1);
+}
+
 // 2. Check for generated web JS files outside apps/web/dist
 console.log('\nChecking for generated web JS files outside apps/web/dist...');
 const webDir = path.join(ROOT_DIR, 'apps/web');
@@ -47,9 +56,12 @@ try {
 // 3. Warn or fail on source files over a threshold (1000 lines), excluding generated/dist
 console.log('\nChecking source file line counts (limit: 1000 lines)...');
 const LIMIT = 1000;
-const ALLOWLIST = new Set([
-  path.join(ROOT_DIR, 'apps/web/src/app.ts'),
-]);
+
+// The allowlist contains exceptional files that are allowed to exceed the size limit.
+// Each entry must be an object containing 'path' and a non-empty 'reason'.
+const ALLOWLIST = [
+  // { path: path.join(ROOT_DIR, 'apps/web/src/exceptional-file.ts'), reason: 'Exceptional reason' }
+];
 
 const SOURCE_DIRS = [
   path.join(ROOT_DIR, 'apps/server/src'),
@@ -83,8 +95,14 @@ for (const dir of SOURCE_DIRS) {
       const content = await fs.readFile(file, 'utf8');
       const lines = content.split('\n').length;
       if (lines > LIMIT) {
-        if (ALLOWLIST.has(file)) {
-          console.log(`⚠ File ${path.relative(ROOT_DIR, file)} has ${lines} lines (Allowed via allowlist)`);
+        const allowedEntry = ALLOWLIST.find(entry => entry.path === file);
+        if (allowedEntry) {
+          if (!allowedEntry.reason || allowedEntry.reason.trim() === '') {
+            console.error(`✗ Allowlist entry for ${path.relative(ROOT_DIR, file)} is missing a reason.`);
+            exceededCount++;
+          } else {
+            console.log(`⚠ File ${path.relative(ROOT_DIR, file)} has ${lines} lines (Allowed via allowlist: "${allowedEntry.reason}")`);
+          }
         } else {
           console.error(`✗ File ${path.relative(ROOT_DIR, file)} has ${lines} lines, exceeding the ${LIMIT} line limit.`);
           exceededCount++;

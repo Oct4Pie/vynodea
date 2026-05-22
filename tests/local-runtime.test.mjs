@@ -160,11 +160,24 @@ async function withController(fn, configOverrides = {}) {
     approvalRiskThreshold: "never",
     ...configOverrides
   };
+
+  let controller;
   try {
     const provider = new FakeProvider();
-    const controller = new RuntimeController(config, provider);
+    controller = new RuntimeController(config, provider);
     await fn(controller, config, provider);
   } finally {
+    if (controller) {
+      for (const child of controller.runningProcesses.values()) {
+        if (child && child.exitCode === null && !child.killed) {
+          try {
+            child.kill("SIGKILL");
+          } catch (e) {
+            // ignore
+          }
+        }
+      }
+    }
     await fs.rm(dataDir, { recursive: true, force: true });
   }
 }

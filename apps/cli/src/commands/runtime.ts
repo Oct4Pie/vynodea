@@ -272,7 +272,7 @@ export function registerRuntimeCommands(program: Command): void {
       const workspace = await controller.updateWorkspaceProfile({
         workspaceId,
         runtimeImage: options.image,
-        networkPolicy: options.network as any,
+        networkPolicy: parseNetworkPolicyOption(options.network),
         runtimeEnv: options.env ? parseCliEnv(options.env) : undefined,
         setupPackagePresets: options.preset,
         setupPackages: options.package,
@@ -534,4 +534,13 @@ export function registerRuntimeCommands(program: Command): void {
       }
       await execa("docker", ["exec", "-it", runtimeContainerName(workspace, options.service), "bash"], { stdio: "inherit" });
     });
+}
+
+function parseNetworkPolicyOption(value: string | undefined): "offline" | "deps" | "dev" | "open" | undefined {
+  if (value === undefined) return undefined;
+  const val = value.toLowerCase();
+  if (val === "offline" || val === "deps" || val === "dev" || val === "open") {
+    return val;
+  }
+  throw new Error(`Invalid network policy: "${value}". Supported policies: dev, open, deps, offline`);
 }

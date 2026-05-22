@@ -134,7 +134,16 @@ export function registerGitCommands(program: Command): void {
         const response = await fetch(`${profile.controlUrl}/api/connectors/${slug}/github/repositories`, {
           headers: { authorization: `Bearer ${profile.connectorToken}` }
         });
-        const body = await response.json() as any;
+        interface GitHubRepositoriesResponse {
+          repositories?: Array<{
+            fullName: string;
+            cloneUrl: string;
+            defaultBranch: string;
+            installationId: string;
+            private: boolean;
+          }>;
+        }
+        const body = (await response.json()) as GitHubRepositoriesResponse;
         const repos = body.repositories ?? [];
         const controller = createCliRuntimeController();
         for (const repo of repos) {

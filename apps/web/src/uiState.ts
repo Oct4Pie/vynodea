@@ -158,3 +158,9 @@ export async function withLoading(
     if (effectiveActionKey) pendingActions.delete(effectiveActionKey);
   }
 }
+export function actionLockKey(action: string, ...parts: unknown[]): string {
+  return `${action}:${parts
+    .map((part) => String(part ?? "").trim())
+    .filter(Boolean)
+    .join("|")}`;
+}

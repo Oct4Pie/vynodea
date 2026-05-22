@@ -1,0 +1,172 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { startDashboardServer } from "../apps/server/dist/admin/dashboardServer.js";
+import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
+
+class FakeProvider {
+  async createWorkspace() {}
+  async destroyWorkspace() {}
+  async startWorkspace() {}
+  async recreateWorkspace() {}
+  async stopWorkspace() {}
+  async getWorkspaceStatus() {
+    return "running";
+  }
+  async exec() {
+    return { exitCode: 0, stdout: "", stderr: "", timedOut: false, risk: "safe" };
+  }
+  async setupExec(input) {
+    return { exitCode: 0, stdout: `setup:${input.cmd}`, stderr: "", timedOut: false, risk: "safe" };
+  }
+  async clearSetupCache() {}
+  async listSetupCaches(workspaces) {
+    return workspaces.map((workspace) => ({
+      image: workspace.setupCacheImage ?? `vynodea-workspace-${workspace.id}:setup`,
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+      status: workspace.setupCacheStatus ?? "missing",
+      active: workspace.setupCacheStatus === "ready"
+    }));
+  }
+  async pruneSetupCaches({ workspaces, mode }) {
+    return (await this.listSetupCaches(workspaces)).filter((entry) => mode === "all" || entry.status !== "ready");
+  }
+  async listOrphanResources() {
+    return [
+      { type: "container", name: "vynodea_ws_deleted_dev", workspaceId: "ws_deleted", status: "Exited" }
+    ];
+  }
+  async pruneOrphanResources() {
+    return this.listOrphanResources();
+  }
+  async startProcess() {
+    throw new Error("not used");
+  }
+  async listServices() {
+    return [{ name: "dev", image: "fake", role: "dev", status: "running", ports: [] }];
+  }
+  async getServiceLogs() {
+    return "";
+  }
+  async applyNetworkPolicy() {}
+  async restartService() {}
+  async exposePort() {
+    return { host: "127.0.0.1", hostPort: 39000, url: "http://127.0.0.1:39000" };
+  }
+  async closePort() {}
+}
+
+test("dashboard playwright smoke test", async (t) => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-smoke-"));
+  const port = await freePort();
+  const config = configFor(dataDir, port);
+  const controller = new RuntimeController(config, new FakeProvider());
+
+  // Start the server
+  const handle = await startDashboardServer(controller, config, { port });
+
+  let browser;
+  try {
+    let playwright;
+    try {
+      playwright = await import("playwright");
+    } catch (err) {
+      t.skip(`Playwright package not available: ${err.message}`);
+      return;
+    }
+
+    try {
+      browser = await playwright.chromium.launch({ headless: true });
+    } catch (err) {
+      t.skip(`Playwright Chromium browser is not available: ${err.message}`);
+      return;
+    }
+
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    const consoleErrors = [];
+    page.on("pageerror", (err) => {
+      consoleErrors.push(err);
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(new Error(`Console error: ${msg.text()}`));
+      }
+    });
+
+    // Go to dashboard overview
+    await page.goto(handle.url);
+    await page.waitForSelector("#global-sidebar", { timeout: 10000 });
+
+    // Navigate to workspaces screen
+    await page.click('a[data-screen="workspaces"]');
+    await page.waitForSelector("#workspaces", { timeout: 10000 });
+
+    // Navigate to settings screen
+    await page.click('a[data-screen="settings"]');
+    await page.waitForSelector("#settings", { timeout: 10000 });
+
+    // Assert no browser console/runtime errors occurred
+    if (consoleErrors.length > 0) {
+      throw new Error(`Browser console errors encountered:\n${consoleErrors.map((e) => e.message).join("\n")}`);
+    }
+  } finally {
+    if (browser) {
+      try {
+        await browser.close();
+      } catch (err) {
+        // ignore
+      }
+    }
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+function configFor(dataDir, port) {
+  return {
+    dataDir,
+    statePath: path.join(dataDir, "state.json"),
+    dbPath: path.join(dataDir, "runtime.sqlite"),
+    auditLogPath: path.join(dataDir, "audit.log"),
+    runtimeLogPath: path.join(dataDir, "runtime.log"),
+    secretsPath: path.join(dataDir, "secrets.json"),
+    workspaceRoot: path.join(dataDir, "workspaces"),
+    templatesDir: path.resolve("templates"),
+    defaultImage: "fake",
+    workspaceQuotaBytes: 2_147_483_648,
+    snapshotRetentionCount: 5,
+    approvalSecret: "approval-secret",
+    approvalSecretPath: path.join(dataDir, "approval.json"),
+    approvalRiskThreshold: "never",
+    dashboardToken: undefined,
+    httpHost: "127.0.0.1",
+    httpPort: port,
+    httpBearerToken: undefined,
+    allowedOrigins: [],
+    publicUrl: `http://127.0.0.1:${port}`,
+    oauthEnabled: false,
+    oauthIssuer: `http://127.0.0.1:${port}`,
+    mcpResource: `http://127.0.0.1:${port}/mcp`,
+    oauthBootstrapSecret: undefined
+  };
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => {
+        if (typeof address === "object" && address) resolve(address.port);
+        else reject(new Error("Could not allocate port."));
+      });
+    });
+  });
+}
