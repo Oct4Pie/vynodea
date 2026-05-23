@@ -98,7 +98,7 @@ vynodea runtime setup run
 vynodea runtime setup cache-list
 vynodea runtime setup cache-prune
 vynodea runtime setup doctor
-vynodea runtime maintenance set --script "corepack enable" --enabled
+vynodea runtime maintenance set --script "pnpm --version >/workspace/repo/.runtime/maintenance-pnpm.txt" --enabled
 vynodea runtime maintenance run
 vynodea runtime cleanup --orphans
 vynodea runtime cleanup --prune-orphans
@@ -127,7 +127,7 @@ The default MCP tool surface is compact and action-oriented:
 
 - `workspace_manage` creates, attaches MCP sessions to explicit workspaces, starts, stops, snapshots, restores, and inspects workspaces.
 - `fs_manage` reads, writes, replaces text, applies unified diffs, moves, deletes, searches, and attaches files.
-- `exec_manage` runs commands, tracks long-running processes, and streams logs through policy checks.
+- `exec_manage` runs commands, installs dependencies, tracks long-running processes, and streams logs through policy checks.
 - `git_manage` reports status, scoped diffs, branch changes, commits, and restore operations.
 - `github_manage` prepares approved repo sources as local workspaces and drafts PR metadata.
 - `service_manage`, `preview_manage`, and `browser_*` support app previews and browser inspection.

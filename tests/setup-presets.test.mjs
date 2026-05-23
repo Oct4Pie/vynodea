@@ -12,12 +12,14 @@ test("shared setup preset metadata stays authoritative", () => {
     ["vynodea", "node22", "python312", "go123", "rust"]
   );
   assert.ok(RUNTIME_IMAGE_PRESETS.some((preset) => preset.image === "node:22-bookworm"));
+  assert.ok(RUNTIME_IMAGE_PRESETS.some((preset) => preset.description.includes("pip")));
 
   assert.deepEqual(
     SETUP_PACKAGE_PRESETS.map((preset) => preset.name),
     ["essentials", "git", "curl", "python", "database", "media", "browser"]
   );
   assert.ok(SETUP_PACKAGE_PRESETS.some((preset) => preset.packages.includes("openssh-client")));
+  assert.ok(SETUP_PACKAGE_PRESETS.some((preset) => preset.packages.includes("python-is-python3")));
 
   assert.deepEqual(
     SETUP_SCRIPT_TEMPLATES.map((template) => template.name),

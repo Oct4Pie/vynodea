@@ -110,7 +110,7 @@ export function registerProcessTools(
     server,
     audit,
     "preview.manage",
-    "Open, list, close, and verify local preview URLs for services in the attached workspace. Use port_status or verify when a dev server restarts, because host ports can change. Public previews are not created by this tool; it only exposes local runtime URLs.",
+    "Open, list, close, and verify local preview URLs for workspace services. Pass workspaceId explicitly or attach this MCP session first. Use port_status or verify when a dev server restarts, because host ports can change. Public previews are not created by this tool; it only exposes local runtime URLs.",
     {
       action: z.enum(["list", "port_status", "verify", "open", "close"]).describe("Preview operation to perform."),
       port: z.number().int().min(1).max(65535).optional().describe("Container port to map or inspect, for example 5173 for Vite."),
@@ -142,53 +142,19 @@ export function registerProcessTools(
     (args) => (["open", "close"].includes(args.action) ? "medium" : "safe")
   );
 
-  registerTool(
-    server,
-    audit,
-    "deps.manage",
-    "Detect, install, add dependencies, or run package scripts using the workspace package manager. The runtime prefers lockfiles, uses writable cache defaults, audits package changes, and returns command status separately from tool status. Use this instead of raw shell installs when you want dependency-aware behavior and consistent cache/network policy handling.",
-    {
-      action: z.enum(["detect", "install", "add", "run_script"]).describe("Dependency operation to perform."),
-      packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional().describe("Override detected package manager when needed."),
-      name: z.string().optional().describe("Package name for add."),
-      script: z.string().optional().describe("Package script name for run_script."),
-      args: z.array(z.string()).default([]),
-      dev: z.boolean().default(false),
-      workspaceId: z.string().optional(),
-      approvalId: z.string().optional()
-    },
-    async (args) => {
-      switch (args.action) {
-        case "detect":
-          requireScope("deps:read");
-          return json(await controller.detectDependencies({ workspaceId: args.workspaceId }));
-        case "install":
-          requireScope("deps:install");
-          return commandResult(controller, await controller.installDependencies({ workspaceId: args.workspaceId, packageManager: args.packageManager, approvalId: args.approvalId }));
-        case "add":
-          requireScope("deps:add");
-          return commandResult(controller, await controller.addDependency({ workspaceId: args.workspaceId, name: required(args.name, "name"), dev: args.dev, packageManager: args.packageManager, approvalId: args.approvalId }));
-        case "run_script":
-          requireScope("exec:run");
-          return commandResult(controller, await controller.runPackageScript({ workspaceId: args.workspaceId, script: required(args.script, "script"), packageManager: args.packageManager, args: args.args, approvalId: args.approvalId }));
-      }
-      throw new PolicyDeniedError(`Unsupported deps.manage action: ${args.action}`);
-    },
-    (args) => (["install", "add", "run_script"].includes(args.action) ? "medium" : "safe")
-  );
-
   if (toolProfile !== "compact") {
     registerTool(
       server,
       audit,
       "exec.run",
-      "Run a bounded command in the attached workspace container.",
+      "Run a bounded command in a workspace container. Pass workspaceId explicitly or attach this MCP session first.",
       {
         cmd: z.string().min(1),
         cwd: z.string().default("."),
         timeoutMs: z.number().int().min(1000).max(300_000).default(120_000),
         maxOutputBytes: z.number().int().min(1024).optional(),
         maxOutputChars: z.number().int().min(1).optional(),
+        workspaceId: z.string().optional(),
         service: z.string().optional(),
         approvalId: z.string().optional()
       },
@@ -200,11 +166,12 @@ export function registerProcessTools(
       server,
       audit,
       "exec.start",
-      "Start a long-running command in the attached workspace container and write logs to the workspace runtime log directory.",
+      "Start a long-running command in a workspace container and write logs to the workspace runtime log directory. Pass workspaceId explicitly or attach this MCP session first.",
       {
         cmd: z.string().min(1),
         cwd: z.string().default("."),
         maxOutputBytes: z.number().int().min(1024).optional(),
+        workspaceId: z.string().optional(),
         service: z.string().optional(),
         approvalId: z.string().optional()
       },
@@ -216,7 +183,7 @@ export function registerProcessTools(
       server,
       audit,
       "exec.list",
-      "List tracked long-running processes. Uses the attached workspace.",
+      "List tracked long-running processes. Pass workspaceId explicitly or attach this MCP session first; set all to include every workspace.",
       {
         workspaceId: z.string().optional(),
         all: z.boolean().default(false)
@@ -254,15 +221,23 @@ export function registerProcessTools(
       server,
       audit,
       "exec.cleanup",
-      "Reconcile and clean up tracked long-running processes for the attached workspace or a specific process id.",
+      "Reconcile and clean up tracked long-running processes for a workspace or a specific process id. Pass workspaceId explicitly or attach this MCP session first.",
       {
+        workspaceId: z.string().optional(),
         processId: z.string().min(1).optional()
       },
       async (args) => json(await controller.cleanupProcesses(args)),
       () => "medium"
     );
 
-    registerTool(server, audit, "service.list", "List services in the attached workspace.", {}, async () => json(await controller.listServices()));
+    registerTool(
+      server,
+      audit,
+      "service.list",
+      "List services in a workspace. Pass workspaceId explicitly or attach this MCP session first.",
+      { workspaceId: z.string().optional() },
+      async (args) => json(await controller.listServices(args))
+    );
 
     registerTool(
       server,
@@ -270,6 +245,7 @@ export function registerProcessTools(
       "service.logs",
       "Read logs for a workspace service.",
       {
+        workspaceId: z.string().optional(),
         service: z.string().default("dev"),
         tail: z.number().int().min(1).max(5000).default(200)
       },
@@ -282,6 +258,7 @@ export function registerProcessTools(
       "service.start",
       "Start a workspace service.",
       {
+        workspaceId: z.string().optional(),
         service: z.string().default("dev")
       },
       async (args) => json(await controller.startService(args)),
@@ -294,6 +271,7 @@ export function registerProcessTools(
       "service.stop",
       "Stop a workspace service.",
       {
+        workspaceId: z.string().optional(),
         service: z.string().default("dev")
       },
       async (args) => json(await controller.stopService(args)),
@@ -306,6 +284,7 @@ export function registerProcessTools(
       "service.restart",
       "Restart a workspace service.",
       {
+        workspaceId: z.string().optional(),
         service: z.string().default("dev")
       },
       async (args) => json(await controller.restartService(args)),
@@ -318,12 +297,20 @@ export function registerProcessTools(
       "devserver.detect",
       "Detect the likely active dev server, framework, mapped port, and reachable host URL.",
       {
+        workspaceId: z.string().optional(),
         timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
       },
       async (args) => json(await controller.detectDevServer(args))
     );
 
-    registerTool(server, audit, "preview.list", "List previews for the attached workspace.", {}, async () => json(await controller.listPreviews()));
+    registerTool(
+      server,
+      audit,
+      "preview.list",
+      "List previews for a workspace. Pass workspaceId explicitly or attach this MCP session first.",
+      { workspaceId: z.string().optional() },
+      async (args) => json(await controller.listPreviews(args))
+    );
 
     registerTool(
       server,
@@ -331,6 +318,7 @@ export function registerProcessTools(
       "port.status",
       "Inspect the current runtime view of a container or host port, including preview and reachability details.",
       {
+        workspaceId: z.string().optional(),
         port: z.number().int().min(1).max(65535),
         timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
       },
@@ -343,6 +331,7 @@ export function registerProcessTools(
       "preview.verify",
       "Verify the current host URL and reachability for a workspace preview port using live service port mappings.",
       {
+        workspaceId: z.string().optional(),
         port: z.number().int().min(1).max(65535).optional(),
         timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
       },
@@ -355,6 +344,7 @@ export function registerProcessTools(
       "preview.open",
       "Open a local preview URL for a published workspace port.",
       {
+        workspaceId: z.string().optional(),
         port: z.number().int().min(1).max(65535),
         approvalId: z.string().optional()
       },
@@ -368,6 +358,7 @@ export function registerProcessTools(
       "preview.close",
       "Close preview tracking for a preview id or workspace port.",
       {
+        workspaceId: z.string().optional(),
         previewId: z.string().optional(),
         port: z.number().int().min(1).max(65535).optional(),
         approvalId: z.string().optional()
@@ -376,49 +367,5 @@ export function registerProcessTools(
       () => "medium"
     );
 
-    registerTool(server, audit, "deps.detect", "Detect the attached workspace dependency manager.", {}, async () => json(await controller.detectDependencies()));
-
-    registerTool(
-      server,
-      audit,
-      "deps.install",
-      "Install dependencies using the detected or specified package manager.",
-      {
-        packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => commandResult(controller, await controller.installDependencies(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "deps.add",
-      "Add a dependency using the detected or specified package manager.",
-      {
-        name: z.string().min(1).max(200),
-        dev: z.boolean().default(false),
-        packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go"]).optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => commandResult(controller, await controller.addDependency(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "deps.run_script",
-      "Run a package-manager script using the detected or specified package manager.",
-      {
-        script: z.string().min(1).max(120),
-        args: z.array(z.string()).default([]),
-        packageManager: z.enum(["pnpm", "npm", "yarn", "uv", "poetry", "pip", "cargo", "go", "maven"]).optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => commandResult(controller, await controller.runPackageScript(args)),
-      () => "medium"
-    );
   }
 }

@@ -265,7 +265,7 @@ function annotationsForTool(name: string): ToolAnnotations {
     return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as any;
   }
 
-  if (name === "exec.manage" || name.startsWith("exec.") || name === "deps.manage" || name.startsWith("deps.")) {
+  if (name === "exec.manage" || name.startsWith("exec.")) {
     return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } as any;
   }
 
@@ -348,7 +348,7 @@ function outputSchemaForTool(name: string): z.ZodObject<any> | undefined {
     })
     .passthrough();
 
-  if (name === "exec.manage" || name.startsWith("exec.") || name === "deps.manage" || name.startsWith("deps.") || name === "secrets.use") return commandOutput;
+  if (name === "exec.manage" || name.startsWith("exec.") || name === "secrets.use") return commandOutput;
   if (name.startsWith("fs.write") || name.startsWith("fs.patch") || name.startsWith("fs.move") || name.startsWith("fs.delete") || name === "git.restore") return mutationOutput;
   if (name === "workspace.manage" || name.startsWith("workspace.") || name === "template.list") return workspaceOutput;
   if (name === "preview.manage" || name.startsWith("preview.") || name === "port.status" || name === "service.manage" || name.startsWith("service.") || name === "devserver.detect") return previewOutput;

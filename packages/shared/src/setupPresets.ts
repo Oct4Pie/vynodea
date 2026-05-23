@@ -4,7 +4,7 @@ export const RUNTIME_IMAGE_PRESETS: RuntimeImagePreset[] = [
   {
     name: "vynodea",
     label: "Vynodea default",
-    description: "Default Vynodea development image",
+    description: "Default Vynodea development image with Node, Python, pip, uv, git, and common build tools",
     image: "vynodea/dev:latest"
   },
   {
@@ -55,8 +55,8 @@ export const SETUP_PACKAGE_PRESETS: SetupPackagePreset[] = [
   {
     name: "python",
     label: "Python",
-    description: "python3, pip, venv",
-    packages: ["python3", "python3-pip", "python3-venv"]
+    description: "python/python3, pip, venv, pytest",
+    packages: ["python3", "python-is-python3", "python3-pip", "python3-venv", "python3-pytest"]
   },
   {
     name: "database",
@@ -83,7 +83,7 @@ export const SETUP_SCRIPT_TEMPLATES: SetupScriptTemplate[] = [
     name: "node-pnpm",
     label: "Node / pnpm",
     description: "Install JavaScript dependencies with the pinned package manager",
-    script: "corepack pnpm install"
+    script: "pnpm install"
   },
   {
     name: "node-npm",
@@ -107,7 +107,7 @@ export const SETUP_SCRIPT_TEMPLATES: SetupScriptTemplate[] = [
     name: "playwright",
     label: "Playwright",
     description: "Install dependencies and browser binaries needed by Playwright",
-    script: "corepack pnpm install\ncorepack pnpm exec playwright install --with-deps"
+    script: "pnpm install\npnpm exec playwright install --with-deps"
   },
   {
     name: "rust",

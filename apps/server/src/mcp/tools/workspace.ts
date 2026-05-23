@@ -257,7 +257,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.setup_run",
-      "Run the attached workspace setup script now.",
+      "Run a workspace setup script now. Pass workspaceId explicitly or attach this MCP session first.",
       {
         workspaceId: z.string().optional(),
         approvalId: z.string().optional()
@@ -283,7 +283,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.setup_clear_cache",
-      "Clear the attached workspace setup cache image.",
+      "Clear a workspace setup cache image. Pass workspaceId explicitly or attach this MCP session first.",
       {
         workspaceId: z.string().optional(),
         approvalId: z.string().optional()
@@ -317,7 +317,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.profile",
-      "Inspect or update the attached workspace runtime profile: image, network policy, runtime env, setup package presets, and setup secret names.",
+      "Inspect or update a workspace runtime profile: image, network policy, runtime env, setup package presets, and setup secret names. Pass workspaceId explicitly or attach this MCP session first.",
       {
         workspaceId: z.string().optional(),
         runtimeImage: z.string().optional(),
@@ -346,7 +346,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.archive",
-      "Archive the attached workspace without deleting files.",
+      "Archive a workspace without deleting files. Pass workspaceId explicitly or attach this MCP session first.",
       {
         workspaceId: z.string().optional(),
         approvalId: z.string().optional()
@@ -372,7 +372,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.snapshots",
-      "List snapshots for the attached workspace.",
+      "List snapshots for a workspace. Pass workspaceId explicitly or attach this MCP session first.",
       {
         workspaceId: z.string().optional()
       },
@@ -383,7 +383,7 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.snapshot",
-      "Create a filesystem snapshot for the attached workspace.",
+      "Create a filesystem snapshot for a workspace. Pass workspaceId explicitly or attach this MCP session first.",
       {
         workspaceId: z.string().optional(),
         label: z.string().min(1).max(120).optional(),

@@ -88,7 +88,7 @@ export function registerBrowserTools(
       server,
       audit,
       "browser.open",
-      "Open a headless browser session against the attached workspace preview or a local preview URL.",
+      "Open a headless browser session against a workspace preview or a local preview URL. Pass workspaceId explicitly or attach this MCP session first.",
       {
         url: z.string().url().optional(),
         previewId: z.string().optional(),

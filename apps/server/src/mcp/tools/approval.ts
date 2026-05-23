@@ -58,9 +58,10 @@ export function registerApprovalTools(
     server,
     audit,
     "network.manage",
-    "Inspect or update the attached workspace network policy. Policies are offline, deps, dev, and open; offline blocks outbound work, deps allows dependency tools, dev allows normal local development, and open is high risk. Prefer status before changing policy.",
+    "Inspect or update a workspace network policy. Pass workspaceId explicitly or attach this MCP session first. Policies are offline, deps, dev, and open; offline blocks outbound work, deps allows dependency installs, dev allows normal local development, and open is high risk. Prefer status before changing policy.",
     {
       action: z.enum(["status", "set_policy"]).describe("Network policy operation to perform."),
+      workspaceId: z.string().optional(),
       policy: z.enum(["offline", "deps", "dev", "open"]).optional().describe("Target network policy for set_policy."),
       approvalId: z.string().optional()
     },
@@ -68,10 +69,10 @@ export function registerApprovalTools(
       switch (args.action) {
         case "status":
           requireScope("network:read");
-          return json(await controller.networkStatus());
+          return json(await controller.networkStatus(args.workspaceId));
         case "set_policy":
           requireScope("network:write");
-          return json(await controller.setNetworkPolicy({ policy: required(args.policy, "policy") as Workspace["networkPolicy"], approvalId: args.approvalId }));
+          return json(await controller.setNetworkPolicy({ workspaceId: args.workspaceId, policy: required(args.policy, "policy") as Workspace["networkPolicy"], approvalId: args.approvalId }));
       }
       throw new PolicyDeniedError(`Unsupported network.manage action: ${args.action}`);
     },
@@ -154,14 +155,22 @@ export function registerApprovalTools(
       () => "high"
     );
 
-    registerTool(server, audit, "network.status", "Return the attached workspace network policy and runtime status.", {}, async () => json(await controller.networkStatus()));
+    registerTool(
+      server,
+      audit,
+      "network.status",
+      "Return a workspace network policy and runtime status. Pass workspaceId explicitly or attach this MCP session first.",
+      { workspaceId: z.string().optional() },
+      async (args) => json(await controller.networkStatus(args.workspaceId))
+    );
 
     registerTool(
       server,
       audit,
       "network.set_policy",
-      "Set the attached workspace network policy. The open policy is high risk and may require approval depending on the runtime approval policy.",
+      "Set a workspace network policy. Pass workspaceId explicitly or attach this MCP session first. The open policy is high risk and may require approval depending on the runtime approval policy.",
       {
+        workspaceId: z.string().optional(),
         policy: z.enum(["offline", "deps", "dev", "open"]),
         approvalId: z.string().optional()
       },

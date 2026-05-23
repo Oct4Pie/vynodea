@@ -10,7 +10,6 @@ type RuntimeControllerLike = RuntimeController & Record<string, any>;
 
 const objectWorkspaceInputMethods = new Set([
   "archiveWorkspace",
-  "addDependency",
   "applyPatch",
   "attachFile",
   "browserClick",
@@ -30,7 +29,6 @@ const objectWorkspaceInputMethods = new Set([
   "deleteSecret",
   "deleteWorkspace",
   "detectDevServer",
-  "detectDependencies",
   "draftPullRequest",
   "gitCheckout",
   "gitCommit",
@@ -42,7 +40,6 @@ const objectWorkspaceInputMethods = new Set([
   "gitStashList",
   "gitStashPop",
   "gitStashShow",
-  "installDependencies",
   "listPullRequestDrafts",
   "listPreviews",
   "listProcesses",
@@ -59,7 +56,6 @@ const objectWorkspaceInputMethods = new Set([
   "refreshGithubWorkspace",
   "replaceLines",
   "restoreSnapshot",
-  "runPackageScript",
   "runWorkspaceMaintenance",
   "runWorkspaceSetup",
   "saveToolOutput",
@@ -137,10 +133,10 @@ export function createSessionRuntimeController(controller: RuntimeController, se
         return async (input: Record<string, unknown>) => (original as RuntimeControllerLike).exec({ ...input, workspaceId: await resolveWorkspaceId(input.workspaceId as string | undefined) } as any);
       }
       if (prop === "gitStatus") {
-        return async () => controller.gitStatusForWorkspace(await resolveWorkspaceId());
+        return async (input: { workspaceId?: string } = {}) => controller.gitStatusForWorkspace(await resolveWorkspaceId(input.workspaceId));
       }
       if (prop === "gitBranch") {
-        return async () => controller.gitBranchForWorkspace(await resolveWorkspaceId());
+        return async (input: { workspaceId?: string } = {}) => controller.gitBranchForWorkspace(await resolveWorkspaceId(input.workspaceId));
       }
       if (prop === "gitDiff") {
         return async (workspace?: Workspace, input: { path?: string; baseRef?: string } = {}) => {

@@ -26,7 +26,7 @@ export function registerGitTools(
     server,
     audit,
     "git.manage",
-    "Inspect and make local git changes inside the attached workspace. Use status/diff/branch for read-only context and commit for local commits. Restore is destructive and high risk; push and remote-changing operations are intentionally not exposed here.",
+    "Inspect and make local git changes inside a workspace. Pass workspaceId explicitly or attach this MCP session first. Use status/diff/branch for read-only context and commit for local commits. Restore is destructive and high risk; push and remote-changing operations are intentionally not exposed here.",
     {
       action: z.enum(["status", "diff", "branch", "checkout", "commit", "restore", "stash", "stash_list", "stash_show", "stash_pop", "stash_drop", "log", "show"]).describe("Git operation to perform."),
       branch: z.string().optional().describe("Local branch name for checkout."),
@@ -194,21 +194,36 @@ export function registerGitTools(
   );
 
   if (toolProfile !== "compact") {
-    registerTool(server, audit, "git.status", "Return git status for the attached workspace.", {}, async () => text(await controller.gitStatus()));
+    registerTool(
+      server,
+      audit,
+      "git.status",
+      "Return git status for a workspace. Pass workspaceId explicitly or attach this MCP session first.",
+      { workspaceId: z.string().optional() },
+      async (args) => text(await controller.gitStatus({ workspaceId: args.workspaceId }))
+    );
 
     registerTool(
       server,
       audit,
       "git.diff",
-      "Return git diff for the attached workspace. Optional path limits the diff to one workspace-relative file or directory.",
+      "Return git diff for a workspace. Pass workspaceId explicitly or attach this MCP session first. Optional path limits the diff to one workspace-relative file or directory.",
       {
+        workspaceId: z.string().optional(),
         path: z.string().optional(),
         maxOutputChars: z.number().int().min(1).optional()
       },
-      async (args) => boundedText(controller, await controller.gitDiff(undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, prefix: "git-diff", extension: "diff" })
+      async (args) => boundedText(controller, await controller.gitDiff(args.workspaceId ? await controller.status(args.workspaceId) : undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, prefix: "git-diff", extension: "diff" })
     );
 
-    registerTool(server, audit, "git.branch", "Return the current branch and local branch list.", {}, async () => json(await controller.gitBranch()));
+    registerTool(
+      server,
+      audit,
+      "git.branch",
+      "Return the current branch and local branch list for a workspace. Pass workspaceId explicitly or attach this MCP session first.",
+      { workspaceId: z.string().optional() },
+      async (args) => json(await controller.gitBranch({ workspaceId: args.workspaceId }))
+    );
 
     registerTool(
       server,
@@ -216,6 +231,7 @@ export function registerGitTools(
       "git.checkout",
       "Checkout an existing branch, or create and checkout a new local branch.",
       {
+        workspaceId: z.string().optional(),
         branch: z.string().min(1).max(200),
         create: z.boolean().default(false),
         approvalId: z.string().optional()
@@ -230,6 +246,7 @@ export function registerGitTools(
       "git.commit",
       "Create a local git commit for workspace changes.",
       {
+        workspaceId: z.string().optional(),
         message: z.string().min(1).max(500),
         paths: z.array(z.string().min(1)).max(100).optional(),
         approvalId: z.string().optional()
@@ -244,6 +261,7 @@ export function registerGitTools(
       "git.restore",
       "Restore a workspace path from git. This is high risk because it discards changes.",
       {
+        workspaceId: z.string().optional(),
         path: z.string().min(1),
         staged: z.boolean().default(false),
         approvalId: z.string().optional()

@@ -64,7 +64,7 @@ export function registerSecretsTools(
       server,
       audit,
       "secrets.list",
-      "List secret names available to the attached workspace. Secret values are never returned.",
+      "List secret names available to a workspace. Pass workspaceId explicitly or attach this MCP session first. Secret values are never returned.",
       {
         workspaceId: z.string().optional()
       },

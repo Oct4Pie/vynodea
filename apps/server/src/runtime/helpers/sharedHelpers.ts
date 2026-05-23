@@ -107,11 +107,11 @@ export async function readTextTail(filePath: string, maxBytes: number): Promise<
 export function installCommand(packageManager: string): string {
   switch (packageManager) {
     case "pnpm":
-      return "corepack pnpm install";
+      return "pnpm install";
     case "npm":
       return "npm install";
     case "yarn":
-      return "corepack yarn install";
+      return "yarn install";
     case "uv":
       return "uv sync";
     case "poetry":
@@ -135,11 +135,11 @@ export function addCommand(packageManager: string, name: string, dev: boolean): 
   }
   switch (packageManager) {
     case "pnpm":
-      return dev ? `corepack pnpm add -D ${name}` : `corepack pnpm add ${name}`;
+      return dev ? `pnpm add -D ${name}` : `pnpm add ${name}`;
     case "npm":
       return dev ? `npm install --save-dev ${name}` : `npm install ${name}`;
     case "yarn":
-      return dev ? `corepack yarn add --dev ${name}` : `corepack yarn add ${name}`;
+      return dev ? `yarn add --dev ${name}` : `yarn add ${name}`;
     case "uv":
       return dev ? `uv add --dev ${name}` : `uv add ${name}`;
     case "poetry":
@@ -159,11 +159,11 @@ export function runScriptCommand(packageManager: string, script: string, args: s
   const suffix = args.length ? ` -- ${args.join(" ")}` : "";
   switch (packageManager) {
     case "pnpm":
-      return `corepack pnpm run ${script}${suffix}`;
+      return `pnpm run ${script}${suffix}`;
     case "npm":
       return `npm run ${script}${suffix}`;
     case "yarn":
-      return `corepack yarn run ${script}${suffix}`;
+      return `yarn run ${script}${suffix}`;
     case "uv":
       return `uv run ${script}${suffix}`;
     case "poetry":
@@ -180,13 +180,6 @@ export function runScriptCommand(packageManager: string, script: string, args: s
 }
 
 export function normalizePackageManagerCommand(cmd: string): string {
-  const trimmed = cmd.trimStart();
-  if (trimmed.startsWith("pnpm ")) {
-    return cmd.replace(/^\s*pnpm\b/, "corepack pnpm");
-  }
-  if (trimmed.startsWith("yarn ")) {
-    return cmd.replace(/^\s*yarn\b/, "corepack yarn");
-  }
   return cmd;
 }
 
@@ -329,6 +322,9 @@ async function writePnpmShim(filePath: string): Promise<void> {
       "    exec node \"$candidate\" \"$@\"",
       "  fi",
       "done",
+      "if [ -x /usr/local/bin/pnpm ]; then",
+      "  exec /usr/local/bin/pnpm \"$@\"",
+      "fi",
       "exec corepack pnpm \"$@\"",
       ""
     ].join("\n")

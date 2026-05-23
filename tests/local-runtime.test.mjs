@@ -280,12 +280,12 @@ test("deps network policy allows dependency tools but blocks direct network comm
   });
 });
 
-test("exec normalizes pinned package manager commands through corepack", async () => {
+test("exec keeps package manager commands on the workspace PATH", async () => {
   await withController(async (controller, _config, provider) => {
-    const workspace = await controller.createWorkspace({ name: "corepack" });
+    const workspace = await controller.createWorkspace({ name: "package-manager-path" });
     const result = await controller.exec({ workspaceId: workspace.id, cmd: "pnpm test" });
-    assert.equal(result.stdout, "ran:corepack pnpm test");
-    assert.equal(provider.execCalls.at(-1).cmd, "corepack pnpm test");
+    assert.equal(result.stdout, "ran:pnpm test");
+    assert.equal(provider.execCalls.at(-1).cmd, "pnpm test");
   });
 });
 
@@ -523,7 +523,7 @@ test("workspace commands provide package-manager shims on PATH", async () => {
     assert.match(provider.execCalls.at(-1).env.PATH, /\/workspace\/repo\/\.runtime\/bin/);
     const pnpmShim = await fs.readFile(path.join(workspace.repoPath, ".runtime", "bin", "pnpm"), "utf8");
     assert.match(pnpmShim, /\.corepack\/v1\/pnpm/);
-    assert.match(pnpmShim, /corepack pnpm/);
+    assert.match(pnpmShim, /\/usr\/local\/bin\/pnpm/);
   });
 });
 
@@ -715,7 +715,7 @@ test("setup package presets and runtime orphan resources are explicit controller
     assert.equal(controller.listRuntimeImagePresets()[0].image === "mutated", false);
 
     const templates = controller.listSetupScriptTemplates();
-    assert.ok(templates.some((template) => template.name === "node-pnpm" && template.script.includes("corepack pnpm install")));
+    assert.ok(templates.some((template) => template.name === "node-pnpm" && template.script.includes("pnpm install")));
     templates[0].script = "mutated";
     assert.equal(controller.listSetupScriptTemplates()[0].script === "mutated", false);
 

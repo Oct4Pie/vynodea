@@ -89,7 +89,6 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
         "approval_manage",
         "audit_list",
         "browser_manage",
-        "deps_manage",
         "exec_manage",
         "fs_manage",
         "git_manage",
@@ -116,7 +115,7 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
     const imagePresets = await client.callTool({ name: "workspace_manage", arguments: { action: "runtime_image_presets" } });
     assert.match(imagePresets.content[0].text, /node:22-bookworm/);
     const setupTemplates = await client.callTool({ name: "workspace_manage", arguments: { action: "setup_script_templates" } });
-    assert.match(setupTemplates.content[0].text, /corepack pnpm install/);
+    assert.match(setupTemplates.content[0].text, /pnpm install/);
     const status = await client.callTool({ name: "runtime_status", arguments: {} });
     assert.equal(status.structuredContent?.audit, "enabled");
     await transport.close();
@@ -137,7 +136,37 @@ test("full tool profile also exposes legacy granular tools", async () => {
       assert.ok(tools.tools.some((tool) => tool.name === "workspace_create"));
       assert.ok(tools.tools.some((tool) => tool.name === "fs_write"));
       assert.ok(tools.tools.some((tool) => tool.name === "fs_apply_patch"));
+
+      const created = await client.callTool({ name: "workspace_create", arguments: { name: "full-profile-explicit" } });
+      const workspaceId = created.structuredContent.id;
+      assert.ok(workspaceId);
       await transport.close();
+
+      const detachedClient = new Client({ name: "http-full-tools-detached-test", version: "0.0.0" });
+      const detachedTransport = new StreamableHTTPClientTransport(new URL(url));
+      await detachedClient.connect(detachedTransport);
+      try {
+        const detached = await detachedClient.callTool({ name: "workspace_attached", arguments: {} });
+        assert.equal(detached.structuredContent.attached, false);
+
+        for (const call of [
+          { name: "workspace_status", arguments: { workspaceId } },
+          { name: "git_status", arguments: { workspaceId } },
+          { name: "git_branch", arguments: { workspaceId } },
+          { name: "fs_write", arguments: { workspaceId, path: "FULL.txt", content: "full-profile" } },
+          { name: "fs_read", arguments: { workspaceId, path: "FULL.txt" } },
+          { name: "exec_run", arguments: { workspaceId, cmd: "printf full-profile" } },
+          { name: "service_list", arguments: { workspaceId } },
+          { name: "preview_list", arguments: { workspaceId } },
+          { name: "network_status", arguments: { workspaceId } },
+          { name: "secrets_list", arguments: { workspaceId } }
+        ]) {
+          const result = await detachedClient.callTool(call);
+          assert.equal(result.isError, undefined, `${call.name} should accept explicit workspaceId from a detached session: ${JSON.stringify(result.structuredContent ?? result.content)}`);
+        }
+      } finally {
+        await detachedTransport.close();
+      }
     });
   } finally {
     if (previous === undefined) delete process.env.VYNODEA_TOOL_PROFILE;
@@ -200,6 +229,40 @@ test("streamable HTTP keeps attached workspace scoped per MCP session", async ()
       assert.equal(stopA.isError, undefined, JSON.stringify(stopA.structuredContent ?? stopA.content));
       assert.equal(stopA.structuredContent.id, processAId);
       assert.equal(stopA.structuredContent.status, "stopped");
+
+      const clientC = new Client({ name: "http-session-c", version: "0.0.0" });
+      const transportC = new StreamableHTTPClientTransport(new URL(url));
+      await clientC.connect(transportC);
+      try {
+        const detachedC = await clientC.callTool({ name: "workspace_manage", arguments: { action: "attached" } });
+        assert.equal(detachedC.structuredContent.attached, false);
+
+        const pinnedStatus = await clientC.callTool({ name: "git_manage", arguments: { action: "status", workspaceId: workspaceAId } });
+        assert.equal(pinnedStatus.isError, undefined, JSON.stringify(pinnedStatus.structuredContent ?? pinnedStatus.content));
+
+        const pinnedBranch = await clientC.callTool({ name: "git_manage", arguments: { action: "branch", workspaceId: workspaceAId } });
+        assert.equal(pinnedBranch.isError, undefined, JSON.stringify(pinnedBranch.structuredContent ?? pinnedBranch.content));
+
+        const pinnedRead = await clientC.callTool({ name: "fs_manage", arguments: { action: "read", workspaceId: workspaceAId, path: "SESSION.txt" } });
+        assert.equal(pinnedRead.isError, undefined, JSON.stringify(pinnedRead.structuredContent ?? pinnedRead.content));
+        assert.equal(pinnedRead.structuredContent.text, "alpha");
+
+        const pinnedExec = await clientC.callTool({ name: "exec_manage", arguments: { action: "run", workspaceId: workspaceAId, cmd: "printf pinned" } });
+        assert.equal(pinnedExec.isError, undefined, JSON.stringify(pinnedExec.structuredContent ?? pinnedExec.content));
+        assert.equal(pinnedExec.structuredContent.stdout, "ran:printf pinned");
+
+        for (const call of [
+          { name: "workspace_manage", arguments: { action: "status", workspaceId: workspaceAId } },
+          { name: "service_manage", arguments: { action: "list", workspaceId: workspaceAId } },
+          { name: "preview_manage", arguments: { action: "list", workspaceId: workspaceAId } },
+          { name: "network_manage", arguments: { action: "status", workspaceId: workspaceAId } }
+        ]) {
+          const result = await clientC.callTool(call);
+          assert.equal(result.isError, undefined, `${call.name} should accept explicit workspaceId from a detached session: ${JSON.stringify(result.structuredContent ?? result.content)}`);
+        }
+      } finally {
+        await transportC.close();
+      }
     } finally {
       await transportA.close();
       await transportB.close();
