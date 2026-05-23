@@ -189,6 +189,45 @@ function assertDependencyDetails(actual, expected) {
   assert.ok(Array.isArray(actual.scripts));
 }
 
+test("workspace lifecycle records provider start failures as error state", async () => {
+  await withController(async (controller, _config, provider) => {
+    const workspace = await controller.createWorkspace({ name: "docker-start-failure" });
+    provider.startWorkspace = async () => {
+      throw new Error("failed to connect to the docker API at unix:///tmp/docker.sock");
+    };
+
+    await assert.rejects(() => controller.startWorkspace(workspace.id), /docker API/);
+    const state = await controller.store.read();
+    assert.equal(state.workspaces.find((item) => item.id === workspace.id)?.status, "error");
+  });
+});
+
+test("workspace lifecycle records provider status failures as error state", async () => {
+  await withController(async (controller, _config, provider) => {
+    const workspace = await controller.createWorkspace({ name: "docker-status-failure" });
+    provider.getWorkspaceStatus = async () => {
+      throw new Error("Cannot connect to the Docker daemon at unix:///tmp/docker.sock");
+    };
+
+    await assert.rejects(() => controller.status(workspace.id), /Docker daemon/);
+    const state = await controller.store.read();
+    assert.equal(state.workspaces.find((item) => item.id === workspace.id)?.status, "error");
+  });
+});
+
+test("workspace lifecycle records provider recreate failures as error state", async () => {
+  await withController(async (controller, _config, provider) => {
+    const workspace = await controller.createWorkspace({ name: "docker-recreate-failure" });
+    provider.recreateWorkspace = async () => {
+      throw new Error("failed to connect to the docker API at unix:///tmp/docker.sock");
+    };
+
+    await assert.rejects(() => controller.recreateWorkspace({ workspaceId: workspace.id }), /docker API/);
+    const state = await controller.store.read();
+    assert.equal(state.workspaces.find((item) => item.id === workspace.id)?.status, "error");
+  });
+});
+
 test("filesystem policy blocks traversal, symlink escape, and binary reads", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "policy" });
@@ -1162,6 +1201,36 @@ test("github repo sources prepare single-branch workspaces without remotes", asy
       assert.equal(stashes.length, 1);
       assert.equal(stashes[0].ref, "stash@{0}");
       assert.match(stashes[0].message, /vynodea refresh/);
+    } finally {
+      await fs.rm(sourceDir, { recursive: true, force: true });
+    }
+  });
+});
+
+test("github repo source prepare does not persist half-created workspaces when provider setup fails", async () => {
+  await withController(async (controller, _config, provider) => {
+    const sourceDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-source-fail-"));
+    try {
+      git(["init"], sourceDir);
+      git(["checkout", "-b", "main"], sourceDir);
+      await fs.writeFile(path.join(sourceDir, "README.md"), "source\n");
+      git(["add", "README.md"], sourceDir);
+      git(["commit", "-m", "initial"], sourceDir);
+
+      const source = await controller.addGithubRepository({
+        fullName: "acme/failing-app",
+        cloneUrl: sourceDir,
+        defaultBranch: "main"
+      });
+      provider.createWorkspace = async () => {
+        throw new Error("failed to connect to the docker API at unix:///tmp/docker.sock");
+      };
+
+      await assert.rejects(() => controller.prepareGithubWorkspace({ repoSourceId: source.id, workspaceName: "failing-app" }), /docker API/);
+      assert.deepEqual(await controller.listWorkspaces(), []);
+      const state = await controller.store.read();
+      assert.equal(state.gitWorkspaceSources.length, 0);
+      assert.equal(state.githubRepoSources.find((item) => item.id === source.id)?.status, "error");
     } finally {
       await fs.rm(sourceDir, { recursive: true, force: true });
     }

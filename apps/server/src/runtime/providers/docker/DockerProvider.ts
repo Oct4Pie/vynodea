@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { execa } from "execa";
-import type { ExecInput, ExecResult, Preview, RuntimeOrphanResource, Service, SetupCacheEntry, Workspace, WorkspaceStatus } from "@vynodea/shared";
+import { RuntimeError, type ExecInput, type ExecResult, type Preview, type RuntimeOrphanResource, type Service, type SetupCacheEntry, type Workspace, type WorkspaceStatus } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import { buildDevContainerHardeningArgs } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
@@ -10,6 +10,28 @@ import type { RuntimeProvider, SetupExecInput } from "../../types.js";
 const previewPorts = [3000, 3001, 4173, 4174, 5173, 5174, 8000, 8080];
 const workspaceRuntimeBin = "/workspace/repo/.runtime/bin";
 const containerPath = `${workspaceRuntimeBin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
+
+export function isDockerDaemonUnavailableMessage(message: string): boolean {
+  return /docker API|docker\.sock|cannot connect to the docker daemon|is the docker daemon running|failed to connect to the docker daemon|permission denied.*docker/iu.test(message);
+}
+
+function dockerCommandMessage(result: { stdout?: string; stderr?: string; shortMessage?: string; message?: string }): string {
+  return [result.stderr, result.stdout, result.shortMessage, result.message].filter(Boolean).join("\n").trim();
+}
+
+function dockerUnavailableError(message: string): RuntimeError {
+  const detail = message.trim();
+  return new RuntimeError(
+    `Docker daemon is unavailable. Start Docker Desktop or restore access to the Docker socket, then retry.${detail ? `\n\n${detail}` : ""}`,
+    "RUNTIME_OS"
+  );
+}
+
+function assertDockerAvailable(result: { exitCode?: number | null; stdout?: string; stderr?: string; shortMessage?: string; message?: string }): void {
+  if (result.exitCode === 0) return;
+  const message = dockerCommandMessage(result);
+  if (isDockerDaemonUnavailableMessage(message)) throw dockerUnavailableError(message);
+}
 
 export class DockerProvider implements RuntimeProvider {
   constructor(
@@ -88,6 +110,7 @@ export class DockerProvider implements RuntimeProvider {
 
   async getWorkspaceStatus(workspace: Workspace): Promise<WorkspaceStatus> {
     const result = await execa("docker", ["inspect", "-f", "{{.State.Running}}", this.containerName(workspace, "dev")], { reject: false });
+    assertDockerAvailable(result);
     if (result.exitCode !== 0) return "created";
     return result.stdout.trim() === "true" ? "running" : "stopped";
   }
@@ -165,6 +188,7 @@ export class DockerProvider implements RuntimeProvider {
     const knownWorkspaceIds = new Set(workspaces.map((workspace) => workspace.id));
     const resources: RuntimeOrphanResource[] = [];
     const containers = await execa("docker", ["ps", "-a", "--format", "{{.Names}}\t{{.Status}}"], { reject: false });
+    assertDockerAvailable(containers);
     for (const line of containers.stdout.split(/\r?\n/u).filter(Boolean)) {
       const [name, status] = line.split("\t");
       const workspaceId = dockerWorkspaceId(name);
@@ -172,12 +196,14 @@ export class DockerProvider implements RuntimeProvider {
     }
 
     const networks = await execa("docker", ["network", "ls", "--format", "{{.Name}}"], { reject: false });
+    assertDockerAvailable(networks);
     for (const name of networks.stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean)) {
       const workspaceId = dockerWorkspaceId(name);
       if (workspaceId && !knownWorkspaceIds.has(workspaceId)) resources.push({ type: "network", name, workspaceId });
     }
 
     const volumes = await execa("docker", ["volume", "ls", "--format", "{{.Name}}"], { reject: false });
+    assertDockerAvailable(volumes);
     for (const name of volumes.stdout.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean)) {
       const workspaceId = dockerWorkspaceId(name);
       if (workspaceId && !knownWorkspaceIds.has(workspaceId)) resources.push({ type: "volume", name, workspaceId });
@@ -447,8 +473,11 @@ export class DockerProvider implements RuntimeProvider {
 
   private async ensureNetwork(networkName: string): Promise<void> {
     const inspect = await execa("docker", ["network", "inspect", networkName], { reject: false });
+    assertDockerAvailable(inspect);
     if (inspect.exitCode === 0) return;
-    await execa("docker", ["network", "create", "--driver", "bridge", networkName]);
+    const created = await execa("docker", ["network", "create", "--driver", "bridge", networkName], { reject: false });
+    assertDockerAvailable(created);
+    if (created.exitCode !== 0) throw new RuntimeError(`Docker network create failed for ${networkName}: ${dockerCommandMessage(created)}`, "RUNTIME_OS");
   }
 
   private async isConnected(containerName: string, networkName: string): Promise<boolean> {
@@ -502,6 +531,7 @@ export class DockerProvider implements RuntimeProvider {
 
   private async serviceStatus(workspace: Workspace, service: string): Promise<WorkspaceStatus> {
     const result = await execa("docker", ["inspect", "-f", "{{.State.Running}}", this.containerName(workspace, service)], { reject: false });
+    assertDockerAvailable(result);
     if (result.exitCode !== 0) return "created";
     return result.stdout.trim() === "true" ? "running" : "stopped";
   }

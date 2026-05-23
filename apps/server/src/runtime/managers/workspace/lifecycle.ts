@@ -127,7 +127,18 @@ export class WorkspaceLifecycleManager {
     await this.initGit(repoPath);
     await ensureRuntimeGitExcludes(repoPath);
     await ensurePackageManagerShims(repoPath);
-    await this.controller.provider.createWorkspace(workspace);
+    try {
+      await this.controller.provider.createWorkspace(workspace);
+    } catch (error) {
+      workspace.status = "error";
+      await fs.rm(rootPath, { recursive: true, force: true }).catch(() => undefined);
+      this.controller.logger.warn("Workspace creation failed", {
+        workspaceId: workspace.id,
+        name: workspace.name,
+        error: error instanceof Error ? error.message : String(error)
+      });
+      throw error;
+    }
     this.controller.logger.info("Workspace created", {
       workspaceId: workspace.id,
       name: workspace.name,
@@ -203,7 +214,18 @@ export class WorkspaceLifecycleManager {
     const workspace = this.findWorkspace(state, workspaceId);
     await ensureRuntimeGitExcludes(workspace.repoPath);
     await ensurePackageManagerShims(workspace.repoPath);
-    await this.controller.provider.startWorkspace(workspace);
+    try {
+      await this.controller.provider.startWorkspace(workspace);
+    } catch (error) {
+      workspace.status = "error";
+      workspace.lastUsedAt = new Date().toISOString();
+      await this.controller.store.write(state);
+      this.controller.logger.warn("Workspace start failed", {
+        workspaceId: workspace.id,
+        error: error instanceof Error ? error.message : String(error)
+      });
+      throw error;
+    }
     workspace.status = "running";
     workspace.lastUsedAt = new Date().toISOString();
     await this.controller.store.write(state);
@@ -230,7 +252,19 @@ export class WorkspaceLifecycleManager {
   async status(workspaceId?: string): Promise<Workspace> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, workspaceId);
-    const providerStatus = await this.controller.provider.getWorkspaceStatus(workspace);
+    let providerStatus: Workspace["status"];
+    try {
+      providerStatus = await this.controller.provider.getWorkspaceStatus(workspace);
+    } catch (error) {
+      workspace.status = "error";
+      workspace.lastUsedAt = new Date().toISOString();
+      await this.controller.store.write(state);
+      this.controller.logger.warn("Workspace status check failed", {
+        workspaceId: workspace.id,
+        error: error instanceof Error ? error.message : String(error)
+      });
+      throw error;
+    }
     if (workspace.status !== providerStatus) {
       workspace.status = providerStatus;
       await this.controller.store.write(state);
@@ -291,7 +325,18 @@ export class WorkspaceLifecycleManager {
     const workspace = this.findWorkspace(state, input.workspaceId);
     await ensureRuntimeGitExcludes(workspace.repoPath);
     await ensurePackageManagerShims(workspace.repoPath);
-    await this.controller.provider.recreateWorkspace(workspace);
+    try {
+      await this.controller.provider.recreateWorkspace(workspace);
+    } catch (error) {
+      workspace.status = "error";
+      workspace.lastUsedAt = new Date().toISOString();
+      await this.controller.store.write(state);
+      this.controller.logger.warn("Workspace runtime recreate failed", {
+        workspaceId: workspace.id,
+        error: error instanceof Error ? error.message : String(error)
+      });
+      throw error;
+    }
     workspace.status = "running";
     workspace.runtimeProfileAppliedFingerprint = runtimeProfileFingerprint(workspace);
     workspace.lastUsedAt = new Date().toISOString();

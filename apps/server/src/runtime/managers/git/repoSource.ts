@@ -304,14 +304,16 @@ export class RepoSourceManager {
       source.status = "available";
       source.lastError = undefined;
       source.updatedAt = now;
+      await this.controller.provider.createWorkspace(workspace);
       state.workspaces.push(workspace);
       state.gitWorkspaceSources.push(workspaceSource);
-      await this.controller.provider.createWorkspace(workspace);
       await this.controller.store.write(state);
       this.controller.logger.info("GitHub workspace prepared", { workspaceId: workspace.id, repoSourceId: source.id, targetBranch, workBranch });
       return this.controller.workspaces.attachWorkspaceSource(workspace, state);
     } catch (error) {
       await fs.rm(rootPath, { recursive: true, force: true });
+      state.workspaces = state.workspaces.filter((item) => item.id !== workspace.id);
+      state.gitWorkspaceSources = state.gitWorkspaceSources.filter((item) => item.workspaceId !== workspace.id);
       source.status = "error";
       source.lastError = error instanceof Error ? error.message : String(error);
       source.updatedAt = new Date().toISOString();

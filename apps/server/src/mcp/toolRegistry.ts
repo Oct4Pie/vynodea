@@ -10,6 +10,7 @@ import type { RuntimeController } from "../runtime/runtimeController.js";
 import { classifyCommandRisk } from "../policy/riskClassifier.js";
 import { ALL_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope } from "../policy/scopes.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
+import { isDockerDaemonUnavailableMessage } from "../runtime/providers/docker/DockerProvider.js";
 import { createSessionRuntimeController, mcpSessionWorkspaceId, type McpSessionState } from "./sessionController.js";
 
 // Import categorized tool registers
@@ -156,6 +157,7 @@ function toolErrorEnvelope(error: unknown, tool: string): Record<string, unknown
   const blockedBy =
     message.includes("Approval required") || message.includes("Approval ") ? "vynodea_policy" :
     message.includes("No workspace is attached to this MCP session") ? "session_state" :
+    isDockerDaemonUnavailableMessage(message) ? "runtime_os" :
     message.includes("Network policy") || message.includes("Path traversal") || message.includes("Unsafe") || error instanceof PolicyDeniedError ? "vynodea_policy" :
     message.includes("ENOENT") || message.includes("no such file") || message.includes("not found") ? "runtime_os" :
     message.toLowerCase().includes("git ") || tool.startsWith("git.") || tool === "git.manage" ? "git" :
@@ -181,6 +183,9 @@ function nextActionForError(message: string, blockedBy: string): string {
       return match ? `request approval or retry command with approvalId: ${match[1]}` : "request approval using approval_request";
     }
     return "check policy limits or request admin policy exception";
+  }
+  if (isDockerDaemonUnavailableMessage(message)) {
+    return "start Docker Desktop or restore access to the Docker socket, then retry the workspace action";
   }
   return "diagnose files, logs, or command options and retry";
 }
