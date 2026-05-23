@@ -24,6 +24,7 @@ export interface WorkspaceRenderDeps extends WorkspaceTemplateDeps {
   actionLockKey: (action: string, ...parts: unknown[]) => string;
   postAndRefresh: (url: string, body?: JsonRecord, successMessage?: string) => Promise<unknown>;
   refreshGithubWorkspace: (workspaceId: string) => Promise<unknown>;
+  deleteWorkspace: (workspace: JsonRecord, target?: LoadingTarget) => Promise<unknown>;
 }
 
 export function renderWorkspaces(workspaces: JsonRecord[], _routeWorkspace: JsonRecord | null | undefined, deps: WorkspaceRenderDeps): void {
@@ -111,6 +112,13 @@ function workspaceCard(workspace: JsonRecord, deps: WorkspaceRenderDeps): HTMLDi
     actions.appendChild(refreshBtn);
   }
 
+  const deleteBtn = document.createElement("button");
+  deleteBtn.type = "button";
+  deleteBtn.className = "btn-danger";
+  deleteBtn.setAttribute("data-action", "delete");
+  deleteBtn.textContent = "Delete";
+  actions.appendChild(deleteBtn);
+
   card.append(header, meta, pathDiv, actions);
 
   card.addEventListener("click", (e) => {
@@ -124,6 +132,10 @@ function workspaceCard(workspace: JsonRecord, deps: WorkspaceRenderDeps): HTMLDi
   wireWorkspaceAction(card, "start", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/start`, {}, "Workspace started."));
   wireWorkspaceAction(card, "stop", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/stop`, {}, "Workspace stopped."));
   wireWorkspaceAction(card, "refresh", deps, workspace, () => deps.refreshGithubWorkspace(String(workspace.id)));
+  const deleteButton = card.querySelector('[data-action="delete"]');
+  deleteButton?.addEventListener("click", () => {
+    void deps.deleteWorkspace(workspace, deleteButton);
+  });
 
   return card;
 }

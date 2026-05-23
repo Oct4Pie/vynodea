@@ -225,6 +225,11 @@ test("dashboard serves static app and local admin endpoints", async () => {
       body: JSON.stringify({ decision: "approved", secret: "approval-secret" })
     }).then((response) => response.json());
     assert.equal(approved.status, "approved");
+
+    const deletedWorkspace = await fetch(`${handle.url}/admin/workspaces/${workspace.id}`, { method: "DELETE" }).then((response) => response.json());
+    assert.equal(deletedWorkspace.deletedWorkspaceId, workspace.id);
+    const summaryAfterDelete = await fetch(`${handle.url}/admin/summary`).then((response) => response.json());
+    assert.equal(summaryAfterDelete.workspaces.length, 0);
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });

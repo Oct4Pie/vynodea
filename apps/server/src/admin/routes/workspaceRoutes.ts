@@ -30,6 +30,19 @@ export async function handleWorkspaceRoutes(ctx: AdminRequestContext): Promise<b
     return true;
   }
 
+  const workspaceDeleteMatch = url.pathname.match(/^\/admin\/workspaces\/([^/]+)$/);
+  if (req.method === "DELETE" && workspaceDeleteMatch) {
+    sendJson(
+      res,
+      200,
+      await controller.deleteWorkspace({
+        workspaceId: decodeURIComponent(workspaceDeleteMatch[1]),
+        approvalId: optionalString(url.searchParams.get("approvalId"))
+      })
+    );
+    return true;
+  }
+
   const workspaceActionMatch = url.pathname.match(/^\/admin\/workspaces\/([^/]+)\/(start|stop)$/);
   if (req.method === "POST" && workspaceActionMatch) {
     const workspaceId = decodeURIComponent(workspaceActionMatch[1]);

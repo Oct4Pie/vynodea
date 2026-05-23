@@ -3,7 +3,7 @@ import { localMcpUrl, preferredClientUrl, remoteMcpUrl } from "./clientUrls.js";
 import { renderAudit, renderRecentAudit } from "./audit.js";
 import { renderApprovals } from "./approvals.js";
 import { renderWorkspaceDiff } from "./diffViewer.js";
-import { actionButton, badge, byId, checkIcon, code, detail, div, escapeHtml, eventElement, formString, item, linkButton, meta, p, row, span, stat, strong, titleLine } from "./dom.js";
+import { badge, byId, checkIcon, code, detail, div, escapeHtml, eventElement, formString, item, linkButton, meta, p, row, span, stat, titleLine } from "./dom.js";
 import { errorMessage, formatBytes, formatDate, pluralize, riskTone, statusBadgeClass, statusTone } from "./format.js";
 import { renderGithubAppConfig } from "./githubAppConfig.js";
 import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
@@ -18,6 +18,7 @@ import * as maintenanceActions from "./maintenanceActions.js";
 import * as githubAppActions from "./githubAppActions.js";
 import * as githubBranchActions from "./githubBranchActions.js";
 import * as cacheOrphanActions from "./cacheOrphanActions.js";
+import { deleteWorkspace as deleteWorkspaceAction, renderWorkspaceDangerZone, type WorkspaceDeleteDeps } from "./workspaceDeleteActions.js";
 import { actionLockKey, confirmAction, copyText as copyTextValue, setOutput as setOutputValue, setStatus as setStatusValue, toast as showToast, withLoading as runWithLoading } from "./uiState.js";
 import { createWorkspacePrDraft as createWorkspacePrDraftAction, prefillPrDraftForm as prefillPrDraftFormAction, publishPrDraft as publishPrDraftAction } from "./prDraftActions.js";
 import { renderClientSetup, renderOverviewActions, renderSetup, renderStats } from "./overview.js";
@@ -218,15 +219,7 @@ function overviewDeps(): OverviewRenderDeps {
 }
 
 function workspaceRenderDeps(): WorkspaceRenderDeps {
-  return {
-    refs,
-    workspaceSearch: state.workspaceSearch,
-    navigate,
-    withLoading,
-    actionLockKey,
-    postAndRefresh,
-    refreshGithubWorkspace
-  };
+  return { refs, workspaceSearch: state.workspaceSearch, navigate, withLoading, actionLockKey, postAndRefresh, refreshGithubWorkspace, deleteWorkspace: (workspace, target) => deleteWorkspaceAction(workspace, target ?? null, workspaceDeleteDeps()) };
 }
 
 function approvalRenderDeps(): ApprovalRenderDeps {
@@ -304,6 +297,10 @@ function workspacePanelDeps(): WorkspacePanelDeps {
 
 function workspaceActionDeps(): WorkspaceActionDeps {
   return { workspaceId: state.routeWorkspaceId, postAndRefresh, setOutput, navigate, withLoading, actionLockKey };
+}
+
+function workspaceDeleteDeps(): WorkspaceDeleteDeps {
+  return { actionLockKey, clearPrDraftDetails, clearSourceStatus, confirmAction, loadSummary, navigate, state, toast, withLoading };
 }
 
 function prDraftActionDeps() {
@@ -725,7 +722,7 @@ function renderWorkspaceDetail() {
     infoRows.push(detail("Repo", workspace.source.fullName));
     infoRows.push(detail("Branch", `${workspace.source.targetBranch} -> ${workspace.source.workBranch}`));
   }
-  refs.wsInfo.replaceChildren(...infoRows);
+  refs.wsInfo.replaceChildren(...infoRows, renderWorkspaceDangerZone(workspace, workspaceDeleteDeps()));
   runtimeProfilePanel.renderWorkspaceProfile(workspace);
   runtimeProfilePanel.renderWorkspaceSecrets(workspace, state.workspaceSecrets?.[workspace.id]);
   void ensureWorkspaceSecrets(workspace.id);
