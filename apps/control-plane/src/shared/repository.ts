@@ -43,6 +43,8 @@ export interface AuthRepository {
   createSession(input: ControlPlaneSession): Promise<void>;
   findSessionByTokenHash(tokenHash: string, now: string): Promise<AuthenticatedSession | undefined>;
   deleteSessionByTokenHash(tokenHash: string): Promise<void>;
+  listSessionsForUser(userId: string, now: string): Promise<ControlPlaneSession[]>;
+  deleteSessionById(sessionId: string): Promise<void>;
   createOAuthState(input: OAuthState): Promise<void>;
   consumeOAuthState(state: string, provider: string, now: string): Promise<OAuthState | undefined>;
   findPasswordCredentialByEmail(email: string): Promise<PasswordCredential | undefined>;
@@ -53,6 +55,9 @@ export interface AuthRepository {
 export interface McpOAuthRepository {
   createMcpOAuthClient(input: McpOAuthClient): Promise<void>;
   findMcpOAuthClient(clientId: string): Promise<McpOAuthClient | undefined>;
+  listMcpOAuthClientsForUser(userId: string, now: string): Promise<McpOAuthClient[]>;
+  revokeMcpOAuthRefreshTokensForClient(clientId: string, now: string): Promise<void>;
+  deleteMcpOAuthClient(clientId: string): Promise<void>;
   createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void>;
   consumeMcpOAuthAuthorizationCode(codeHash: string, now: string): Promise<McpOAuthAuthorizationCode | undefined>;
   createMcpOAuthRefreshToken(input: McpOAuthRefreshToken): Promise<void>;

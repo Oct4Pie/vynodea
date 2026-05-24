@@ -139,6 +139,18 @@ export class ControlPlaneMcpOAuthService {
     return json({ ok: true });
   }
 
+  async listClientsForUser(userId: string): Promise<Array<{ clientId: string; clientName: string; createdAt: string }>> {
+    const now = new Date().toISOString();
+    const clients = await this.repository.listMcpOAuthClientsForUser(userId, now);
+    return clients.map(c => ({ clientId: c.clientId, clientName: c.clientName, createdAt: c.createdAt }));
+  }
+
+  async revokeClientForUser(userId: string, clientId: string): Promise<void> {
+    const now = new Date().toISOString();
+    await this.repository.revokeMcpOAuthRefreshTokensForClient(clientId, now);
+    await this.repository.deleteMcpOAuthClient(clientId);
+  }
+
   private async exchangeAuthorizationCode(form: FormData): Promise<Response> {
     const clientId = requiredForm(form, "client_id");
     const code = requiredForm(form, "code");

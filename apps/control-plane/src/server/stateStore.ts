@@ -199,6 +199,16 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     await this.store.write(state);
   }
 
+  async listSessionsForUser(userId: string, now: string): Promise<ControlPlaneSession[]> {
+    return (await this.store.read()).sessions.filter(s => s.userId === userId && s.expiresAt > now).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async deleteSessionById(sessionId: string): Promise<void> {
+    const state = await this.store.read();
+    state.sessions = state.sessions.filter(s => s.id !== sessionId);
+    await this.store.write(state);
+  }
+
   async createOAuthState(input: OAuthState): Promise<void> {
     const state = await this.store.read();
     state.oauthStates.push(input);
@@ -241,6 +251,27 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
 
   async findMcpOAuthClient(clientId: string): Promise<McpOAuthClient | undefined> {
     return (await this.store.read()).mcpOAuthClients.find((client) => client.clientId === clientId);
+  }
+
+  async listMcpOAuthClientsForUser(userId: string, now: string): Promise<McpOAuthClient[]> {
+    const state = await this.store.read();
+    const activeTokens = state.mcpOAuthRefreshTokens.filter(t => t.userId === userId && !t.revokedAt && t.expiresAt > now);
+    const clientIds = [...new Set(activeTokens.map(t => t.clientId))];
+    return state.mcpOAuthClients.filter(c => clientIds.includes(c.clientId));
+  }
+
+  async revokeMcpOAuthRefreshTokensForClient(clientId: string, now: string): Promise<void> {
+    const state = await this.store.read();
+    for (const token of state.mcpOAuthRefreshTokens) {
+      if (token.clientId === clientId && !token.revokedAt) token.revokedAt = now;
+    }
+    await this.store.write(state);
+  }
+
+  async deleteMcpOAuthClient(clientId: string): Promise<void> {
+    const state = await this.store.read();
+    state.mcpOAuthClients = state.mcpOAuthClients.filter(c => c.clientId !== clientId);
+    await this.store.write(state);
   }
 
   async createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void> {
