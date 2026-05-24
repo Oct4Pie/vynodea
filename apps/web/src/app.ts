@@ -448,6 +448,25 @@ refs.workspaceSearch?.addEventListener("input", () => {
   state.workspaceSearch = (refs.workspaceSearch as HTMLInputElement).value;
   renderWorkspaces(state.summary?.workspaces ?? [], findWorkspace(state.routeWorkspaceId), workspaceRenderDeps());
 });
+
+// Toggle workspace create form
+byId("toggle-workspace-form")?.addEventListener("click", () => {
+  const group = document.getElementById("workspace-form-group") as HTMLDetailsElement | null;
+  if (group) {
+    group.open = !group.open;
+    if (group.open) {
+      const nameInput = group.querySelector<HTMLInputElement>('input[name="name"]');
+      nameInput?.focus();
+    }
+  }
+});
+
+// Mobile bottom nav active state
+function updateMobileNav(screen: string): void {
+  document.querySelectorAll<HTMLElement>(".mobile-bottom-nav .mobile-nav-item").forEach((item) => {
+    item.classList.toggle("active", item.dataset.screen === screen);
+  });
+}
 refs.githubRepoForm.addEventListener("submit", (event: Event) => void addGithubRepo(event as SubmitEvent));
 refs.githubTokenForm.addEventListener("submit", (event: Event) => event.preventDefault());
 refs.githubAppRepoSearch?.addEventListener("input", () => {
@@ -593,15 +612,22 @@ function applyRoute() {
     renderWorkspaceSidebar();
     activateWorkspaceTab(state.currentTab);
     renderWorkspaceDetail();
+    updateMobileNav("workspaces");
   } else if (route.screen === "pr-draft-detail") {
     refs.globalSidebar.classList.remove("hidden");
     refs.workspaceSidebar.classList.add("hidden");
     updateGlobalSidebarActive(route.screen);
+    updateMobileNav("workspaces");
     renderPrDraftDetailPage();
+    const content = document.getElementById("screen-content");
+    if (content) content.focus();
   } else {
     refs.globalSidebar.classList.remove("hidden");
     refs.workspaceSidebar.classList.add("hidden");
     updateGlobalSidebarActive(route.screen);
+    updateMobileNav(route.screen);
+    const content = document.getElementById("screen-content");
+    if (content) content.focus();
   }
 }
 
@@ -631,17 +657,60 @@ async function ensureWorkspaceSecrets(workspaceId: string): Promise<void> {
   }
 }
 
+// Dark mode
+function initTheme(): void {
+  const stored = localStorage.getItem("vynodea-theme");
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  const theme = stored ?? (prefersDark ? "dark" : "light");
+  document.documentElement.setAttribute("data-theme", theme);
+  updateThemeToggle(theme);
+}
+
+function toggleTheme(): void {
+  const current = document.documentElement.getAttribute("data-theme") ?? "light";
+  const next = current === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  localStorage.setItem("vynodea-theme", next);
+  updateThemeToggle(next);
+}
+
+function updateThemeToggle(theme: string): void {
+  const btn = document.getElementById("theme-toggle");
+  if (btn) {
+    btn.textContent = theme === "dark" ? "☀️" : "🌙";
+    btn.setAttribute("aria-label", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
+  }
+}
+
+document.getElementById("theme-toggle")?.addEventListener("click", toggleTheme);
+initTheme();
+
 // Boot
 applyRoute();
-await loadSummary();
-await loadGithubAppConfig();
+try {
+  await loadSummary();
+  await loadGithubAppConfig();
+} catch (error) {
+  const content = document.getElementById("screen-content");
+  if (content) {
+    const errorDiv = document.createElement("div");
+    errorDiv.className = "error-state";
+    errorDiv.innerHTML = `<strong>Something went wrong</strong><p>${escapeHtml(errorMessage(error))}</p><button type="button" class="btn-primary" onclick="location.reload()">Reload</button>`;
+    content.prepend(errorDiv);
+  }
+}
 
 async function loadSummary(): Promise<void> {
   setStatus("Checking runtime state...");
   try {
     const summary = await fetchJson<JsonRecord>("/admin/summary");
     state.summary = summary;
-    renderAll(summary);
+    try {
+      renderAll(summary);
+    } catch (renderError) {
+      console.error("[dashboard] render error:", renderError);
+      toast("A display error occurred. Some panels may not be up to date.", "warning");
+    }
     await Promise.all([cacheOrphanActions.loadSetupCaches(null, cacheOrphanDeps()), cacheOrphanActions.loadRuntimeOrphans(null, cacheOrphanDeps())]);
     const workspaceCount = summary.workspaces?.length ?? 0;
     const repoCount = summary.githubRepos?.length ?? 0;
@@ -681,7 +750,9 @@ function renderAll(summary: JsonRecord): void {
   renderClientSetup(routeSummary, overview);
   renderTemplates(summary.templates ?? [], { refs });
   renderWorkspaces(summary.workspaces ?? [], routeWorkspace, workspaceRenderDeps());
-  renderOpenWorkspaceCard(routeWorkspace, workspaceRenderDeps());
+  const workspaceDeps = workspaceRenderDeps();
+  (workspaceDeps.refs as any)._allWorkspaces = summary.workspaces ?? [];
+  renderOpenWorkspaceCard(routeWorkspace, workspaceDeps);
   renderRecentAudit(summary.audit ?? [], { refs });
   renderApprovals(summary.approvals ?? [], approvalRenderDeps());
   refs.approvalRiskThreshold.value = String(summary.runtime?.approvalRiskThreshold ?? "never");
@@ -757,6 +828,12 @@ function renderWorkspaceDetail() {
   const drafts = (state.summary?.prDrafts ?? []).filter((d: JsonRecord) => d.workspaceId === workspace.id);
   renderWsPrDrafts(drafts, workspacePanelDeps());
   prefillPrDraftFormAction(workspace);
+
+  // Hide PR form if workspace has no source repo
+  const prForm = byId("ws-pr-draft-form")?.closest("section");
+  if (prForm) {
+    prForm.style.display = workspace.source ? "" : "none";
+  }
 
   // Connections tab: GitHub source
   renderWsGithubSource(workspace, workspacePanelDeps(), state.workspaceSourceStatuses?.[workspace.id]);

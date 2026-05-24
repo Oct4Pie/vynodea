@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
+    <a href="#screen-content" class="skip-link">Skip to content</a>
     <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
 
     <header class="topbar">
@@ -23,36 +24,37 @@
       <div class="top-actions">
         <button id="copy-mcp" type="button" class="btn-primary">Copy Agent URL</button>
         <button id="refresh" type="button">Refresh</button>
+        <button id="theme-toggle" type="button" aria-label="Toggle dark mode">🌙</button>
       </div>
     </header>
 
     <main class="page">
       <!-- Global Sidebar -->
-      <aside class="sidebar" id="global-sidebar" aria-label="Dashboard screens">
-        <a href="#overview" class="nav-link active" data-screen="overview">
+      <aside class="sidebar" id="global-sidebar" role="navigation" aria-label="Dashboard screens">
+        <a href="#overview" class="nav-link active" data-screen="overview" aria-label="Home">
           <span class="nav-icon" aria-hidden="true">&#9679;</span>
           Home
         </a>
-        <a href="#workspaces" class="nav-link" data-screen="workspaces">
+        <a href="#workspaces" class="nav-link" data-screen="workspaces" aria-label="Workspaces">
           <span class="nav-icon" aria-hidden="true">&#9638;</span>
           Workspaces
         </a>
-        <a href="#github" class="nav-link" data-screen="github">
+        <a href="#github" class="nav-link" data-screen="github" aria-label="GitHub">
           <span class="nav-icon" aria-hidden="true">&#9733;</span>
           GitHub
         </a>
-        <a href="#audit" class="nav-link" data-screen="audit">
+        <a href="#audit" class="nav-link" data-screen="audit" aria-label="Activity">
           <span class="nav-icon" aria-hidden="true">&#9654;</span>
           Activity
         </a>
-        <a href="#settings" class="nav-link" data-screen="settings">
+        <a href="#settings" class="nav-link" data-screen="settings" aria-label="Settings">
           <span class="nav-icon" aria-hidden="true">&#9680;</span>
           Settings
         </a>
       </aside>
 
       <!-- Workspace Detail Sidebar (hidden by default) -->
-      <aside class="sidebar workspace-sidebar hidden" id="workspace-sidebar" aria-label="Workspace sections">
+      <aside class="sidebar workspace-sidebar hidden" id="workspace-sidebar" role="navigation" aria-label="Workspace sections">
         <a href="#workspaces" class="nav-link back-link">
           <span class="nav-icon" aria-hidden="true">&#8592;</span>
           Back to Workspaces
@@ -66,30 +68,30 @@
         </div>
         <nav class="workspace-tabs">
           <a href="#workspace-overview" class="ws-tab active" data-tab="overview">Overview</a>
-          <a href="#workspace-logs" class="ws-tab" data-tab="logs">Services</a>
+          <a href="#workspace-logs" class="ws-tab" data-tab="logs">Services &amp; Ports</a>
           <a href="#workspace-review" class="ws-tab" data-tab="review">Pull Requests</a>
-          <a href="#workspace-connections" class="ws-tab" data-tab="connections">Source</a>
+          <a href="#workspace-connections" class="ws-tab" data-tab="connections">Repository</a>
           <a href="#workspace-git" class="ws-tab" data-tab="git">Git</a>
         </nav>
       </aside>
 
       <!-- Content Area -->
-      <div class="content" id="screen-content">
+      <div class="content" id="screen-content" tabindex="-1">
 
         <!-- Screen: Overview -->
         <div class="screen active" id="screen-overview">
           <section class="stats-grid" id="overview-stats"></section>
+          <section class="panel">
+            <div class="panel-header">
+              <div><h2>Agent Setup</h2><p class="panel-note">Copy the right connection value for ChatGPT, Claude, Cursor, or another MCP client.</p></div>
+              <span id="client-setup-state" class="badge">checking</span>
+            </div>
+            <div id="client-setup-cards" class="client-grid"></div>
+          </section>
           <div class="grid two">
             <section class="panel">
               <div class="panel-header">
-                <div><h2>Get Started</h2><p class="panel-note">Set up your local environment and pick a workspace in a few guided steps.</p></div>
-                <span id="setup-state" class="badge">checking</span>
-              </div>
-              <div id="setup-list" class="checklist"></div>
-            </section>
-            <section class="panel">
-              <div class="panel-header">
-                <div><h2>Next Actions</h2><p class="panel-note">Helpful shortcuts for what you can do right now.</p></div>
+                <div><h2>Quick Actions</h2><p class="panel-note">Helpful shortcuts for what you can do right now.</p></div>
               </div>
               <div class="quick-actions home-actions" id="overview-actions"></div>
               <details class="manual-add">
@@ -111,29 +113,30 @@
                 </div>
               </details>
             </section>
-          </div>
-          <section class="panel">
-            <div class="panel-header">
-              <div><h2>Agent Setup</h2><p class="panel-note">Copy the right connection value for ChatGPT, Claude, Cursor, or another MCP client.</p></div>
-              <span id="client-setup-state" class="badge">checking</span>
-            </div>
-            <div id="client-setup-cards" class="client-grid"></div>
-          </section>
-          <div class="grid two">
-            <section class="panel">
-              <div class="panel-header">
-                <div><h2>Workspace</h2><p class="panel-note">Workspace details.</p></div>
-              </div>
-              <div id="open-workspace-card" class="workspace-card-placeholder">
-                <div class="empty-state"><strong>No workspace open.</strong><p>Create a workspace or connect a GitHub repository to get started.</p><a href="#workspaces" class="button-link">Open Workspaces</a></div>
-              </div>
-            </section>
             <section class="panel">
               <div class="panel-header">
                 <div><h2>Recent Activity</h2><p class="panel-note">Latest audit entries.</p></div>
                 <span id="recent-audit-count" class="badge">0</span>
               </div>
               <div id="recent-audit" class="list"></div>
+            </section>
+          </div>
+          <div class="grid two">
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Workspaces</h2><p class="panel-note">Quick access to your workspaces.</p></div>
+                <span id="home-workspace-count" class="badge">0</span>
+              </div>
+              <div id="open-workspace-card" class="workspace-card-placeholder">
+                <div class="empty-state"><strong>No workspaces yet.</strong><p>Create a workspace or connect a GitHub repository to get started.</p><a href="#workspaces" class="button-link">Create Workspace</a></div>
+              </div>
+            </section>
+            <section class="panel">
+              <div class="panel-header">
+                <div><h2>Setup Progress</h2><p class="panel-note">Your local environment checklist.</p></div>
+                <span id="setup-state" class="badge">checking</span>
+              </div>
+              <div id="setup-list" class="checklist"></div>
             </section>
           </div>
         </div>
@@ -143,27 +146,33 @@
           <section class="panel">
             <div class="panel-header">
               <div><h2>Workspaces</h2><p class="panel-note">Your project workspaces.</p></div>
-              <span id="workspace-count" class="badge">0</span>
+              <div class="panel-header-actions">
+                <span id="workspace-count" class="badge">0</span>
+                <button type="button" id="toggle-workspace-form" class="btn-primary btn-sm">+ New</button>
+              </div>
             </div>
             <div class="repo-search">
               <label class="field-label" for="workspace-search">Search workspaces</label>
               <input id="workspace-search" type="search" autocomplete="off" placeholder="name, project, path">
             </div>
-            <form id="workspace-form" class="form-grid">
-              <div>
-                <label class="field-label" for="ws-name">Workspace name</label>
-                <input id="ws-name" name="name" autocomplete="off" placeholder="my-project" required>
-              </div>
-              <div>
-                <label class="field-label" for="ws-project">Project (optional)</label>
-                <input id="ws-project" name="projectName" autocomplete="off" placeholder="group or owner namespace">
-              </div>
-              <div>
-                <label class="field-label" for="workspace-template">Template</label>
-                <select id="workspace-template" name="template"><option value="">blank template</option></select>
-              </div>
-              <button type="submit" class="btn-primary">Create</button>
-            </form>
+            <details id="workspace-form-group" class="create-form-group">
+              <summary class="create-form-summary">Create new workspace</summary>
+              <form id="workspace-form" class="form-grid">
+                <div>
+                  <label class="field-label" for="ws-name">Workspace name</label>
+                  <input id="ws-name" name="name" autocomplete="off" placeholder="my-project" required>
+                </div>
+                <div>
+                  <label class="field-label" for="ws-project">Project (optional)</label>
+                  <input id="ws-project" name="projectName" autocomplete="off" placeholder="group or owner namespace">
+                </div>
+                <div>
+                  <label class="field-label" for="workspace-template">Template</label>
+                  <select id="workspace-template" name="template"><option value="">blank template</option></select>
+                </div>
+                <button type="submit" class="btn-primary">Create</button>
+              </form>
+            </details>
             <div id="workspaces" class="workspace-grid"></div>
           </section>
         </div>
@@ -184,14 +193,20 @@
                     <div id="ws-storage" class="detail-list"></div>
                   </section>
                 </div>
-                <section class="panel">
+                <section class="panel panel-compact">
                   <div class="panel-header"><div><h2>Processes</h2><p class="panel-note">Long-running commands for this workspace.</p></div><span id="ws-process-count" class="badge">0</span></div>
                   <div id="ws-processes" class="list"></div>
                 </section>
-                <section class="panel">
-                  <div class="panel-header"><div><h2>Source Status</h2><p class="panel-note">Branch, refresh safety, drafts, stashes, and local-only runtime artifacts.</p></div></div>
+                <details class="source-status-group">
+                  <summary class="source-status-summary">
+                    <span>Source &amp; Git Status</span>
+                    <span id="ws-source-badge" class="badge">checking</span>
+                  </summary>
                   <div id="ws-source-summary" class="detail-list"></div>
-                </section>
+                </details>
+                <details class="runtime-config-group">
+                  <summary class="runtime-config-summary">Runtime Configuration</summary>
+                  <div class="runtime-config-content">
                 <section class="panel">
                   <div class="panel-header"><div><h2>Runtime Profile</h2><p class="panel-note">Container image, internet policy, environment variables, setup package presets, and setup secrets.</p></div></div>
                   <form id="ws-profile-form" class="config-row">
@@ -292,6 +307,8 @@
                   <div id="ws-maintenance-details" class="detail-list"></div>
                   <div id="ws-setup-doctor" class="list"></div>
                 </section>
+                  </div>
+                </details>
               </div>
               <!-- Tab: Services -->
               <div class="ws-content" id="ws-tab-logs">
@@ -353,7 +370,7 @@
                   <section class="panel">
                     <div class="panel-header"><div><h2>Git Status</h2><p class="panel-note">Branch and file changes.</p></div></div>
                     <div id="ws-git-info" class="detail-list"></div>
-                    <div id="ws-git-status" class="code empty-code">Git status has not been checked yet.</div>
+                    <div id="ws-git-status" class="code empty-code">Click "Show Changes" below to load the current git status and diff.</div>
                   </section>
                   <section class="panel">
                     <div class="panel-header"><div><h2>Commit</h2><p class="panel-note">Stage and commit changes.</p></div></div>
@@ -370,15 +387,20 @@
                       <button type="submit" class="btn-primary">Commit</button>
                     </form>
                     <div class="quick-actions">
-                      <button type="button" id="ws-commit-all" class="btn-primary">Commit All</button>
-                      <select id="ws-refresh-local-changes" aria-label="Refresh local changes handling">
-                        <option value="fail">Fail on local changes</option>
-                        <option value="stash">Stash then refresh</option>
-                        <option value="draft">Draft then refresh</option>
-                        <option value="discard">Discard then refresh</option>
-                      </select>
-                      <button type="button" id="ws-refresh-origin">Refresh GitHub Source</button>
+                      <button type="button" id="ws-commit-all" class="btn-primary">Commit All Changes</button>
                     </div>
+                    <details class="manual-add" style="margin: 0 var(--space-md) var(--space-md)">
+                      <summary>Refresh from GitHub source</summary>
+                      <div class="quick-actions" style="padding: var(--space-sm) 0 0">
+                        <select id="ws-refresh-local-changes" aria-label="How to handle local changes during refresh">
+                          <option value="fail">Fail if local changes exist</option>
+                          <option value="stash">Stash changes first</option>
+                          <option value="draft">Save as PR draft first</option>
+                          <option value="discard">Discard local changes</option>
+                        </select>
+                        <button type="button" id="ws-refresh-origin">Refresh</button>
+                      </div>
+                    </details>
                   </section>
                   <section class="panel">
                     <div class="panel-header"><div><h2>Stashes</h2><p class="panel-note">Save local changes before refresh, inspect patches, or restore them later.</p></div><span id="ws-stash-count" class="badge">0</span></div>
@@ -611,5 +633,25 @@
     </main>
 
     <script type="module" src="/dist/app.js"></script>
+
+    <!-- Mobile bottom navigation -->
+    <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+      <a href="#overview" class="mobile-nav-item" data-screen="overview">
+        <span class="mobile-nav-icon">⌂</span>
+        <span class="mobile-nav-label">Home</span>
+      </a>
+      <a href="#workspaces" class="mobile-nav-item" data-screen="workspaces">
+        <span class="mobile-nav-icon">▦</span>
+        <span class="mobile-nav-label">Workspaces</span>
+      </a>
+      <a href="#github" class="mobile-nav-item" data-screen="github">
+        <span class="mobile-nav-icon">★</span>
+        <span class="mobile-nav-label">GitHub</span>
+      </a>
+      <a href="#settings" class="mobile-nav-item" data-screen="settings">
+        <span class="mobile-nav-icon">◐</span>
+        <span class="mobile-nav-label">Settings</span>
+      </a>
+    </nav>
   </body>
 </html>

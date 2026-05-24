@@ -81,7 +81,8 @@ function workspaceCard(workspace: JsonRecord, deps: WorkspaceRenderDeps): HTMLDi
 
   const pathDiv = document.createElement("div");
   pathDiv.className = "workspace-card-path";
-  pathDiv.textContent = workspace.repoPath;
+  pathDiv.textContent = workspace.source?.fullName ?? workspace.slug ?? workspace.name;
+  pathDiv.title = workspace.repoPath; // Full path on hover
 
   const actions = document.createElement("div");
   actions.className = "workspace-card-actions";
@@ -156,65 +157,55 @@ function normalizeSearchQuery(value: unknown): string[] {
 }
 
 export function renderOpenWorkspaceCard(workspace: JsonRecord | null | undefined, deps: WorkspaceRenderDeps): void {
-  if (!workspace) {
+  // Show all workspaces as a compact list instead of a single "default" workspace
+  const allWorkspaces: JsonRecord[] = deps.refs._allWorkspaces ?? [];
+  const countBadge = document.getElementById("home-workspace-count");
+  if (countBadge) countBadge.textContent = String(allWorkspaces.length);
+
+  if (!allWorkspaces.length) {
     deps.refs.openWorkspaceCard.replaceChildren(
       emptyState(
-        "No workspace open.",
-        "Open a workspace or connect a GitHub repository to get started.",
-        { label: "Open Workspaces", href: "#workspaces" }
+        "No workspaces yet.",
+        "Create a workspace or connect a GitHub repository to get started.",
+        { label: "Create Workspace", href: "#workspaces" }
       )
     );
     return;
   }
-  const source = workspace.source;
-  const card = document.createElement("div");
-  card.className = "open-workspace-mini";
 
-  const header = document.createElement("div");
-  header.className = "mini-header";
-  const strongEl = document.createElement("strong");
-  strongEl.textContent = workspace.name;
-  header.append(strongEl, badge(workspace.status, statusTone(workspace.status)));
+  const list = document.createElement("div");
+  list.className = "home-workspace-list";
 
-  const meta = document.createElement("div");
-  meta.className = "mini-meta";
-  meta.append(
-    source ? badge(source.fullName) : badge("local"),
-    badge(workspace.runtimeProvider),
-    badge(workspace.networkPolicy)
-  );
+  for (const ws of allWorkspaces.slice(0, 5)) {
+    const row = document.createElement("div");
+    row.className = "home-workspace-row";
+    row.addEventListener("click", () => deps.navigate("workspace-detail", ws.id));
 
-  const pathDiv = document.createElement("div");
-  pathDiv.className = "mini-path";
-  pathDiv.textContent = workspace.repoPath;
+    const left = document.createElement("div");
+    left.className = "home-workspace-left";
+    const name = document.createElement("strong");
+    name.textContent = ws.name;
+    const source = ws.source?.fullName;
+    const meta = document.createElement("span");
+    meta.className = "meta";
+    meta.textContent = source ?? "local";
+    left.append(name, meta);
 
-  const actions = document.createElement("div");
-  actions.className = "mini-actions";
+    const right = document.createElement("div");
+    right.className = "home-workspace-right";
+    right.append(badge(ws.status, statusTone(ws.status)));
 
-  const stateBtn = document.createElement("button");
-  stateBtn.type = "button";
-  if (workspace.status === "running") {
-    stateBtn.setAttribute("data-action", "stop");
-    stateBtn.textContent = "Stop";
-  } else {
-    stateBtn.setAttribute("data-action", "start");
-    stateBtn.textContent = "Start";
+    row.append(left, right);
+    list.appendChild(row);
   }
-  actions.appendChild(stateBtn);
 
-  const viewBtn = document.createElement("button");
-  viewBtn.type = "button";
-  viewBtn.className = "btn-ghost";
-  viewBtn.setAttribute("data-action", "view");
-  viewBtn.textContent = "View Details";
-  actions.appendChild(viewBtn);
+  if (allWorkspaces.length > 5) {
+    const more = document.createElement("a");
+    more.href = "#workspaces";
+    more.className = "home-workspace-more";
+    more.textContent = `View all ${allWorkspaces.length} workspaces →`;
+    list.appendChild(more);
+  }
 
-  card.append(header, meta, pathDiv, actions);
-  deps.refs.openWorkspaceCard.replaceChildren(card);
-
-  wireWorkspaceAction(card, "start", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/start`, {}, "Workspace started."));
-  wireWorkspaceAction(card, "stop", deps, workspace, () => deps.postAndRefresh(`/admin/workspaces/${encodeURIComponent(workspace.id)}/stop`, {}, "Workspace stopped."));
-  card.querySelector('[data-action="view"]')?.addEventListener("click", () => {
-    deps.navigate("workspace-detail", workspace.id);
-  });
+  deps.refs.openWorkspaceCard.replaceChildren(list);
 }

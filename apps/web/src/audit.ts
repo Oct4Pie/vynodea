@@ -2,6 +2,13 @@ import { badge, code, emptyState, item, meta, row, titleLine } from "./dom.js";
 import { formatDate, riskTone } from "./format.js";
 import type { JsonRecord } from "./types.js";
 
+function truncateHash(hash: string): string {
+  if (!hash) return "";
+  if (hash.startsWith("sha256:")) return hash.slice(0, 15) + "…";
+  if (hash.length > 16) return hash.slice(0, 12) + "…";
+  return hash;
+}
+
 export interface AuditRenderDeps {
   refs: JsonRecord;
 }
@@ -28,7 +35,7 @@ function renderAuditEntries(entries: JsonRecord[], target: HTMLElement): void {
           ]),
           meta(formatDate(entry.timestamp))
         ]),
-        entry.error ? meta(entry.error) : code(entry.argsHash),
+        entry.error ? meta(entry.error) : code(truncateHash(entry.argsHash)),
         meta([
           entry.clientId,
           entry.workspaceId ? `workspace ${entry.workspaceId}` : null,
