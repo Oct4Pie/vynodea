@@ -72,6 +72,9 @@ importers:
       '@vynodea/server':
         specifier: workspace:*
         version: link:../server
+      '@vynodea/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       commander:
         specifier: ^14.0.3
         version: 14.0.3
@@ -158,7 +161,11 @@ importers:
         specifier: ^3.25.0
         version: 3.25.2(zod@3.25.76)
 
-  apps/web: {}
+  apps/web:
+    dependencies:
+      '@vynodea/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
 
   packages/shared:
     dependencies:

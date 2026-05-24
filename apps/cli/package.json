@@ -12,6 +12,7 @@
     "vynodea": "node dist/index.js"
   },
   "dependencies": {
+    "@vynodea/shared": "workspace:*",
     "@vynodea/server": "workspace:*",
     "commander": "^14.0.3",
     "execa": "^9.6.1"

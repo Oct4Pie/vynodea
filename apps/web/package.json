@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "corepack pnpm --filter @vynodea/shared build && node ../../scripts/sync-web-shared-presets.mjs && tsc -p tsconfig.json",
+    "build": "corepack pnpm --filter @vynodea/shared build && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@vynodea/shared": "workspace:*"
   }
 }
