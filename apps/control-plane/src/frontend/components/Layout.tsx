@@ -1,17 +1,18 @@
 import type { ReactNode } from "react";
-import type { AuthStatus, Route } from "./shared";
+import type { AuthStatus, Route, RuntimeListItem } from "./shared";
 import { Navigation, MobileNav } from "./Navigation";
 
 interface LayoutProps {
   route: Route;
   auth: AuthStatus | null;
+  runtimes: RuntimeListItem[];
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onLogout: () => void;
   children: ReactNode;
 }
 
-export function Layout({ route, auth, darkMode, onToggleDarkMode, onLogout, children }: LayoutProps) {
+export function Layout({ route, auth, runtimes, darkMode, onToggleDarkMode, onLogout, children }: LayoutProps) {
   return (
     <div className="app-layout">
       <aside className="sidebar">
@@ -46,7 +47,7 @@ export function Layout({ route, auth, darkMode, onToggleDarkMode, onLogout, chil
         </div>
       </aside>
       <div className="main-area">
-        <Breadcrumbs route={route} />
+        <Breadcrumbs route={route} runtimes={runtimes} />
         <main id="main-content" className="main-content">
           <div className="page-transition">
             {children}
@@ -58,7 +59,7 @@ export function Layout({ route, auth, darkMode, onToggleDarkMode, onLogout, chil
   );
 }
 
-function Breadcrumbs({ route }: { route: Route }) {
+function Breadcrumbs({ route, runtimes }: { route: Route; runtimes: RuntimeListItem[] }) {
   if (route.page === "home") return null;
 
   const crumbs: { label: string; hash?: string }[] = [{ label: "Home", hash: "#/" }];
@@ -73,7 +74,7 @@ function Breadcrumbs({ route }: { route: Route }) {
       break;
     case "runtime-detail":
       crumbs.push({ label: "Runtimes", hash: "#/runtimes" });
-      crumbs.push({ label: route.id });
+      crumbs.push({ label: runtimes.find((r) => r.id === route.id || r.slug === route.id)?.slug ?? route.id });
       break;
     case "github":
       crumbs.push({ label: "GitHub" });

@@ -546,6 +546,7 @@ function AppInner() {
       <Layout
         route={route}
         auth={auth}
+        runtimes={runtimes}
         darkMode={darkMode}
         onToggleDarkMode={toggleDarkMode}
         onLogout={logout}

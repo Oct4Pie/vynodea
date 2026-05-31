@@ -28,7 +28,7 @@ export function RuntimeCreate({ summary, suggestedSlug, isCreating, onCreate }: 
     let cancelled = false;
     setSlugAvailable("checking");
 
-    (async () => {
+    void (async () => {
       try {
         // Use a simple fetch to check if the slug is taken
         const res = await fetch(`/api/runtimes/${encodeURIComponent(debouncedSlug)}`);

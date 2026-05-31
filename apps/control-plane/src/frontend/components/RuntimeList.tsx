@@ -1,6 +1,6 @@
 import type { ConnectionBundle, LocalSetupRequest, RuntimeListItem, Summary } from "./shared";
 import { EmptyState, SkeletonList, StatusBadge } from "./shared";
-import { navigate, relativeTime, runtimeConnectionState } from "./shared";
+import { connectionLabel, navigate, relativeTime, runtimeConnectionState } from "./shared";
 import { useLiveTime } from "./shared";
 
 interface RuntimeListProps {
@@ -150,7 +150,7 @@ function RuntimeCard({
         >
           <strong>{runtime.slug}</strong>
         </a>
-        <StatusBadge state={state} label={runtime.status} />
+        <StatusBadge state={state} label={connectionLabel(state)} />
       </div>
       <a href={runtime.publicUrl} target="_blank" rel="noreferrer" className="runtime-url">
         {runtime.publicUrl}

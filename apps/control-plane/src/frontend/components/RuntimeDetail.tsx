@@ -1,6 +1,6 @@
 import type { ConnectionBundle, LocalSetupRequest, RuntimeListItem } from "./shared";
 import { CopyButton, EmptyState, SkeletonPanel, StatusBadge } from "./shared";
-import { navigate, relativeTime, runtimeConnectionState, shellQuote } from "./shared";
+import { connectionLabel, navigate, relativeTime, runtimeConnectionState, shellQuote } from "./shared";
 import { useLiveTime } from "./shared";
 
 interface RuntimeDetailProps {
@@ -61,7 +61,7 @@ export function RuntimeDetail({
       <div className="page-header">
         <div className="page-header-row">
           <h2>{runtime.slug}</h2>
-          <StatusBadge state={state} label={runtime.status} />
+          <StatusBadge state={state} label={connectionLabel(state)} />
         </div>
       </div>
 
@@ -175,7 +175,7 @@ export function RuntimeDetail({
             </div>
           ) : (
             <div className="bundle-placeholder">
-              <p className="meta">Click "Load details" to view the connection bundle and connector token.</p>
+              <p className="meta">Click “Load details” to view the connection bundle and connector token.</p>
             </div>
           )}
         </div>

@@ -38,7 +38,7 @@ export function SetupChecklist({
             <span>{selectedRuntime ? selectedRuntime.publicUrl : "Choose a slug to get your stable URL."}</span>
           </div>
         </li>
-        <li className={`step ${localSetup ? (localConfigured ? "done" : "current") : selectedRuntime ? "done" : ""}`}>
+        <li className={`step ${localSetup ? (localConfigured ? "done" : "current") : ""}`}>
           <div className="step-content">
             <strong>Configure local machine</strong>
             <span>{localSetupDetail(localSetup, localConfigured, selectedRuntime, runtimeCount)}</span>

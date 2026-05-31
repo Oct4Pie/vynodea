@@ -11,7 +11,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { page: "home", label: "Home", icon: "⌂", hash: "#/" },
   { page: "runtimes", label: "Runtimes", icon: "◈", hash: "#/runtimes" },
-  { page: "github", label: "GitHub", icon: "⚙", hash: "#/github" },
+  { page: "github", label: "GitHub", icon: "⑂", hash: "#/github" },
   { page: "account", label: "Account", icon: "⊕", hash: "#/account" },
 ];
 

@@ -875,6 +875,7 @@ code {
   border-radius: var(--radius-pill);
   overflow: hidden;
   margin-top: 4px;
+  margin-bottom: var(--space-md);
 }
 
 .runtime-limit-fill {
@@ -1429,6 +1430,14 @@ select:focus-visible {
   padding: var(--space-sm) var(--space-sm) var(--space-lg);
 }
 
+.sidebar-brand .eyebrow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--primary);
+}
+
 .sidebar-brand-text {
   display: flex;
   flex-direction: column;
@@ -1537,9 +1546,21 @@ select:focus-visible {
   padding: var(--space-lg);
   max-width: 72rem;
   width: 100%;
+  margin-inline: auto;
   overflow-y: auto;
   overflow-x: hidden;
   scroll-behavior: smooth;
+}
+
+/* Center capped page columns so wide screens stay balanced */
+.home-page,
+.runtime-list-page,
+.runtime-detail-page,
+.runtime-create-page,
+.github-page,
+.account-page,
+.settings-page {
+  margin-inline: auto;
 }
 
 /* Page transitions */
@@ -1682,6 +1703,13 @@ select:focus-visible {
   justify-content: center;
   min-height: 100vh;
   padding: var(--space-lg);
+}
+
+/* Home page */
+.home-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
 }
 
 /* Init loading */
@@ -1906,6 +1934,9 @@ select:focus-visible {
    ═══════════════════════════════════════════════════════════════════════════════ */
 
 .status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
   font-size: 0.75rem;
   padding: 0.2rem 0.65rem;
 }

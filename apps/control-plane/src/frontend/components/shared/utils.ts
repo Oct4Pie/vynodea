@@ -116,7 +116,7 @@ export function connectorDetail(runtime: RuntimeListItem | undefined): string {
   if (!runtime) return "Create a runtime URL first.";
   const state = runtimeConnectionState(runtime);
   if (state === "connected") return `Connected ${relativeTime(runtime.targetUpdatedAt)}.`;
-  if (state === "stale") return `Last registration was ${relativeTime(runtime.targetUpdatedAt)}. Run vynodea start --cloud.`;
+  if (state === "stale") return `Connector went offline ${relativeTime(runtime.targetUpdatedAt)}. Run vynodea start --cloud to reconnect.`;
   return "Run vynodea start --cloud and keep it running.";
 }
 
