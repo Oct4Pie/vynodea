@@ -29,8 +29,6 @@ class RateLimiter {
   }
 }
 
-const authRateLimiter = new RateLimiter();
-
 interface ControlPlaneApiDeps {
   service: ControlPlaneService;
   auth?: ControlPlaneAuthService;
@@ -49,6 +47,7 @@ function getClientIp(c: Context): string {
 
 export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
   const app = new Hono();
+  const authRateLimiter = new RateLimiter();
 
   app.onError((error, c) => {
     if (error instanceof RedirectError) return c.redirect(error.location, 302);
