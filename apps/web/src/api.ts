@@ -30,12 +30,16 @@ export async function postJson<T = any>(url: string, body: JsonBody = {}): Promi
 
 async function responseErrorMessage(response: Response): Promise<string> {
   const text = await response.text();
-  if (!text) return `HTTP ${response.status}`;
+  const fallback = `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`;
+  if (!text) return fallback;
   try {
     const body = JSON.parse(text) as { error?: unknown };
     if (body?.error) return String(body.error);
   } catch {
     // Plain text error response.
   }
-  return text;
+  const trimmed = text.trim();
+  // Avoid surfacing raw HTML error pages (e.g. from proxies or gateways) in the UI.
+  if (trimmed.startsWith("<") || trimmed.length > 200) return fallback;
+  return trimmed;
 }

@@ -3,7 +3,7 @@ import { localMcpUrl, preferredClientUrl, remoteMcpUrl } from "./clientUrls.js";
 import { renderAudit, renderRecentAudit } from "./audit.js";
 import { renderApprovals } from "./approvals.js";
 import { renderWorkspaceDiff } from "./diffViewer.js";
-import { badge, byId, checkIcon, code, detail, div, escapeHtml, eventElement, formString, item, linkButton, meta, p, row, span, stat, titleLine } from "./dom.js";
+import { badge, byId, checkIcon, code, detail, div, eventElement, formString, item, linkButton, meta, p, row, span, stat, titleLine } from "./dom.js";
 import { errorMessage, formatBytes, formatDate, pluralize, riskTone, statusBadgeClass, statusTone } from "./format.js";
 import { renderGithubAppConfig } from "./githubAppConfig.js";
 import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
@@ -695,7 +695,16 @@ try {
   if (content) {
     const errorDiv = document.createElement("div");
     errorDiv.className = "error-state";
-    errorDiv.innerHTML = `<strong>Something went wrong</strong><p>${escapeHtml(errorMessage(error))}</p><button type="button" class="btn-primary" onclick="location.reload()">Reload</button>`;
+    const heading = document.createElement("strong");
+    heading.textContent = "Something went wrong";
+    const message = document.createElement("p");
+    message.textContent = errorMessage(error);
+    const reloadButton = document.createElement("button");
+    reloadButton.type = "button";
+    reloadButton.className = "btn-primary";
+    reloadButton.textContent = "Reload";
+    reloadButton.addEventListener("click", () => location.reload());
+    errorDiv.append(heading, message, reloadButton);
     content.prepend(errorDiv);
   }
 }

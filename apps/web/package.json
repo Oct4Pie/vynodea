@@ -4,10 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "corepack pnpm --filter @vynodea/shared build && tsc -p tsconfig.json",
+    "build": "corepack pnpm --filter @vynodea/shared build && tsc -p tsconfig.json --noEmit && esbuild src/app.ts --bundle --format=esm --target=es2022 --outfile=dist/app.js --sourcemap",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
     "@vynodea/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
   }
 }
