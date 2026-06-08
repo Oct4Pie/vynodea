@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { execa } from "execa";
-import { PolicyDeniedError } from "@vynodea/shared";
+import { PolicyDeniedError, formatBytes, generateId as id } from "@vynodea/shared";
 import type { Workspace, RuntimeState } from "@vynodea/shared";
 
 // Constants
@@ -11,20 +11,7 @@ export const WORKSPACE_SETUP_TIMEOUT_MS = 900_000;
 export const WORKSPACE_SETUP_MAX_OUTPUT_BYTES = 1_000_000;
 export const DEFAULT_IGNORED_NAMES = new Set([".git", "node_modules", ".npm-cache", ".runtime", "dist", "coverage", ".next", ".cache"]);
 
-export function id(prefix: string): string {
-  return `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
-}
-
-export function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let amount = bytes;
-  let unit = 0;
-  while (amount >= 1024 && unit < units.length - 1) {
-    amount /= 1024;
-    unit += 1;
-  }
-  return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
-}
+export { id, formatBytes };
 
 export function slugify(value: string): string {
   return value

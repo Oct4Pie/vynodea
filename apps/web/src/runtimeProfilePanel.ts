@@ -3,7 +3,7 @@ import { actionButton, badge, code, detail, div, item, meta, option, p, row, str
 import { formatDate } from "./format.js";
 import { confirmAction, toast as showToast, withLoading as runWithLoading } from "./uiState.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
-import { RUNTIME_IMAGE_PRESETS, SETUP_PACKAGE_PRESETS, SETUP_SCRIPT_TEMPLATES } from "./sharedSetupPresets.js";
+import { RUNTIME_IMAGE_PRESETS, SETUP_PACKAGE_PRESETS, SETUP_SCRIPT_TEMPLATES } from "@vynodea/shared";
 
 export interface RuntimeProfilePanelRefs extends JsonRecord {
   wsRuntimeImage: HTMLInputElement;

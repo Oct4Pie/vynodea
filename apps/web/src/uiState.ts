@@ -104,6 +104,8 @@ export function confirmAction(options: ConfirmOptions): Promise<boolean> {
     dialog.append(title, message, actions);
     overlay.append(dialog);
 
+    const focusableElements = [cancel, confirm];
+
     function close(result: boolean): void {
       document.removeEventListener("keydown", onKeyDown);
       overlay.remove();
@@ -112,7 +114,21 @@ export function confirmAction(options: ConfirmOptions): Promise<boolean> {
     }
 
     function onKeyDown(event: KeyboardEvent): void {
-      if (event.key === "Escape") close(false);
+      if (event.key === "Escape") {
+        close(false);
+        return;
+      }
+      if (event.key === "Tab") {
+        event.preventDefault();
+        const currentIndex = focusableElements.indexOf(document.activeElement as HTMLButtonElement);
+        if (event.shiftKey) {
+          const prevIndex = currentIndex <= 0 ? focusableElements.length - 1 : currentIndex - 1;
+          focusableElements[prevIndex].focus();
+        } else {
+          const nextIndex = currentIndex >= focusableElements.length - 1 ? 0 : currentIndex + 1;
+          focusableElements[nextIndex].focus();
+        }
+      }
     }
 
     overlay.addEventListener("click", (event) => {

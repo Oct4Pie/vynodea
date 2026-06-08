@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
 import { createRuntimeController, loadConfig, runDashboardServer } from "@vynodea/server";
+import { formatBytes } from "@vynodea/shared";
 import { doctorCloudProfile, loadCloudProfile, startCloudLogin, type CloudDoctorCheck } from "./cloudProfile.js";
 import { loadConnectionProfile } from "./proxy.js";
 import {
@@ -251,16 +252,7 @@ export function printRuntimeOrphanTable(resources: Array<Record<string, any>>, t
   );
 }
 
-export function formatBytes(bytes: number): string {
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let amount = bytes;
-  let unit = 0;
-  while (amount >= 1024 && unit < units.length - 1) {
-    amount /= 1024;
-    unit += 1;
-  }
-  return `${amount.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
-}
+export { formatBytes };
 
 export function parseLocalChangesMode(value: string): "fail" | "stash" | "discard" | "draft" {
   if (value === "fail" || value === "stash" || value === "discard" || value === "draft") return value;

@@ -45,17 +45,32 @@ export function navigate(screen: RouteScreen, workspaceId?: string | null, tab?:
 
 export function updateGlobalSidebarActive(screen: string): void {
   document.querySelectorAll<HTMLElement>("#global-sidebar .nav-link").forEach((link) => {
-    link.classList.toggle("active", link.dataset.screen === screen);
+    const isActive = link.dataset.screen === screen;
+    link.classList.toggle("active", isActive);
+    if (isActive) {
+      link.setAttribute("aria-current", "page");
+    } else {
+      link.removeAttribute("aria-current");
+    }
   });
 }
 
 export function activateWorkspaceTab(tab: string): void {
   document.querySelectorAll<HTMLElement>(".workspace-tabs .ws-tab").forEach((link) => {
-    link.classList.toggle("active", link.dataset.tab === tab);
+    const isActive = link.dataset.tab === tab;
+    link.classList.toggle("active", isActive);
+    if (isActive) {
+      link.setAttribute("aria-current", "page");
+    } else {
+      link.removeAttribute("aria-current");
+    }
   });
   document.querySelectorAll<HTMLElement>(".ws-content").forEach((el) => {
     el.classList.toggle("active", el.id === `ws-tab-${tab}`);
   });
+  // Move focus to the content area after tab switch
+  const content = document.getElementById("screen-content");
+  if (content) content.focus();
 }
 
 export function populateWorkspaceSidebar(workspace: JsonRecord | null | undefined, refs: WorkspaceSidebarRefs): void {

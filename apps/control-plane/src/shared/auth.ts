@@ -198,6 +198,27 @@ export class ControlPlaneAuthService {
     });
   }
 
+  async listSessions(userId: string): Promise<Array<{ id: string; createdAt: string; expiresAt: string; lastSeenAt: string; current: boolean }>> {
+    const now = new Date().toISOString();
+    const sessions = await this.repository.listSessionsForUser(userId, now);
+    return sessions.map(s => ({
+      id: s.id,
+      createdAt: s.createdAt,
+      expiresAt: s.expiresAt,
+      lastSeenAt: s.lastSeenAt,
+      current: false // will be marked by the API layer
+    }));
+  }
+
+  async revokeSession(userId: string, sessionId: string): Promise<void> {
+    const now = new Date().toISOString();
+    const sessions = await this.repository.listSessionsForUser(userId, now);
+    const session = sessions.find(s => s.id === sessionId);
+    if (!session) throw new HttpError(404, "Session not found.");
+    if (session.userId !== userId) throw new HttpError(403, "Cannot revoke another user's session.");
+    await this.repository.deleteSessionById(sessionId);
+  }
+
   private async createSessionCookie(user: ControlPlaneUser): Promise<string> {
     const token = randomToken();
     const now = new Date();

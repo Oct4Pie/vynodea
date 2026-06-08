@@ -2,8 +2,18 @@
   "name": "vynodea",
   "version": "0.1.0",
   "private": true,
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Oct4Pie/vynodea.git"
+  },
+  "homepage": "https://github.com/Oct4Pie/vynodea#readme",
   "type": "module",
   "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=22",
+    "pnpm": ">=9"
+  },
   "scripts": {
     "build": "pnpm -r build",
     "typecheck": "pnpm build && pnpm -r typecheck",
@@ -38,8 +48,10 @@
     "eslint-plugin-regexp": "^3.1.0",
     "eslint-plugin-security": "^4.0.0",
     "eslint-plugin-sonarjs": "^4.0.3",
+    "fast-check": "^4.8.0",
     "globals": "^17.6.0",
     "playwright": "^1.59.1",
+    "tsx": "^4.22.3",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.59.4"
   },

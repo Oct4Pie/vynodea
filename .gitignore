@@ -11,9 +11,13 @@ coverage/
 .next/
 .playwright-mcp/
 dashboard-*.png
+ui-audit-*.png
+mock-api.mjs
 *.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 .antigravitycli/
+.kiro/
+.vscode/

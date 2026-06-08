@@ -9,6 +9,26 @@ import { createRuntimeRequestSchema } from "./validation.js";
 import { HttpError, redactedRuntime, redactedRuntimes, type ControlPlaneService } from "./controlPlane.js";
 import type { AuthenticatedUser, RuntimeRegistration } from "./types.js";
 
+class RateLimiter {
+  private attempts = new Map<string, { count: number; resetAt: number }>();
+
+  check(key: string, maxAttempts = 5, windowMs = 15 * 60 * 1000): boolean {
+    const now = Date.now();
+    const entry = this.attempts.get(key);
+    if (!entry || now > entry.resetAt) {
+      this.attempts.set(key, { count: 1, resetAt: now + windowMs });
+      return true;
+    }
+    if (entry.count >= maxAttempts) return false;
+    entry.count++;
+    return true;
+  }
+
+  reset(key: string): void {
+    this.attempts.delete(key);
+  }
+}
+
 interface ControlPlaneApiDeps {
   service: ControlPlaneService;
   auth?: ControlPlaneAuthService;
@@ -19,8 +39,15 @@ interface ControlPlaneApiDeps {
   afterConnectorTargetUpdated?(runtime: RuntimeRegistration): void | Promise<void>;
 }
 
+function getClientIp(c: Context): string {
+  const forwarded = c.req.header("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0].trim();
+  return c.req.header("x-real-ip") ?? "unknown";
+}
+
 export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
   const app = new Hono();
+  const authRateLimiter = new RateLimiter();
 
   app.onError((error, c) => {
     if (error instanceof RedirectError) return c.redirect(error.location, 302);
@@ -101,17 +128,49 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     })
     .post("/api/auth/signup", async (c) => {
       if (!deps.auth) throw new HttpError(404, "Password signup is not enabled.");
+      const ip = getClientIp(c);
+      if (!authRateLimiter.check(ip)) {
+        throw new HttpError(429, "Too many attempts. Try again later.");
+      }
       const body = (await c.req.json().catch(() => ({}))) as { email?: string; password?: string; name?: string };
       if (!body.email || !body.password) throw new HttpError(400, "Signup requires email and password.");
       return deps.auth.passwordSignup({ email: body.email, password: body.password, name: body.name });
     })
     .post("/api/auth/login", async (c) => {
       if (!deps.auth) throw new HttpError(404, "Password login is not enabled.");
+      const ip = getClientIp(c);
+      if (!authRateLimiter.check(ip)) {
+        throw new HttpError(429, "Too many attempts. Try again later.");
+      }
       const body = (await c.req.json().catch(() => ({}))) as { email?: string; password?: string };
       if (!body.email || !body.password) throw new HttpError(400, "Login requires email and password.");
       return deps.auth.passwordLogin({ email: body.email, password: body.password });
     })
     .post("/api/auth/logout", async (c) => (deps.auth ? deps.auth.logout(c.req.raw) : c.json({ ok: true })))
+    .get("/api/auth/sessions", async (c) => {
+      if (!deps.auth) return c.json([]);
+      const user = await requireUser(c, deps);
+      const sessions = await deps.auth.listSessions(user.id);
+      const currentSession = await deps.auth.authenticate(c.req.raw);
+      return c.json(sessions.map(s => ({ ...s, current: currentSession?.session.id === s.id })));
+    })
+    .post("/api/auth/sessions/:id/revoke", async (c) => {
+      if (!deps.auth) throw new HttpError(404, "Session management is not enabled.");
+      const user = await requireUser(c, deps);
+      await deps.auth.revokeSession(user.id, c.req.param("id"));
+      return c.json({ ok: true });
+    })
+    .get("/api/oauth/clients", async (c) => {
+      if (!deps.mcpOAuth) return c.json([]);
+      const user = await requireUser(c, deps);
+      return c.json(await deps.mcpOAuth.listClientsForUser(user.id));
+    })
+    .post("/api/oauth/clients/:clientId/revoke", async (c) => {
+      if (!deps.mcpOAuth) throw new HttpError(404, "MCP OAuth is not enabled.");
+      const user = await requireUser(c, deps);
+      await deps.mcpOAuth.revokeClientForUser(user.id, c.req.param("clientId"));
+      return c.json({ ok: true });
+    })
     .get("/api/summary", async (c) => {
       const user = await requireUser(c, deps);
       const summary = await deps.service.summary(user.id);
@@ -119,13 +178,26 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     })
     .get("/api/runtimes", async (c) => {
       const user = await requireUser(c, deps);
-      return c.json(redactedRuntimes(await deps.service.listRuntimes(user.id)));
+      const runtimes = redactedRuntimes(await deps.service.listRuntimes(user.id));
+      const limitParam = c.req.query("limit");
+      const offsetParam = c.req.query("offset");
+      if (limitParam != null || offsetParam != null) {
+        const limit = limitParam != null ? Math.max(0, parseInt(limitParam, 10) || 0) : runtimes.length;
+        const offset = offsetParam != null ? Math.max(0, parseInt(offsetParam, 10) || 0) : 0;
+        return c.json({ items: runtimes.slice(offset, offset + limit), total: runtimes.length });
+      }
+      return c.json(runtimes);
     })
     .post("/api/runtimes", zValidator("json", createRuntimeRequestSchema), async (c) => {
       const user = await requireUser(c, deps);
       const runtime = await deps.service.createRuntime({ ...c.req.valid("json"), userId: user.id });
       await deps.afterRuntimeReserved?.(runtime);
       return c.json(redactedRuntime(runtime), 201);
+    })
+    .get("/api/runtimes/check-slug/:slug", async (c) => {
+      const slug = c.req.param("slug");
+      const available = await deps.service.isSlugAvailable(slug);
+      return c.json({ available });
     })
     .get("/api/runtimes/:id", async (c) => {
       const user = await requireUser(c, deps);
@@ -138,6 +210,23 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     .post("/api/runtimes/:id/rotate-connector-token", async (c) => {
       const user = await requireUser(c, deps);
       return c.json(await deps.service.rotateConnectorToken(user.id, c.req.param("id")));
+    })
+    .post("/api/runtimes/:id/revoke", async (c) => {
+      const user = await requireUser(c, deps);
+      const runtime = await deps.service.revokeRuntime(user.id, c.req.param("id"));
+      return c.json(redactedRuntime(runtime));
+    })
+    .delete("/api/runtimes/:id", async (c) => {
+      const user = await requireUser(c, deps);
+      const runtime = await deps.service.revokeRuntime(user.id, c.req.param("id"));
+      return c.json(redactedRuntime(runtime));
+    })
+    .patch("/api/runtimes/:id", async (c) => {
+      const user = await requireUser(c, deps);
+      const body = (await c.req.json().catch(() => ({}))) as { localService?: string };
+      if (!body.localService) throw new HttpError(400, "PATCH requires localService field.");
+      const runtime = await deps.service.updateRuntimeLocalService(user.id, c.req.param("id"), body.localService);
+      return c.json(redactedRuntime(runtime));
     })
     .post("/api/connectors/:slug/target", async (c) => {
       const auth = c.req.header("authorization") ?? "";

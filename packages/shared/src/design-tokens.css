@@ -1,0 +1,104 @@
+/**
+ * Vynodea Design Tokens — Single Source of Truth
+ * 
+ * Both dashboards (apps/web and apps/control-plane/src/frontend) import this file.
+ * All color, spacing, typography, shadow, and radius tokens are defined here.
+ * 
+ * Usage: @import "@vynodea/shared/design-tokens.css";
+ * Or link directly: <link rel="stylesheet" href="path/to/design-tokens.css">
+ */
+
+:root {
+  /* Colors — Light mode */
+  --bg: #faf9f7;
+  --surface: #ffffff;
+  --surface-hover: #f5f5f4;
+  --surface-raised: #fafaf9;
+  --surface-pressed: #e7e5e4;
+  --text-primary: #1c1917;
+  --text-secondary: #57534e;
+  --text-tertiary: #78716c;
+  --border: #e7e5e4;
+  --border-subtle: #f5f5f4;
+  --border-focus: #0f766e;
+
+  --primary: #0f766e;
+  --primary-hover: #115e59;
+  --primary-soft: #ccfbf1;
+  --primary-soft-hover: #99f6e4;
+
+  --success: #15803d;
+  --success-soft: #dcfce7;
+  --warning: #b45309;
+  --warning-soft: #fef3c7;
+  --danger: #be123c;
+  --danger-soft: #ffe4e6;
+  --info: #2563eb;
+  --info-soft: #dbeafe;
+
+  --code-bg: #1c1917;
+  --code-fg: #e7e5e4;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.04);
+  --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.06);
+  --shadow-lg: 0 12px 24px -4px rgb(0 0 0 / 0.08);
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Typography */
+  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+
+  /* Spacing */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+
+  color-scheme: light;
+}
+
+/* Colors — Dark mode */
+[data-theme="dark"] {
+  --bg: #1a1a1a;
+  --surface: #262626;
+  --surface-hover: #333333;
+  --surface-raised: #2a2a2a;
+  --surface-pressed: #404040;
+  --text-primary: #f5f5f4;
+  --text-secondary: #a8a29e;
+  --text-tertiary: #78716c;
+  --border: #404040;
+  --border-subtle: #333333;
+  --border-focus: #2dd4bf;
+
+  --primary: #2dd4bf;
+  --primary-hover: #14b8a6;
+  --primary-soft: #042f2e;
+  --primary-soft-hover: #064e3b;
+
+  --success: #4ade80;
+  --success-soft: #052e16;
+  --warning: #fbbf24;
+  --warning-soft: #422006;
+  --danger: #fb7185;
+  --danger-soft: #4c0519;
+  --info: #60a5fa;
+  --info-soft: #172554;
+
+  --code-bg: #0a0a0a;
+  --code-fg: #e7e5e4;
+
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.2);
+  --shadow-md: 0 4px 12px -2px rgb(0 0 0 / 0.3);
+  --shadow-lg: 0 12px 24px -4px rgb(0 0 0 / 0.4);
+
+  color-scheme: dark;
+}

@@ -105,6 +105,7 @@ export interface ControlPlaneSummary {
   runtimeDomain: string;
   publicBaseUrl: string;
   runtimeLocalService: string;
+  maxRuntimesPerUser: number;
   routing: {
     defaultMode: "worker-dispatch";
     runtimeWildcard: string;

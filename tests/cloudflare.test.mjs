@@ -379,7 +379,7 @@ test("Cloudflare expose supports an existing cloudflared config file", () => {
 });
 
 test("project-local Cloudflare paths live under $PWD/.cloudflared", () => {
-  const cwd = "/Users/dev/work/demo-app";
+  const cwd = "/tmp/work/demo-app";
   const tunnelName = deriveProjectTunnelName(cwd);
   const planned = planProjectCloudflarePaths({ cwd });
   assert.equal(planned.baseDir, path.join(cwd, ".cloudflared"));
@@ -391,9 +391,9 @@ test("project-local Cloudflare paths live under $PWD/.cloudflared", () => {
 });
 
 test("project-local tunnel name is stable for a given working directory", () => {
-  const cwd = "/Users/dev/work/demo-app";
+  const cwd = "/tmp/work/demo-app";
   assert.equal(deriveProjectTunnelName(cwd), deriveProjectTunnelName(cwd));
-  assert.notEqual(deriveProjectTunnelName(cwd), deriveProjectTunnelName("/Users/dev/work/another-app"));
+  assert.notEqual(deriveProjectTunnelName(cwd), deriveProjectTunnelName("/tmp/work/another-app"));
 });
 
 test("Cloudflare quick mode extracts the random trycloudflare URL from logs", () => {

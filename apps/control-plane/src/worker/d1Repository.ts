@@ -178,6 +178,14 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
     await this.db.delete(sessions).where(eq(sessions.tokenHash, tokenHash));
   }
 
+  async listSessionsForUser(userId: string, now: string): Promise<ControlPlaneSession[]> {
+    return this.db.select().from(sessions).where(and(eq(sessions.userId, userId), gt(sessions.expiresAt, now))).orderBy(desc(sessions.createdAt));
+  }
+
+  async deleteSessionById(sessionId: string): Promise<void> {
+    await this.db.delete(sessions).where(eq(sessions.id, sessionId));
+  }
+
   async createOAuthState(input: OAuthState): Promise<void> {
     await this.db.insert(oauthStates).values(input);
   }
@@ -222,6 +230,26 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
   async findMcpOAuthClient(clientId: string): Promise<McpOAuthClient | undefined> {
     const [row] = await this.db.select().from(mcpOAuthClients).where(eq(mcpOAuthClients.clientId, clientId)).limit(1);
     return row;
+  }
+
+  async listMcpOAuthClientsForUser(userId: string, now: string): Promise<McpOAuthClient[]> {
+    const tokens = await this.db.select().from(mcpOAuthRefreshTokens).where(and(eq(mcpOAuthRefreshTokens.userId, userId), gt(mcpOAuthRefreshTokens.expiresAt, now))).orderBy(desc(mcpOAuthRefreshTokens.createdAt));
+    const clientIds = [...new Set(tokens.filter(t => !t.revokedAt).map(t => t.clientId))];
+    if (!clientIds.length) return [];
+    const clients: McpOAuthClient[] = [];
+    for (const clientId of clientIds) {
+      const [client] = await this.db.select().from(mcpOAuthClients).where(eq(mcpOAuthClients.clientId, clientId)).limit(1);
+      if (client) clients.push(client);
+    }
+    return clients;
+  }
+
+  async revokeMcpOAuthRefreshTokensForClient(clientId: string, now: string): Promise<void> {
+    await this.db.update(mcpOAuthRefreshTokens).set({ revokedAt: now }).where(eq(mcpOAuthRefreshTokens.clientId, clientId));
+  }
+
+  async deleteMcpOAuthClient(clientId: string): Promise<void> {
+    await this.db.delete(mcpOAuthClients).where(eq(mcpOAuthClients.clientId, clientId));
   }
 
   async createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void> {

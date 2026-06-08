@@ -1,5 +1,6 @@
 import type { ConnectionBundle, ConnectorTargetUpdate, ControlPlaneRuntimeConfig, ControlPlaneSummary, RuntimeRegistration } from "./types.js";
 import type { RuntimeRepository } from "./repository.js";
+import { isReservedSlug as isReservedRuntimeSlug, SLUG_REGEX, generateId as id } from "@vynodea/shared";
 
 export class ControlPlaneService {
   constructor(
@@ -15,6 +16,7 @@ export class ControlPlaneService {
       runtimeDomain: runtimeBaseDomain,
       publicBaseUrl: this.config.publicBaseUrl,
       runtimeLocalService: this.config.runtimeLocalService,
+      maxRuntimesPerUser: this.config.maxRuntimesPerUser,
       routing: {
         defaultMode: "worker-dispatch",
         runtimeWildcard: runtimeSuffix ? `*-${runtimeSuffix}.${runtimeBaseDomain}` : `*.${runtimeBaseDomain}`,
@@ -61,6 +63,38 @@ export class ControlPlaneService {
     };
     await this.repository.createRuntime(runtime);
     return runtime;
+  }
+
+  async revokeRuntime(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration> {
+    const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
+    if (runtime.status === "revoked") throw badRequest("Runtime is already revoked.");
+    const now = new Date().toISOString();
+    const next: RuntimeRegistration = {
+      ...runtime,
+      status: "revoked",
+      targetUrl: undefined,
+      targetUpdatedAt: undefined,
+      updatedAt: now
+    };
+    await this.repository.updateRuntime(next);
+    return next;
+  }
+
+  async isSlugAvailable(slug: string): Promise<boolean> {
+    const normalized = normalizeSlug(slug);
+    if (isReservedRuntimeSlug(normalized)) return false;
+    const existing = await this.repository.findActiveRuntimeBySlug(normalized);
+    return !existing;
+  }
+
+  async updateRuntimeLocalService(userId: string, runtimeIdOrSlug: string, localService: string): Promise<RuntimeRegistration> {
+    const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
+    if (runtime.status === "revoked") throw badRequest("Cannot update a revoked runtime.");
+    const normalized = normalizeLocalService(localService);
+    const now = new Date().toISOString();
+    const next: RuntimeRegistration = { ...runtime, localService: normalized, updatedAt: now };
+    await this.repository.updateRuntime(next);
+    return next;
   }
 
   async rotateConnectorToken(userId: string, runtimeIdOrSlug: string): Promise<ConnectionBundle> {
@@ -166,7 +200,7 @@ export function normalizeSlug(input: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, "-")
     .replace(/^-+|-+$/g, "");
-  if (!/^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?$/.test(slug)) {
+  if (!SLUG_REGEX.test(slug)) {
     throw badRequest("Slug must be 3-63 lowercase letters, numbers, or dashes, and cannot start or end with a dash.");
   }
   if (isReservedRuntimeSlug(slug)) {
@@ -210,11 +244,7 @@ export function runtimeHostnameSuffix(runtimeSubdomain = "rt"): string {
   return runtimeSubdomain.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
-export function isReservedRuntimeSlug(slug: string): boolean {
-  return RESERVED_RUNTIME_SLUGS.has(slug);
-}
-
-const RESERVED_RUNTIME_SLUGS = new Set(["admin", "api", "app", "auth", "blog", "cdn", "dashboard", "docs", "email", "ftp", "help", "mail", "mcp", "oauth", "rt", "ssh", "status", "support", "www"]);
+export { isReservedRuntimeSlug };
 
 function connectorTokenFor(slug: string): string {
   return `vyn_rt_${slug}_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -241,10 +271,6 @@ function base64Url(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
-}
-
-function id(prefix: string): string {
-  return `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
 }
 
 export function notFound(message: string): HttpError {

@@ -2,6 +2,15 @@
 
 Vynodea is a safe workspace runtime for AI-assisted development. It gives MCP clients an isolated place to edit files, run commands, inspect previews, manage GitHub-backed workspaces, and draft pull requests with policy, approvals, and audit logs.
 
+[![CI](https://github.com/Oct4Pie/vynodea/actions/workflows/ci.yml/badge.svg)](https://github.com/Oct4Pie/vynodea/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
+## Open Source and Self-Hosting
+
+Vynodea is fully open source under the [Apache-2.0 license](LICENSE), and **everything runs on your own machines**. The runtime, CLI, dashboards, and control plane in this repository are all you need to self-host the complete product — see [Cloudflare deployment](docs/deployment-cloudflare.md) or [VPS deployment](docs/deployment-vps.md) to run your own control plane.
+
+**Vynodea Cloud is optional.** It is a free, hosted convenience that gives you a stable public runtime URL and a one-command setup so you can skip running your own control plane and tunnel. It is not required, and no feature is locked behind it. If you prefer, run entirely locally or host the control plane yourself — the flows below show both paths.
+
 ## Quick Start
 
 Build the project:
@@ -11,7 +20,17 @@ pnpm install
 pnpm build
 ```
 
-Use the hosted flow for the normal product experience:
+### Option A — Local only (no hosted services)
+
+Run the full runtime and dashboard on loopback, with no external dependencies:
+
+```bash
+node apps/cli/dist/index.js start --open-dashboard
+```
+
+### Option B — Vynodea Cloud (optional, fastest setup)
+
+Use the free hosted connector for a stable public URL without running your own tunnel:
 
 ```bash
 node apps/cli/dist/index.js login --cloud
@@ -157,3 +176,11 @@ Useful docs:
 - [Control plane](docs/control-plane.md)
 - [Cloudflare deployment](docs/deployment-cloudflare.md)
 - [Client setup](docs/client-setup)
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, and the PR flow, and [SECURITY.md](SECURITY.md) for reporting vulnerabilities privately. By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+Vynodea is licensed under the [Apache-2.0 license](LICENSE).
