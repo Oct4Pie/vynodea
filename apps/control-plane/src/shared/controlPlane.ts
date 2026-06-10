@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { ConnectionBundle, ConnectorTargetUpdate, ControlPlaneRuntimeConfig, ControlPlaneSummary, RuntimeRegistration } from "./types.js";
 import type { RuntimeRepository } from "./repository.js";
 import { isReservedSlug as isReservedRuntimeSlug, SLUG_REGEX, generateId as id } from "@vynodea/shared";

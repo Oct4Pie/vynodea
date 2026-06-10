@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { fetchJson, postJson } from "./api.js";
 import { detail } from "./dom.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";

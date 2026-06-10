@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { Route } from "./shared";
 import { navigate } from "./shared";
 

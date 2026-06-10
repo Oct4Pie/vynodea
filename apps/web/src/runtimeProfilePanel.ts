@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { fetchJson, fetchJsonDelete, postJson } from "./api.js";
 import { actionButton, badge, code, detail, div, item, meta, option, p, row, strong, titleLine } from "./dom.js";
 import { formatDate } from "./format.js";
@@ -192,6 +193,7 @@ export function createRuntimeProfilePanel(deps: RuntimeProfilePanelDeps) {
         text.append(strong(preset.label), meta(`${preset.description}${packageList}`));
         const wrapper = document.createElement("label");
         wrapper.className = "checkbox-line package-preset";
+        wrapper.setAttribute("aria-label", `Package preset: ${preset.label}`);
         wrapper.append(input, text);
         return wrapper;
       })

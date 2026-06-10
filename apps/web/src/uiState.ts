@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+import { lockKey } from "@vynodea/shared";
 import { escapeHtml } from "./dom.js";
 import type { ButtonLike, LoadingTarget } from "./types.js";
 
@@ -174,9 +176,18 @@ export async function withLoading(
     if (effectiveActionKey) pendingActions.delete(effectiveActionKey);
   }
 }
+/**
+ * Build a colon-delimited action lock key using the shared utility.
+ *
+ * Convention: `domain:entity:action:...ids`
+ *   e.g. `"workspace:create:myProject"`
+ *        `"runtime:abc123:configure"`
+ *
+ * Legacy dash-separated action names ("workspace-create") are
+ * auto-converted to the colon convention ("workspace:create").
+ *
+ * @see lockKey in @vynodea/shared for the canonical implementation.
+ */
 export function actionLockKey(action: string, ...parts: unknown[]): string {
-  return `${action}:${parts
-    .map((part) => String(part ?? "").trim())
-    .filter(Boolean)
-    .join("|")}`;
+  return lockKey(action.replaceAll("-", ":"), ...parts);
 }

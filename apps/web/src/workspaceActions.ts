@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { fetchText } from "./api.js";
 import { formString } from "./dom.js";
 import type { LoadingTarget } from "./types.js";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { fetchJsonDelete } from "./api.js";
 import { actionButton, div, p, strong } from "./dom.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";

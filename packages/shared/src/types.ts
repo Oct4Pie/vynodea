@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 export type RuntimeProviderName = "docker" | "podman" | "containerd";
 
 export type WorkspaceStatus = "created" | "running" | "stopped" | "error";

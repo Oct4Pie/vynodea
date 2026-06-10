@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 export { ToastContainer } from "./Toast";
 export { ConfirmDialog } from "./ConfirmDialog";
 export { StatusBadge } from "./StatusBadge";

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { RuntimeImagePreset, SetupPackagePreset, SetupScriptTemplate } from "./types.js";
 
 export const RUNTIME_IMAGE_PRESETS: RuntimeImagePreset[] = [

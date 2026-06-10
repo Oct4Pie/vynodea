@@ -4,6 +4,12 @@ Gemini CLI can use local stdio or HTTP MCP servers.
 
 ## Local stdio
 
+Build the repo first:
+
+```bash
+pnpm install && pnpm build
+```
+
 ```json
 {
   "command": "node",

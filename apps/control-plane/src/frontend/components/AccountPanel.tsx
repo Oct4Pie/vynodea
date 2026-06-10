@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { OAuthClientInfo, SessionInfo } from "./shared";
 import { EmptyState, SectionError, SkeletonList } from "./shared";
 import { relativeTime } from "./shared";

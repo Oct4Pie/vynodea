@@ -1,4 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
 import { postJson } from "./api.js";
+import { friendlyErrorMessage } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
 export interface GithubBranchActionDeps {
@@ -7,7 +9,6 @@ export interface GithubBranchActionDeps {
   withLoading: (target: LoadingTarget, asyncFn: () => Promise<unknown>, actionKey?: string) => Promise<unknown>;
   actionLockKey: (action: string, ...parts: unknown[]) => string;
   toast: (message: string, type?: string) => void;
-  errorMessage: (error: unknown) => string;
   renderGithubRepos: () => void;
 }
 
@@ -29,8 +30,8 @@ export async function loadGithubRepoBranches(repoSourceId: string, target: Loadi
     deps.state.githubRepoBranchStates[repoSourceId] = { state: "loaded", branches: Array.isArray(result.branches) ? result.branches : [] };
     deps.toast(`Loaded branches for ${result.fullName ?? "repository"}.`, "success");
   } catch (error) {
-    deps.state.githubRepoBranchStates[repoSourceId] = { state: "error", error: deps.errorMessage(error) };
-    deps.toast(deps.errorMessage(error), "error");
+    deps.state.githubRepoBranchStates[repoSourceId] = { state: "error", error: friendlyErrorMessage(error, "GitHub branches") };
+    deps.toast(friendlyErrorMessage(error, "GitHub branches"), "error");
   }
   deps.renderGithubRepos();
 }

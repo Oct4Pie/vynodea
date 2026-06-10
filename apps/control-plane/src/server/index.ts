@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";

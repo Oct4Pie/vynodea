@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 export const sqliteSchema = `
 create table if not exists users (
   id text primary key,

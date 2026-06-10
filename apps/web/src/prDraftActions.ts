@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
 import { postJson } from "./api.js";
 import { byId, formString } from "./dom.js";
-import { errorMessage } from "./format.js";
+import { friendlyErrorMessage } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
 export interface PrDraftActionDeps {
@@ -48,7 +49,7 @@ export async function createWorkspacePrDraft(event: SubmitEvent, deps: PrDraftAc
       deps.renderWorkspaceDetail();
     });
   } catch (error) {
-    deps.toast(errorMessage(error), "error");
+    deps.toast(friendlyErrorMessage(error, "PR draft creation"), "error");
   }
 }
 
@@ -58,6 +59,6 @@ export async function publishPrDraft(draftId: string, deps: PrDraftActionDeps): 
     deps.toast(`PR published: #${result.number}`, "success");
     await deps.loadSummary();
   } catch (error) {
-    deps.toast(errorMessage(error), "error");
+    deps.toast(friendlyErrorMessage(error, "PR publication"), "error");
   }
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { badge, empty, emptyState, eventElement, option } from "./dom.js";
 import { statusTone } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";

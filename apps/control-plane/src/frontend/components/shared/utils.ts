@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { AuthStatus, ConnectionState, GitHubStatus, LocalSetupRequest, PendingOAuthRequest, RuntimeListItem, Route } from "./types";
 import { errorMessage, relativeTime } from "@vynodea/shared";
 export { errorMessage, relativeTime };

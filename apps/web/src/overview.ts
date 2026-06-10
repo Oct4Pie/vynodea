@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { actionButton, badge, checkIcon, code, div, meta, row, stat, strong, titleLine } from "./dom.js";
 import type { JsonRecord } from "./types.js";
 

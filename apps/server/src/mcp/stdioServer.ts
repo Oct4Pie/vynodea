@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "./toolRegistry.js";
 import type { Logger } from "../logging/logger.js";

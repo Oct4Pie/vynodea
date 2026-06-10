@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { HttpError, badRequest } from "./controlPlane.js";
 import type { AuthRepository } from "./repository.js";
 import type { AuthenticatedSession, AuthenticatedUser, ControlPlaneAuthMethods, ControlPlaneAuthMode, ControlPlaneRuntimeConfig, ControlPlaneSession, ControlPlaneUser, OAuthState, PasswordCredential } from "./types.js";

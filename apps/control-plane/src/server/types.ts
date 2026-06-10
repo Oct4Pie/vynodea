@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { ControlPlaneRuntimeConfig } from "../shared/types.js";
 export type { ConnectionBundle, ControlPlaneSummary, RuntimeRegistration, RuntimeStatus, TunnelProvider, TunnelProvisionInput, TunnelProvisionResult } from "../shared/types.js";
 

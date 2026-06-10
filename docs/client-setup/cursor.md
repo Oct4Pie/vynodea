@@ -2,6 +2,12 @@
 
 ## Local stdio
 
+Build the repo first:
+
+```bash
+pnpm install && pnpm build
+```
+
 Add an MCP server entry pointing at the built CLI:
 
 ```json

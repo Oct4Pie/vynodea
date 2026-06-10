@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 export function Skeleton({ width, height, radius }: { width?: string; height?: string; radius?: string }) {
   return (
     <div

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { ApprovalRiskThreshold, RiskLevel } from "@vynodea/shared";
 
 const riskRank: Record<RiskLevel, number> = {

@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
 import { fetchText, postJson } from "./api.js";
 import { byId, formString } from "./dom.js";
-import { errorMessage } from "./format.js";
+import { friendlyErrorMessage } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
 export interface WorkspaceGitActionDeps {
@@ -32,7 +33,7 @@ export async function commitWorkspace(event: SubmitEvent, deps: WorkspaceGitActi
       await deps.renderGitTab(deps.routeWorkspaceId);
     }, deps.actionLockKey("workspace-commit", deps.routeWorkspaceId, "single"));
   } catch (error) {
-    deps.toast(errorMessage(error), "error");
+    deps.toast(friendlyErrorMessage(error, "committing changes"), "error");
   }
 }
 
@@ -54,7 +55,7 @@ export async function commitAllWorkspace(deps: WorkspaceGitActionDeps): Promise<
       deps.actionLockKey("workspace-commit", deps.routeWorkspaceId, "all")
     );
   } catch (error) {
-    deps.toast(errorMessage(error), "error");
+    deps.toast(friendlyErrorMessage(error, "committing all changes"), "error");
   }
 }
 
@@ -70,7 +71,7 @@ export async function refreshOriginWorkspace(deps: WorkspaceGitActionDeps): Prom
     deps.clearSourceStatus?.(deps.routeWorkspaceId);
     await deps.renderGitTab(deps.routeWorkspaceId);
   } catch (error) {
-    deps.toast(errorMessage(error), "error");
+    deps.toast(friendlyErrorMessage(error, "refreshing from origin"), "error");
   }
 }
 

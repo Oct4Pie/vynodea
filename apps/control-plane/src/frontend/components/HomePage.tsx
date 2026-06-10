@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { AuthStatus, ConnectionBundle, ConnectionState, LocalSetupRequest, PendingOAuthRequest, RuntimeListItem, Summary } from "./shared";
 import { CopyButton, EmptyState, SectionError, SkeletonPanel } from "./shared";
 import { cancelPendingOAuth, navigate, runtimeConnectionState } from "./shared";
@@ -118,12 +119,12 @@ export function HomePage({
             runtimeCount={runtimes.length}
           />
 
-          {selectedBundle ? (
+          {selectedRuntime ? (
             <ConnectionPanel
               selectedBundle={selectedBundle}
               localSetup={localSetup}
               localConfigured={localConfigured}
-              isConfiguring={isActionPending(`runtime:${selectedBundle.runtimeId}:configure`)}
+              isConfiguring={isActionPending(`runtime:${selectedRuntime.id}:configure`)}
               onConfigureLocal={onConfigureRuntime}
             />
           ) : null}

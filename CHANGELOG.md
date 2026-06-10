@@ -5,13 +5,43 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] — 2026-06-09
+
+Initial open-source release of Vynodea.
 
 ### Added
 
+- Local stdio and Streamable HTTP MCP servers with OAuth support.
+- Docker-backed isolated workspaces with network policy enforcement.
+- Workspace lifecycle: create, list, attach, start, stop, archive, delete.
+- Workspace snapshots with approval-gated rollback and retention pruning.
+- Template-seeded workspaces (Blank Node.js, Blank Python, Blank Full Stack,
+  Next.js + Express + Postgres, Vite + FastAPI + Postgres).
+- Guarded workspace-relative filesystem tools: read, write, patch, move,
+  delete, search, tree, MCP media attachment.
+- Exec tools for commands, long-running processes, and dependency management.
+- Git tools: status, diff, branch, checkout, commit, restore, stash.
+- GitHub repo sources with credential-free local workspace preparation.
+- Internal PR draft proposals with dashboard review and publishing.
+- Approval system with risk classification and password-gated responses.
+- Workspace-scoped secrets with command injection but no raw secret reads.
+- Runtime-managed browser tools for local preview inspection.
+- Service, log, and preview tools for dev containers and template sidecars.
+- Local dashboard for workspaces, approvals, audit log, and git diff review.
+- Hosted control plane with central MCP OAuth, runtime connector dispatch,
+  and Cloudflare Worker proxying.
+- CLI: `doctor`, `login`, `start`, `dashboard`, `runtime`, `git`, and
+  advanced commands for Docker-like operations.
+- Central Vynodea GitHub App integration for repository management.
+- Strict dev-container security: read-only rootfs, non-root user, dropped
+  capabilities, no-new-privileges.
+- Path policy enforcement with symlink escape blocking.
+- Audit JSONL logging for all runtime actions.
+- MCP tool profiles (`compact` and `full`) with cross-client-safe names.
 - Open-source release scaffolding: `LICENSE` (Apache-2.0), `CONTRIBUTING.md`,
   `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue/PR templates, and Dependabot.
-- `.editorconfig` and `.nvmrc`, plus an `engines` constraint for Node and pnpm.
+- `.editorconfig`, `.nvmrc`, `.env.example`, plus `engines` constraint for
+  Node and pnpm.
 - Branded favicons for the control plane and local dashboards.
 
 ### Changed
@@ -28,3 +58,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   loads correctly instead of failing on an unresolved workspace import.
 - API error handling no longer surfaces raw HTML error pages in the UI.
 - The control-plane auth rate limiter is scoped per server instance.
+
+## [Unreleased]

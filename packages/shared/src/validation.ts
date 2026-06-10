@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Canonical slug validation regex. Used for runtime slugs, workspace slugs, etc.
  * Rules: 3-63 chars, lowercase alphanumeric + hyphens, must start/end with alphanumeric.

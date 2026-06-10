@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
 import { fetchJson, postJson } from "./api.js";
 import { badge, detail, item, p, row, titleLine, meta } from "./dom.js";
-import { errorMessage, formatBytes, formatDate } from "./format.js";
+import { formatBytes, formatDate, friendlyErrorMessage } from "./format.js";
 import type { JsonRecord, LoadingTarget } from "./types.js";
 
 export interface CacheOrphanActionDeps {
@@ -20,7 +21,7 @@ export async function loadSetupCaches(target: LoadingTarget | null, deps: CacheO
   if (target) {
     await deps.withLoading(target, run, deps.actionLockKey("setup-caches-refresh"));
   } else {
-    await run().catch((error) => renderSetupCaches([], errorMessage(error), deps));
+    await run().catch((error) => renderSetupCaches([], friendlyErrorMessage(error, "setup caches"), deps));
   }
 }
 
@@ -89,7 +90,7 @@ export async function loadRuntimeOrphans(target: LoadingTarget | null, deps: Cac
   if (target) {
     await deps.withLoading(target, run, deps.actionLockKey("runtime-orphans-list"));
   } else {
-    await run().catch((error) => renderRuntimeOrphans({ resources: [], error: errorMessage(error) }, deps));
+    await run().catch((error) => renderRuntimeOrphans({ resources: [], error: friendlyErrorMessage(error, "runtime orphans") }, deps));
   }
 }
 

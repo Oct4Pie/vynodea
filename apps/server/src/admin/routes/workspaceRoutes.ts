@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { buildWorkspaceProfileUpdateInput } from "../../runtime/workspaceProfileUpdate.js";
 import {
   type AdminRequestContext,

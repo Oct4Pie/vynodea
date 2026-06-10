@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { RuntimeController } from "../runtimeController.js";
 import { normalizeWorkspaceRelativePath, resolveWorkspacePath } from "../../policy/pathPolicy.js";
 import { PolicyDeniedError } from "@vynodea/shared";

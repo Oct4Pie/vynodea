@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { useState } from "react";
 import type { GitHubStatus } from "./shared";
 import { EmptyState, SectionError, SkeletonList } from "./shared";
@@ -11,7 +12,7 @@ interface GitHubPanelProps {
   error: string | null;
   onRetry: () => void;
   onSync: (installationId: string) => void;
-  isSyncing: boolean;
+  isSyncing: (installationId: string) => boolean;
 }
 
 export function GitHubPanel({
@@ -114,10 +115,10 @@ export function GitHubPanel({
                   <button
                     type="button"
                     className="btn-sm"
-                    disabled={isSyncing}
+                    disabled={isSyncing(connection.installationId)}
                     onClick={() => onSync(connection.installationId)}
                   >
-                    {isSyncing ? "Syncing..." : "Sync repositories"}
+                    {isSyncing(connection.installationId) ? "Syncing..." : "Sync repositories"}
                   </button>
                 </div>
               </article>

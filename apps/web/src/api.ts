@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 export type JsonBody = Record<string, unknown> | unknown[] | string | number | boolean | null | undefined;
 
 export async function fetchJson<T = any>(url: string): Promise<T> {

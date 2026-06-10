@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { HttpError } from "./controlPlane.js";
 import type { ControlPlaneRuntimeConfig, TunnelProvider, TunnelProvisionInput, TunnelProvisionResult } from "./types.js";
 

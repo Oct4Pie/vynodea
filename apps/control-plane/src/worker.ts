@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { createControlPlaneApi } from "./shared/api.js";
 import { DEFAULT_AI_SCOPES } from "@vynodea/shared";
 import { ControlPlaneAuthService } from "./shared/auth.js";

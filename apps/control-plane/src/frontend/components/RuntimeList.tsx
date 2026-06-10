@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { ConnectionBundle, LocalSetupRequest, RuntimeListItem, Summary } from "./shared";
 import { EmptyState, SkeletonList, StatusBadge } from "./shared";
 import { connectionLabel, navigate, relativeTime, runtimeConnectionState } from "./shared";

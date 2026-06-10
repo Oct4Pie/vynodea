@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: Apache-2.0
 import { Command } from "commander";
 import { registerCloudCommands } from "./commands/cloud.js";
 import { registerDashboardCommands } from "./commands/dashboard.js";

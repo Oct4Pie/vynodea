@@ -2,6 +2,19 @@
   "name": "vynodea",
   "version": "0.1.0",
   "private": true,
+  "description": "Safe workspace runtime for AI-assisted development — isolated Docker-backed workspaces with MCP tools, policy enforcement, approvals, and audit logging.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ai-assistant",
+    "workspace",
+    "docker",
+    "sandbox",
+    "runtime",
+    "developer-tools",
+    "code-generation",
+    "approval-workflow"
+  ],
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -61,6 +74,7 @@
       "fast-uri": "^3.1.2",
       "hono": "^4.12.21",
       "ip-address": "^10.1.1",
+      "qs": ">=6.15.2",
       "ws": "^8.20.1"
     }
   }

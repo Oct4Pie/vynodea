@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   type Approval,
   type RiskLevel,
@@ -7,6 +9,11 @@ import {
 import type { RuntimeController } from "../runtimeController.js";
 import { approvalRequiredForRisk } from "../../policy/approvalPolicy.js";
 import { id } from "../helpers/sharedHelpers.js";
+
+function secretsMatch(a: string, b: string): boolean {
+  const hmac = (s: string) => createHmac("sha256", "approval-cmp").update(s).digest();
+  return timingSafeEqual(hmac(a), hmac(b));
+}
 
 function expireApprovalIfNeeded(approval: Approval): Approval {
   if (approval.status === "pending" && Date.parse(approval.expiresAt) < Date.now()) {
@@ -86,7 +93,8 @@ export class ApprovalManager {
     decision: "approved" | "denied";
     secret?: string;
   }): Promise<Approval> {
-    if (!this.controller.config.approvalSecret || input.secret !== this.controller.config.approvalSecret) {
+    if (!this.controller.config.approvalSecret || !input.secret ||
+        !secretsMatch(input.secret, this.controller.config.approvalSecret)) {
       throw new PolicyDeniedError(
         "Approval password is not set for this runtime. Set it in the dashboard System screen or set VYNODEA_APPROVAL_SECRET."
       );

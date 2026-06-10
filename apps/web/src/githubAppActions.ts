@@ -1,4 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
 import { fetchJson, fetchJsonDelete, postJson } from "./api.js";
+import { friendlyErrorMessage } from "./format.js";
 import { renderGithubAppConfig } from "./githubAppConfig.js";
 import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
 import { renderAvailableGithubRepos as renderGithubAvailableRepoPicker } from "./githubAvailableRepos.js";
@@ -15,7 +17,6 @@ export interface GithubAppActionDeps {
   navigate: (screen: string, workspaceId?: string, tab?: string) => void;
   setStatus: (text: unknown) => void;
   confirmAction: (options: { title: string; message: string; confirmLabel: string; tone?: "danger" | "primary" }) => Promise<boolean>;
-  errorMessage: (error: unknown) => string;
   loadGithubAppConfig: () => Promise<unknown>;
   githubAvailableRepoDeps: () => GithubAvailableReposDeps;
 }
@@ -63,8 +64,8 @@ export async function discoverGithubRepos(deps: GithubAppActionDeps): Promise<vo
         : "No repositories yet. Open the GitHub App, choose repositories, then return here."
     }, deps);
   } catch (error) {
-    deps.setStatus(deps.errorMessage(error));
-    renderAvailableGithubRepos([], { state: "error", message: deps.errorMessage(error) }, deps);
+    deps.setStatus(friendlyErrorMessage(error, "GitHub repositories"));
+    renderAvailableGithubRepos([], { state: "error", message: friendlyErrorMessage(error, "GitHub repositories") }, deps);
   }
 }
 
@@ -110,7 +111,7 @@ export async function includeGithubRepos(repos: JsonRecord[], deps: GithubAppAct
     await deps.loadSummary();
     await discoverGithubRepos(deps);
   } catch (error) {
-    deps.toast(deps.errorMessage(error), "error");
+    deps.toast(friendlyErrorMessage(error, "adding repository"), "error");
   }
 }
 
@@ -130,7 +131,7 @@ export async function saveGithubAppConfig(deps: GithubAppActionDeps): Promise<vo
       await deps.loadSummary();
     }, deps.actionLockKey("github-app-save"));
   } catch (error) {
-    deps.toast(deps.errorMessage(error), "error");
+    deps.toast(friendlyErrorMessage(error, "GitHub App config"), "error");
   }
 }
 
@@ -148,8 +149,8 @@ export async function testGithubAppConfig(deps: GithubAppActionDeps): Promise<vo
       deps.setStatus(result.ok ? `GitHub App connected: ${result.appName ?? ""}` : `GitHub App test failed: ${result.error ?? ""}`);
     }, deps.actionLockKey("github-app-test"));
   } catch (error) {
-    deps.setStatus(deps.errorMessage(error));
-    deps.toast(deps.errorMessage(error), "error");
+    deps.setStatus(friendlyErrorMessage(error, "GitHub App connection"));
+    deps.toast(friendlyErrorMessage(error, "GitHub App connection"), "error");
   }
 }
 
@@ -177,7 +178,7 @@ export async function removeGithubRepoFromRuntime(repoSourceId: string, options:
     await deps.loadSummary();
     await discoverGithubRepos(deps);
   } catch (error) {
-    deps.toast(deps.errorMessage(error), "error");
+    deps.toast(friendlyErrorMessage(error, "removing repository"), "error");
     throw error;
   }
 }

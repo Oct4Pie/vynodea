@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { z } from "zod/v4";
 
 export const createRuntimeRequestSchema = z

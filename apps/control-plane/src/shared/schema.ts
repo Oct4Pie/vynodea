@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { sql } from "drizzle-orm";
 import { index, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";

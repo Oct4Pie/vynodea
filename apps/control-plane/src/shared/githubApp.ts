@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { importPKCS8, SignJWT } from "jose";
 import type { AuthRepository, GitHubConnectionRepository } from "./repository.js";
 import { badRequest, HttpError, notFound } from "./controlPlane.js";

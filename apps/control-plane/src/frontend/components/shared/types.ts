@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { InferResponseType } from "hono/client";
 import type { ControlPlaneApi } from "../../../shared/api";
 import { hc } from "hono/client";
@@ -15,7 +16,7 @@ export type OAuthClientInfo = { clientId: string; clientName: string; createdAt:
 export interface ToastMessage {
   id: number;
   message: string;
-  type: "success" | "error" | "info";
+  type: "success" | "error" | "warning" | "info";
 }
 
 export interface ConfirmPrompt {

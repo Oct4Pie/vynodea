@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { renderGithubCloudCard } from "./githubCloudCard.js";
 import type { JsonRecord } from "./types.js";
 

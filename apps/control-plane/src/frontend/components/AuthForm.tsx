@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { FormEvent, useState } from "react";
 import type { AuthStatus } from "./shared";
 import { safeReturnTo } from "./shared";

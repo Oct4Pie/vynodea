@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { newRuntimeRegistrationRecordSchema, runtimeRegistrationRecordSchema, type NewRuntimeRegistrationRecord, type RuntimeRegistrationRecord } from "./schema.js";
 import type { RuntimeRegistration } from "./types.js";
 

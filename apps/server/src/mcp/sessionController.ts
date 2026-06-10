@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { NotFoundError, PolicyDeniedError, type Workspace } from "@vynodea/shared";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 

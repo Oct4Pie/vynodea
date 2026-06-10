@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { loadConfig } from "./config.js";
 import { createLogger } from "./logging/logger.js";
 import { DockerProvider } from "./runtime/providers/docker/DockerProvider.js";

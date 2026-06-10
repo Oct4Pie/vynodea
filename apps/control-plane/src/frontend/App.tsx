@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { Component, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hc } from "hono/client";
 import type { ControlPlaneApi } from "../shared/api";
@@ -622,7 +623,7 @@ function AppInner() {
             error={githubError}
             onRetry={loadGitHubStatus}
             onSync={syncGitHubInstallation}
-            isSyncing={isActionPending(`github:sync:${githubStatus?.connections[0]?.installationId ?? ""}`)}
+            isSyncing={(id) => isActionPending(`github:sync:${id}`)}
           />
         );
       case "account":

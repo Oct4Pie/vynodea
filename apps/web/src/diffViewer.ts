@@ -1,5 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
 import { badge } from "./dom.js";
-import { errorMessage } from "./format.js";
+import { friendlyErrorMessage } from "./format.js";
 
 interface DiffFile {
   path: string;
@@ -150,7 +151,7 @@ function showDiffFileMenu(trigger: HTMLElement, file: DiffFile, deps: DiffViewer
         deps.fetchText(`/admin/workspaces/${encodeURIComponent(deps.workspaceId ?? "")}/files/${encodeURIComponent(file.path)}`)
           .then((text) => deps.copyText(text))
           .then(() => deps.toast("File copied", "success"))
-          .catch((error) => deps.toast(errorMessage(error), "error"))
+          .catch((error) => deps.toast(friendlyErrorMessage(error, "copying file"), "error"))
     });
   }
   menu.replaceChildren(

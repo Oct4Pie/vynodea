@@ -1,6 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
 import { fetchJson } from "./api.js";
 import { badge, detail, p } from "./dom.js";
-import { errorMessage, statusBadgeClass } from "./format.js";
+import { friendlyErrorMessage, statusBadgeClass } from "./format.js";
 import { parseGitStatus } from "./gitStatus.js";
 import type { JsonRecord } from "./types.js";
 
@@ -23,8 +24,8 @@ export async function renderGitTab(workspaceId: string, deps: GitTabDeps): Promi
       detail("Total Branches", String(branch.branches?.length ?? 0))
     );
   } catch (error) {
-    deps.refs.wsGitStatus.replaceChildren(p("empty", `Error loading git status: ${errorMessage(error)}`));
-    deps.refs.wsGitInfo.replaceChildren(detail("Error", errorMessage(error)));
+    deps.refs.wsGitStatus.replaceChildren(p("empty", `Error loading git status: ${friendlyErrorMessage(error, "git status")}`));
+    deps.refs.wsGitInfo.replaceChildren(detail("Error", friendlyErrorMessage(error, "git branch info")));
   }
 }
 

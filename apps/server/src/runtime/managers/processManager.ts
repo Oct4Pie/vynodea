@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import type { ChildProcess } from "node:child_process";

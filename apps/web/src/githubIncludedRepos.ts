@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { actionButton, badge, code, div, empty, emptyState, item, meta, option, row, span, titleLine } from "./dom.js";
 import { filterGithubRepos, normalizeSearchQuery } from "./githubFilters.js";
 import { formatDate } from "./format.js";

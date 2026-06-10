@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { ToastMessage } from "./types";
 
 export function ToastContainer({ toasts }: { toasts: ToastMessage[] }) {
@@ -6,7 +7,7 @@ export function ToastContainer({ toasts }: { toasts: ToastMessage[] }) {
       {toasts.map((t) => (
         <div key={t.id} className={`toast toast-${t.type}`}>
           <span className="toast-icon" aria-hidden="true">
-            {t.type === "success" ? "✓" : t.type === "error" ? "✗" : "ⓘ"}
+            {t.type === "success" ? "✓" : t.type === "error" ? "✗" : t.type === "warning" ? "⚠" : "ⓘ"}
           </span>
           <span>{t.message}</span>
         </div>

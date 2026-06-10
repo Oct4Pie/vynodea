@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import crypto from "node:crypto";

@@ -1,5 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
 // Re-export shared utilities — these are the canonical implementations
-export { formatBytes, errorMessage, pluralize, formatDate } from "@vynodea/shared";
+export { formatBytes, errorMessage, friendlyErrorMessage, pluralize, formatDate } from "@vynodea/shared";
 
 // Web-specific formatting that doesn't belong in the shared package
 export function statusTone(status: string): string {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { getTableColumns, getTableName } from "drizzle-orm";
 import {
   githubAppConnections,

@@ -1,10 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
 import { fetchJson, fetchJsonDelete, fetchText, postJson, type JsonBody } from "./api.js";
 import { localMcpUrl, preferredClientUrl, remoteMcpUrl } from "./clientUrls.js";
 import { renderAudit, renderRecentAudit } from "./audit.js";
 import { renderApprovals } from "./approvals.js";
 import { renderWorkspaceDiff } from "./diffViewer.js";
 import { badge, byId, checkIcon, code, detail, div, eventElement, formString, item, linkButton, meta, p, row, span, stat, titleLine } from "./dom.js";
-import { errorMessage, formatBytes, formatDate, pluralize, riskTone, statusBadgeClass, statusTone } from "./format.js";
+import { errorMessage, formatBytes, formatDate, friendlyErrorMessage, pluralize, riskTone, statusBadgeClass, statusTone } from "./format.js";
 import { renderGithubAppConfig } from "./githubAppConfig.js";
 import { setupCloudFromDashboard as runGithubCloudSetup } from "./githubCloudSetup.js";
 import { renderAvailableGithubRepos as renderGithubAvailableRepoPicker } from "./githubAvailableRepos.js";
@@ -402,7 +403,6 @@ function githubAppActionDeps(): githubAppActions.GithubAppActionDeps {
     navigate,
     setStatus,
     confirmAction,
-    errorMessage,
     loadGithubAppConfig,
     githubAvailableRepoDeps
   };
@@ -430,7 +430,6 @@ function githubBranchActionDeps(): githubBranchActions.GithubBranchActionDeps {
     withLoading,
     actionLockKey,
     toast,
-    errorMessage,
     renderGithubRepos
   };
 }
@@ -653,7 +652,7 @@ async function ensureWorkspaceSecrets(workspaceId: string): Promise<void> {
     }
   } catch (error) {
     state.workspaceSecrets[workspaceId] = [];
-    refs.wsSecrets.replaceChildren(p("empty", errorMessage(error)));
+    refs.wsSecrets.replaceChildren(p("empty", friendlyErrorMessage(error, "secrets")));
   }
 }
 
@@ -698,7 +697,7 @@ try {
     const heading = document.createElement("strong");
     heading.textContent = "Something went wrong";
     const message = document.createElement("p");
-    message.textContent = errorMessage(error);
+    message.textContent = friendlyErrorMessage(error, "the dashboard");
     const reloadButton = document.createElement("button");
     reloadButton.type = "button";
     reloadButton.className = "btn-primary";
@@ -729,8 +728,8 @@ async function loadSummary(): Promise<void> {
     );
     updateCopyMcpButton();
   } catch (error) {
-    setStatus(errorMessage(error));
-    toast(errorMessage(error), "error");
+    setStatus(friendlyErrorMessage(error, "server"));
+    toast(friendlyErrorMessage(error, "server"), "error");
   }
 }
 
@@ -846,7 +845,6 @@ function renderWorkspaceDetail() {
 
   // Connections tab: GitHub source
   renderWsGithubSource(workspace, workspacePanelDeps(), state.workspaceSourceStatuses?.[workspace.id]);
-  renderWsGithubSource({ ...workspace }, { ...workspacePanelDeps(), refs: { ...refs, wsGithubSource: refs.wsSourceSummary } }, state.workspaceSourceStatuses?.[workspace.id]);
   gitStashActions.renderWorkspaceStashes(workspace, state.workspaceSourceStatuses?.[workspace.id], gitStashDeps());
   void ensureWorkspaceSourceStatus(workspace.id);
 
@@ -866,7 +864,6 @@ async function ensureWorkspaceSourceStatus(workspaceId: string): Promise<void> {
     state.workspaceSourceStatuses[workspaceId] = status;
     if (state.routeWorkspaceId === workspaceId) {
       renderWsGithubSource(workspace, workspacePanelDeps(), status);
-      renderWsGithubSource({ ...workspace }, { ...workspacePanelDeps(), refs: { ...refs, wsGithubSource: refs.wsSourceSummary } }, status);
       gitStashActions.renderWorkspaceStashes(workspace, status, gitStashDeps());
     }
   } catch (error) {
@@ -1011,7 +1008,7 @@ async function ensurePrDraftDetails(draftId: string): Promise<void> {
     state.selectedPrDraft = { id: draftId, loadError: errorMessage(error) };
     state.selectedPrDraftLoadingId = null;
     renderPrDraftDetailPage();
-    toast(errorMessage(error), "error");
+    toast(friendlyErrorMessage(error, "loading PR draft"), "error");
   }
 }
 
@@ -1037,8 +1034,9 @@ async function postAndRefresh(url: string, body: unknown = {}, successMessage = 
     toast(successMessage, "success");
     await loadSummary();
   } catch (error) {
-    setStatus(errorMessage(error));
-    toast(errorMessage(error), "error");
+    const msg = friendlyErrorMessage(error, "server");
+    setStatus(msg);
+    toast(msg, "error");
   }
 }
 

@@ -1,5 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
 import { fetchJson } from "./api.js";
-import { errorMessage } from "./format.js";
+import { friendlyErrorMessage } from "./format.js";
 import type { JsonRecord } from "./types.js";
 
 export interface GithubCloudSetupDeps {
@@ -23,8 +24,8 @@ export async function setupCloudFromDashboard(deps: GithubCloudSetupDeps): Promi
     startCloudSetupPoll(deps);
   } catch (error) {
     popup?.close();
-    deps.toast(errorMessage(error), "error");
-    deps.setStatus(errorMessage(error));
+    deps.toast(friendlyErrorMessage(error, "cloud setup"), "error");
+    deps.setStatus(friendlyErrorMessage(error, "cloud setup"));
   }
 }
 

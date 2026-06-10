@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -74,6 +75,9 @@ async function createLocalOAuthRuntime(config: RuntimeConfig): Promise<OAuthRunt
   const { default: Provider } = (await import("oidc-provider")) as { default: any };
   const { DatabaseSync } = await import("node:sqlite");
   const jwks = await loadOrCreateJwks(config.dataDir);
+  if (!process.env.VYNODEA_OAUTH_COOKIE_KEY) {
+    console.warn("[security] VYNODEA_OAUTH_COOKIE_KEY is not set — using insecure default. Set a random key for production.");
+  }
   const provider = new Provider(config.oauthIssuer, {
     proxy: true,
     jwks,

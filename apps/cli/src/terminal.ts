@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 /**
  * ANSI terminal styling helpers for the Vynodea CLI.
  * Uses raw escape codes — no external dependencies.

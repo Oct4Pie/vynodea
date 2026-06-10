@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { useRef, useState } from "react";
 
 export function CopyButton({ text, label = "Copied!" }: { text: string; label?: string }) {

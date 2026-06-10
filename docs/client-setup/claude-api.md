@@ -11,6 +11,7 @@ Server requirements:
 Hosted Vynodea Cloud setup:
 
 ```bash
+pnpm install && pnpm build
 node apps/cli/dist/index.js login --cloud
 node apps/cli/dist/index.js start --cloud
 ```

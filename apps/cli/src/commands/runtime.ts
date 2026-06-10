@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { Command } from "commander";
 import { execa } from "execa";
 import fs from "node:fs/promises";

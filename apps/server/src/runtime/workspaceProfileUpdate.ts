@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { workspaceProfileUpdateInputSchema } from "@vynodea/shared";
 import type { Workspace } from "@vynodea/shared";
 

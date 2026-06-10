@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { JsonRecord } from "./types.js";
 
 export function normalizeSearchQuery(value: unknown): string[] {

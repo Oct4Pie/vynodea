@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
 import type { AuthStatus, Route, RuntimeListItem } from "./shared";
 import { Navigation, MobileNav } from "./Navigation";

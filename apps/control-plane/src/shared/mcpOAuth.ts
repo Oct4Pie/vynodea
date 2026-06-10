@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
 import { DEFAULT_AI_SCOPES } from "@vynodea/shared";
 import { supportsGitHubAuth, supportsPasswordAuth } from "./auth.js";

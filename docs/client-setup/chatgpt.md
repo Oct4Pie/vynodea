@@ -5,6 +5,7 @@ Use remote Streamable HTTP with OAuth enabled. Hosted Vynodea Cloud runtimes use
 Hosted Vynodea Cloud setup:
 
 ```bash
+pnpm install && pnpm build
 node apps/cli/dist/index.js login --cloud
 node apps/cli/dist/index.js start --cloud
 ```
