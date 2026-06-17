@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
-import type { RuntimeSummary, Workspace } from "@/lib/types";
+import type { RuntimeSummary, Workspace } from "@/lib/api";
 import type { Screen } from "@/App";
 
 interface OverviewProps {
@@ -164,19 +164,7 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
 }
 
 function ClientSetupCards({ summary }: { summary: RuntimeSummary | null }) {
-  const localMcp = summary?.clientUrls?.mcpLocal ?? "http://127.0.0.1:3939/mcp";
-  const remoteMcp = summary?.clientUrls?.mcpRemote;
-  const stdioConfig = JSON.stringify({ command: "vynodea", args: ["mcp", "--stdio"] }, null, 2);
-  const cursorConfig = JSON.stringify({ mcpServers: { vynodea: { command: "vynodea", args: ["mcp", "--stdio"] } } }, null, 2);
-  const chatGptSnippet = remoteMcp ?? "vynodea login --cloud\nvynodea start --cloud";
-  const httpSnippet = remoteMcp ?? localMcp;
-  const cards = [
-    { title: "Claude", mode: "stdio", value: stdioConfig },
-    { title: "ChatGPT", mode: remoteMcp ? "remote OAuth" : "cloud setup", value: chatGptSnippet },
-    { title: "Cursor", mode: "stdio", value: cursorConfig },
-    { title: "Gemini CLI", mode: "HTTP MCP", value: httpSnippet },
-    { title: "stdio clients", mode: "command", value: "vynodea mcp --stdio" }
-  ];
+  const cards = summary?.clientSetup ?? [];
 
   return (
     <div className="space-y-3">

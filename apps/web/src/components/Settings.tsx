@@ -12,14 +12,28 @@ import { Separator } from "@/components/ui/separator";
 import { Input } from "@/components/ui/input";
 import { GithubIcon } from "@/components/icons";
 import { api, apiJson } from "@/lib/api";
-import type { RuntimeConfig, CloudProfile } from "@/lib/types";
+import type {
+  GeneralConfig,
+  GitHubStatus,
+  RuntimeConfig,
+  RuntimeImagePreset,
+  RuntimeOrphanResource,
+  RuntimeOrphanResources,
+  SetupCache,
+  SetupPackagePreset,
+  SetupScriptTemplate
+} from "@/lib/api";
 
 type SettingsTab = "general" | "cloud" | "github" | "runtime" | "security";
 
-interface SettingsProps { darkMode: boolean; onToggleDarkMode: () => void; }
+interface SettingsProps { initialTab?: string | null; darkMode: boolean; onToggleDarkMode: () => void; }
 
-export function Settings({ darkMode, onToggleDarkMode }: SettingsProps) {
-  const [tab, setTab] = useState<SettingsTab>("general");
+function isSettingsTab(value: string | null | undefined): value is SettingsTab {
+  return value === "general" || value === "cloud" || value === "github" || value === "runtime" || value === "security";
+}
+
+export function Settings({ initialTab, darkMode, onToggleDarkMode }: SettingsProps) {
+  const [tab, setTab] = useState<SettingsTab>(isSettingsTab(initialTab) ? initialTab : "general");
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -29,6 +43,10 @@ export function Settings({ darkMode, onToggleDarkMode }: SettingsProps) {
       finally { setLoading(false); }
     })();
   }, []);
+
+  useEffect(() => {
+    if (isSettingsTab(initialTab)) setTab(initialTab);
+  }, [initialTab]);
 
   if (loading) return <div className="space-y-4 p-1"><Skeleton className="h-8 w-40" /><div className="flex gap-6"><Skeleton className="h-64 w-40" /><Skeleton className="h-64 flex-1" /></div></div>;
 
@@ -67,13 +85,13 @@ function Row({ label, value, mono, children }: { label: string; value?: string |
 
 function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeConfig | null; darkMode: boolean; onToggleDarkMode: () => void }) {
   const [branchFormat, setBranchFormat] = useState("vynodea/{name}");
-  const [diffDisplay, setDiffDisplay] = useState("unified");
+  const [diffDisplay, setDiffDisplay] = useState<GeneralConfig["diffDisplay"]>("unified");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     void (async () => {
       try {
-        const g = await apiJson<{ branchFormat?: string; diffDisplay?: string }>(api.api.config.general.$get());
+        const g = await apiJson<GeneralConfig>(api.api.config.general.$get());
         if (g.branchFormat) setBranchFormat(g.branchFormat);
         if (g.diffDisplay) setDiffDisplay(g.diffDisplay);
       } catch { /* */ }
@@ -92,7 +110,7 @@ function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeCon
     <div><h3 className="text-lg font-semibold">General</h3><p className="text-sm text-muted-foreground">Appearance, runtime, and agent behavior settings.</p></div>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2">{darkMode ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}Appearance</CardTitle><CardDescription>Toggle between light and dark mode.</CardDescription></CardHeader><CardContent><div className="flex items-center justify-between"><span className="text-sm">Theme</span><Button variant="outline" size="sm" onClick={onToggleDarkMode}>Switch to {darkMode ? "light" : "dark"}</Button></div></CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><GitBranch className="h-4 w-4" />Branch format</CardTitle><CardDescription>Template for workspace branch names. Available variables: &#123;name&#125;, &#123;date&#125;, &#123;time&#125;.</CardDescription></CardHeader><CardContent className="space-y-3"><div className="flex gap-2"><Input value={branchFormat} onChange={e => setBranchFormat(e.target.value)} className="max-w-xs font-mono text-sm" placeholder="vynodea/{name}" /><Button size="sm" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button></div><p className="text-xs text-muted-foreground">Example: <code className="bg-muted px-1 rounded text-xs">vynodea/unit-tests</code></p></CardContent></Card>
-    <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><FileDiff className="h-4 w-4" />Diff display</CardTitle><CardDescription>How diffs appear in the Git and PR Drafts tabs.</CardDescription></CardHeader><CardContent><select value={diffDisplay} onChange={e => setDiffDisplay(e.target.value)} className="rounded-md border bg-background px-3 py-1.5 text-sm"><option value="unified">Unified</option><option value="split">Split</option></select></CardContent></Card>
+    <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><FileDiff className="h-4 w-4" />Diff display</CardTitle><CardDescription>How diffs appear in the Git tab.</CardDescription></CardHeader><CardContent className="flex items-center gap-2"><select value={diffDisplay} onChange={e => setDiffDisplay(e.target.value as GeneralConfig["diffDisplay"])} className="rounded-md border bg-background px-3 py-1.5 text-sm"><option value="unified">Unified</option><option value="split">Split</option></select><Button size="sm" variant="outline" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button></CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Server className="h-4 w-4" />Runtime</CardTitle><CardDescription>Server bind address and public URL.</CardDescription></CardHeader><CardContent className="space-y-3"><Row label="Data directory" value={config?.dataDir} mono /><Row label="Listen address" value={`${config?.httpHost}:${config?.httpPort}`} mono /><Row label="Public URL" value={config?.publicUrl} mono /><Row label="OAuth"><Badge variant={config?.oauthEnabled ? "success" : "secondary"}>{config?.oauthEnabled ? `Enabled (${config?.oauthMode})` : "Disabled"}</Badge></Row></CardContent></Card>
   </div>;
 }
@@ -122,13 +140,13 @@ function CloudTab({ config }: { config: RuntimeConfig | null }) {
 // ─── GitHub ──────────────────────────────────────────────────────────────────
 
 function GitHubTab({ config }: { config: RuntimeConfig | null }) {
-  const [status, setStatus] = useState<Record<string, unknown> | null>(null);
+  const [status, setStatus] = useState<GitHubStatus | null>(null);
   const [appId, setAppId] = useState(""); const [privateKey, setPrivateKey] = useState("");
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => { void (async () => { try { setStatus(await apiJson<Record<string, unknown>>(api.api.github.status.$get())); } catch { /* */ } })(); }, []);
+  useEffect(() => { void (async () => { try { setStatus(await apiJson<GitHubStatus>(api.api.github.status.$get())); } catch { /* */ } })(); }, []);
 
-  async function saveConfig() { if (!appId && !privateKey) return; setSaving(true); try { await apiJson<unknown>(api.api.github["app-config"].$post({ json: { appId: appId || undefined, privateKey: privateKey || undefined } })); setStatus(await apiJson<Record<string, unknown>>(api.api.github.status.$get())); setAppId(""); setPrivateKey(""); } catch { /* */ } finally { setSaving(false); } }
+  async function saveConfig() { if (!appId && !privateKey) return; setSaving(true); try { await apiJson<unknown>(api.api.github["app-config"].$post({ json: { appId: appId || undefined, privateKey: privateKey || undefined } })); setStatus(await apiJson<GitHubStatus>(api.api.github.status.$get())); setAppId(""); setPrivateKey(""); } catch { /* */ } finally { setSaving(false); } }
 
   const localConfigured = Boolean(status?.appConfigured);
   const cloudGithub = config?.cloudProfile?.githubConfigured;
@@ -138,9 +156,9 @@ function GitHubTab({ config }: { config: RuntimeConfig | null }) {
     <div><h3 className="text-lg font-semibold">GitHub</h3><p className="text-sm text-muted-foreground">Configure the GitHub App for PR drafts and repository sync.</p></div>
     <Card><CardHeader><div className="flex items-center justify-between"><div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10"><GithubIcon className="h-5 w-5 text-primary" /></div><div><CardTitle className="text-base">GitHub App</CardTitle><CardDescription>{localConfigured ? "Local GitHub App configured." : "Install a GitHub App for PR drafts and branch management."}</CardDescription></div></div><Badge variant={localConfigured ? "success" : "secondary"}>{localConfigured ? "Configured" : "Not configured"}</Badge></div></CardHeader>
       <CardContent className="space-y-4">
-        {!localConfigured && <><Separator /><div className="space-y-3"><Row label="Mode" value={status?.mode as string} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{(status?.createsRemotePr as boolean) ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">Local drafts stay on your machine. Configure a GitHub App to push PRs to GitHub.</p></div><Separator /><div className="space-y-3"><p className="text-sm font-medium">Configure manually</p><Input placeholder="GitHub App ID" value={appId} onChange={e => setAppId(e.target.value)} className="max-w-xs" /><Input placeholder="Private key path or value" value={privateKey} onChange={e => setPrivateKey(e.target.value)} className="max-w-sm" /><Button size="sm" onClick={saveConfig} disabled={saving || (!appId && !privateKey)}>{saving ? "Saving..." : "Save configuration"}</Button></div></>}
-        {localConfigured && <><Separator /><div className="space-y-3 text-sm"><Row label="Mode" value={status?.mode as string} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{(status?.createsRemotePr as boolean) ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">Configure a GitHub App above to enable pushing PRs to GitHub.</p></div></>}
-        {installUrl && <><Separator /><Button variant="outline" size="sm" asChild><a href={installUrl as string} target="_blank" rel="noopener noreferrer"><Globe className="h-4 w-4 mr-2" />Install GitHub App</a></Button></>}
+        {!localConfigured && <><Separator /><div className="space-y-3"><Row label="Mode" value={status?.mode} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">Local drafts stay on your machine. Configure a GitHub App to push PRs to GitHub.</p></div><Separator /><div className="space-y-3"><p className="text-sm font-medium">Configure manually</p><Input placeholder="GitHub App ID" value={appId} onChange={e => setAppId(e.target.value)} className="max-w-xs" /><Input placeholder="Private key path or value" value={privateKey} onChange={e => setPrivateKey(e.target.value)} className="max-w-sm" /><Button size="sm" onClick={saveConfig} disabled={saving || (!appId && !privateKey)}>{saving ? "Saving..." : "Save configuration"}</Button></div></>}
+        {localConfigured && <><Separator /><div className="space-y-3 text-sm"><Row label="Mode" value={status?.mode} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">{status?.createsRemotePr ? "GitHub App publishing is enabled for PR drafts." : "Saved configuration exists, but PR publishing still needs valid GitHub App credentials."}</p></div></>}
+        {installUrl && <><Separator /><Button variant="outline" size="sm" asChild><a href={installUrl} target="_blank" rel="noopener noreferrer"><Globe className="h-4 w-4 mr-2" />Install GitHub App</a></Button></>}
       </CardContent></Card>
     {cloudGithub && <Card><CardHeader><div className="flex items-center justify-between"><div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10"><Globe className="h-5 w-5 text-primary" /></div><div><CardTitle className="text-base">Cloud GitHub App</CardTitle><CardDescription>Vynodea Cloud hosted GitHub integration.</CardDescription></div></div><Badge variant="success">Available</Badge></div></CardHeader>{config?.cloudProfile?.githubInstallUrl && <CardContent><Separator className="mb-4" /><Button variant="outline" size="sm" asChild><a href={config.cloudProfile.githubInstallUrl} target="_blank" rel="noopener noreferrer"><Globe className="h-4 w-4 mr-2" />Install Cloud GitHub App</a></Button></CardContent>}</Card>}
   </div>;
@@ -167,37 +185,37 @@ function RuntimeTab() {
 }
 
 function ImagePresets() {
-  const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
+  const [items, setItems] = useState<RuntimeImagePreset[]>([]);
   const [loading, setLoading] = useState(true);
-  useEffect(() => { void (async () => { try { setItems(await apiJson<Array<Record<string, unknown>>>(api.api["runtime-image-presets"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
+  useEffect(() => { void (async () => { try { setItems(await apiJson<RuntimeImagePreset[]>(api.api["runtime-image-presets"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
   if (loading) return <Skeleton className="h-32 w-full" />;
   return <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Image className="h-4 w-4" />Docker image presets</CardTitle><CardDescription>Available base images for workspace runtimes.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-muted-foreground py-4 text-center">No image presets configured.</p> : <div className="space-y-1">{items.map((item, i) => <div key={i} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"><div className="flex items-center gap-2"><Image className="h-3.5 w-3.5 text-muted-foreground" /><span className="font-medium">{String(item.label ?? item.name ?? "")}</span></div><div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">{String(item.description ?? "")}</span><code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded">{String(item.image ?? "")}</code></div></div>)}</div>}</CardContent></Card>;
 }
 
 function PackagePresets() {
-  const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
+  const [items, setItems] = useState<SetupPackagePreset[]>([]);
   const [loading, setLoading] = useState(true);
-  useEffect(() => { void (async () => { try { setItems(await apiJson<Array<Record<string, unknown>>>(api.api["setup-package-presets"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
+  useEffect(() => { void (async () => { try { setItems(await apiJson<SetupPackagePreset[]>(api.api["setup-package-presets"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
   if (loading) return <Skeleton className="h-32 w-full" />;
-  return <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Package className="h-4 w-4" />Package presets</CardTitle><CardDescription>Pre-configured package groups for workspace setup.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-muted-foreground py-4 text-center">No package presets configured.</p> : <div className="space-y-3">{items.map((item, i) => <div key={i} className="rounded-md border p-3 text-sm"><div className="flex items-center justify-between mb-1.5"><span className="font-medium">{String(item.label ?? item.name ?? "")}</span><Badge variant="outline" className="text-[10px]">{(item as { packages?: string[] }).packages?.length ?? 0} packages</Badge></div><p className="text-xs text-muted-foreground mb-2">{String(item.description ?? "")}</p><div className="flex flex-wrap gap-1">{((item as { packages?: string[] }).packages ?? []).map((p: string) => <Badge key={p} variant="secondary" className="text-[10px] font-mono">{p}</Badge>)}</div></div>)}</div>}</CardContent></Card>;
+  return <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Package className="h-4 w-4" />Package presets</CardTitle><CardDescription>Pre-configured package groups for workspace setup.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-muted-foreground py-4 text-center">No package presets configured.</p> : <div className="space-y-3">{items.map((item, i) => <div key={i} className="rounded-md border p-3 text-sm"><div className="flex items-center justify-between mb-1.5"><span className="font-medium">{item.label}</span><Badge variant="outline" className="text-[10px]">{item.packages.length} packages</Badge></div><p className="text-xs text-muted-foreground mb-2">{item.description}</p><div className="flex flex-wrap gap-1">{item.packages.map((p) => <Badge key={p} variant="secondary" className="text-[10px] font-mono">{p}</Badge>)}</div></div>)}</div>}</CardContent></Card>;
 }
 
 function ScriptTemplates() {
-  const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
+  const [items, setItems] = useState<SetupScriptTemplate[]>([]);
   const [loading, setLoading] = useState(true);
-  useEffect(() => { void (async () => { try { setItems(await apiJson<Array<Record<string, unknown>>>(api.api["setup-script-templates"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
+  useEffect(() => { void (async () => { try { setItems(await apiJson<SetupScriptTemplate[]>(api.api["setup-script-templates"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
   if (loading) return <Skeleton className="h-32 w-full" />;
   return <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Server className="h-4 w-4" />Setup script templates</CardTitle><CardDescription>Pre-written initialization scripts for workspaces.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-muted-foreground py-4 text-center">No script templates configured.</p> : <div className="space-y-3">{items.map((item, i) => <div key={i} className="rounded-md border p-3 text-sm"><div className="flex items-center justify-between mb-1.5"><span className="font-medium">{String(item.label ?? item.name ?? "")}</span></div><p className="text-xs text-muted-foreground mb-2">{String(item.description ?? "")}</p><pre className="text-xs font-mono bg-muted/30 rounded p-2 overflow-auto max-h-32 whitespace-pre-wrap">{String(item.script ?? "")}</pre></div>)}</div>}</CardContent></Card>;
 }
 
 function SetupCaches() {
-  const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
+  const [items, setItems] = useState<SetupCache[]>([]);
   const [loading, setLoading] = useState(true);
   const [pruning, setPruning] = useState(false);
   const load = async () => {
     setLoading(true);
     try {
-      setItems(await apiJson<Array<Record<string, unknown>>>(api.api["setup-caches"].$get()));
+      setItems(await apiJson<SetupCache[]>(api.api["setup-caches"].$get()));
     } catch {
       /* ignore transient settings-panel failures */
     } finally {
@@ -211,14 +229,14 @@ function SetupCaches() {
 }
 
 function OrphanResources() {
-  const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
+  const [items, setItems] = useState<RuntimeOrphanResource[]>([]);
   const [loading, setLoading] = useState(true);
   const [pruning, setPruning] = useState(false);
   const load = async () => {
     setLoading(true);
     try {
-      const data = await apiJson<Array<Record<string, unknown>>>(api.api["runtime-orphans"].$get());
-      setItems((data as { resources?: Array<Record<string, unknown>> })?.resources ?? []);
+      const data = await apiJson<RuntimeOrphanResources>(api.api["runtime-orphans"].$get());
+      setItems(data.resources);
     } catch {
       /* ignore transient settings-panel failures */
     } finally {
@@ -302,7 +320,7 @@ function SecurityTab({ config }: { config: RuntimeConfig | null }) {
         <div className="space-y-2">
           <label className="text-sm font-medium">Risk threshold</label>
           <div className="flex gap-2 items-center">
-            <select value={threshold} onChange={e => setThreshold(e.target.value)} className="rounded-md border bg-background px-3 py-1.5 text-sm">
+            <select value={threshold} onChange={e => setThreshold(e.target.value as RuntimeConfig["approvalRiskThreshold"])} className="rounded-md border bg-background px-3 py-1.5 text-sm">
               <option value="never">Never require approval</option>
               <option value="blocked">Block all risky tools</option>
               <option value="high">High risk only</option>

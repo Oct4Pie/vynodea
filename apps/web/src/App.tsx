@@ -9,7 +9,7 @@ import { Audit } from "./components/Audit";
 import { Settings } from "./components/Settings";
 import { useToast } from "./components/ui/toast";
 import { api, apiJson } from "./lib/api";
-import type { RuntimeSummary, Workspace } from "./lib/types";
+import type { RuntimeSummary, Workspace } from "./lib/api";
 
 export type Screen = "overview" | "workspaces" | "workspace-detail" | "github" | "audit" | "settings";
 
@@ -95,7 +95,7 @@ export function App() {
       case "audit":
         return <Audit />;
       case "settings":
-        return <Settings darkMode={darkMode} onToggleDarkMode={() => setDarkMode((v) => !v)} />;
+        return <Settings initialTab={workspaceId} darkMode={darkMode} onToggleDarkMode={() => setDarkMode((v) => !v)} />;
       default:
         return <Overview summary={summary} workspaces={workspaces} loading={loading} onNavigate={navigate} />;
     }

@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { api, apiJson } from "@/lib/api";
-import type { Workspace, GitHubRepo } from "@/lib/types";
+import type { GitHubBranchesResponse, GitHubRepo, RuntimeImagePreset, SetupPackagePreset, Workspace } from "@/lib/api";
 import type { Screen } from "@/App";
 
 interface WorkspacesProps {
@@ -90,10 +90,10 @@ export function Workspaces({ workspaces, loading, onRefresh, onNavigate }: Works
                   <div className="min-w-0">
                     <p className="font-medium text-sm truncate">{ws.name}</p>
                     <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-                      {ws.sourceRepo && (
+                      {ws.source && (
                         <>
                           <Globe className="h-3 w-3" />
-                          <span className="font-mono truncate">{ws.sourceRepo}</span>
+                          <span className="font-mono truncate">{ws.source.fullName}</span>
                         </>
                       )}
                       {ws.createdAt && <span>{new Date(ws.createdAt).toLocaleDateString()}</span>}
@@ -122,9 +122,9 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
   const [selectedRepo, setSelectedRepo] = useState("");
   const [selectedBranch, setSelectedBranch] = useState("");
   const [branches, setBranches] = useState<string[]>([]);
-  const [images, setImages] = useState<Array<Record<string, unknown>>>([]);
+  const [images, setImages] = useState<RuntimeImagePreset[]>([]);
   const [selectedImage, setSelectedImage] = useState("");
-  const [packages, setPackages] = useState<Array<Record<string, unknown>>>([]);
+  const [packages, setPackages] = useState<SetupPackagePreset[]>([]);
   const [selectedPackagePreset, setSelectedPackagePreset] = useState("");
   const [networkPolicy, setNetworkPolicy] = useState("dev");
   const [setupScript, setSetupScript] = useState("");
@@ -137,8 +137,8 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
   useEffect(() => {
     void (async () => {
       try { setRepos(await apiJson<GitHubRepo[]>(api.api.github.repos.$get())); } catch { /* */ }
-      try { setImages(await apiJson<Array<Record<string, unknown>>>(api.api["runtime-image-presets"].$get())); } catch { /* */ }
-      try { setPackages(await apiJson<Array<Record<string, unknown>>>(api.api["setup-package-presets"].$get())); } catch { /* */ }
+      try { setImages(await apiJson<RuntimeImagePreset[]>(api.api["runtime-image-presets"].$get())); } catch { /* */ }
+      try { setPackages(await apiJson<SetupPackagePreset[]>(api.api["setup-package-presets"].$get())); } catch { /* */ }
     })();
   }, []);
 
@@ -146,7 +146,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
     if (!selectedRepo) { setBranches([]); return; }
     void (async () => {
       try {
-        const data = await apiJson<{ branches: Array<{ name: string }> }>(api.api.github.repos[":fullName"].branches.$get({ param: { fullName: selectedRepo } }));
+        const data = await apiJson<GitHubBranchesResponse>(api.api.github.repos[":fullName"].branches.$get({ param: { fullName: selectedRepo } }));
         setBranches((data.branches ?? []).map(b => b.name));
       } catch { setBranches([]); }
     })();
@@ -180,7 +180,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
           json: {
             runtimeImage: selectedImage || undefined,
             networkPolicy: networkPolicy !== "dev" ? networkPolicy as "dev" | "open" | "deps" | "offline" : undefined,
-            setupPackages: selectedPackagePreset ? [selectedPackagePreset] : undefined
+            setupPackagePresets: selectedPackagePreset ? [selectedPackagePreset] : undefined
           }
         }));
       }
@@ -323,7 +323,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
                   <option value="">None</option>
                   {packages.map((pkg, i) => (
                     <option key={i} value={String(pkg.name ?? "")}>
-                      {String(pkg.label ?? pkg.name ?? "")} ({(pkg as { packages?: string[] }).packages?.length ?? 0} packages)
+                      {pkg.label} ({pkg.packages.length} packages)
                     </option>
                   ))}
                 </select>

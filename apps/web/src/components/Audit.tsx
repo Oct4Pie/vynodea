@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, apiJson } from "@/lib/api";
-import type { AuditEntry } from "@/lib/types";
+import type { AuditEntry } from "@/lib/api";
 
 export function Audit() {
   const [entries, setEntries] = useState<AuditEntry[]>([]);

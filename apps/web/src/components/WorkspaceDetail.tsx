@@ -7,11 +7,23 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GithubIcon } from "@/components/icons";
+import { DiffBlock } from "@/components/workspace/DiffBlock";
 import { FilesTab } from "@/components/workspace/FilesTab";
 import { TasksTab } from "@/components/workspace/TasksTab";
 import { useActionLock } from "@/hooks/use-action-lock";
 import { api, apiJson, apiText } from "@/lib/api";
-import type { Workspace, WorkspaceService, WorkspaceProcess, PrDraft } from "@/lib/types";
+import type {
+  DependencyDetection,
+  ExecResult,
+  GeneralConfig,
+  GitBranchResponse,
+  PrDraft,
+  PreviewRecord,
+  Workspace,
+  WorkspaceLogResponse,
+  WorkspaceProcess,
+  WorkspaceService
+} from "@/lib/api";
 import type { Screen } from "@/App";
 
 type Tab = "overview" | "services" | "dependencies" | "git" | "pr-drafts" | "previews" | "logs" | "tasks" | "files";
@@ -44,14 +56,14 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
     setLoadingDetail(true);
     try {
       const [s, p, gs, gb, gd, pr, sl, ml] = await Promise.all([
-        apiJson<WorkspaceService[]>(api.api.workspaces[":id"].services.$get({ param: { id: workspaceId } })).catch(() => []),
+        apiJson<WorkspaceService[]>(api.api.services.$get({ query: { workspaceId } })).catch(() => []),
         apiJson<WorkspaceProcess[]>(api.api.processes.$get({ query: { workspaceId } })).catch(() => []),
         apiText(api.api.workspaces[":id"]["git-status"].$get({ param: { id: workspaceId } })).catch(() => ""),
-        apiJson<{ current: string | null }>(api.api.workspaces[":id"]["git-branch"].$get({ param: { id: workspaceId } })).catch(() => ({ current: null })),
+        apiJson<GitBranchResponse>(api.api.workspaces[":id"]["git-branch"].$get({ param: { id: workspaceId } })).catch(() => ({ current: null, branches: [], detached: false })),
         apiText(api.api.workspaces[":id"].diff.$get({ param: { id: workspaceId } })).catch(() => ""),
         apiJson<PrDraft[]>(api.api["pr-drafts"].$get({ query: { workspaceId } })).catch(() => []),
-        apiJson<{ content: string }>(api.api.workspaces[":id"].setup.log.$get({ param: { id: workspaceId } })).catch(() => ({ content: "" })),
-        apiJson<{ content: string }>(api.api.workspaces[":id"].maintenance.log.$get({ param: { id: workspaceId } })).catch(() => ({ content: "" })),
+        apiJson<WorkspaceLogResponse>(api.api.workspaces[":id"].setup.log.$get({ param: { id: workspaceId } })).catch(() => ({ workspaceId, content: "" })),
+        apiJson<WorkspaceLogResponse>(api.api.workspaces[":id"].maintenance.log.$get({ param: { id: workspaceId } })).catch(() => ({ workspaceId, content: "" })),
       ]);
       setServices(s);
       setProcesses(p);
@@ -98,11 +110,11 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
                   <span className="font-mono">{gitBranch}</span>
                 </>
               )}
-              {ws.sourceRepo && (
+              {ws.source && (
                 <>
                   <span>·</span>
                   <GithubIcon className="h-3 w-3" />
-                  <span className="font-mono">{ws.sourceRepo}</span>
+                  <span className="font-mono">{ws.source.fullName}</span>
                 </>
               )}
             </div>
@@ -211,7 +223,7 @@ function OverviewTab({ ws, services, processes }: { ws: Workspace; services: Wor
       </Card>
 
       {/* Source info */}
-      {ws.sourceRepo && (
+      {ws.source && (
         <Card className="col-span-2">
           <CardHeader className="pb-2">
             <CardTitle className="text-sm flex items-center gap-2">
@@ -220,9 +232,9 @@ function OverviewTab({ ws, services, processes }: { ws: Workspace; services: Wor
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
-            <DetailRow label="Repository" value={ws.sourceRepo} mono />
-            <DetailRow label="Branch" value={ws.sourceBranch} mono />
-            <DetailRow label="Type" value={ws.sourceType} />
+            <DetailRow label="Repository" value={ws.source.fullName} mono />
+            <DetailRow label="Branch" value={ws.source.targetBranch} mono />
+            <DetailRow label="Type" value={ws.source.kind} />
           </CardContent>
         </Card>
       )}
@@ -268,7 +280,7 @@ function ServicesTab({ services, processes, loading }: { services: WorkspaceServ
                   <span className="font-medium">{svc.name}</span>
                 </div>
                 <span className="text-xs text-muted-foreground font-mono">
-                  {svc.ports?.map(p => `${p.internal}${p.external ? `:${p.external}` : ""}`).join(", ")}
+                  {svc.ports?.map(p => `${p.containerPort}${p.hostPort ? `:${p.hostPort}` : ""}`).join(", ")}
                 </span>
               </div>
             ))}
@@ -286,9 +298,8 @@ function ServicesTab({ services, processes, loading }: { services: WorkspaceServ
               <div key={proc.id} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm">
                 <div className="flex items-center gap-2 min-w-0">
                   <Badge variant={proc.status === "running" ? "success" : "secondary"} className="text-[10px] shrink-0">{proc.status}</Badge>
-                  <span className="font-mono font-medium truncate">{proc.command}</span>
+                  <span className="font-mono font-medium truncate">{proc.cmd}</span>
                 </div>
-                {proc.pid && <span className="text-xs text-muted-foreground shrink-0 ml-2">PID {proc.pid}</span>}
               </div>
             ))}
           </CardContent>
@@ -309,6 +320,18 @@ function GitTab({ workspaceId, gitStatus, gitDiff, loading, onRefresh, toastErro
   const [creating, setCreating] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [diffDisplay, setDiffDisplay] = useState<GeneralConfig["diffDisplay"]>("unified");
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const general = await apiJson<GeneralConfig>(api.api.config.general.$get());
+        setDiffDisplay(general.diffDisplay);
+      } catch {
+        setDiffDisplay("unified");
+      }
+    })();
+  }, []);
 
   async function createDraftFromDiff() {
     if (!prTitle) return;
@@ -452,9 +475,7 @@ function GitTab({ workspaceId, gitStatus, gitDiff, loading, onRefresh, toastErro
               <CardTitle className="text-sm">Diff</CardTitle>
             </CardHeader>
             <CardContent>
-              <pre className="text-xs font-mono bg-muted/30 rounded-md p-3 overflow-auto max-h-[60vh] whitespace-pre-wrap">
-                {gitDiff.substring(0, 50000) || "No changes."}
-              </pre>
+              <DiffBlock diff={gitDiff} display={diffDisplay} />
             </CardContent>
           </Card>
         ) : totalChanges === 0 ? (
@@ -736,7 +757,7 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const d = await apiJson<{ packageManager: string; evidence: string[]; availableOnPath: boolean; recommendedCommand?: string; scripts?: string[] }>(api.api.workspaces[":id"].dependencies.$get({ param: { id: workspaceId } }));
+      const d = await apiJson<DependencyDetection>(api.api.workspaces[":id"].dependencies.$get({ param: { id: workspaceId } }));
       setDeps(d);
     } catch (e) { toastError(e, "dependencies"); setDeps(null); }
     finally { setLoading(false); }
@@ -748,7 +769,7 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
     setInstalling(true);
     setScriptOutput("");
     try {
-      const r = await apiJson<{ stdout: string; stderr: string; exitCode: number }>(api.api.workspaces[":id"].dependencies.install.$post({ param: { id: workspaceId }, json: {} }));
+      const r = await apiJson<ExecResult>(api.api.workspaces[":id"].dependencies.install.$post({ param: { id: workspaceId }, json: {} }));
       setScriptOutput(r.stdout + (r.stderr ? "\n" + r.stderr : ""));
       await load();
     } catch (e: unknown) { setScriptOutput(String(e)); toastError(e, "installing dependencies"); }
@@ -760,19 +781,20 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
     setAdding(true);
     setScriptOutput("");
     try {
-      const r = await apiJson<{ stdout: string; stderr: string; exitCode: number }>(api.api.workspaces[":id"].dependencies.add.$post({ param: { id: workspaceId }, json: { name: pkgName } }));
+      const r = await apiJson<ExecResult>(api.api.workspaces[":id"].dependencies.add.$post({ param: { id: workspaceId }, json: { name: pkgName } }));
       setScriptOutput(r.stdout + (r.stderr ? "\n" + r.stderr : ""));
       setPkgName("");
     } catch (e: unknown) { setScriptOutput(String(e)); toastError(e, "adding dependency"); }
     finally { setAdding(false); }
   }
 
-  async function doRunScript() {
-    if (!scriptName) return;
+  async function doRunScript(selectedScript = scriptName) {
+    if (!selectedScript) return;
     setRunningScript(true);
+    setScriptName(selectedScript);
     setScriptOutput("");
     try {
-      const r = await apiJson<{ stdout: string; stderr: string; exitCode: number }>(api.api.workspaces[":id"].scripts.run.$post({ param: { id: workspaceId }, json: { script: scriptName } }));
+      const r = await apiJson<ExecResult>(api.api.workspaces[":id"].scripts.run.$post({ param: { id: workspaceId }, json: { script: selectedScript } }));
       setScriptOutput(r.stdout + (r.stderr ? "\n" + r.stderr : ""));
     } catch (e: unknown) { setScriptOutput(String(e)); toastError(e, "running script"); }
     finally { setRunningScript(false); }
@@ -869,7 +891,7 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
                   <button
                     key={s}
                     type="button"
-                    onClick={() => { setScriptName(s); setTimeout(() => doRunScript, 0); }}
+                    onClick={() => { void doRunScript(s); }}
                     className="flex items-center justify-between w-full rounded px-2 py-1 text-xs font-mono hover:bg-muted/50 transition-colors text-left"
                   >
                     <span className="truncate">{s}</span>
@@ -878,7 +900,7 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
                 ))}
               </div>
               {scriptName && (
-                <Button size="sm" onClick={doRunScript} disabled={runningScript} className="w-full mt-2">
+                <Button size="sm" onClick={() => { void doRunScript(); }} disabled={runningScript} className="w-full mt-2">
                   {runningScript ? "Running..." : `Run ${scriptName}`}
                 </Button>
               )}
@@ -893,7 +915,6 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
 // ─── Previews Tab ───────────────────────────────────────────────────────────
 
 function PreviewsTab({ workspaceId, toastError }: { workspaceId: string; toastError: (error: unknown, context?: string) => void }) {
-  type PreviewRecord = { id?: string; port?: string | number; status?: string; url?: string };
   const [previews, setPreviews] = useState<PreviewRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [port, setPort] = useState("");

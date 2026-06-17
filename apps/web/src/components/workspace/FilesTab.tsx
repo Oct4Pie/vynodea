@@ -3,20 +3,15 @@ import { useCallback, useEffect, useState } from "react";
 import { FileText, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-
-interface FileEntry {
-  name: string;
-  path: string;
-  size: number;
-  isDirectory: boolean;
-}
+import { dashboardFetch } from "@/lib/api";
+import type { WorkspaceFileEntry, WorkspaceFilesResponse } from "@/lib/api";
 
 interface FilesTabProps {
   workspaceId: string;
 }
 
 export function FilesTab({ workspaceId }: FilesTabProps) {
-  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [files, setFiles] = useState<WorkspaceFileEntry[]>([]);
   const [currentPath, setCurrentPath] = useState("");
   const [content, setContent] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -28,12 +23,12 @@ export function FilesTab({ workspaceId }: FilesTabProps) {
     setContent(null);
     const path = dirPath || "";
     try {
-      const response = await fetch(`/api/workspaces/${workspaceId}/files/${path}`);
-      const data = await response.json() as { type?: string; entries?: FileEntry[]; content?: string };
-      if (data.entries) {
+      const response = await dashboardFetch(`/api/workspaces/${workspaceId}/files/${path}`);
+      const data = await response.json() as WorkspaceFilesResponse;
+      if (data.type === "directory") {
         setFiles(data.entries);
         setCurrentPath(dirPath);
-      } else if (data.content) {
+      } else {
         setContent(data.content);
       }
     } catch (e) {
@@ -47,9 +42,9 @@ export function FilesTab({ workspaceId }: FilesTabProps) {
     setLoading(true);
     setError("");
     try {
-      const response = await fetch(`/api/workspaces/${workspaceId}/files/${filePath}`);
-      const data = await response.json() as { content?: string };
-      if (data.content) setContent(data.content);
+      const response = await dashboardFetch(`/api/workspaces/${workspaceId}/files/${filePath}`);
+      const data = await response.json() as WorkspaceFilesResponse;
+      if (data.type === "file") setContent(data.content);
     } catch (e) {
       setError(String(e));
     } finally {

@@ -7,17 +7,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, apiJson } from "@/lib/api";
+import type { WorkspaceTask } from "@/lib/api";
 
-type TaskStatus = "all" | "todo" | "in_progress" | "done";
-
-interface Task {
-  id: string;
-  title: string;
-  description?: string;
-  status: string;
-  createdAt: string;
-  completedAt?: string;
-}
+type TaskStatus = "all" | WorkspaceTask["status"];
 
 interface TasksTabProps {
   workspaceId: string;
@@ -25,7 +17,7 @@ interface TasksTabProps {
 }
 
 export function TasksTab({ workspaceId, toastError }: TasksTabProps) {
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const [tasks, setTasks] = useState<WorkspaceTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [newTitle, setNewTitle] = useState("");
   const [creating, setCreating] = useState(false);
@@ -34,7 +26,7 @@ export function TasksTab({ workspaceId, toastError }: TasksTabProps) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setTasks(await apiJson<Task[]>(
+      setTasks(await apiJson<WorkspaceTask[]>(
         api.api.workspaces[":id"].tasks.$get({
           param: { id: workspaceId },
           query: filter !== "all" ? { status: filter } : {} as Record<string, string>

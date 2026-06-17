@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { GithubIcon } from "@/components/icons";
 import { api, apiJson } from "@/lib/api";
-import type { GitHubStatus, GitHubRepo, CloudProfile } from "@/lib/types";
+import type { GitHubStatus, GitHubRepo, CloudProfile } from "@/lib/api";
 
 export function GitHub() {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
@@ -32,8 +32,8 @@ export function GitHub() {
       setRepos(r);
     } catch (e) { console.error("GitHub load error:", e); }
     try {
-      const cloud = await apiJson<CloudProfile>(api.api.cloud.profile.$get());
-      setCloudProfile(cloud.configured ? cloud : null);
+      const response = await api.api.cloud.profile.$get();
+      setCloudProfile(response.ok ? await response.json() as CloudProfile : null);
     } catch { setCloudProfile(null); }
     finally { setLoading(false); }
   }, []);
@@ -130,7 +130,7 @@ export function GitHub() {
             </p>
             <div className="flex items-center gap-1.5">
               <span className="text-muted-foreground">Repo sources:</span>
-              <span className="font-medium">{(status as Record<string, unknown>)?.repoSources as number ?? 0}</span>
+              <span className="font-medium">{status?.repoSources ?? 0}</span>
             </div>
           </div>
           <div className="flex gap-2 mt-4">
@@ -142,7 +142,7 @@ export function GitHub() {
                 </a>
               </Button>
             )}
-            <Button variant="outline" size="sm" onClick={() => window.location.hash = "settings"}>
+            <Button variant="outline" size="sm" onClick={() => window.location.hash = "settings/github"}>
               <Settings className="h-4 w-4 mr-2" />
               Configure
             </Button>

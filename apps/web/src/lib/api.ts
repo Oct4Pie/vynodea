@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { hc } from "hono/client";
-import type { DashboardApi } from "@vynodea/server/admin-api";
-
-type DashboardClient = {
-  // Hono's generated type collapses for the server's mutable route builder.
-  // Keep the escape hatch isolated at the API boundary.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  api: any;
-};
+import { hc, type InferResponseType } from "hono/client";
+import type { DashboardApi, WorkspaceFilesResponse as BackendWorkspaceFilesResponse } from "@vynodea/server/admin-api";
 
 function getAuthToken(): string | null {
   try { return localStorage.getItem("vynodea-auth-token"); } catch { return null; }
@@ -34,10 +27,42 @@ const patchedFetch: typeof fetch = (input, init) => {
   return fetch(input, init);
 };
 
-// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
-export const api = hc<DashboardApi>("/", { fetch: patchedFetch }) as unknown as DashboardClient;
+export const dashboardFetch = patchedFetch;
 
-// Typed helper — response type flows from Hono client inference
+export const api = hc<DashboardApi>("/", { fetch: patchedFetch });
+
+type DashboardRoutes = typeof api.api;
+type WorkspaceRoutes = DashboardRoutes["workspaces"][":id"];
+type GithubRepoRoutes = DashboardRoutes["github"]["repos"][":fullName"];
+
+export type RuntimeSummary = InferResponseType<DashboardRoutes["status"]["$get"]>;
+export type DashboardConfig = InferResponseType<DashboardRoutes["config"]["$get"]>;
+export type RuntimeConfig = DashboardConfig;
+export type GeneralConfig = InferResponseType<DashboardRoutes["config"]["general"]["$get"]>;
+export type CloudProfile = InferResponseType<DashboardRoutes["cloud"]["profile"]["$get"], 200>;
+export type Workspace = InferResponseType<DashboardRoutes["workspaces"]["$get"]>[number];
+export type WorkspaceService = InferResponseType<DashboardRoutes["services"]["$get"]>[number];
+export type WorkspaceProcess = InferResponseType<DashboardRoutes["processes"]["$get"]>[number];
+export type PrDraft = InferResponseType<DashboardRoutes["pr-drafts"]["$get"]>[number];
+export type GitHubStatus = InferResponseType<DashboardRoutes["github"]["status"]["$get"]>;
+export type GitHubRepo = InferResponseType<DashboardRoutes["github"]["repos"]["$get"]>[number];
+export type AuditEntry = InferResponseType<DashboardRoutes["audit"]["$get"]>[number];
+export type RuntimeImagePreset = InferResponseType<DashboardRoutes["runtime-image-presets"]["$get"]>[number];
+export type SetupPackagePreset = InferResponseType<DashboardRoutes["setup-package-presets"]["$get"]>[number];
+export type SetupScriptTemplate = InferResponseType<DashboardRoutes["setup-script-templates"]["$get"]>[number];
+export type SetupCache = InferResponseType<DashboardRoutes["setup-caches"]["$get"]>[number];
+export type RuntimeOrphanResources = InferResponseType<DashboardRoutes["runtime-orphans"]["$get"]>;
+export type RuntimeOrphanResource = RuntimeOrphanResources["resources"][number];
+export type PreviewRecord = InferResponseType<DashboardRoutes["previews"]["$get"]>[number];
+export type WorkspaceTask = InferResponseType<WorkspaceRoutes["tasks"]["$get"]>[number];
+export type WorkspaceFilesResponse = BackendWorkspaceFilesResponse;
+export type WorkspaceFileEntry = Extract<WorkspaceFilesResponse, { type: "directory" }>["entries"][number];
+export type ExecResult = InferResponseType<WorkspaceRoutes["dependencies"]["install"]["$post"]>;
+export type GitBranchResponse = InferResponseType<WorkspaceRoutes["git-branch"]["$get"]>;
+export type WorkspaceLogResponse = InferResponseType<WorkspaceRoutes["setup"]["log"]["$get"]>;
+export type DependencyDetection = InferResponseType<WorkspaceRoutes["dependencies"]["$get"]>;
+export type GitHubBranchesResponse = InferResponseType<GithubRepoRoutes["branches"]["$get"]>;
+
 export async function apiJson<T>(
   promise: Promise<{ json: () => Promise<T>; ok: boolean; status: number }>
 ): Promise<T> {
@@ -46,8 +71,8 @@ export async function apiJson<T>(
     let errorMessage = `HTTP ${res.status}`;
     try {
       const body: unknown = await res.json();
-      if (typeof body === "object" && body !== null && "error" in body && typeof (body as Record<string, unknown>).error === "string") {
-        errorMessage = (body as Record<string, unknown>).error as string;
+      if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") {
+        errorMessage = body.error;
       }
     } catch { /* ignore parse error */ }
     throw new Error(errorMessage);
