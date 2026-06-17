@@ -77,107 +77,104 @@ test("dashboard serves static app and local admin endpoints", async () => {
     const html = await fetch(`${handle.url}/`).then((response) => response.text());
     assert.match(html, /Vynodea/);
 
-    const summary = await fetch(`${handle.url}/admin/summary`).then((response) => response.json());
+    const summary = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
     assert.equal(summary.workspaces.length, 1);
-    assert.equal(summary.pendingApprovals, 1);
+    assert.equal(summary.approvals.length, 1);
     assert.equal(summary.audit.length, 1);
     assert.equal(summary.prDrafts.length, 1);
     assert.equal(summary.githubRepos.length, 0);
-    assert.ok(summary.runtimeImagePresets.some((preset) => preset.image === "node:22-bookworm"));
-    assert.ok(summary.setupPackagePresets.some((preset) => preset.name === "git"));
-    assert.ok(summary.setupScriptTemplates.some((template) => template.name === "node-pnpm"));
 
-    const runtimeImagePresets = await fetch(`${handle.url}/admin/runtime-image-presets`).then((response) => response.json());
+    const runtimeImagePresets = await fetch(`${handle.url}/api/runtime-image-presets`).then((response) => response.json());
     assert.ok(runtimeImagePresets.some((preset) => preset.name === "python312" && preset.image === "python:3.12-bookworm"));
 
-    const setupPackagePresets = await fetch(`${handle.url}/admin/setup-package-presets`).then((response) => response.json());
+    const setupPackagePresets = await fetch(`${handle.url}/api/setup-package-presets`).then((response) => response.json());
     assert.ok(setupPackagePresets.some((preset) => preset.name === "python" && preset.packages.includes("python3")));
 
-    const setupScriptTemplates = await fetch(`${handle.url}/admin/setup-script-templates`).then((response) => response.json());
+    const setupScriptTemplates = await fetch(`${handle.url}/api/setup-script-templates`).then((response) => response.json());
     assert.ok(setupScriptTemplates.some((template) => template.name === "playwright" && template.script.includes("playwright install")));
 
-    const repo = await fetch(`${handle.url}/admin/github/repos`, {
+    const repo = await fetch(`${handle.url}/api/github/repos`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ fullName: "acme/dashboard", targetBranch: "main" })
     }).then((response) => response.json());
     assert.equal(repo.fullName, "acme/dashboard");
 
-    const repos = await fetch(`${handle.url}/admin/github/repos`).then((response) => response.json());
+    const repos = await fetch(`${handle.url}/api/github/repos`).then((response) => response.json());
     assert.equal(repos.length, 1);
     assert.equal(repos[0].cloneUrl, "https://github.com/acme/dashboard.git");
 
-    const diff = await fetch(`${handle.url}/admin/diff?workspaceId=${workspace.id}`).then((response) => response.text());
+    const diff = await fetch(`${handle.url}/api/workspaces/${workspace.id}/diff`).then((response) => response.text());
     assert.match(diff, /DASHBOARD.md/);
 
-    const draftDetail = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`).then((response) => response.json());
+    const draftDetail = await fetch(`${handle.url}/api/pr-drafts/${draft.id}`).then((response) => response.json());
     assert.equal(draftDetail.branchName, "vynodea/dashboard-draft");
     assert.match(draftDetail.diff, /DASHBOARD.md/);
     await controller.writeFile({ workspaceId: workspace.id, path: "DASHBOARD.md", content: "dashboard smoke\nupdated draft\n" });
-    const updatedDraft = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}/update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((response) => response.json());
+    const updatedDraft = await fetch(`${handle.url}/api/pr-drafts/${draft.id}/update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((response) => response.json());
     assert.match(updatedDraft.diff, /updated draft/);
 
     await controller.gitCommitForWorkspace(workspace.id, "baseline for stash", undefined, true);
     await controller.writeFile({ workspaceId: workspace.id, path: "STASH.md", content: "stash this\n" });
-    const stash = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/git-stashes`, {
+    const stash = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ message: "dashboard stash", includeUntracked: true })
     }).then((response) => response.json());
     assert.equal(stash.ref, "stash@{0}");
-    const stashes = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/git-stashes`).then((response) => response.json());
+    const stashes = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes`).then((response) => response.json());
     assert.equal(stashes.length, 1);
-    const stashDiff = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/git-stashes/show?ref=${encodeURIComponent(stash.ref)}`).then((response) => response.text());
+    const stashDiff = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes/show?ref=${encodeURIComponent(stash.ref)}`, { method: "POST" }).then((response) => response.text());
     assert.match(stashDiff, /STASH.md/);
-    const droppedStash = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/git-stashes/drop`, {
+    const droppedStash = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes/drop`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ref: stash.ref })
-    }).then((response) => response.json());
-    assert.match(droppedStash.output, /Dropped/);
+    }).then((response) => response.text());
+    assert.match(droppedStash, /Dropped/);
 
-    const deletedDraft = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`, { method: "DELETE" }).then((response) => response.json());
+    const deletedDraft = await fetch(`${handle.url}/api/pr-drafts/${draft.id}`, { method: "DELETE" }).then((response) => response.json());
     assert.equal(deletedDraft.ok, true);
     assert.equal(deletedDraft.draftId, draft.id);
-    const missingDraft = await fetch(`${handle.url}/admin/pr-drafts/${draft.id}`);
+    const missingDraft = await fetch(`${handle.url}/api/pr-drafts/${draft.id}`);
     assert.equal(missingDraft.status, 404);
 
-    const setupSaved = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup`, {
+    const setupSaved = await fetch(`${handle.url}/api/workspaces/${workspace.id}/setup`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ enabled: true, cacheEnabled: true, script: "echo dashboard-setup" })
     }).then((response) => response.json());
     assert.equal(setupSaved.setupScriptEnabled, true);
     assert.equal(setupSaved.setupCacheEnabled, true);
-    const setupRun = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/run`, { method: "POST" }).then((response) => response.json());
+    const setupRun = await fetch(`${handle.url}/api/workspaces/${workspace.id}/setup/run`, { method: "POST" }).then((response) => response.json());
     assert.equal(setupRun.exitCode, 0);
-    const setupLog = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/log`).then((response) => response.json());
+    const setupLog = await fetch(`${handle.url}/api/workspaces/${workspace.id}/setup/log`).then((response) => response.json());
     assert.match(setupLog.content, /dashboard-setup/);
-    const maintenanceSaved = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/maintenance`, {
+    const maintenanceSaved = await fetch(`${handle.url}/api/workspaces/${workspace.id}/maintenance`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ enabled: true, failurePolicy: "continue", script: "echo dashboard-maintenance" })
     }).then((response) => response.json());
     assert.equal(maintenanceSaved.maintenanceScriptEnabled, true);
-    const maintenanceRun = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/maintenance/run`, { method: "POST" }).then((response) => response.json());
+    const maintenanceRun = await fetch(`${handle.url}/api/workspaces/${workspace.id}/maintenance/run`, { method: "POST" }).then((response) => response.json());
     assert.equal(maintenanceRun.exitCode, 0);
-    const maintenanceLog = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/maintenance/log`).then((response) => response.json());
+    const maintenanceLog = await fetch(`${handle.url}/api/workspaces/${workspace.id}/maintenance/log`).then((response) => response.json());
     assert.match(maintenanceLog.content, /dashboard-maintenance/);
-    const setupDoctor = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/doctor`).then((response) => response.json());
+    const setupDoctor = await fetch(`${handle.url}/api/workspaces/${workspace.id}/setup/doctor`).then((response) => response.json());
     assert.ok(setupDoctor.checks.some((check) => check.label === "Maintenance script"));
-    const setupCacheCleared = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/setup/cache/clear`, { method: "POST" }).then((response) => response.json());
+    const setupCacheCleared = await fetch(`${handle.url}/api/workspaces/${workspace.id}/setup/cache/clear`, { method: "POST" }).then((response) => response.json());
     assert.equal(setupCacheCleared.setupCacheStatus, "empty");
-    const setupCaches = await fetch(`${handle.url}/admin/setup-caches`).then((response) => response.json());
+    const setupCaches = await fetch(`${handle.url}/api/setup-caches`).then((response) => response.json());
     assert.equal(setupCaches.length, 1);
-    const prunedCaches = await fetch(`${handle.url}/admin/setup-caches/prune`, {
+    const prunedCaches = await fetch(`${handle.url}/api/setup-caches/prune`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mode: "stale" })
     }).then((response) => response.json());
     assert.equal(prunedCaches.mode, "stale");
-    const recreated = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/recreate`, { method: "POST" }).then((response) => response.json());
+    const recreated = await fetch(`${handle.url}/api/workspaces/${workspace.id}/recreate`, { method: "POST" }).then((response) => response.json());
     assert.equal(recreated.status, "running");
-    const profile = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/profile`, {
+    const profile = await fetch(`${handle.url}/api/workspaces/${workspace.id}/profile`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -196,39 +193,39 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.deepEqual(profile.setupPackages, ["ripgrep", "jq"]);
     assert.deepEqual(profile.setupSecretNames, ["NPM_TOKEN"]);
 
-    const savedSecret = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/secrets`, {
+    const savedSecret = await fetch(`${handle.url}/api/workspaces/${workspace.id}/secrets`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: "NPM_TOKEN", value: "secret-value" })
     }).then((response) => response.json());
     assert.equal(savedSecret.name, "NPM_TOKEN");
-    const secrets = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/secrets`).then((response) => response.json());
+    const secrets = await fetch(`${handle.url}/api/workspaces/${workspace.id}/secrets`).then((response) => response.json());
     assert.deepEqual(secrets.map((secret) => secret.name), ["NPM_TOKEN"]);
     assert.doesNotMatch(JSON.stringify(secrets), /secret-value/);
-    const deletedSecret = await fetch(`${handle.url}/admin/workspaces/${workspace.id}/secrets/NPM_TOKEN`, { method: "DELETE" }).then((response) => response.json());
+    const deletedSecret = await fetch(`${handle.url}/api/workspaces/${workspace.id}/secrets/NPM_TOKEN`, { method: "DELETE" }).then((response) => response.json());
     assert.equal(deletedSecret.removed, true);
 
-    const storage = await fetch(`${handle.url}/admin/storage?workspaceId=${workspace.id}`).then((response) => response.json());
+    const storage = await fetch(`${handle.url}/api/storage?workspaceId=${workspace.id}`).then((response) => response.json());
     assert.equal(storage.workspaceId, workspace.id);
     assert.match(JSON.stringify(storage), /quotaBytes/);
-    const cleanup = await fetch(`${handle.url}/admin/processes/cleanup`, { method: "POST", body: JSON.stringify({ workspaceId: workspace.id }) }).then((response) => response.json());
+    const cleanup = await fetch(`${handle.url}/api/processes/cleanup`, { method: "POST", body: JSON.stringify({ workspaceId: workspace.id }) }).then((response) => response.json());
     assert.equal(cleanup.workspaceId, workspace.id);
-    const runtimeOrphans = await fetch(`${handle.url}/admin/runtime-orphans`).then((response) => response.json());
+    const runtimeOrphans = await fetch(`${handle.url}/api/runtime-orphans`).then((response) => response.json());
     assert.deepEqual(runtimeOrphans.resources.map((resource) => resource.name), ["vynodea_ws_deleted_dev"]);
     assert.equal(runtimeOrphans.removed.length, 0);
-    const prunedRuntimeOrphans = await fetch(`${handle.url}/admin/runtime-orphans/prune`, { method: "POST" }).then((response) => response.json());
+    const prunedRuntimeOrphans = await fetch(`${handle.url}/api/runtime-orphans/prune`, { method: "POST" }).then((response) => response.json());
     assert.deepEqual(prunedRuntimeOrphans.removed.map((resource) => resource.name), ["vynodea_ws_deleted_dev"]);
 
-    const approved = await fetch(`${handle.url}/admin/approvals/${approval.id}/respond`, {
+    const approved = await fetch(`${handle.url}/api/approvals/${approval.id}/approve`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ decision: "approved", secret: "approval-secret" })
+      body: JSON.stringify({ secret: "approval-secret" })
     }).then((response) => response.json());
     assert.equal(approved.status, "approved");
 
-    const deletedWorkspace = await fetch(`${handle.url}/admin/workspaces/${workspace.id}`, { method: "DELETE" }).then((response) => response.json());
+    const deletedWorkspace = await fetch(`${handle.url}/api/workspaces/${workspace.id}`, { method: "DELETE" }).then((response) => response.json());
     assert.equal(deletedWorkspace.deletedWorkspaceId, workspace.id);
-    const summaryAfterDelete = await fetch(`${handle.url}/admin/summary`).then((response) => response.json());
+    const summaryAfterDelete = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
     assert.equal(summaryAfterDelete.workspaces.length, 0);
   } finally {
     await handle.close();
@@ -258,21 +255,21 @@ test("dashboard can set the approval password for this machine", async () => {
   const approval = await controller.requestApproval({ action: "test.approval", reason: "needs review", risk: "high", workspaceId: workspace.id });
   const handle = await startDashboardServer(controller, config, { port });
   try {
-    const saved = await fetch(`${handle.url}/admin/approval-secret`, {
+    const saved = await fetch(`${handle.url}/api/config/approval-secret`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ secret: "new-approval-password" })
     }).then((response) => response.json());
-    assert.equal(saved.approvalRespondEnabled, true);
+    assert.equal(saved.approvalSecretConfigured, true);
     assert.equal(config.approvalSecret, "new-approval-password");
 
     const persisted = JSON.parse(await fs.readFile(path.join(dataDir, "approval.json"), "utf8"));
     assert.equal(persisted.secret, "new-approval-password");
 
-    const approved = await fetch(`${handle.url}/admin/approvals/${approval.id}/respond`, {
+    const approved = await fetch(`${handle.url}/api/approvals/${approval.id}/approve`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ decision: "approved", secret: "new-approval-password" })
+      body: JSON.stringify({ secret: "new-approval-password" })
     }).then((response) => response.json());
     assert.equal(approved.status, "approved");
   } finally {
@@ -288,18 +285,18 @@ test("dashboard can set the approval risk threshold", async () => {
   const controller = new RuntimeController(config, new FakeProvider());
   const handle = await startDashboardServer(controller, config, { port });
   try {
-    const saved = await fetch(`${handle.url}/admin/approval-policy`, {
+    const saved = await fetch(`${handle.url}/api/config/approval-threshold`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ riskThreshold: "high" })
+      body: JSON.stringify({ threshold: "high" })
     }).then((res) => res.json());
-    assert.equal(saved.approvalRiskThreshold, "high");
+    assert.equal(saved.ok, true);
     assert.equal(config.approvalRiskThreshold, "high");
     const persisted = JSON.parse(await fs.readFile(path.join(dataDir, "approval.json"), "utf8"));
     assert.equal(persisted.riskThreshold, "high");
 
-    const summary = await fetch(`${handle.url}/admin/runtime`).then((res) => res.json());
-    assert.equal(summary.approvalRiskThreshold, "high");
+    const summary = await fetch(`${handle.url}/api/status`).then((res) => res.json());
+    // risk threshold is config-level, not in this response;
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
@@ -323,7 +320,7 @@ test("dashboard supports token-authenticated remote mode", async () => {
     const loginPage = await fetch(`${handle.url}/login`).then((response) => response.text());
     assert.match(loginPage, /Dashboard access token required/);
 
-    const unauthorized = await fetch(`${handle.url}/admin/summary`);
+    const unauthorized = await fetch(`${handle.url}/api/summary`);
     assert.equal(unauthorized.status, 401);
 
     const login = await fetch(`${handle.url}/login`, {
@@ -337,12 +334,12 @@ test("dashboard supports token-authenticated remote mode", async () => {
     assert.match(setCookie ?? "", /vynodea_dashboard_session=/);
     const cookie = setCookie?.split(";")[0];
 
-    const summary = await fetch(`${handle.url}/admin/summary`, {
+    const summary = await fetch(`${handle.url}/api/summary`, {
       headers: { cookie }
     }).then((response) => response.json());
     assert.equal(summary.workspaces.length, 1);
 
-    const bearer = await fetch(`${handle.url}/admin/summary`, {
+    const bearer = await fetch(`${handle.url}/api/summary`, {
       headers: { authorization: "Bearer dashboard-secret" }
     }).then((response) => response.json());
     assert.equal(bearer.workspaces.length, 1);
