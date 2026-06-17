@@ -10,7 +10,8 @@ import {
   shouldUseCloudGithub,
   cloudGithubTokenForRepo,
   cloudGithubTokenForWorkspace,
-  cloudGithubTokenForPrDraft
+  cloudGithubTokenForPrDraft,
+  fetchCloudGithubRepositories
 } from "../shared.js";
 import {
   brightCyan,
@@ -131,21 +132,7 @@ export function registerGitCommands(program: Command): void {
     .action(async (options: { cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
       if (await shouldUseCloudGithub(options)) {
         const profile = await loadCloudProfile(options.profile);
-        const slug = new URL(profile.publicUrl).hostname.split(".")[0];
-        const response = await fetch(`${profile.controlUrl}/api/connectors/${slug}/github/repositories`, {
-          headers: { authorization: `Bearer ${profile.connectorToken}` }
-        });
-        interface GitHubRepositoriesResponse {
-          repositories?: Array<{
-            fullName: string;
-            cloneUrl: string;
-            defaultBranch: string;
-            installationId: string;
-            private: boolean;
-          }>;
-        }
-        const body = (await response.json()) as GitHubRepositoriesResponse;
-        const repos = body.repositories ?? [];
+        const repos = await fetchCloudGithubRepositories(profile);
         const controller = createCliRuntimeController();
         for (const repo of repos) {
           await controller.addGithubRepository({

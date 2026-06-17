@@ -126,16 +126,16 @@ export async function doctorCloudProfile(input: {
 
   const localHost = input.localHost ?? "127.0.0.1";
   const localPort = input.localPort ?? 3939;
-  checks.push(await fetchJsonCheck(`${profile.controlUrl}/health`, "Control plane", (body) => (body?.ok === true ? "healthy" : "unexpected response")));
+  checks.push(await fetchJsonCheck(`${profile.controlUrl}/health`, "Control plane", (body) => (booleanField(body, "ok") === true ? "healthy" : "unexpected response")));
   checks.push(await fetchJsonCheck(`${profile.controlUrl}/api/auth/me`, "Control-plane auth", (body) => authMethodsDetail(body)));
   checks.push(
-    await fetchJsonCheck(`http://${localHost}:${localPort}/health`, "Local runtime", (body) => (body?.ok === true ? `healthy at ${localHost}:${localPort}` : "unexpected response"), {
+    await fetchJsonCheck(`http://${localHost}:${localPort}/health`, "Local runtime", (body) => (booleanField(body, "ok") === true ? `healthy at ${localHost}:${localPort}` : "unexpected response"), {
       failFix: "Run `vynodea start --cloud` and leave it running."
     })
   );
   checks.push(
     await fetchJsonCheck(`${profile.publicUrl}/.well-known/oauth-protected-resource`, "Remote runtime route", (body) => {
-      const authServers = Array.isArray(body?.authorization_servers) ? body.authorization_servers.join(", ") : "unknown issuer";
+      const authServers = stringArrayField(body, "authorization_servers").join(", ") || "unknown issuer";
       return `reachable, auth: ${authServers}`;
     }, {
       failFix: "Run `vynodea start --cloud` so this machine registers its current tunnel."
@@ -181,7 +181,7 @@ export async function loadCloudProfile(name?: string): Promise<CloudProfile> {
 async function fetchJsonCheck(
   url: string,
   label: string,
-  detail: (body: any) => string,
+  detail: (body: unknown) => string,
   options: { failFix?: string } = {}
 ): Promise<CloudDoctorCheck> {
   try {
@@ -192,7 +192,7 @@ async function fetchJsonCheck(
       return {
         level: "fail",
         label,
-        detail: `HTTP ${response.status}${body?.error ? `: ${body.error}` : text ? `: ${summarizeHttpBody(response.status, text)}` : ""}`,
+        detail: `HTTP ${response.status}${jsonError(body) ? `: ${jsonError(body)}` : text ? `: ${summarizeHttpBody(response.status, text)}` : ""}`,
         fix: options.failFix
       };
     }
@@ -215,7 +215,7 @@ async function fetchJsonCheck(
   }
 }
 
-function parseJson(text: string): any | undefined {
+function parseJson(text: string): unknown {
   if (!text) return undefined;
   try {
     return JSON.parse(text);
@@ -261,13 +261,68 @@ async function mcpChallengeCheck(mcpUrl: string): Promise<CloudDoctorCheck> {
   }
 }
 
-function authMethodsDetail(body: any): string {
-  const methods = body?.authMethods;
-  if (!methods) return "reachable";
+function authMethodsDetail(body: unknown): string {
+  if (!isJsonObject(body) || !isJsonObject(body.authMethods)) return "reachable";
+  const methods = body.authMethods;
   const enabled = Object.entries(methods)
     .filter(([, value]) => value)
     .map(([key]) => key);
   return enabled.length ? `enabled sign-in: ${enabled.join(", ")}` : "reachable";
+}
+
+function jsonError(body: unknown): string | undefined {
+  return isJsonObject(body) && typeof body.error === "string" ? body.error : undefined;
+}
+
+function booleanField(body: unknown, key: string): boolean | undefined {
+  if (!isJsonObject(body)) return undefined;
+  const value = body[key];
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function stringArrayField(body: unknown, key: string): string[] {
+  if (!isJsonObject(body)) return [];
+  const value = body[key];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function stringField(body: unknown, key: string): string | undefined {
+  if (!isJsonObject(body)) return undefined;
+  const value = body[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+function isJsonObject(value: unknown): value is { [key: string]: unknown } {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseCloudProfiles(input: unknown): CloudProfiles {
+  if (!isJsonObject(input)) return { profiles: {} };
+  const current = stringField(input, "current");
+  const rawProfiles = isJsonObject(input.profiles) ? input.profiles : {};
+  const profiles: Record<string, CloudProfile> = {};
+  for (const [name, rawProfile] of Object.entries(rawProfiles)) {
+    const profile = parseCloudProfile(rawProfile);
+    if (profile) profiles[name] = profile;
+  }
+  return { current, profiles };
+}
+
+function parseCloudProfile(input: unknown): CloudProfile | undefined {
+  const name = stringField(input, "name");
+  const controlUrl = stringField(input, "controlUrl");
+  const publicUrl = stringField(input, "publicUrl");
+  const mcpUrl = stringField(input, "mcpUrl");
+  const registerUrl = stringField(input, "registerUrl");
+  const connectorToken = stringField(input, "connectorToken");
+  const createdAt = stringField(input, "createdAt");
+  const updatedAt = stringField(input, "updatedAt");
+  if (!name || !controlUrl || !publicUrl || !mcpUrl || !registerUrl || !connectorToken || !createdAt || !updatedAt) return undefined;
+  return { name, controlUrl, publicUrl, mcpUrl, registerUrl, connectorToken, createdAt, updatedAt };
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
 async function saveCloudProfile(profile: CloudProfile): Promise<void> {
@@ -306,25 +361,17 @@ async function waitForLocalConfigure(input: {
           sendText(res, 403, "Origin not allowed");
           return;
         }
-        const body = (await readJson(req, 100_000)) as {
-          nonce?: string;
-          profileName?: string;
-          controlUrl?: string;
-          publicUrl?: string;
-          mcpUrl?: string;
-          registerUrl?: string;
-          connectorToken?: string;
-        };
-        if (body.nonce !== input.expectedNonce) throw new Error("Local setup nonce mismatch.");
-        const controlUrl = normalizeOrigin(body.controlUrl ?? input.allowedOrigin);
+        const body = await readJson(req, 100_000);
+        if (stringField(body, "nonce") !== input.expectedNonce) throw new Error("Local setup nonce mismatch.");
+        const controlUrl = normalizeOrigin(stringField(body, "controlUrl") ?? input.allowedOrigin);
         if (controlUrl !== input.allowedOrigin) throw new Error("Control plane origin mismatch.");
-        const publicUrl = normalizeHttpsOrigin(required(body.publicUrl, "publicUrl"));
-        const mcpUrl = normalizeMcpUrl(required(body.mcpUrl, "mcpUrl"));
-        const registerUrl = normalizeOrigin(body.registerUrl ?? controlUrl);
-        const connectorToken = required(body.connectorToken, "connectorToken");
+        const publicUrl = normalizeHttpsOrigin(required(stringField(body, "publicUrl"), "publicUrl"));
+        const mcpUrl = normalizeMcpUrl(required(stringField(body, "mcpUrl"), "mcpUrl"));
+        const registerUrl = normalizeOrigin(stringField(body, "registerUrl") ?? controlUrl);
+        const connectorToken = required(stringField(body, "connectorToken"), "connectorToken");
         const now = new Date().toISOString();
         const profile: CloudProfile = {
-          name: body.profileName?.trim() || input.profileName,
+          name: stringField(body, "profileName")?.trim() || input.profileName,
           controlUrl,
           publicUrl,
           mcpUrl,
@@ -356,10 +403,9 @@ function redactCloudProfile(profile: CloudProfile): CloudProfile {
 
 async function loadCloudProfiles(): Promise<CloudProfiles> {
   try {
-    const parsed = JSON.parse(await fs.readFile(cloudProfilesPath(), "utf8")) as CloudProfiles;
-    return { current: parsed.current, profiles: parsed.profiles ?? {} };
+    return parseCloudProfiles(JSON.parse(await fs.readFile(cloudProfilesPath(), "utf8")));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (!hasErrorCode(error, "ENOENT")) throw error;
     return { profiles: {} };
   }
 }

@@ -50,6 +50,11 @@ interface StoredConnections {
   profiles: Record<string, ConnectionProfile>;
 }
 
+interface ClientRegistrationResponse {
+  client_id: string;
+  client_secret?: string;
+}
+
 export async function connectRemote(input: {
   remoteUrl: string;
   name?: string;
@@ -204,8 +209,15 @@ async function forwardMcpRequest(input: {
     input.res.end();
     return;
   }
-  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-    input.res.write(Buffer.from(chunk));
+  const reader = response.body.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      input.res.write(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
   }
   input.res.end();
 }
@@ -249,7 +261,13 @@ async function ensureFreshToken(profile: ConnectionProfile): Promise<ConnectionP
   return updated;
 }
 
-async function refreshAccessToken(profile: ConnectionProfile): Promise<Record<string, any>> {
+interface OAuthTokenResponse {
+  access_token: string;
+  refresh_token?: string;
+  expires_in?: number | string;
+}
+
+async function refreshAccessToken(profile: ConnectionProfile): Promise<OAuthTokenResponse> {
   const headers = new Headers({ "content-type": "application/x-www-form-urlencoded" });
   const body = new URLSearchParams({
     grant_type: "refresh_token",
@@ -262,7 +280,7 @@ async function refreshAccessToken(profile: ConnectionProfile): Promise<Record<st
   }
   const response = await fetch(profile.tokenEndpoint, { method: "POST", headers, body });
   if (!response.ok) throw new Error(`Token refresh failed: ${response.status} ${await response.text()}`);
-  return response.json() as Promise<Record<string, any>>;
+  return parseOAuthTokenResponse(await readJsonResponse(response));
 }
 
 async function discoverProtectedResource(remoteUrl: string): Promise<OAuthProtectedResourceMetadata> {
@@ -273,7 +291,7 @@ async function discoverProtectedResource(remoteUrl: string): Promise<OAuthProtec
   ];
   for (const candidate of candidates) {
     const response = await fetch(candidate);
-    if (response.ok) return response.json() as Promise<OAuthProtectedResourceMetadata>;
+    if (response.ok) return parseProtectedResourceMetadata(await readJsonResponse(response));
   }
   throw new Error("Could not discover protected resource metadata.");
 }
@@ -286,12 +304,12 @@ async function discoverAuthorizationServer(issuer: string): Promise<Authorizatio
   ];
   for (const candidate of candidates) {
     const response = await fetch(candidate);
-    if (response.ok) return response.json() as Promise<AuthorizationServerMetadata>;
+    if (response.ok) return parseAuthorizationServerMetadata(await readJsonResponse(response));
   }
   throw new Error("Could not discover authorization server metadata.");
 }
 
-async function registerClient(authMetadata: AuthorizationServerMetadata, redirectUri: string): Promise<Record<string, string>> {
+async function registerClient(authMetadata: AuthorizationServerMetadata, redirectUri: string): Promise<ClientRegistrationResponse> {
   if (!authMetadata.registration_endpoint) {
     throw new Error("Authorization server does not advertise dynamic client registration.");
   }
@@ -307,7 +325,7 @@ async function registerClient(authMetadata: AuthorizationServerMetadata, redirec
     })
   });
   if (!response.ok) throw new Error(`Dynamic client registration failed: ${response.status} ${await response.text()}`);
-  return response.json() as Promise<Record<string, string>>;
+  return parseClientRegistrationResponse(await readJsonResponse(response));
 }
 
 async function exchangeCode(input: {
@@ -318,7 +336,7 @@ async function exchangeCode(input: {
   codeVerifier: string;
   redirectUri: string;
   resource: string;
-}): Promise<Record<string, any>> {
+}): Promise<OAuthTokenResponse> {
   const headers = new Headers({ "content-type": "application/x-www-form-urlencoded" });
   const body = new URLSearchParams({
     grant_type: "authorization_code",
@@ -333,7 +351,7 @@ async function exchangeCode(input: {
   }
   const response = await fetch(input.tokenEndpoint, { method: "POST", headers, body });
   if (!response.ok) throw new Error(`Token exchange failed: ${response.status} ${await response.text()}`);
-  return response.json() as Promise<Record<string, any>>;
+  return parseOAuthTokenResponse(await readJsonResponse(response));
 }
 
 async function waitForAuthorizationCode(input: { port: number; expectedState: string }): Promise<string> {
@@ -370,12 +388,100 @@ async function openUrl(url: string): Promise<void> {
   await execa(command, args, { reject: false, detached: true, stdio: "ignore" });
 }
 
+async function readJsonResponse(response: Response): Promise<unknown> {
+  return response.json();
+}
+
+function parseProtectedResourceMetadata(input: unknown): OAuthProtectedResourceMetadata {
+  return {
+    resource: stringField(input, "resource"),
+    authorization_servers: stringArrayField(input, "authorization_servers"),
+    scopes_supported: stringArrayField(input, "scopes_supported")
+  };
+}
+
+function parseAuthorizationServerMetadata(input: unknown): AuthorizationServerMetadata {
+  const issuer = stringField(input, "issuer");
+  const authorizationEndpoint = stringField(input, "authorization_endpoint");
+  const tokenEndpoint = stringField(input, "token_endpoint");
+  if (!issuer || !authorizationEndpoint || !tokenEndpoint) throw new Error("Authorization server metadata is missing required fields.");
+  return {
+    issuer,
+    authorization_endpoint: authorizationEndpoint,
+    token_endpoint: tokenEndpoint,
+    registration_endpoint: stringField(input, "registration_endpoint"),
+    code_challenge_methods_supported: stringArrayField(input, "code_challenge_methods_supported")
+  };
+}
+
+function parseClientRegistrationResponse(input: unknown): ClientRegistrationResponse {
+  const clientId = stringField(input, "client_id");
+  if (!clientId) throw new Error("Dynamic client registration response did not include client_id.");
+  return {
+    client_id: clientId,
+    client_secret: stringField(input, "client_secret")
+  };
+}
+
+function parseOAuthTokenResponse(input: unknown): OAuthTokenResponse {
+  const accessToken = stringField(input, "access_token");
+  if (!accessToken) throw new Error("OAuth token response did not include access_token.");
+  return {
+    access_token: accessToken,
+    refresh_token: stringField(input, "refresh_token"),
+    expires_in: numberOrStringField(input, "expires_in")
+  };
+}
+
+function parseStoredConnections(input: unknown): StoredConnections {
+  if (!isJsonObject(input)) return { profiles: {} };
+  const rawProfiles = isJsonObject(input.profiles) ? input.profiles : {};
+  const profiles: Record<string, ConnectionProfile> = {};
+  for (const [name, rawProfile] of Object.entries(rawProfiles)) {
+    const profile = parseConnectionProfile(rawProfile);
+    if (profile) profiles[name] = profile;
+  }
+  return { current: stringField(input, "current"), profiles };
+}
+
+function parseConnectionProfile(input: unknown): ConnectionProfile | undefined {
+  const name = stringField(input, "name");
+  const remoteUrl = stringField(input, "remoteUrl");
+  const resource = stringField(input, "resource");
+  const issuer = stringField(input, "issuer");
+  const authorizationEndpoint = stringField(input, "authorizationEndpoint");
+  const tokenEndpoint = stringField(input, "tokenEndpoint");
+  const clientId = stringField(input, "clientId");
+  const accessToken = stringField(input, "accessToken");
+  const createdAt = stringField(input, "createdAt");
+  const updatedAt = stringField(input, "updatedAt");
+  if (!name || !remoteUrl || !resource || !issuer || !authorizationEndpoint || !tokenEndpoint || !clientId || !accessToken || !createdAt || !updatedAt) {
+    return undefined;
+  }
+  return {
+    name,
+    remoteUrl,
+    resource,
+    issuer,
+    authorizationEndpoint,
+    tokenEndpoint,
+    registrationEndpoint: stringField(input, "registrationEndpoint"),
+    clientId,
+    clientSecret: stringField(input, "clientSecret"),
+    accessToken,
+    refreshToken: stringField(input, "refreshToken"),
+    expiresAt: numberField(input, "expiresAt"),
+    scopes: stringArrayField(input, "scopes"),
+    createdAt,
+    updatedAt
+  };
+}
+
 async function loadConnections(): Promise<StoredConnections> {
   try {
-    const parsed = JSON.parse(await fs.readFile(connectionsPath(), "utf8")) as StoredConnections;
-    return { current: parsed.current, profiles: parsed.profiles ?? {} };
+    return parseStoredConnections(JSON.parse(await fs.readFile(connectionsPath(), "utf8")));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (!hasErrorCode(error, "ENOENT")) throw error;
     return { profiles: {} };
   }
 }
@@ -388,6 +494,38 @@ async function writeConnections(connections: StoredConnections): Promise<void> {
 
 function connectionsPath(): string {
   return path.join(loadConfig().dataDir, "connections.json");
+}
+
+function isJsonObject(value: unknown): value is { [key: string]: unknown } {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function objectField(input: unknown, key: string): unknown {
+  return isJsonObject(input) ? input[key] : undefined;
+}
+
+function stringField(input: unknown, key: string): string | undefined {
+  const value = objectField(input, key);
+  return typeof value === "string" ? value : undefined;
+}
+
+function numberField(input: unknown, key: string): number | undefined {
+  const value = objectField(input, key);
+  return typeof value === "number" ? value : undefined;
+}
+
+function numberOrStringField(input: unknown, key: string): number | string | undefined {
+  const value = objectField(input, key);
+  return typeof value === "number" || typeof value === "string" ? value : undefined;
+}
+
+function stringArrayField(input: unknown, key: string): string[] {
+  const value = objectField(input, key);
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
 function normalizeRemoteUrl(value: string): string {

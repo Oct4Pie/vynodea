@@ -666,16 +666,15 @@ async function runCloudflaredCommand(input: { bin: string; args: string[]; stdio
 
 async function readTunnelId(credentialsFile: string): Promise<string | undefined> {
   const raw = await fs.readFile(credentialsFile, "utf8");
-  const parsed = JSON.parse(raw) as { TunnelID?: string };
-  return parsed.TunnelID;
+  return stringField(parseJson(raw), "TunnelID");
 }
 
 async function readProjectCloudflareMetadata(metadataPath: string): Promise<ProjectCloudflareMetadata | undefined> {
   try {
     const raw = await fs.readFile(metadataPath, "utf8");
-    return JSON.parse(raw) as ProjectCloudflareMetadata;
+    return parseProjectCloudflareMetadata(parseJson(raw));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (hasErrorCode(error, "ENOENT")) return undefined;
     throw error;
   }
 }
@@ -685,12 +684,12 @@ async function fileExists(filePath: string): Promise<boolean> {
     await fs.access(filePath);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    if (hasErrorCode(error, "ENOENT")) return false;
     throw error;
   }
 }
 
-async function stopChild(child: { exitCode: number | null; kill: (...args: any[]) => boolean; catch: (onRejected?: (reason: unknown) => unknown) => Promise<unknown> }): Promise<void> {
+async function stopChild(child: { exitCode: number | null; kill: (signal?: NodeJS.Signals | number) => boolean; catch: (onRejected?: (reason: unknown) => unknown) => Promise<unknown> }): Promise<void> {
   if (child.exitCode !== null) {
     await child.catch(() => undefined);
     return;
@@ -708,11 +707,53 @@ async function stopChild(child: { exitCode: number | null; kill: (...args: any[]
 
 function parseConnectorRegistrationError(body: string): string | undefined {
   try {
-    const parsed = JSON.parse(body) as { error?: unknown };
-    return typeof parsed.error === "string" ? parsed.error : undefined;
+    return stringField(parseJson(body), "error");
   } catch {
     return body.trim() || undefined;
   }
+}
+
+function parseJson(raw: string): unknown {
+  return JSON.parse(raw);
+}
+
+function parseProjectCloudflareMetadata(input: unknown): ProjectCloudflareMetadata | undefined {
+  const version = numberField(input, "version");
+  const hostname = stringField(input, "hostname");
+  const publicUrl = stringField(input, "publicUrl");
+  const tunnelName = stringField(input, "tunnelName");
+  const configPath = stringField(input, "configPath");
+  const credentialsFile = stringField(input, "credentialsFile");
+  const certPath = stringField(input, "certPath");
+  if (version !== 1 || !hostname || !publicUrl || !tunnelName || !configPath || !credentialsFile || !certPath) return undefined;
+  return {
+    version,
+    hostname,
+    publicUrl,
+    tunnelName,
+    tunnelId: stringField(input, "tunnelId"),
+    configPath,
+    credentialsFile,
+    certPath
+  };
+}
+
+function stringField(input: unknown, key: string): string | undefined {
+  const value = objectField(input, key);
+  return typeof value === "string" ? value : undefined;
+}
+
+function numberField(input: unknown, key: string): number | undefined {
+  const value = objectField(input, key);
+  return typeof value === "number" ? value : undefined;
+}
+
+function objectField(input: unknown, key: string): unknown {
+  return typeof input === "object" && input !== null && key in input ? Reflect.get(input, key) : undefined;
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
 function normalizePublicUrl(value?: string): string {

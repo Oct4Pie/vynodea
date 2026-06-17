@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
 import { createRuntimeController, loadConfig, runDashboardServer } from "@vynodea/server";
-import { formatBytes } from "@vynodea/shared";
+import { formatBytes, type JsonObject } from "@vynodea/shared";
 import { doctorCloudProfile, loadCloudProfile, startCloudLogin, type CloudDoctorCheck } from "./cloudProfile.js";
 import { loadConnectionProfile } from "./proxy.js";
 import {
@@ -65,6 +65,13 @@ export type CliService = Awaited<ReturnType<ReturnType<typeof createRuntimeContr
 export type RuntimeController = ReturnType<typeof createRuntimeController>;
 export type GithubRepoSource = Awaited<ReturnType<RuntimeController["listGithubRepositories"]>>[number];
 export type CloudGithubTokenPurpose = "clone" | "pull_request";
+export interface CloudGithubRepository {
+  fullName: string;
+  cloneUrl?: string;
+  defaultBranch?: string;
+  installationId?: string;
+  private: boolean;
+}
 
 export function hiddenOption(flags: string, description: string, defaultValue?: string): Option {
   const option = new Option(flags, description).hideHelp();
@@ -113,7 +120,7 @@ export function printRuntimeStatus(workspace: CliWorkspace, services: CliService
   printServiceTable(services);
 }
 
-export function workspaceProfileSummary(workspace: CliWorkspace): Record<string, unknown> {
+export function workspaceProfileSummary(workspace: CliWorkspace): JsonObject {
   return {
     workspace: workspace.name,
     id: workspace.id,
@@ -131,55 +138,58 @@ export function workspaceProfileSummary(workspace: CliWorkspace): Record<string,
   };
 }
 
-export function printSourceStatus(status: Record<string, any>): void {
+type CliPrintable = object;
+
+export function printSourceStatus(status: CliPrintable): void {
   printHeader("Workspace Source Status");
   printTable([
-    ["Workspace", status.workspaceId],
-    ["Repository", status.repository ?? "none"],
-    ["Target branch", status.targetBranch ?? "none"],
-    ["Work branch", status.workBranch ?? "none"],
-    ["Local HEAD", status.localHead ?? ""],
-    ["Source base", status.sourceBaseSha ?? ""],
-    ["Latest source", status.remoteMainHead ?? status.sourceHeadSha ?? ""],
-    ["Ahead / behind", `${status.aheadBy ?? 0} / ${status.behindBy ?? 0}`],
-    ["Local changes", String((status.uncommittedTrackedFiles ?? []).length + (status.untrackedFiles ?? []).length)],
-    ["Runtime artifacts", status.runtimeArtifactsIgnored ? "local-only and ignored" : "visible to git"],
-    ["Stashes", String((status.stashes ?? []).length)],
-    ["PR drafts", `${(status.draftPRs ?? []).length} local / ${(status.publishedPRs ?? []).length} published`],
-    ["Safe to refresh", status.safeToRefresh ? "yes" : "no"],
-    ["Recommended", status.recommendedNextAction ?? ""]
+    ["Workspace", String(field(status, "workspaceId") ?? "")],
+    ["Repository", String(field(status, "repository") ?? "none")],
+    ["Target branch", String(field(status, "targetBranch") ?? "none")],
+    ["Work branch", String(field(status, "workBranch") ?? "none")],
+    ["Local HEAD", String(field(status, "localHead") ?? "")],
+    ["Source base", String(field(status, "sourceBaseSha") ?? "")],
+    ["Latest source", String(field(status, "remoteMainHead") ?? field(status, "sourceHeadSha") ?? "")],
+    ["Ahead / behind", `${field(status, "aheadBy") ?? 0} / ${field(status, "behindBy") ?? 0}`],
+    ["Local changes", String(arrayLength(field(status, "uncommittedTrackedFiles")) + arrayLength(field(status, "untrackedFiles")))],
+    ["Runtime artifacts", field(status, "runtimeArtifactsIgnored") ? "local-only and ignored" : "visible to git"],
+    ["Stashes", String(arrayLength(field(status, "stashes")))],
+    ["PR drafts", `${arrayLength(field(status, "draftPRs"))} local / ${arrayLength(field(status, "publishedPRs"))} published`],
+    ["Safe to refresh", field(status, "safeToRefresh") ? "yes" : "no"],
+    ["Recommended", String(field(status, "recommendedNextAction") ?? "")]
   ]);
 }
 
-export function printGitStashes(stashes: Array<Record<string, any>>): void {
+export function printGitStashes(stashes: CliPrintable[]): void {
   if (!stashes.length) {
     printNote("No git stashes found.");
     return;
   }
   printColumnTable(
     ["REF", "MESSAGE"],
-    stashes.map((stash) => [String(stash.ref ?? ""), String(stash.message ?? "")])
+    stashes.map((stash) => [String(field(stash, "ref") ?? ""), String(field(stash, "message") ?? "")])
   );
 }
 
-export function printSetupCacheTable(caches: Array<Record<string, any>>): void {
+export function printSetupCacheTable(caches: CliPrintable[]): void {
   if (!caches.length) {
     printNote("No setup cache images found.");
     return;
   }
   for (const cache of caches) {
+    const sizeBytes = field(cache, "sizeBytes");
     printTable([
-      ["Workspace", cache.workspaceName ?? cache.workspaceId ?? "orphaned"],
-      ["Status", `${cache.status ?? "unknown"}${cache.active ? " / active" : ""}`],
-      ["Size", typeof cache.sizeBytes === "number" ? formatBytes(cache.sizeBytes) : "unknown"],
-      ["Image", cache.image ?? ""]
+      ["Workspace", String(field(cache, "workspaceName") ?? field(cache, "workspaceId") ?? "orphaned")],
+      ["Status", `${field(cache, "status") ?? "unknown"}${field(cache, "active") ? " / active" : ""}`],
+      ["Size", typeof sizeBytes === "number" ? formatBytes(sizeBytes) : "unknown"],
+      ["Image", String(field(cache, "image") ?? "")]
     ]);
-    if (cache.staleReason) printPair("Reason", cache.staleReason, gray);
+    if (field(cache, "staleReason")) printPair("Reason", String(field(cache, "staleReason")), gray);
     print("");
   }
 }
 
-export function printSetupPackagePresetTable(presets: Array<Record<string, any>>): void {
+export function printSetupPackagePresetTable(presets: CliPrintable[]): void {
   if (!presets.length) {
     printNote("No setup package presets are available.");
     return;
@@ -187,14 +197,14 @@ export function printSetupPackagePresetTable(presets: Array<Record<string, any>>
   printColumnTable(
     ["NAME", "LABEL", "PACKAGES"],
     presets.map((preset) => [
-      String(preset.name ?? ""),
-      String(preset.label ?? ""),
-      Array.isArray(preset.packages) ? preset.packages.join(", ") : ""
+      String(field(preset, "name") ?? ""),
+      String(field(preset, "label") ?? ""),
+      stringArray(field(preset, "packages")).join(", ")
     ])
   );
 }
 
-export function printRuntimeImagePresetTable(presets: Array<Record<string, any>>): void {
+export function printRuntimeImagePresetTable(presets: CliPrintable[]): void {
   if (!presets.length) {
     printNote("No runtime image presets are available.");
     return;
@@ -202,14 +212,14 @@ export function printRuntimeImagePresetTable(presets: Array<Record<string, any>>
   printColumnTable(
     ["NAME", "LABEL", "IMAGE"],
     presets.map((preset) => [
-      String(preset.name ?? ""),
-      String(preset.label ?? ""),
-      String(preset.image ?? "")
+      String(field(preset, "name") ?? ""),
+      String(field(preset, "label") ?? ""),
+      String(field(preset, "image") ?? "")
     ])
   );
 }
 
-export function printSetupScriptTemplateTable(templates: Array<Record<string, any>>): void {
+export function printSetupScriptTemplateTable(templates: CliPrintable[]): void {
   if (!templates.length) {
     printNote("No setup script templates are available.");
     return;
@@ -217,25 +227,37 @@ export function printSetupScriptTemplateTable(templates: Array<Record<string, an
   printColumnTable(
     ["NAME", "LABEL", "SCRIPT"],
     templates.map((template) => [
-      String(template.name ?? ""),
-      String(template.label ?? ""),
-      String(template.script ?? "").split(/\r?\n/)[0] ?? ""
+      String(field(template, "name") ?? ""),
+      String(field(template, "label") ?? ""),
+      String(field(template, "script") ?? "").split(/\r?\n/)[0] ?? ""
     ])
   );
 }
 
-export function printProcessCleanupResult(result: Record<string, any>): void {
+export function printProcessCleanupResult(result: CliPrintable): void {
   printHeader("Process Cleanup");
   printTable([
-    ["Workspace", String(result.workspaceId ?? "")],
-    ["Stopped", String(result.stoppedProcessIds?.length ?? 0)],
-    ["Marked unknown", String(result.markedUnknownProcessIds?.length ?? 0)],
-    ["Closed previews", String(result.closedPreviewIds?.length ?? 0)],
-    ["Still running", String(result.remainingRunningProcessIds?.length ?? 0)]
+    ["Workspace", String(field(result, "workspaceId") ?? "")],
+    ["Stopped", String(arrayLength(field(result, "stoppedProcessIds")))],
+    ["Marked unknown", String(arrayLength(field(result, "markedUnknownProcessIds")))],
+    ["Closed previews", String(arrayLength(field(result, "closedPreviewIds")))],
+    ["Still running", String(arrayLength(field(result, "remainingRunningProcessIds")))]
   ]);
 }
 
-export function printRuntimeOrphanTable(resources: Array<Record<string, any>>, title = "Orphan Resources"): void {
+function arrayLength(value: unknown): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function field(input: object, key: string): unknown {
+  return key in input ? Reflect.get(input, key) : undefined;
+}
+
+export function printRuntimeOrphanTable(resources: CliPrintable[], title = "Orphan Resources"): void {
   printHeader(title);
   if (!resources.length) {
     printNote("No orphaned runtime resources found.");
@@ -244,10 +266,10 @@ export function printRuntimeOrphanTable(resources: Array<Record<string, any>>, t
   printColumnTable(
     ["TYPE", "NAME", "WORKSPACE", "STATUS"],
     resources.map((resource) => [
-      String(resource.type ?? ""),
-      String(resource.name ?? ""),
-      String(resource.workspaceId ?? ""),
-      String(resource.status ?? "")
+      String(field(resource, "type") ?? ""),
+      String(field(resource, "name") ?? ""),
+      String(field(resource, "workspaceId") ?? ""),
+      String(field(resource, "status") ?? "")
     ])
   );
 }
@@ -440,19 +462,22 @@ export async function checkRemote(remote: string): Promise<Array<{ level: "ok" |
   const protectedResource = await fetchJsonCheck(protectedResourceUrl, "Protected resource metadata");
   checks.push(protectedResource.check);
 
-  const issuer = protectedResource.body?.authorization_servers?.[0];
+  const issuer = stringArrayField(protectedResource.body, "authorization_servers")[0];
   if (typeof issuer === "string") {
     const metadata = await fetchJsonCheck(new URL("/.well-known/oauth-authorization-server", issuer), "Authorization server metadata");
+    const authorizationEndpoint = stringField(metadata.body, "authorization_endpoint");
+    const tokenEndpoint = stringField(metadata.body, "token_endpoint");
+    const registrationEndpoint = stringField(metadata.body, "registration_endpoint");
     checks.push(metadata.check);
     checks.push({
-      level: metadata.body?.authorization_endpoint && metadata.body?.token_endpoint ? "ok" : "fail",
+      level: authorizationEndpoint && tokenEndpoint ? "ok" : "fail",
       label: "OAuth endpoints",
-      detail: metadata.body?.token_endpoint ? "authorization and token endpoints advertised" : "missing authorization or token endpoint"
+      detail: tokenEndpoint ? "authorization and token endpoints advertised" : "missing authorization or token endpoint"
     });
     checks.push({
-      level: metadata.body?.registration_endpoint ? "ok" : "fail",
+      level: registrationEndpoint ? "ok" : "fail",
       label: "Dynamic client registration",
-      detail: metadata.body?.registration_endpoint ?? "registration endpoint not advertised"
+      detail: registrationEndpoint ?? "registration endpoint not advertised"
     });
   } else {
     checks.push({ level: "fail", label: "Authorization server metadata", detail: "protected resource metadata has no authorization_servers entry" });
@@ -502,7 +527,7 @@ export async function fetchCheck(url: URL, label: string): Promise<{ level: "ok"
   }
 }
 
-export async function fetchJsonCheck(url: URL, label: string): Promise<{ check: { level: "ok" | "warn" | "fail"; label: string; detail?: string }; body?: any }> {
+export async function fetchJsonCheck(url: URL, label: string): Promise<{ check: { level: "ok" | "warn" | "fail"; label: string; detail?: string }; body?: unknown }> {
   try {
     const response = await fetch(url);
     if (!response.ok) return { check: { level: "fail", label, detail: `HTTP ${response.status}` } };
@@ -511,6 +536,37 @@ export async function fetchJsonCheck(url: URL, label: string): Promise<{ check: 
   } catch (error) {
     return { check: { level: "fail", label, detail: error instanceof Error ? error.message : String(error) } };
   }
+}
+
+function objectField(input: unknown, key: string): unknown {
+  return typeof input === "object" && input !== null && key in input ? Reflect.get(input, key) : undefined;
+}
+
+function stringField(input: unknown, key: string): string | undefined {
+  const value = objectField(input, key);
+  return typeof value === "string" ? value : undefined;
+}
+
+function booleanField(input: unknown, key: string): boolean | undefined {
+  const value = objectField(input, key);
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function stringArrayField(input: unknown, key: string): string[] {
+  const value = objectField(input, key);
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+function parseCloudGithubRepository(input: unknown): CloudGithubRepository | undefined {
+  const fullName = stringField(input, "fullName");
+  if (!fullName) return undefined;
+  return {
+    fullName,
+    cloneUrl: stringField(input, "cloneUrl"),
+    defaultBranch: stringField(input, "defaultBranch"),
+    installationId: stringField(input, "installationId"),
+    private: booleanField(input, "private") ?? false
+  };
 }
 
 export async function checkWritable(dir: string, label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
@@ -562,9 +618,9 @@ export async function checkDockerSecurity(requireRootlessDocker: boolean): Promi
     return { level: "fail", label: "Docker security profile", detail: (result.stderr || result.shortMessage || "docker info failed").trim() };
   }
   try {
-    const info = JSON.parse(result.stdout) as { SecurityOptions?: string[]; Rootless?: boolean };
-    const rootless = Boolean(info.Rootless);
-    const security = info.SecurityOptions ?? [];
+    const info: unknown = JSON.parse(result.stdout);
+    const rootless = booleanField(info, "Rootless") ?? false;
+    const security = stringArrayField(info, "SecurityOptions");
     const seccomp = security.some((item) => item.includes("seccomp"));
     const apparmor = security.some((item) => item.includes("apparmor"));
     const detail = `rootless=${rootless ? "yes" : "no"}, seccomp=${seccomp ? "yes" : "no"}, apparmor=${apparmor ? "yes" : "no"}`;
@@ -580,7 +636,7 @@ export async function checkDockerSecurity(requireRootlessDocker: boolean): Promi
   }
 }
 
-export function redactProfile(profile: Awaited<ReturnType<typeof loadConnectionProfile>>): Record<string, unknown> {
+export function redactProfile(profile: Awaited<ReturnType<typeof loadConnectionProfile>>): JsonObject {
   return {
     ...profile,
     accessToken: profile.accessToken ? "<redacted>" : undefined,
@@ -609,13 +665,13 @@ export async function syncCloudGithubRepositories(profileName: string | undefine
   const repos = await fetchCloudGithubRepositories(profile);
   const controller = createRuntimeController();
   for (const repo of repos) {
-    const fullName = String(repo.fullName ?? "");
+    const fullName = repo.fullName;
     if (!fullName) continue;
     await controller.addGithubRepository({
       fullName,
-      cloneUrl: typeof repo.cloneUrl === "string" ? repo.cloneUrl : undefined,
-      defaultBranch: typeof repo.defaultBranch === "string" ? repo.defaultBranch : undefined,
-      installationId: typeof repo.installationId === "string" ? repo.installationId : undefined,
+      cloneUrl: repo.cloneUrl,
+      defaultBranch: repo.defaultBranch,
+      installationId: repo.installationId,
       visibility: repo.private === true ? "private" : "public"
     });
   }
@@ -655,26 +711,27 @@ export async function resolveGithubSource(controller: RuntimeController, repo: s
   if (!repo.includes("/")) throw new Error(`GitHub repo source not found: ${repo}`);
   const profile = await loadCloudProfile(profileName);
   const cloudRepos = await fetchCloudGithubRepositories(profile);
-  const cloudRepo = cloudRepos.find((source) => String(source.fullName ?? "").toLowerCase() === repo.toLowerCase());
+  const cloudRepo = cloudRepos.find((source) => source.fullName.toLowerCase() === repo.toLowerCase());
   if (!cloudRepo) throw new Error(`Cloud GitHub App does not list ${repo}. Run vynodea github connect --cloud and install the app on that repo.`);
   return controller.addGithubRepository({
-    fullName: String(cloudRepo.fullName),
-    cloneUrl: typeof cloudRepo.cloneUrl === "string" ? cloudRepo.cloneUrl : undefined,
-    defaultBranch: typeof cloudRepo.defaultBranch === "string" ? cloudRepo.defaultBranch : undefined,
-    installationId: typeof cloudRepo.installationId === "string" ? cloudRepo.installationId : undefined,
+    fullName: cloudRepo.fullName,
+    cloneUrl: cloudRepo.cloneUrl,
+    defaultBranch: cloudRepo.defaultBranch,
+    installationId: cloudRepo.installationId,
     visibility: cloudRepo.private === true ? "private" : "public"
   });
 }
 
-export async function fetchCloudGithubRepositories(profile: Awaited<ReturnType<typeof loadCloudProfile>>): Promise<Array<Record<string, unknown>>> {
+export async function fetchCloudGithubRepositories(profile: Awaited<ReturnType<typeof loadCloudProfile>>): Promise<CloudGithubRepository[]> {
   const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
   if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea login --cloud again.`);
   const response = await fetch(`${profile.controlUrl}/api/connectors/${encodeURIComponent(slug)}/github/repositories`, {
     headers: { authorization: `Bearer ${profile.connectorToken}` }
   });
-  const body = (await response.json().catch(() => ({}))) as { repositories?: Array<Record<string, unknown>>; error?: string };
-  if (!response.ok) throw new Error(body.error ?? `GitHub repository sync failed with HTTP ${response.status}`);
-  return Array.isArray(body.repositories) ? body.repositories : [];
+  const body: unknown = await response.json().catch(() => undefined);
+  if (!response.ok) throw new Error(stringField(body, "error") ?? `GitHub repository sync failed with HTTP ${response.status}`);
+  const repositories = objectField(body, "repositories");
+  return Array.isArray(repositories) ? repositories.map(parseCloudGithubRepository).filter((repo) => repo !== undefined) : [];
 }
 
 export async function cloudGithubInstallationToken(profileName: string | undefined, source: GithubRepoSource, purpose: CloudGithubTokenPurpose): Promise<string> {
@@ -690,9 +747,10 @@ export async function cloudGithubInstallationToken(profileName: string | undefin
     },
     body: JSON.stringify({ fullName: source.fullName, purpose })
   });
-  const body = (await response.json().catch(() => ({}))) as { token?: string; error?: string };
-  if (!response.ok || !body.token) throw new Error(body.error ?? `Could not mint GitHub token: HTTP ${response.status}`);
-  return body.token;
+  const body: unknown = await response.json().catch(() => undefined);
+  const token = stringField(body, "token");
+  if (!response.ok || !token) throw new Error(stringField(body, "error") ?? `Could not mint GitHub token: HTTP ${response.status}`);
+  return token;
 }
 
 export function runtimeSlugFromPublicUrl(publicUrl: string): string | undefined {
