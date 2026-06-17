@@ -8,7 +8,7 @@ import type { ControlPlaneGitHubAppService } from "./githubApp.js";
 import { RedirectError, type ControlPlaneMcpOAuthService } from "./mcpOAuth.js";
 import { createRuntimeRequestSchema } from "./validation.js";
 import { HttpError, redactedRuntime, redactedRuntimes, type ControlPlaneService } from "./controlPlane.js";
-import type { AuthenticatedUser, RuntimeRegistration } from "./types.js";
+import type { AuthenticatedUser, AuthStatus, RuntimeRegistration } from "./types.js";
 
 class RateLimiter {
   private attempts = new Map<string, { count: number; resetAt: number }>();
@@ -40,6 +40,27 @@ interface ControlPlaneApiDeps {
   afterConnectorTargetUpdated?(runtime: RuntimeRegistration): void | Promise<void>;
 }
 
+const jsonStatusSchema = z.union([
+  z.literal(400),
+  z.literal(401),
+  z.literal(403),
+  z.literal(404),
+  z.literal(409),
+  z.literal(413),
+  z.literal(429),
+  z.literal(500)
+]);
+
+const mockLoginSchema = z.object({ name: z.string().optional() });
+const signupSchema = z.object({ email: z.string().optional(), password: z.string().optional(), name: z.string().optional() });
+const loginSchema = z.object({ email: z.string().optional(), password: z.string().optional() });
+const runtimePatchSchema = z.object({ localService: z.string().optional() });
+const connectorTargetSchema = z.object({ targetUrl: z.string().optional() });
+const connectorGithubTokenSchema = z.object({
+  fullName: z.string().optional(),
+  purpose: z.enum(["clone", "pull_request"]).optional()
+});
+
 function getClientIp(c: Context): string {
   const forwarded = c.req.header("x-forwarded-for");
   if (forwarded) return forwarded.split(",")[0].trim();
@@ -63,7 +84,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
         message: privateErrorSummary(error)
       })
     );
-    return c.json({ error: publicErrorMessage(error) }, status as 400 | 401 | 403 | 404 | 409 | 413 | 429 | 500);
+    return c.json({ error: publicErrorMessage(error) }, jsonStatusSchema.catch(500).parse(status));
   });
 
   const routes = app
@@ -102,9 +123,10 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     })
     .get("/api/auth/me", async (c) => {
       if (!deps.auth) {
+        const authMode: AuthStatus["authMode"] = "disabled";
         return c.json({
           authenticated: true,
-          authMode: "disabled" as const,
+          authMode,
           authMethods: { password: false, github: false, mock: false },
           user: anonymousUser(deps)
         });
@@ -122,28 +144,28 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       if (!code || !state) throw new HttpError(400, "OAuth callback requires code and state.");
       return deps.auth.completeGitHubLogin(new URL(c.req.url).origin, code, state);
     })
-    .post("/api/auth/mock-login", async (c) => {
+    .post("/api/auth/mock-login", zValidator("json", mockLoginSchema), async (c) => {
       if (!deps.auth) throw new HttpError(404, "Mock login is not enabled.");
-      const body = (await c.req.json().catch(() => ({}))) as { name?: string };
+      const body = c.req.valid("json");
       return deps.auth.mockLogin(body.name ?? "Mock User");
     })
-    .post("/api/auth/signup", async (c) => {
+    .post("/api/auth/signup", zValidator("json", signupSchema), async (c) => {
       if (!deps.auth) throw new HttpError(404, "Password signup is not enabled.");
       const ip = getClientIp(c);
       if (!authRateLimiter.check(ip)) {
         throw new HttpError(429, "Too many attempts. Try again later.");
       }
-      const body = (await c.req.json().catch(() => ({}))) as { email?: string; password?: string; name?: string };
+      const body = c.req.valid("json");
       if (!body.email || !body.password) throw new HttpError(400, "Signup requires email and password.");
       return deps.auth.passwordSignup({ email: body.email, password: body.password, name: body.name });
     })
-    .post("/api/auth/login", async (c) => {
+    .post("/api/auth/login", zValidator("json", loginSchema), async (c) => {
       if (!deps.auth) throw new HttpError(404, "Password login is not enabled.");
       const ip = getClientIp(c);
       if (!authRateLimiter.check(ip)) {
         throw new HttpError(429, "Too many attempts. Try again later.");
       }
-      const body = (await c.req.json().catch(() => ({}))) as { email?: string; password?: string };
+      const body = c.req.valid("json");
       if (!body.email || !body.password) throw new HttpError(400, "Login requires email and password.");
       return deps.auth.passwordLogin({ email: body.email, password: body.password });
     })
@@ -222,18 +244,18 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const runtime = await deps.service.revokeRuntime(user.id, c.req.param("id"));
       return c.json(redactedRuntime(runtime));
     })
-    .patch("/api/runtimes/:id", async (c) => {
+    .patch("/api/runtimes/:id", zValidator("json", runtimePatchSchema), async (c) => {
       const user = await requireUser(c, deps);
-      const body = (await c.req.json().catch(() => ({}))) as { localService?: string };
+      const body = c.req.valid("json");
       if (!body.localService) throw new HttpError(400, "PATCH requires localService field.");
       const runtime = await deps.service.updateRuntimeLocalService(user.id, c.req.param("id"), body.localService);
       return c.json(redactedRuntime(runtime));
     })
-    .post("/api/connectors/:slug/target", async (c) => {
+    .post("/api/connectors/:slug/target", zValidator("json", connectorTargetSchema), async (c) => {
       const auth = c.req.header("authorization") ?? "";
       const token = auth.match(/^Bearer\s+(.+)$/iu)?.[1];
       if (!token) throw new HttpError(401, "Connector target registration requires a Bearer connector token.");
-      const body = (await c.req.json().catch(() => ({}))) as { targetUrl?: string };
+      const body = c.req.valid("json");
       if (!body.targetUrl) throw new HttpError(400, "Connector target registration requires targetUrl.");
       const update = await deps.service.updateConnectorTarget({
         slug: c.req.param("slug"),
@@ -273,11 +295,11 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: token });
       return c.json(await deps.github.connectorRepositories(runtime.userId));
     })
-    .post("/api/connectors/:slug/github/installations/:installationId/access-token", async (c) => {
+    .post("/api/connectors/:slug/github/installations/:installationId/access-token", zValidator("json", connectorGithubTokenSchema), async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
       const token = bearerToken(c);
       const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: token });
-      const body = (await c.req.json().catch(() => ({}))) as { fullName?: string; purpose?: "clone" | "pull_request" };
+      const body = c.req.valid("json");
       return c.json(
         await deps.github.connectorInstallationToken(runtime.userId, {
           installationId: c.req.param("installationId"),

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { importPKCS8, SignJWT } from "jose";
+import { z } from "zod/v4";
 import type { AuthRepository, GitHubConnectionRepository } from "./repository.js";
 import { badRequest, HttpError, notFound } from "./controlPlane.js";
 import type { ControlPlaneRuntimeConfig, GitHubAppConnection, GitHubAppRepository, GitHubAppStatus } from "./types.js";
@@ -41,6 +42,56 @@ interface GitHubTokenResponse {
   token?: string;
   expires_at?: string;
 }
+
+interface GitHubInstallationTokenRequestBody {
+  repositories?: string[];
+  permissions?: {
+    contents?: "read" | "write";
+    pull_requests?: "write";
+    metadata?: "read";
+  };
+}
+
+const gitHubInstallStateSchema: z.ZodType<GitHubInstallState> = z.object({
+  userId: z.string(),
+  returnTo: z.string()
+});
+
+const gitHubInstallationResponseSchema: z.ZodType<GitHubInstallationResponse> = z.object({
+  id: z.union([z.number(), z.string()]).optional(),
+  app_id: z.union([z.number(), z.string()]).optional(),
+  account: z.object({
+    login: z.string().optional(),
+    type: z.string().optional(),
+    avatar_url: z.string().optional()
+  }).optional(),
+  repository_selection: z.string().optional(),
+  permissions: z.record(z.string(), z.string()).optional(),
+  suspended_at: z.string().nullable().optional()
+});
+
+const gitHubRepositoryResponseSchema: z.ZodType<GitHubRepositoryResponse> = z.object({
+  full_name: z.string().optional(),
+  name: z.string().optional(),
+  clone_url: z.string().optional(),
+  html_url: z.string().optional(),
+  default_branch: z.string().optional(),
+  private: z.boolean().optional(),
+  owner: z.object({
+    login: z.string().optional()
+  }).optional(),
+  permissions: z.record(z.string(), z.boolean()).optional()
+});
+
+const gitHubTokenResponseSchema: z.ZodType<GitHubTokenResponse> = z.object({
+  token: z.string().optional(),
+  expires_at: z.string().optional()
+});
+
+const gitHubRepositoriesResponseSchema = z.union([
+  z.array(gitHubRepositoryResponseSchema),
+  z.object({ repositories: z.array(gitHubRepositoryResponseSchema).optional() })
+]);
 
 export class ControlPlaneGitHubAppService {
   constructor(
@@ -117,7 +168,7 @@ export class ControlPlaneGitHubAppService {
     const app = this.requireCentralApp();
     const now = new Date().toISOString();
     const jwt = await createGithubAppJwt(app.appId, app.privateKey);
-    const installation = await githubJson<GitHubInstallationResponse>(app.apiBaseUrl, `/app/installations/${normalizedInstallationId}`, {
+    const installation = await githubJson(app.apiBaseUrl, `/app/installations/${normalizedInstallationId}`, gitHubInstallationResponseSchema, {
       method: "GET",
       token: jwt
     });
@@ -163,7 +214,7 @@ export class ControlPlaneGitHubAppService {
     if (fullName && !repository) throw new HttpError(403, "Requested repository is not available through this GitHub App installation.");
     const jwt = await createGithubAppJwt(app.appId, app.privateKey);
     const purpose = input.purpose ?? "clone";
-    const response = await githubJson<GitHubTokenResponse>(app.apiBaseUrl, `/app/installations/${installationId}/access_tokens`, {
+    const response = await githubJson(app.apiBaseUrl, `/app/installations/${installationId}/access_tokens`, gitHubTokenResponseSchema, {
       method: "POST",
       token: jwt,
       body: {
@@ -179,7 +230,7 @@ export class ControlPlaneGitHubAppService {
   }
 
   private async fetchInstallationRepositories(userId: string, connection: GitHubAppConnection, jwt: string, apiBaseUrl: string): Promise<GitHubAppRepository[]> {
-    const tokenResponse = await githubJson<GitHubTokenResponse>(apiBaseUrl, `/app/installations/${connection.installationId}/access_tokens`, {
+    const tokenResponse = await githubJson(apiBaseUrl, `/app/installations/${connection.installationId}/access_tokens`, gitHubTokenResponseSchema, {
       method: "POST",
       token: jwt,
       body: { permissions: { contents: "read", metadata: "read" } }
@@ -189,9 +240,10 @@ export class ControlPlaneGitHubAppService {
     const repositories: GitHubAppRepository[] = [];
     let page = 1;
     while (true) {
-      const response = await githubJson<GitHubRepositoryResponse[] | { repositories?: GitHubRepositoryResponse[] }>(
+      const response = await githubJson(
         apiBaseUrl,
         `/installation/repositories?per_page=100&page=${page}`,
+        gitHubRepositoriesResponseSchema,
         {
           method: "GET",
           token: tokenResponse.token
@@ -248,10 +300,7 @@ export class ControlPlaneGitHubAppService {
 
 function parseInstallState(input: string): GitHubInstallState {
   try {
-    const parsed = JSON.parse(input) as Partial<GitHubInstallState>;
-    if (typeof parsed.userId === "string" && typeof parsed.returnTo === "string") {
-      return { userId: parsed.userId, returnTo: parsed.returnTo };
-    }
+    return gitHubInstallStateSchema.parse(JSON.parse(input));
   } catch {
     // fall through
   }
@@ -381,7 +430,8 @@ function concatBytes(...parts: Uint8Array[]): Uint8Array {
 async function githubJson<T>(
   apiBaseUrl: string,
   pathName: string,
-  input: { method: "POST" | "GET"; token: string; body?: Record<string, unknown> }
+  schema: z.ZodType<T>,
+  input: { method: "POST" | "GET"; token: string; body?: GitHubInstallationTokenRequestBody }
 ): Promise<T> {
   const response = await fetch(`${apiBaseUrl}${pathName}`, {
     method: input.method,
@@ -398,11 +448,14 @@ async function githubJson<T>(
     const text = await response.text().catch(() => "");
     throw new HttpError(502, `GitHub API request failed: HTTP ${response.status}${text ? ` ${text.slice(0, 200)}` : ""}`);
   }
-  return response.json() as Promise<T>;
+  return schema.parse(await response.json());
 }
 
-function stripUndefined(input: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined));
+function stripUndefined(input: GitHubInstallationTokenRequestBody): GitHubInstallationTokenRequestBody {
+  const next: GitHubInstallationTokenRequestBody = {};
+  if (input.repositories !== undefined) next.repositories = input.repositories;
+  if (input.permissions !== undefined) next.permissions = input.permissions;
+  return next;
 }
 
 function id(prefix: string): string {

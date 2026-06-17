@@ -41,8 +41,13 @@ const api = hc<ControlPlaneApi>("/");
 
 // ─── Error Boundary ─────────────────────────────────────────────────────────
 
-class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; error: Error | null }> {
-  state = { hasError: false, error: null as Error | null };
+interface ErrorBoundaryState {
+  hasError: boolean;
+  error: Error | null;
+}
+
+class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
+  state: ErrorBoundaryState = { hasError: false, error: null };
   static getDerivedStateFromError(error: Error) { return { hasError: true, error }; }
   render() {
     if (this.state.hasError) {
@@ -116,12 +121,12 @@ function AppInner() {
   // ─── Data loading ──────────────────────────────────────────────────────
 
   const loadAuth = useCallback(async () => {
-    return readResponse<AuthStatus>(await api.api.auth.me.$get());
+    return readResponse(await api.api.auth.me.$get());
   }, []);
 
   const loadBundle = useCallback(async (runtimeId: string) => {
     try {
-      const bundle = await readResponse<ConnectionBundle>(
+      const bundle = await readResponse(
         await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } })
       );
       setSelectedBundle(bundle);
@@ -155,7 +160,7 @@ function AppInner() {
     setSummaryLoading(true);
     setSummaryError(null);
     try {
-      const next = await readResponse<Summary>(await api.api.summary.$get());
+      const next = await readResponse(await api.api.summary.$get());
       setSummary(next);
       const localRuntime = pickLocalSetupRuntime(next.runtimes, localSetup);
       if (localSetup && !localConfigured && !localSetupAttempted.current && localRuntime) {
@@ -173,7 +178,7 @@ function AppInner() {
     setGithubLoading(true);
     setGithubError(null);
     try {
-      setGithubStatus(await readResponse<GitHubStatus>(await api.api.github.status.$get()));
+      setGithubStatus(await readResponse(await api.api.github.status.$get()));
     } catch (e) {
       setGithubError(friendlyErrorMessage(e, "GitHub status"));
     } finally {
@@ -184,14 +189,14 @@ function AppInner() {
   const loadSessions = useCallback(async () => {
     setSessionsLoading(true);
     try {
-      setSessions(await readResponse<SessionInfo[]>(await api.api.auth.sessions.$get()));
+      setSessions(await readResponse(await api.api.auth.sessions.$get()));
     } catch (e) { setSessionsError(friendlyErrorMessage(e, "sessions")); } finally { setSessionsLoading(false); }
   }, []);
 
   const loadOAuthClients = useCallback(async () => {
     setClientsLoading(true);
     try {
-      setOauthClients(await readResponse<OAuthClientInfo[]>(await api.api.oauth.clients.$get()));
+      setOauthClients(await readResponse(await api.api.oauth.clients.$get()));
     } catch (e) { setClientsError(friendlyErrorMessage(e, "OAuth clients")); } finally { setClientsLoading(false); }
   }, []);
 
@@ -276,7 +281,7 @@ function AppInner() {
   async function createRuntime(slug: string, localService: string) {
     setSummaryError(null);
     try {
-      const runtime = await readResponse<RuntimeRegistration>(
+      const runtime = await readResponse(
         await api.api.runtimes.$post({ json: { slug, localService: localService || undefined } })
       );
       if (localSetup) {
@@ -295,7 +300,7 @@ function AppInner() {
   }
 
   async function rotateConnectorToken(runtimeId: string) {
-    const bundle = await readResponse<ConnectionBundle>(
+    const bundle = await readResponse(
       await api.api.runtimes[":id"]["rotate-connector-token"].$post({ param: { id: runtimeId } })
     );
     setSelectedBundle(bundle);

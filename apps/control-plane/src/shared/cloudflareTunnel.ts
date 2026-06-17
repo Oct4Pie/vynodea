@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { z } from "zod/v4";
 import { HttpError } from "./controlPlane.js";
 import type { ControlPlaneRuntimeConfig, TunnelProvider, TunnelProvisionInput, TunnelProvisionResult } from "./types.js";
-
-interface CloudflareResponse<T> {
-  success: boolean;
-  errors?: Array<{ message?: string }>;
-  result: T;
-}
 
 interface CloudflareTunnelResult {
   id: string;
@@ -18,6 +13,47 @@ interface CloudflareDnsResult {
   id: string;
 }
 
+interface CloudflareTunnelCreateBody {
+  name: string;
+  config_src: "cloudflare";
+}
+
+interface CloudflareTunnelConfigurationBody {
+  config: {
+    ingress: Array<{ hostname?: string; service: string }>;
+  };
+}
+
+interface CloudflareDnsCreateBody {
+  type: "CNAME";
+  name: string;
+  content: string;
+  proxied: boolean;
+  comment: string;
+}
+
+type CloudflareRequestBody = CloudflareTunnelCreateBody | CloudflareTunnelConfigurationBody | CloudflareDnsCreateBody;
+
+const cloudflareTunnelResultSchema: z.ZodType<CloudflareTunnelResult> = z.object({
+  id: z.string(),
+  name: z.string(),
+  token: z.string().optional()
+});
+
+const cloudflareDnsResultSchema: z.ZodType<CloudflareDnsResult> = z.object({
+  id: z.string()
+});
+
+const ignoredCloudflareResultSchema = z.union([z.object({}), z.null()]).optional().transform(() => undefined);
+
+function cloudflareResponseSchema<T>(resultSchema: z.ZodType<T>) {
+  return z.object({
+    success: z.boolean(),
+    errors: z.array(z.object({ message: z.string().optional() })).optional(),
+    result: resultSchema.optional()
+  });
+}
+
 export class CloudflareTunnelProvider implements TunnelProvider {
   constructor(private readonly config: ControlPlaneRuntimeConfig) {}
 
@@ -27,6 +63,7 @@ export class CloudflareTunnelProvider implements TunnelProvider {
     const tunnelName = `vynodea-${input.slug}`;
     const tunnel = await this.cloudflare<CloudflareTunnelResult>(`/accounts/${accountId}/cfd_tunnel`, {
       method: "POST",
+      resultSchema: cloudflareTunnelResultSchema,
       body: {
         name: tunnelName,
         config_src: "cloudflare"
@@ -34,6 +71,7 @@ export class CloudflareTunnelProvider implements TunnelProvider {
     });
     await this.cloudflare(`/accounts/${accountId}/cfd_tunnel/${tunnel.id}/configurations`, {
       method: "PUT",
+      resultSchema: ignoredCloudflareResultSchema,
       body: {
         config: {
           ingress: [
@@ -50,6 +88,7 @@ export class CloudflareTunnelProvider implements TunnelProvider {
     });
     const dns = await this.cloudflare<CloudflareDnsResult>(`/zones/${zoneId}/dns_records`, {
       method: "POST",
+      resultSchema: cloudflareDnsResultSchema,
       body: {
         type: "CNAME",
         name: input.hostname,
@@ -70,13 +109,14 @@ export class CloudflareTunnelProvider implements TunnelProvider {
   async rotateToken(input: { tunnelId: string; tunnelName: string }): Promise<string> {
     const accountId = required(this.config.cloudflare.accountId, "CLOUDFLARE_ACCOUNT_ID");
     const token = await this.cloudflare<string>(`/accounts/${accountId}/cfd_tunnel/${input.tunnelId}/token`, {
-      method: "GET"
+      method: "GET",
+      resultSchema: z.string()
     });
     if (!token) throw new HttpError(502, "Cloudflare did not return a tunnel token.");
     return token;
   }
 
-  private async cloudflare<T>(path: string, input: { method: "GET" | "POST" | "PUT"; body?: Record<string, unknown> }): Promise<T> {
+  private async cloudflare<T>(path: string, input: { method: "GET" | "POST" | "PUT"; resultSchema: z.ZodType<T>; body?: CloudflareRequestBody }): Promise<T> {
     const token = required(this.config.cloudflare.apiToken, "CLOUDFLARE_API_TOKEN");
     const response = await fetch(`${this.config.cloudflare.apiBaseUrl}${path}`, {
       method: input.method,
@@ -87,12 +127,14 @@ export class CloudflareTunnelProvider implements TunnelProvider {
       body: input.body ? JSON.stringify(input.body) : undefined
     });
     const text = await response.text();
-    const parsed = text ? (JSON.parse(text) as CloudflareResponse<T>) : undefined;
+    const parsed = text ? cloudflareResponseSchema(input.resultSchema).safeParse(JSON.parse(text)) : undefined;
+    const body = parsed?.success ? parsed.data : undefined;
     if (!response.ok || parsed?.success === false) {
-      const message = parsed?.errors?.map((error) => error.message).filter(Boolean).join("; ") || text || `HTTP ${response.status}`;
+      const message = body?.errors?.map((error) => error.message).filter(Boolean).join("; ") || text || `HTTP ${response.status}`;
       throw new HttpError(502, `Cloudflare API request failed: ${message}`);
     }
-    return parsed?.result as T;
+    if (!body) throw new HttpError(502, "Cloudflare API response did not match the expected shape.");
+    return input.resultSchema.parse(body.result);
   }
 }
 

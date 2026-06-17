@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { z } from "zod/v4";
 import { HttpError, badRequest } from "./controlPlane.js";
 import type { AuthRepository } from "./repository.js";
 import type { AuthenticatedSession, AuthenticatedUser, ControlPlaneAuthMethods, ControlPlaneAuthMode, ControlPlaneRuntimeConfig, ControlPlaneSession, ControlPlaneUser, OAuthState, PasswordCredential } from "./types.js";
@@ -22,6 +23,28 @@ interface GitHubEmailResponse {
   primary: boolean;
   verified: boolean;
 }
+
+const gitHubTokenResponseSchema: z.ZodType<GitHubTokenResponse> = z.object({
+  access_token: z.string().optional(),
+  error: z.string().optional(),
+  error_description: z.string().optional()
+});
+
+const gitHubUserResponseSchema: z.ZodType<GitHubUserResponse> = z.object({
+  id: z.number(),
+  login: z.string(),
+  name: z.string().nullable().optional(),
+  email: z.string().nullable().optional(),
+  avatar_url: z.string().nullable().optional()
+});
+
+const gitHubEmailResponseSchema: z.ZodType<GitHubEmailResponse> = z.object({
+  email: z.string(),
+  primary: z.boolean(),
+  verified: z.boolean()
+});
+
+const gitHubEmailsResponseSchema = z.array(gitHubEmailResponseSchema);
 
 export class ControlPlaneAuthService {
   constructor(
@@ -251,15 +274,15 @@ export class ControlPlaneAuthService {
         redirect_uri: `${origin}/api/auth/github/callback`
       })
     });
-    const parsed = (await response.json()) as GitHubTokenResponse;
+    const parsed = gitHubTokenResponseSchema.parse(await response.json());
     if (!response.ok || !parsed.access_token) throw new HttpError(502, parsed.error_description || parsed.error || "GitHub token exchange failed.");
     return parsed.access_token;
   }
 
   private async fetchGitHubUser(accessToken: string): Promise<GitHubUserResponse> {
-    const response = await githubFetch<GitHubUserResponse>("https://api.github.com/user", accessToken);
+    const response = await githubFetch("https://api.github.com/user", accessToken, gitHubUserResponseSchema);
     if (response.email) return response;
-    const emails = await githubFetch<GitHubEmailResponse[]>("https://api.github.com/user/emails", accessToken);
+    const emails = await githubFetch("https://api.github.com/user/emails", accessToken, gitHubEmailsResponseSchema);
     const primary = emails.find((email) => email.primary && email.verified) ?? emails.find((email) => email.verified);
     return {
       ...response,
@@ -309,7 +332,7 @@ export function supportsMockAuth(mode: ControlPlaneAuthMode): boolean {
   return mode === "mock";
 }
 
-async function githubFetch<T>(url: string, accessToken: string): Promise<T> {
+async function githubFetch<T>(url: string, accessToken: string, schema: z.ZodType<T>): Promise<T> {
   const response = await fetch(url, {
     headers: {
       accept: "application/vnd.github+json",
@@ -318,7 +341,7 @@ async function githubFetch<T>(url: string, accessToken: string): Promise<T> {
     }
   });
   if (!response.ok) throw new HttpError(502, `GitHub API request failed: HTTP ${response.status}`);
-  return response.json() as Promise<T>;
+  return schema.parse(await response.json());
 }
 
 function sanitizeReturnTo(input: string): string {
@@ -431,13 +454,19 @@ async function pbkdf2(password: string, salt: Uint8Array, iterations: number): P
     {
       name: "PBKDF2",
       hash: "SHA-256",
-      salt: salt.buffer.slice(salt.byteOffset, salt.byteOffset + salt.byteLength) as ArrayBuffer,
+      salt: arrayBufferFromBytes(salt),
       iterations
     },
     key,
     256
   );
   return new Uint8Array(bits);
+}
+
+function arrayBufferFromBytes(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
 }
 
 function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {

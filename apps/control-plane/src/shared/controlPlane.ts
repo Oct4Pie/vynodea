@@ -2,6 +2,14 @@
 import type { ConnectionBundle, ConnectorTargetUpdate, ControlPlaneRuntimeConfig, ControlPlaneSummary, RuntimeRegistration } from "./types.js";
 import type { RuntimeRepository } from "./repository.js";
 import { isReservedSlug as isReservedRuntimeSlug, SLUG_REGEX, generateId as id } from "@vynodea/shared";
+import { z } from "zod/v4";
+
+const runtimeTargetHealthSchema = z.object({
+  ok: z.literal(true),
+  challenge: z.string()
+});
+
+const legacyConnectorTokenHashesSchema = z.array(z.string());
 
 export class ControlPlaneService {
   constructor(
@@ -260,10 +268,11 @@ async function verifyRuntimeTarget(targetUrl: string): Promise<void> {
   } catch {
     throw new HttpError(400, `Connector target health check failed: ${healthUrl} did not return valid JSON. Only Vynodea runtimes can be registered as connector targets.`);
   }
-  if (typeof body !== "object" || body === null || (body as Record<string, unknown>).ok !== true) {
+  const health = runtimeTargetHealthSchema.safeParse(body);
+  if (!health.success) {
     throw new HttpError(400, `Connector target health check failed: ${healthUrl} did not confirm a running Vynodea runtime. This tunnel cannot be used for non-Vynodea services.`);
   }
-  if ((body as Record<string, unknown>).challenge !== challenge) {
+  if (health.data.challenge !== challenge) {
     throw new HttpError(400, `Connector target handshake failed: ${healthUrl} did not echo the connector challenge. The tunnel target is not a genuine Vynodea runtime.`);
   }
 }
@@ -294,8 +303,8 @@ function legacyConnectorTokenHashes(runtime: RuntimeRegistration): string[] {
   if (!value) return [];
   if (!value.startsWith("[")) return [value];
   try {
-    const parsed = JSON.parse(value) as unknown;
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+    const parsed = legacyConnectorTokenHashesSchema.safeParse(JSON.parse(value));
+    return parsed.success ? parsed.data : [];
   } catch {
     return [value];
   }

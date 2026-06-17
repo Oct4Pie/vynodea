@@ -4,16 +4,17 @@ import { navigate } from "./shared";
 
 interface NavItem {
   page: Route["page"];
+  route: Route;
   label: string;
   icon: string;
   hash: string;
 }
 
 const navItems: NavItem[] = [
-  { page: "home", label: "Home", icon: "⌂", hash: "#/" },
-  { page: "runtimes", label: "Runtimes", icon: "◈", hash: "#/runtimes" },
-  { page: "github", label: "GitHub", icon: "⑂", hash: "#/github" },
-  { page: "account", label: "Account", icon: "⊕", hash: "#/account" },
+  { page: "home", route: { page: "home" }, label: "Home", icon: "⌂", hash: "#/" },
+  { page: "runtimes", route: { page: "runtimes" }, label: "Runtimes", icon: "◈", hash: "#/runtimes" },
+  { page: "github", route: { page: "github" }, label: "GitHub", icon: "⑂", hash: "#/github" },
+  { page: "account", route: { page: "account" }, label: "Account", icon: "⊕", hash: "#/account" },
 ];
 
 export function Navigation({ currentRoute }: { currentRoute: Route }) {
@@ -37,7 +38,7 @@ export function Navigation({ currentRoute }: { currentRoute: Route }) {
               aria-current={isActive(item) ? "page" : undefined}
               onClick={(e) => {
                 e.preventDefault();
-                navigate({ page: item.page } as Route);
+                navigate(item.route);
               }}
             >
               <span className="nav-icon" aria-hidden="true">{item.icon}</span>
@@ -70,7 +71,7 @@ export function MobileNav({ currentRoute }: { currentRoute: Route }) {
           aria-current={isActive(item) ? "page" : undefined}
           onClick={(e) => {
             e.preventDefault();
-            navigate({ page: item.page } as Route);
+            navigate(item.route);
           }}
         >
           <span className="nav-icon" aria-hidden="true">{item.icon}</span>

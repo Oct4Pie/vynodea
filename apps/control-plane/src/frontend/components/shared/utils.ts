@@ -5,9 +5,9 @@ export { errorMessage, friendlyErrorMessage, relativeTime };
 
 // ─── API helpers ─────────────────────────────────────────────────────────────
 
-export async function readResponse<T>(response: Response): Promise<T> {
+export async function readResponse<T>(response: { ok: boolean; status: number; text(): Promise<string>; json(): Promise<T> }): Promise<T> {
   if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
-  return response.json() as Promise<T>;
+  return response.json();
 }
 
 export function shellQuote(value: string): string {

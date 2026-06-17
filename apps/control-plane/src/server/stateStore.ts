@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
+import { z } from "zod/v4";
 import { publicUser } from "../shared/auth.js";
 import type { AuthRepository, GitHubConnectionRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
 import type {
@@ -19,6 +20,158 @@ import type {
   RuntimeRegistration
 } from "../shared/types.js";
 import type { ControlPlaneState } from "./types.js";
+
+const runtimeStatusSchema = z.enum(["reserved", "connected", "error", "revoked"]);
+const githubConnectionModeSchema = z.enum(["vynodea", "custom"]);
+const githubConnectionStatusSchema = z.enum(["active", "suspended", "deleted", "error"]);
+
+const runtimeRegistrationSchema: z.ZodType<RuntimeRegistration> = z.object({
+  id: z.string(),
+  userId: z.string(),
+  slug: z.string(),
+  hostname: z.string(),
+  publicUrl: z.string(),
+  connectorTokenHash: z.string(),
+  targetUrl: z.string().optional(),
+  targetUpdatedAt: z.string().optional(),
+  localService: z.string(),
+  status: runtimeStatusSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  lastError: z.string().optional()
+});
+
+const runtimeConnectorTokenSchema: z.ZodType<RuntimeConnectorToken> = z.object({
+  tokenHash: z.string(),
+  runtimeId: z.string(),
+  createdAt: z.string(),
+  lastUsedAt: z.string().nullable(),
+  revokedAt: z.string().nullable()
+});
+
+const controlPlaneUserSchema: z.ZodType<ControlPlaneUser> = z.object({
+  id: z.string(),
+  provider: z.string(),
+  providerUserId: z.string(),
+  email: z.string().optional(),
+  name: z.string(),
+  avatarUrl: z.string().optional(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+
+const controlPlaneSessionSchema: z.ZodType<ControlPlaneSession> = z.object({
+  id: z.string(),
+  userId: z.string(),
+  tokenHash: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  lastSeenAt: z.string()
+});
+
+const passwordCredentialSchema: z.ZodType<PasswordCredential> = z.object({
+  userId: z.string(),
+  email: z.string(),
+  passwordHash: z.string(),
+  failedAttempts: z.string(),
+  lockedUntil: z.string().nullable(),
+  passwordChangedAt: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+
+const oauthStateSchema: z.ZodType<OAuthState> = z.object({
+  state: z.string(),
+  provider: z.string(),
+  returnTo: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string()
+});
+
+const mcpOAuthClientSchema: z.ZodType<McpOAuthClient> = z.object({
+  id: z.string(),
+  clientId: z.string(),
+  clientName: z.string(),
+  redirectUrisJson: z.string(),
+  createdAt: z.string()
+});
+
+const mcpOAuthAuthorizationCodeSchema: z.ZodType<McpOAuthAuthorizationCode> = z.object({
+  codeHash: z.string(),
+  clientId: z.string(),
+  userId: z.string(),
+  runtimeId: z.string(),
+  resource: z.string(),
+  redirectUri: z.string(),
+  scope: z.string(),
+  codeChallenge: z.string(),
+  codeChallengeMethod: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string()
+});
+
+const mcpOAuthRefreshTokenSchema: z.ZodType<McpOAuthRefreshToken> = z.object({
+  tokenHash: z.string(),
+  clientId: z.string(),
+  userId: z.string(),
+  runtimeId: z.string(),
+  resource: z.string(),
+  scope: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  revokedAt: z.string().nullable()
+});
+
+const githubAppConnectionSchema: z.ZodType<GitHubAppConnection> = z.object({
+  id: z.string(),
+  userId: z.string(),
+  mode: githubConnectionModeSchema,
+  appId: z.string(),
+  appSlug: z.string(),
+  installationId: z.string(),
+  accountLogin: z.string(),
+  accountType: z.string(),
+  accountAvatarUrl: z.string().optional(),
+  repositorySelection: z.string(),
+  permissionsJson: z.string(),
+  status: githubConnectionStatusSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  lastSyncedAt: z.string().optional(),
+  lastError: z.string().optional()
+});
+
+const githubAppRepositorySchema: z.ZodType<GitHubAppRepository> = z.object({
+  id: z.string(),
+  userId: z.string(),
+  connectionId: z.string(),
+  installationId: z.string(),
+  owner: z.string(),
+  repo: z.string(),
+  fullName: z.string(),
+  cloneUrl: z.string(),
+  htmlUrl: z.string(),
+  defaultBranch: z.string(),
+  private: z.boolean(),
+  permissionsJson: z.string(),
+  selected: z.boolean(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+
+const controlPlaneStateSchema: z.ZodType<ControlPlaneState> = z.object({
+  runtimes: z.array(runtimeRegistrationSchema).default([]),
+  runtimeConnectorTokens: z.array(runtimeConnectorTokenSchema).default([]),
+  users: z.array(controlPlaneUserSchema).default([]),
+  sessions: z.array(controlPlaneSessionSchema).default([]),
+  oauthStates: z.array(oauthStateSchema).default([]),
+  passwordCredentials: z.array(passwordCredentialSchema).default([]),
+  mcpOAuthClients: z.array(mcpOAuthClientSchema).default([]),
+  mcpOAuthAuthorizationCodes: z.array(mcpOAuthAuthorizationCodeSchema).default([]),
+  mcpOAuthRefreshTokens: z.array(mcpOAuthRefreshTokenSchema).default([]),
+  githubAppConnections: z.array(githubAppConnectionSchema).default([]),
+  githubAppRepositories: z.array(githubAppRepositorySchema).default([])
+});
 
 function freshEmptyState(): ControlPlaneState {
   return {
@@ -42,22 +195,9 @@ export class ControlPlaneStateStore {
   async read(): Promise<ControlPlaneState> {
     try {
       const raw = await fs.readFile(this.statePath, "utf8");
-      const parsed = JSON.parse(raw) as Partial<ControlPlaneState>;
-      return {
-        runtimes: parsed.runtimes ?? [],
-        runtimeConnectorTokens: parsed.runtimeConnectorTokens ?? [],
-        users: parsed.users ?? [],
-        sessions: parsed.sessions ?? [],
-        passwordCredentials: parsed.passwordCredentials ?? [],
-        oauthStates: parsed.oauthStates ?? [],
-        mcpOAuthClients: parsed.mcpOAuthClients ?? [],
-        mcpOAuthAuthorizationCodes: parsed.mcpOAuthAuthorizationCodes ?? [],
-        mcpOAuthRefreshTokens: parsed.mcpOAuthRefreshTokens ?? [],
-        githubAppConnections: parsed.githubAppConnections ?? [],
-        githubAppRepositories: parsed.githubAppRepositories ?? []
-      };
+      return controlPlaneStateSchema.parse(JSON.parse(raw));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return freshEmptyState();
+      if (hasErrorCode(error, "ENOENT")) return freshEmptyState();
       throw error;
     }
   }
@@ -68,6 +208,10 @@ export class ControlPlaneStateStore {
     await fs.writeFile(tempPath, JSON.stringify(state, null, 2), { mode: 0o600 });
     await fs.rename(tempPath, this.statePath);
   }
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
 export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository, GitHubConnectionRepository {

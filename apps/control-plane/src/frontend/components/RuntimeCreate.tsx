@@ -28,8 +28,8 @@ export function RuntimeCreate({ summary, suggestedSlug, isCreating, onCreate }: 
     setError(null);
     try {
       await onCreate(slug, localService);
-    } catch (err: any) {
-      setError(err?.message ?? "Failed to create runtime.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to create runtime.");
     }
   }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
 import { DEFAULT_AI_SCOPES } from "@vynodea/shared";
+import { z } from "zod/v4";
 import { supportsGitHubAuth, supportsPasswordAuth } from "./auth.js";
 import { HttpError, badRequest } from "./controlPlane.js";
 import type { ControlPlaneAuthService } from "./auth.js";
@@ -24,6 +25,35 @@ interface ValidatedAuthorizationRequest {
   codeChallengeMethod: string;
   state?: string;
 }
+
+const dynamicClientRegistrationSchema = z.object({
+  redirect_uris: z.array(z.string()).optional(),
+  client_name: z.string().optional()
+});
+
+const redirectUrisJsonSchema = z.array(z.string());
+
+const jwkSchema: z.ZodType<JWK> = z.object({
+  kty: z.string(),
+  kid: z.string().optional(),
+  alg: z.string().optional(),
+  use: z.string().optional(),
+  key_ops: z.array(z.string()).optional(),
+  ext: z.boolean().optional(),
+  crv: z.string().optional(),
+  x: z.string().optional(),
+  y: z.string().optional(),
+  n: z.string().optional(),
+  e: z.string().optional(),
+  d: z.string().optional(),
+  p: z.string().optional(),
+  q: z.string().optional(),
+  dp: z.string().optional(),
+  dq: z.string().optional(),
+  qi: z.string().optional()
+});
+
+const privateJwkFields: Array<keyof JWK> = ["d", "p", "q", "dp", "dq", "qi"];
 
 export class ControlPlaneMcpOAuthService {
   private signingMaterial?: Promise<SigningMaterial>;
@@ -58,9 +88,8 @@ export class ControlPlaneMcpOAuthService {
   }
 
   async register(request: Request): Promise<Response> {
-    const body = (await request.json().catch(() => undefined)) as Record<string, unknown> | undefined;
-    if (!body) throw badRequest("Dynamic client registration requires a JSON body.");
-    const redirectUris = arrayOfStrings(body.redirect_uris);
+    const body = await jsonBody(request, dynamicClientRegistrationSchema, "Dynamic client registration requires a JSON body.");
+    const redirectUris = body.redirect_uris ?? [];
     if (!redirectUris.length) throw badRequest("redirect_uris is required.");
     for (const uri of redirectUris) validateRedirectUri(uri);
     const now = Math.floor(Date.now() / 1000);
@@ -68,7 +97,7 @@ export class ControlPlaneMcpOAuthService {
     await this.repository.createMcpOAuthClient({
       id: randomId("mcp_client"),
       clientId,
-      clientName: typeof body.client_name === "string" && body.client_name.trim() ? body.client_name.trim().slice(0, 120) : "MCP client",
+        clientName: body.client_name?.trim() ? body.client_name.trim().slice(0, 120) : "MCP client",
       redirectUrisJson: JSON.stringify(redirectUris),
       createdAt: new Date(now * 1000).toISOString()
     });
@@ -230,7 +259,7 @@ export class ControlPlaneMcpOAuthService {
     if (codeChallengeMethod !== "S256") throw badRequest("PKCE S256 is required.");
     const client = await this.repository.findMcpOAuthClient(clientId);
     if (!client) throw badRequest("Unknown OAuth client.");
-    const redirectUris = JSON.parse(client.redirectUrisJson) as string[];
+    const redirectUris = redirectUrisJsonSchema.parse(JSON.parse(client.redirectUrisJson));
     if (!redirectUris.includes(redirectUri)) throw badRequest("redirect_uri is not registered for this client.");
     const runtime = await this.authorizedRuntime(user, resource);
     return {
@@ -272,7 +301,7 @@ async function loadSigningMaterial(config: ControlPlaneRuntimeConfig): Promise<S
   if (!config.mcpOAuth.privateJwk && config.cloudflare.mode === "live") {
     throw new HttpError(500, "CENTRAL_OAUTH_PRIVATE_JWK is required for central OAuth signing.");
   }
-  const jwk = config.mcpOAuth.privateJwk ? (JSON.parse(config.mcpOAuth.privateJwk) as JWK) : await generatedPrivateJwk();
+  const jwk = config.mcpOAuth.privateJwk ? jwkSchema.parse(JSON.parse(config.mcpOAuth.privateJwk)) : await generatedPrivateJwk();
   jwk.alg ??= "RS256";
   jwk.use ??= "sig";
   const publicKey = publicJwk(jwk);
@@ -280,8 +309,10 @@ async function loadSigningMaterial(config: ControlPlaneRuntimeConfig): Promise<S
   publicKey.kid = jwk.kid;
   publicKey.alg = jwk.alg;
   publicKey.use = jwk.use;
+  const privateKey = await importJWK(jwk, "RS256");
+  if (!(privateKey instanceof CryptoKey)) throw new HttpError(500, "MCP OAuth signing key must import as a CryptoKey.");
   return {
-    privateKey: (await importJWK(jwk, "RS256")) as CryptoKey,
+    privateKey,
     publicJwk: publicKey,
     kid: String(jwk.kid)
   };
@@ -299,7 +330,7 @@ async function generatedPrivateJwk(): Promise<JWK> {
 
 function publicJwk(jwk: JWK): JWK {
   const out = { ...jwk };
-  for (const key of ["d", "p", "q", "dp", "dq", "qi", "oth"]) delete out[key as keyof JWK];
+  for (const key of privateJwkFields) delete out[key];
   return out;
 }
 
@@ -414,8 +445,16 @@ function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuth
 </html>`;
 }
 
-function arrayOfStrings(input: unknown): string[] {
-  return Array.isArray(input) ? input.filter((item): item is string => typeof item === "string") : [];
+async function jsonBody<T>(request: Request, schema: z.ZodType<T>, emptyBodyMessage: string): Promise<T> {
+  let value: unknown;
+  try {
+    value = await request.json();
+  } catch {
+    throw badRequest(emptyBodyMessage);
+  }
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw badRequest(parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join(", "));
+  return parsed.data;
 }
 
 function requiredParam(params: URLSearchParams, name: string): string {
