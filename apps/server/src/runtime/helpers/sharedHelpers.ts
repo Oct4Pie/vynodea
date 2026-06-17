@@ -280,8 +280,8 @@ export async function ensureRuntimeGitExcludes(repoPath: string): Promise<void> 
 
   const excludePath = path.join(gitDir, "info", "exclude");
   await fs.mkdir(path.dirname(excludePath), { recursive: true });
-  const current = await fs.readFile(excludePath, "utf8").catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return "";
+  const current = await fs.readFile(excludePath, "utf8").catch((error: unknown) => {
+    if (hasErrorCode(error, "ENOENT")) return "";
     throw error;
   });
   const missing = RUNTIME_ARTIFACT_PATHS.map((artifact) => `${artifact}/`).filter((artifact) => !current.split(/\r?\n/).includes(artifact));
@@ -290,6 +290,10 @@ export async function ensureRuntimeGitExcludes(repoPath: string): Promise<void> 
   const prefix = current && !current.endsWith("\n") ? "\n" : "";
   const header = current.includes("# Vynodea local runtime artifacts") ? "" : "# Vynodea local runtime artifacts\n";
   await fs.appendFile(excludePath, `${prefix}${header}${missing.join("\n")}\n`);
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
 export async function ensurePackageManagerShims(repoPath: string): Promise<void> {

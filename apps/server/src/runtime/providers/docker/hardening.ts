@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { JsonObject } from "@vynodea/shared";
+
 export interface DockerHardeningOptions {
   strictContainers: boolean;
 }
@@ -34,7 +36,7 @@ export function buildDevContainerHardeningArgs(options: DockerHardeningOptions, 
   return args;
 }
 
-export function describeContainerHardening(options: DockerHardeningOptions): Record<string, unknown> {
+export function describeContainerHardening(options: DockerHardeningOptions): JsonObject {
   return {
     strictContainers: options.strictContainers,
     nonRootUser: "1000:1000",

@@ -3,6 +3,7 @@ import type { ChildProcess } from "node:child_process";
 import {
   type Approval,
   type GitHubRepoSource,
+  type JsonObject,
   type ManagedProcess,
   type Preview,
   type ExecInput,
@@ -39,6 +40,7 @@ import { ApprovalManager } from "./managers/approvalManager.js";
 import { ServiceManager } from "./managers/serviceManager.js";
 import { BrowserManager } from "./managers/browserManager.js";
 import { TaskManager } from "./managers/taskManager.js";
+import type { TemplateMetadata } from "./templateMetadata.js";
 
 export class RuntimeController {
   public readonly store: StateStore;
@@ -84,7 +86,7 @@ export class RuntimeController {
     return this.workspace.listWorkspaces();
   }
 
-  async workspaceAttachmentStatus(): Promise<Record<string, unknown>> {
+  async workspaceAttachmentStatus(): Promise<JsonObject> {
     return this.workspace.workspaceAttachmentStatus();
   }
 
@@ -92,7 +94,7 @@ export class RuntimeController {
     return this.workspace.createWorkspace(input);
   }
 
-  async listTemplates(): Promise<Array<Record<string, unknown>>> {
+  async listTemplates(): Promise<TemplateMetadata[]> {
     return this.workspace.listTemplates();
   }
 
@@ -258,7 +260,7 @@ export class RuntimeController {
     return this.fs.listDirectory(workspaceId, dirPath);
   }
 
-  async attachFile(input: { path: string; maxBytes?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+  async attachFile(input: { path: string; maxBytes?: number; workspaceId?: string }): Promise<JsonObject> {
     return this.fs.attachFile(input);
   }
 
@@ -294,7 +296,7 @@ export class RuntimeController {
     return this.fs.deleteFile(input);
   }
 
-  async statFile(input: { path: string; workspaceId?: string }): Promise<Record<string, unknown>> {
+  async statFile(input: { path: string; workspaceId?: string }): Promise<JsonObject> {
     return this.fs.statFile(input);
   }
 
@@ -327,7 +329,7 @@ export class RuntimeController {
     return this.process.stopProcess(input);
   }
 
-  async cleanupProcesses(input: { processId?: string; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async cleanupProcesses(input: { processId?: string; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.process.cleanupProcesses(input);
   }
 
@@ -391,56 +393,56 @@ export class RuntimeController {
     return this.service.closePreview(input);
   }
 
-  async verifyPreview(input: { port?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async verifyPreview(input: { port?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.service.verifyPreview(input);
   }
 
-  async portStatus(input: { port: number; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+  async portStatus(input: { port: number; timeoutMs?: number; workspaceId?: string }): Promise<JsonObject> {
     return this.service.portStatus(input);
   }
 
-  async detectDevServer(input: { timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async detectDevServer(input: { timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.service.detectDevServer(input);
   }
 
   // Browser Manager methods
-  async browserOpen(input: { url?: string; port?: number; previewId?: string; width?: number; height?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async browserOpen(input: { url?: string; port?: number; previewId?: string; width?: number; height?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.browserManager.browserOpen(input);
   }
 
-  async browserNavigate(input: { url: string; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+  async browserNavigate(input: { url: string; timeoutMs?: number; workspaceId?: string }): Promise<JsonObject> {
     return this.browserManager.browserNavigate(input);
   }
 
-  async browserSnapshot(input: { maxTextBytes?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async browserSnapshot(input: { maxTextBytes?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.browserManager.browserSnapshot(input);
   }
 
-  async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number; saveToRepo?: boolean; path?: string; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number; saveToRepo?: boolean; path?: string; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.browserManager.browserScreenshot(input);
   }
 
-  async browserConsole(input: { level?: string; maxEntries?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async browserConsole(input: { level?: string; maxEntries?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.browserManager.browserConsole(input);
   }
 
-  async browserNetwork(input: { failedOnly?: boolean; maxEntries?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async browserNetwork(input: { failedOnly?: boolean; maxEntries?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.browserManager.browserNetwork(input);
   }
 
-  async browserClick(input: { selector?: string; text?: string; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+  async browserClick(input: { selector?: string; text?: string; timeoutMs?: number; workspaceId?: string }): Promise<JsonObject> {
     return this.browserManager.browserClick(input);
   }
 
-  async browserType(input: { selector: string; text: string; submit?: boolean; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+  async browserType(input: { selector: string; text: string; submit?: boolean; timeoutMs?: number; workspaceId?: string }): Promise<JsonObject> {
     return this.browserManager.browserType(input);
   }
 
-  async browserClose(input: { workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async browserClose(input: { workspaceId?: string } = {}): Promise<JsonObject> {
     return this.browserManager.browserClose(input);
   }
 
-  async browserEvaluate(input: { expression: string; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+  async browserEvaluate(input: { expression: string; timeoutMs?: number; workspaceId?: string }): Promise<JsonObject> {
     return this.browserManager.browserEvaluate(input);
   }
 
@@ -466,11 +468,11 @@ export class RuntimeController {
   }
 
   // Approval Manager methods
-  async requestApproval(input: { action: string; reason: string; risk: Exclude<RiskLevel, "safe">; request?: Record<string, unknown>; workspaceId?: string }): Promise<Approval> {
+  async requestApproval(input: { action: string; reason: string; risk: Exclude<RiskLevel, "safe">; request?: JsonObject; workspaceId?: string }): Promise<Approval> {
     return this.approval.requestApproval(input);
   }
 
-  async requireApprovalForRisk(input: { approvalId?: string; action: string; risk: RiskLevel; workspaceId?: string; request?: Record<string, unknown>; reason?: string }): Promise<void> {
+  async requireApprovalForRisk(input: { approvalId?: string; action: string; risk: RiskLevel; workspaceId?: string; request?: JsonObject; reason?: string }): Promise<void> {
     return this.approval.requireApprovalForRisk(input);
   }
 
@@ -486,7 +488,7 @@ export class RuntimeController {
     return this.approval.respondApproval(input);
   }
 
-  async assertApproved(input: { approvalId?: string; action: string; risk: Exclude<RiskLevel, "safe">; request?: Record<string, unknown>; workspaceId?: string; reason?: string }): Promise<void> {
+  async assertApproved(input: { approvalId?: string; action: string; risk: Exclude<RiskLevel, "safe">; request?: JsonObject; workspaceId?: string; reason?: string }): Promise<void> {
     return this.approval.assertApproved({
       ...input,
       request: input.request ?? {}
@@ -667,7 +669,7 @@ export class RuntimeController {
     return this.git.gitRestore(input);
   }
 
-  async gitDiff(workspace = undefined as Workspace | undefined, input: { path?: string; baseRef?: string } = {}): Promise<string> {
+  async gitDiff(workspace?: Workspace, input: { path?: string; baseRef?: string } = {}): Promise<string> {
     return this.git.gitDiff(workspace, input);
   }
 }

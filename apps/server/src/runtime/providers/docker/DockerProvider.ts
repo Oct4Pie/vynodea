@@ -503,7 +503,7 @@ export class DockerProvider implements RuntimeProvider {
   private async portMappings(workspace: Workspace, service = "dev"): Promise<Service["ports"]> {
     const result = await execa("docker", ["inspect", "-f", "{{json .NetworkSettings.Ports}}", this.containerName(workspace, service)], { reject: false });
     if (result.exitCode !== 0 || !result.stdout.trim()) return [];
-    const ports = JSON.parse(result.stdout) as Record<string, Array<{ HostIp: string; HostPort: string }> | null>;
+    const ports = parseDockerPorts(result.stdout);
     return Object.entries(ports).map(([key, bindings]) => {
       const [containerPort] = key.split("/");
       const binding = bindings?.[0];
@@ -604,12 +604,12 @@ export class DockerProvider implements RuntimeProvider {
   private async inspectImage(image: string): Promise<{ id?: string; sizeBytes?: number; createdAt?: string } | undefined> {
     const inspect = await execa("docker", ["image", "inspect", image], { reject: false });
     if (inspect.exitCode !== 0 || !inspect.stdout.trim()) return undefined;
-    const [metadata] = JSON.parse(inspect.stdout) as Array<{ Id?: string; Size?: number; Created?: string }>;
+    const metadata = parseDockerImageInspect(inspect.stdout);
     if (!metadata) return undefined;
     return {
-      id: metadata.Id,
-      sizeBytes: typeof metadata.Size === "number" ? metadata.Size : undefined,
-      createdAt: metadata.Created
+      id: metadata.id,
+      sizeBytes: metadata.sizeBytes,
+      createdAt: metadata.createdAt
     };
   }
 
@@ -653,6 +653,53 @@ function dockerWorkspaceId(name: string): string | undefined {
 function appendOutput(current: string, next: string): string {
   if (!next) return current;
   return [current, next].filter(Boolean).join("\n");
+}
+
+function parseDockerPorts(raw: string): { [key: string]: Array<{ HostIp?: string; HostPort?: string }> | null } {
+  const parsed: unknown = JSON.parse(raw);
+  if (!isObject(parsed)) return {};
+  const output: { [key: string]: Array<{ HostIp?: string; HostPort?: string }> | null } = {};
+  for (const [key, value] of Object.entries(parsed)) {
+    if (value === null) {
+      output[key] = null;
+      continue;
+    }
+    if (!Array.isArray(value)) continue;
+    output[key] = value.map(parseDockerPortBinding).filter((binding) => binding !== undefined);
+  }
+  return output;
+}
+
+function parseDockerPortBinding(input: unknown): { HostIp?: string; HostPort?: string } | undefined {
+  if (!isObject(input)) return undefined;
+  const hostIp = stringField(input, "HostIp");
+  const hostPort = stringField(input, "HostPort");
+  return hostIp || hostPort ? { HostIp: hostIp, HostPort: hostPort } : undefined;
+}
+
+function parseDockerImageInspect(raw: string): { id?: string; sizeBytes?: number; createdAt?: string } | undefined {
+  const parsed: unknown = JSON.parse(raw);
+  const metadata = Array.isArray(parsed) ? parsed[0] : undefined;
+  if (!isObject(metadata)) return undefined;
+  return {
+    id: stringField(metadata, "Id"),
+    sizeBytes: numberField(metadata, "Size"),
+    createdAt: stringField(metadata, "Created")
+  };
+}
+
+function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stringField(input: object, key: string): string | undefined {
+  const value = key in input ? Reflect.get(input, key) : undefined;
+  return typeof value === "string" ? value : undefined;
+}
+
+function numberField(input: object, key: string): number | undefined {
+  const value = key in input ? Reflect.get(input, key) : undefined;
+  return typeof value === "number" ? value : undefined;
 }
 
 function cacheArgs(): string[] {

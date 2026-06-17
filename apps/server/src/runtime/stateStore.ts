@@ -1,19 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
+import { workspaceNetworkPolicySchema } from "@vynodea/shared";
 import type {
   Approval,
+  ApprovalStatus,
   GitHubRepoSource,
   GitWorkspaceSource,
+  JsonObject,
+  JsonValue,
   ManagedProcess,
+  ManagedProcessStatus,
   Preview,
   Project,
   PullRequestDraft,
+  RiskLevel,
   RuntimeProviderName,
   RuntimeState,
   Workspace,
+  WorkspaceRuntimeProfileStatus,
+  WorkspaceSetupStatus,
   WorkspaceStatus
 } from "@vynodea/shared";
+import { z } from "zod";
 import { sqliteSchema } from "../db/schema.js";
 
 type Database = import("node:sqlite").DatabaseSync;
@@ -28,6 +37,191 @@ const emptyState: RuntimeState = {
   gitWorkspaceSources: [],
   pullRequestDrafts: []
 };
+
+const runtimeProviderNameSchema = z.enum(["docker", "podman", "containerd"]);
+const workspaceStatusSchema = z.enum(["created", "running", "stopped", "error"]);
+const setupCacheStatusSchema = z.enum(["empty", "ready", "failed", "stale"]);
+const workspaceSetupStatusSchema = z.enum(["not_configured", "skipped", "running", "success", "failed"]);
+const workspaceRuntimeProfileStatusSchema = z.enum(["applied", "recreate_required"]);
+const riskLevelSchema = z.enum(["safe", "medium", "high", "blocked"]);
+const approvalRiskSchema = z.enum(["medium", "high", "blocked"]);
+const approvalStatusSchema = z.enum(["pending", "approved", "denied", "expired"]);
+const managedProcessStatusSchema = z.enum(["running", "exited", "stopped", "error", "unknown"]);
+const previewStatusSchema = z.enum(["open", "closed"]);
+const githubVisibilitySchema = z.enum(["public", "private", "internal", "unknown"]);
+const githubRepoSourceStatusSchema = z.enum(["available", "error"]);
+const pullRequestDraftStatusSchema = z.enum(["draft", "rejected", "published"]);
+const pullRequestDraftCreatedBySchema = z.enum(["agent", "user"]);
+const dbScalarSchema = z.union([z.string(), z.number(), z.null(), z.undefined()]);
+const dbRowSchema = z.object({}).catchall(dbScalarSchema);
+const pragmaColumnSchema = z.object({ name: z.string().optional() });
+const settingRowSchema = z.object({ value: z.string().optional() });
+
+const jsonObjectSchema = z.unknown().transform((value, context): JsonObject => {
+  if (isJsonObject(value)) return value;
+  context.addIssue({ code: z.ZodIssueCode.custom, message: "Expected JSON object" });
+  return z.NEVER;
+});
+const projectSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  createdAt: z.string(),
+  archivedAt: z.string().optional()
+});
+const workspaceSchema = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  runtimeProvider: runtimeProviderNameSchema,
+  rootPath: z.string(),
+  repoPath: z.string(),
+  status: workspaceStatusSchema,
+  createdAt: z.string(),
+  lastUsedAt: z.string(),
+  networkPolicy: workspaceNetworkPolicySchema,
+  runtimeImage: z.string().optional(),
+  runtimeEnv: z.record(z.string()).optional(),
+  containerName: z.string().optional(),
+  networkName: z.string().optional(),
+  setupScript: z.string().optional(),
+  setupScriptEnabled: z.boolean().optional(),
+  maintenanceScript: z.string().optional(),
+  maintenanceScriptEnabled: z.boolean().optional(),
+  maintenanceFailurePolicy: z.enum(["continue", "fail"]).optional(),
+  setupPackagePresets: z.array(z.string()).optional(),
+  setupPackages: z.array(z.string()).optional(),
+  setupSecretNames: z.array(z.string()).optional(),
+  setupCacheEnabled: z.boolean().optional(),
+  setupCacheImage: z.string().optional(),
+  setupCacheCreatedAt: z.string().optional(),
+  setupCacheStatus: setupCacheStatusSchema.optional(),
+  setupCacheStaleReason: z.string().optional(),
+  setupCacheFingerprint: z.string().optional(),
+  runtimeProfileAppliedFingerprint: z.string().optional(),
+  runtimeProfileStatus: workspaceRuntimeProfileStatusSchema.optional(),
+  setupLastStatus: workspaceSetupStatusSchema.optional(),
+  setupLastRunAt: z.string().optional(),
+  setupLastExitCode: z.number().nullable().optional(),
+  setupLastLogPath: z.string().optional(),
+  maintenanceLastStatus: workspaceSetupStatusSchema.optional(),
+  maintenanceLastRunAt: z.string().optional(),
+  maintenanceLastExitCode: z.number().nullable().optional(),
+  maintenanceLastLogPath: z.string().optional()
+});
+const approvalSchema = z.object({
+  id: z.string(),
+  clientId: z.string(),
+  workspaceId: z.string().optional(),
+  action: z.string(),
+  risk: approvalRiskSchema,
+  request: jsonObjectSchema,
+  status: approvalStatusSchema,
+  reason: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  resolvedAt: z.string().optional()
+});
+const managedProcessSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  cmd: z.string(),
+  cwd: z.string(),
+  status: managedProcessStatusSchema,
+  risk: riskLevelSchema,
+  startedAt: z.string(),
+  endedAt: z.string().optional(),
+  exitCode: z.number().nullable().optional(),
+  logPath: z.string(),
+  portHint: z.number().optional(),
+  urlHint: z.string().optional(),
+  startNote: z.string().optional(),
+  lifecycleNote: z.string().optional(),
+  runtimeOwned: z.boolean().optional()
+});
+const previewSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  port: z.number(),
+  host: z.string(),
+  hostPort: z.number(),
+  url: z.string(),
+  status: previewStatusSchema,
+  createdAt: z.string(),
+  closedAt: z.string().optional(),
+  authRequired: z.boolean().optional(),
+  authHint: z.string().optional(),
+  tokenParamSupported: z.boolean().optional(),
+  loginSelector: z.string().optional()
+});
+const githubRepoSourceSchema = z.object({
+  id: z.string(),
+  provider: z.literal("github"),
+  owner: z.string(),
+  repo: z.string(),
+  fullName: z.string(),
+  cloneUrl: z.string(),
+  htmlUrl: z.string(),
+  defaultBranch: z.string(),
+  targetBranch: z.string(),
+  installationId: z.string().optional(),
+  visibility: githubVisibilitySchema.optional(),
+  status: githubRepoSourceStatusSchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  lastFetchedAt: z.string().optional(),
+  lastError: z.string().optional()
+});
+const gitWorkspaceSourceSchema = z.object({
+  workspaceId: z.string(),
+  repoSourceId: z.string(),
+  targetBranch: z.string(),
+  workBranch: z.string(),
+  baseSha: z.string(),
+  sourceHeadSha: z.string(),
+  mirrorPath: z.string(),
+  preparedAt: z.string(),
+  lastFetchedAt: z.string().optional()
+});
+const pullRequestDraftSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  title: z.string(),
+  description: z.string(),
+  branchName: z.string(),
+  targetBranch: z.string(),
+  baseSha: z.string(),
+  workRef: z.string().optional(),
+  sourceRepo: z.string().optional(),
+  diffPath: z.string(),
+  paths: z.array(z.string()).optional(),
+  status: pullRequestDraftStatusSchema,
+  createdBy: pullRequestDraftCreatedBySchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  publishedAt: z.string().optional(),
+  publishedUrl: z.string().optional(),
+  publishedNumber: z.number().optional(),
+  publishedBranch: z.string().optional(),
+  publishedHeadSha: z.string().optional(),
+  generatedArtifactGroups: z.array(z.object({ source: z.string(), artifacts: z.array(z.string()) })).optional(),
+  baseOutdated: z.boolean().optional(),
+  conflictCheck: z.string().optional()
+});
+const partialRuntimeStateSchema = z.object({
+  projects: z.array(projectSchema).optional().catch([]),
+  workspaces: z.array(workspaceSchema).optional().catch([]),
+  approvals: z.array(approvalSchema).optional().catch([]),
+  processes: z.array(managedProcessSchema).optional().catch([]),
+  previews: z.array(previewSchema).optional().catch([]),
+  githubRepoSources: z.array(githubRepoSourceSchema).optional().catch([]),
+  gitWorkspaceSources: z.array(gitWorkspaceSourceSchema).optional().catch([]),
+  pullRequestDrafts: z.array(pullRequestDraftSchema).optional().catch([])
+});
+
+type DbRow = z.infer<typeof dbRowSchema>;
+type PartialRuntimeStateInput = z.infer<typeof partialRuntimeStateSchema>;
 
 export class StateStore {
   private db?: Database;
@@ -349,33 +543,22 @@ export class StateStore {
     if (existingProject) return;
     try {
       const raw = await fs.readFile(this.legacyStatePath, "utf8");
-      const legacy = normalizeState(JSON.parse(raw) as Partial<RuntimeState>);
+      const parsed: unknown = JSON.parse(raw);
+      const legacy = normalizeState(partialRuntimeStateSchema.parse(parsed));
       await this.write(legacy);
       await fs.rename(this.legacyStatePath, `${this.legacyStatePath}.migrated`);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      if (hasErrorCode(error, "ENOENT")) return;
       throw error;
     }
   }
 }
 
 async function importSqlite(): Promise<typeof import("node:sqlite")> {
-  const originalEmitWarning = process.emitWarning;
-  process.emitWarning = ((warning: string | Error, ...args: unknown[]) => {
-    const message = typeof warning === "string" ? warning : warning.message;
-    if (message.includes("SQLite is an experimental feature")) {
-      return;
-    }
-    return (originalEmitWarning as (...input: unknown[]) => void).call(process, warning, ...args);
-  }) as typeof process.emitWarning;
-  try {
-    return await import("node:sqlite");
-  } finally {
-    process.emitWarning = originalEmitWarning;
-  }
+  return await import("node:sqlite");
 }
 
-function normalizeState(state: Partial<RuntimeState>): RuntimeState {
+function normalizeState(state: PartialRuntimeStateInput): RuntimeState {
   return {
     projects: state.projects ?? emptyState.projects,
     workspaces: state.workspaces ?? emptyState.workspaces,
@@ -389,18 +572,19 @@ function normalizeState(state: Partial<RuntimeState>): RuntimeState {
 }
 
 function getSetting(db: Database, key: string): string | undefined {
-  const row = db.prepare("select value from runtime_settings where key = ?").get(key) as { value?: string } | undefined;
+  const raw = db.prepare("select value from runtime_settings where key = ?").get(key);
+  const row = raw === undefined ? undefined : settingRowSchema.parse(raw);
   return row?.value || undefined;
 }
 
 function addColumnIfMissing(db: Database, table: string, column: string, definition: string): void {
-  const columns = db.prepare(`pragma table_info(${table})`).all() as Array<{ name?: string }>;
+  const columns = z.array(pragmaColumnSchema).parse(db.prepare(`pragma table_info(${table})`).all());
   if (columns.some((item) => item.name === column)) return;
   db.exec(`alter table ${table} add column ${column} ${definition}`);
 }
 
 function projectFromRow(row: unknown): Project {
-  const record = row as Record<string, string | null>;
+  const record = dbRowSchema.parse(row);
   return {
     id: stringValue(record.id),
     name: stringValue(record.name),
@@ -411,17 +595,17 @@ function projectFromRow(row: unknown): Project {
 }
 
 function workspaceFromRow(row: unknown): Workspace {
-  const record = row as Record<string, string | number | null>;
+  const record = dbRowSchema.parse(row);
   return {
     id: stringValue(record.id),
     projectId: stringValue(record.project_id),
     name: stringValue(record.name),
     slug: stringValue(record.slug),
-    runtimeProvider: stringValue(record.runtime_provider) as RuntimeProviderName,
+    runtimeProvider: runtimeProviderValue(record.runtime_provider),
     rootPath: stringValue(record.root_path),
     repoPath: stringValue(record.repo_path),
-    status: stringValue(record.status) as WorkspaceStatus,
-    networkPolicy: stringValue(record.network_policy) as Workspace["networkPolicy"],
+    status: workspaceStatusValue(record.status),
+    networkPolicy: networkPolicyValue(record.network_policy),
     runtimeImage: nullableString(record.runtime_image),
     runtimeEnv: parseStringRecord(nullableString(record.runtime_env_json)),
     containerName: nullableString(record.container_name),
@@ -437,15 +621,15 @@ function workspaceFromRow(row: unknown): Workspace {
     setupCacheEnabled: record.setup_cache_enabled === null || record.setup_cache_enabled === undefined ? true : Boolean(record.setup_cache_enabled),
     setupCacheImage: nullableString(record.setup_cache_image),
     setupCacheCreatedAt: nullableString(record.setup_cache_created_at),
-    setupCacheStatus: nullableString(record.setup_cache_status) as Workspace["setupCacheStatus"],
+    setupCacheStatus: setupCacheStatusValue(record.setup_cache_status),
     setupCacheStaleReason: nullableString(record.setup_cache_stale_reason),
     setupCacheFingerprint: nullableString(record.setup_cache_fingerprint),
     runtimeProfileAppliedFingerprint: nullableString(record.runtime_profile_applied_fingerprint),
-    setupLastStatus: nullableString(record.setup_last_status) as Workspace["setupLastStatus"],
+    setupLastStatus: workspaceSetupStatusValue(record.setup_last_status),
     setupLastRunAt: nullableString(record.setup_last_run_at),
     setupLastExitCode: nullableNumber(record.setup_last_exit_code) ?? null,
     setupLastLogPath: nullableString(record.setup_last_log_path),
-    maintenanceLastStatus: nullableString(record.maintenance_last_status) as Workspace["maintenanceLastStatus"],
+    maintenanceLastStatus: workspaceSetupStatusValue(record.maintenance_last_status),
     maintenanceLastRunAt: nullableString(record.maintenance_last_run_at),
     maintenanceLastExitCode: nullableNumber(record.maintenance_last_exit_code) ?? null,
     maintenanceLastLogPath: nullableString(record.maintenance_last_log_path),
@@ -455,15 +639,15 @@ function workspaceFromRow(row: unknown): Workspace {
 }
 
 function approvalFromRow(row: unknown): Approval {
-  const record = row as Record<string, string | null>;
+  const record = dbRowSchema.parse(row);
   return {
     id: stringValue(record.id),
     clientId: stringValue(record.client_id),
     workspaceId: nullableString(record.workspace_id),
     action: stringValue(record.action),
-    risk: stringValue(record.risk) as Approval["risk"],
-    request: JSON.parse(stringValue(record.request_json)) as Record<string, unknown>,
-    status: stringValue(record.status) as Approval["status"],
+    risk: approvalRiskValue(record.risk),
+    request: parseJsonObject(stringValue(record.request_json)),
+    status: approvalStatusValue(record.status),
     reason: stringValue(record.reason),
     expiresAt: stringValue(record.expires_at),
     createdAt: stringValue(record.created_at),
@@ -472,14 +656,14 @@ function approvalFromRow(row: unknown): Approval {
 }
 
 function processFromRow(row: unknown): ManagedProcess {
-  const record = row as Record<string, string | number | null>;
+  const record = dbRowSchema.parse(row);
   return {
     id: stringValue(record.id),
     workspaceId: stringValue(record.workspace_id),
     cmd: stringValue(record.cmd),
     cwd: stringValue(record.cwd),
-    status: stringValue(record.status) as ManagedProcess["status"],
-    risk: stringValue(record.risk) as ManagedProcess["risk"],
+    status: managedProcessStatusValue(record.status),
+    risk: riskLevelValue(record.risk),
     startedAt: stringValue(record.started_at),
     endedAt: nullableString(record.ended_at),
     exitCode: typeof record.exit_code === "number" ? record.exit_code : null,
@@ -488,7 +672,7 @@ function processFromRow(row: unknown): ManagedProcess {
 }
 
 function previewFromRow(row: unknown): Preview {
-  const record = row as Record<string, string | number | null>;
+  const record = dbRowSchema.parse(row);
   return {
     id: stringValue(record.id),
     workspaceId: stringValue(record.workspace_id),
@@ -496,14 +680,14 @@ function previewFromRow(row: unknown): Preview {
     host: stringValue(record.host),
     hostPort: numberValue(record.host_port),
     url: stringValue(record.url),
-    status: stringValue(record.status) as Preview["status"],
+    status: previewStatusValue(record.status),
     createdAt: stringValue(record.created_at),
     closedAt: nullableString(record.closed_at)
   };
 }
 
 function githubRepoSourceFromRow(row: unknown): GitHubRepoSource {
-  const record = row as Record<string, string | null>;
+  const record = dbRowSchema.parse(row);
   return {
     id: stringValue(record.id),
     provider: "github",
@@ -515,8 +699,8 @@ function githubRepoSourceFromRow(row: unknown): GitHubRepoSource {
     defaultBranch: stringValue(record.default_branch),
     targetBranch: stringValue(record.target_branch),
     installationId: nullableString(record.installation_id),
-    visibility: (nullableString(record.visibility) ?? "unknown") as GitHubRepoSource["visibility"],
-    status: stringValue(record.status) as GitHubRepoSource["status"],
+    visibility: githubVisibilityValue(record.visibility),
+    status: githubRepoSourceStatusValue(record.status),
     createdAt: stringValue(record.created_at),
     updatedAt: stringValue(record.updated_at),
     lastFetchedAt: nullableString(record.last_fetched_at),
@@ -525,7 +709,7 @@ function githubRepoSourceFromRow(row: unknown): GitHubRepoSource {
 }
 
 function gitWorkspaceSourceFromRow(row: unknown): GitWorkspaceSource {
-  const record = row as Record<string, string | null>;
+  const record = dbRowSchema.parse(row);
   return {
     workspaceId: stringValue(record.workspace_id),
     repoSourceId: stringValue(record.repo_source_id),
@@ -540,7 +724,7 @@ function gitWorkspaceSourceFromRow(row: unknown): GitWorkspaceSource {
 }
 
 function pullRequestDraftFromRow(row: unknown): PullRequestDraft {
-  const record = row as Record<string, string | null>;
+  const record = dbRowSchema.parse(row);
   return {
     id: stringValue(record.id),
     workspaceId: stringValue(record.workspace_id),
@@ -552,9 +736,9 @@ function pullRequestDraftFromRow(row: unknown): PullRequestDraft {
     workRef: nullableString(record.work_ref),
     sourceRepo: nullableString(record.source_repo),
     diffPath: stringValue(record.diff_path),
-    paths: JSON.parse(stringValue(record.paths_json) || "[]") as string[],
-    status: stringValue(record.status) as PullRequestDraft["status"],
-    createdBy: stringValue(record.created_by) as PullRequestDraft["createdBy"],
+    paths: parseStringArray(stringValue(record.paths_json) || "[]"),
+    status: pullRequestDraftStatusValue(record.status),
+    createdBy: pullRequestDraftCreatedByValue(record.created_by),
     createdAt: stringValue(record.created_at),
     updatedAt: stringValue(record.updated_at),
     publishedAt: nullableString(record.published_at),
@@ -584,20 +768,108 @@ function nullableNumber(value: unknown): number | undefined {
   return undefined;
 }
 
+function runtimeProviderValue(value: unknown): RuntimeProviderName {
+  return runtimeProviderNameSchema.catch("docker").parse(stringValue(value));
+}
+
+function workspaceStatusValue(value: unknown): WorkspaceStatus {
+  return workspaceStatusSchema.catch("created").parse(stringValue(value));
+}
+
+function networkPolicyValue(value: unknown): Workspace["networkPolicy"] {
+  return workspaceNetworkPolicySchema.catch("dev").parse(stringValue(value));
+}
+
+function setupCacheStatusValue(value: unknown): Workspace["setupCacheStatus"] {
+  const parsed = setupCacheStatusSchema.safeParse(nullableString(value));
+  return parsed.success ? parsed.data : undefined;
+}
+
+function workspaceSetupStatusValue(value: unknown): WorkspaceSetupStatus | undefined {
+  const parsed = workspaceSetupStatusSchema.safeParse(nullableString(value));
+  return parsed.success ? parsed.data : undefined;
+}
+
+function workspaceRuntimeProfileStatusValue(value: unknown): WorkspaceRuntimeProfileStatus | undefined {
+  const parsed = workspaceRuntimeProfileStatusSchema.safeParse(nullableString(value));
+  return parsed.success ? parsed.data : undefined;
+}
+
+function riskLevelValue(value: unknown): RiskLevel {
+  return riskLevelSchema.catch("safe").parse(stringValue(value));
+}
+
+function approvalRiskValue(value: unknown): Approval["risk"] {
+  return approvalRiskSchema.catch("medium").parse(stringValue(value));
+}
+
+function approvalStatusValue(value: unknown): ApprovalStatus {
+  return approvalStatusSchema.catch("pending").parse(stringValue(value));
+}
+
+function managedProcessStatusValue(value: unknown): ManagedProcessStatus {
+  return managedProcessStatusSchema.catch("unknown").parse(stringValue(value));
+}
+
+function previewStatusValue(value: unknown): Preview["status"] {
+  return previewStatusSchema.catch("closed").parse(stringValue(value));
+}
+
+function githubVisibilityValue(value: unknown): GitHubRepoSource["visibility"] {
+  return githubVisibilitySchema.catch("unknown").parse(nullableString(value) ?? "unknown");
+}
+
+function githubRepoSourceStatusValue(value: unknown): GitHubRepoSource["status"] {
+  return githubRepoSourceStatusSchema.catch("error").parse(stringValue(value));
+}
+
+function pullRequestDraftStatusValue(value: unknown): PullRequestDraft["status"] {
+  return pullRequestDraftStatusSchema.catch("draft").parse(stringValue(value));
+}
+
+function pullRequestDraftCreatedByValue(value: unknown): PullRequestDraft["createdBy"] {
+  return pullRequestDraftCreatedBySchema.catch("agent").parse(stringValue(value));
+}
+
+function parseJsonObject(raw: string): JsonObject {
+  try {
+    const parsed: unknown = JSON.parse(raw || "{}");
+    return isJsonObject(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 function parseStringArray(raw: string | undefined): string[] {
   if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
   } catch {
     return [];
   }
 }
 
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null) return true;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return true;
+  if (Array.isArray(value)) return value.every(isJsonValue);
+  return isJsonObject(value);
+}
+
+function isJsonObject(value: unknown): value is JsonObject {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.values(value).every((item) => item === undefined || isJsonValue(item));
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
+}
+
 function parseStringRecord(raw: string | undefined): Record<string, string> {
   if (!raw) return {};
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
   } catch {

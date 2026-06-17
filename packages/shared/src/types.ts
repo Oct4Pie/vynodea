@@ -16,6 +16,10 @@ export type NetworkPolicy = "offline" | "deps" | "dev" | "open";
 export type WorkspaceSetupStatus = "not_configured" | "skipped" | "running" | "success" | "failed";
 export type WorkspaceRuntimeProfileStatus = "applied" | "recreate_required";
 
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
+export type JsonObject = { [key: string]: JsonValue | undefined };
+
 export interface WorkspaceSetupDoctorCheck {
   level: "ok" | "warn" | "fail";
   label: string;
@@ -160,7 +164,7 @@ export interface Approval {
   workspaceId?: string;
   action: string;
   risk: Exclude<RiskLevel, "safe">;
-  request: Record<string, unknown>;
+  request: JsonObject;
   status: ApprovalStatus;
   reason: string;
   createdAt: string;

@@ -230,7 +230,7 @@ export class GitCommandManager {
     await execa("git", ["clean", "-fd", "--exclude=.runtime/"], { cwd: workspace.repoPath, reject: false });
   }
 
-  async gitDiff(workspace = undefined as Workspace | undefined, input: { path?: string; baseRef?: string } = {}): Promise<string> {
+  async gitDiff(workspace?: Workspace, input: { path?: string; baseRef?: string } = {}): Promise<string> {
     if (!workspace) throw new PolicyDeniedError("workspaceId is required.");
     const current = workspace;
     const pathspec = input.path ? this.controller.workspaces.normalizeWorkspaceRelativePath(input.path) : ".";

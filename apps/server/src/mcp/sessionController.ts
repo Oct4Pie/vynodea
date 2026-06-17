@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { NotFoundError, PolicyDeniedError, type Workspace } from "@vynodea/shared";
+import { NotFoundError, PolicyDeniedError, type JsonObject, type Workspace } from "@vynodea/shared";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 
 export interface McpSessionState {
@@ -7,7 +7,7 @@ export interface McpSessionState {
   attachedWorkspaceId?: string;
 }
 
-type RuntimeControllerLike = RuntimeController & Record<string, any>;
+type WorkspaceScopedInput = { [key: string]: unknown; workspaceId?: string };
 
 const objectWorkspaceInputMethods = new Set([
   "archiveWorkspace",
@@ -91,14 +91,13 @@ const scalarWorkspaceIdMethods = new Set([
 ]);
 
 export function createSessionRuntimeController(controller: RuntimeController, session: McpSessionState): RuntimeController {
-  const target = controller as RuntimeControllerLike;
   const resolveWorkspaceId = async (explicit?: string): Promise<string> => {
     if (explicit) return explicit;
     if (session.attachedWorkspaceId) return session.attachedWorkspaceId;
     throw new PolicyDeniedError("No workspace is attached to this MCP session. Call workspace_manage with action=attach and a workspace id/name, or pass workspaceId explicitly.");
   };
 
-  const proxy = new Proxy(target, {
+  const proxy = new Proxy(controller, {
     get(original, prop, receiver) {
       if (prop === "workspaceAttachmentStatus") {
         return async () => {
@@ -124,14 +123,14 @@ export function createSessionRuntimeController(controller: RuntimeController, se
         };
       }
       if (prop === "prepareGithubWorkspace") {
-        return async (input: Record<string, unknown>) => {
-          const workspace = await (original as RuntimeControllerLike).prepareGithubWorkspace(input);
+        return async (input: WorkspaceScopedInput) => {
+          const workspace = await callControllerMethod<Workspace>(original, "prepareGithubWorkspace", input);
           session.attachedWorkspaceId = workspace.id;
           return { ...workspace, attached: true };
         };
       }
       if (prop === "exec") {
-        return async (input: Record<string, unknown>) => (original as RuntimeControllerLike).exec({ ...input, workspaceId: await resolveWorkspaceId(input.workspaceId as string | undefined) } as any);
+        return async (input: WorkspaceScopedInput) => callControllerMethod(original, "exec", { ...input, workspaceId: await resolveWorkspaceId(stringField(input, "workspaceId")) });
       }
       if (prop === "gitStatus") {
         return async (input: { workspaceId?: string } = {}) => controller.gitStatusForWorkspace(await resolveWorkspaceId(input.workspaceId));
@@ -147,17 +146,17 @@ export function createSessionRuntimeController(controller: RuntimeController, se
       }
       if (objectWorkspaceInputMethods.has(String(prop))) {
         const method = String(prop);
-        return async (input: Record<string, unknown> = {}) => (original as RuntimeControllerLike)[method]({ ...input, workspaceId: await resolveWorkspaceId(input.workspaceId as string | undefined) });
+        return async (input: WorkspaceScopedInput = {}) => callControllerMethod(original, method, { ...input, workspaceId: await resolveWorkspaceId(stringField(input, "workspaceId")) });
       }
       if (scalarWorkspaceIdMethods.has(String(prop))) {
         const method = String(prop);
-        return async (workspaceId?: string) => (original as RuntimeControllerLike)[method](await resolveWorkspaceId(workspaceId));
+        return async (workspaceId?: string) => callControllerMethod(original, method, await resolveWorkspaceId(workspaceId));
       }
       return Reflect.get(original, prop, receiver);
     }
   });
 
-  return proxy as RuntimeController;
+  return proxy;
 }
 
 export async function mcpSessionWorkspaceId(controller: RuntimeController, session?: McpSessionState, explicit?: string): Promise<string | undefined> {
@@ -172,10 +171,21 @@ async function findWorkspace(controller: RuntimeController, workspaceIdOrName: s
   return workspace;
 }
 
-function detachedWorkspaceStatus(): Record<string, unknown> {
+function detachedWorkspaceStatus(): JsonObject {
   return {
     attached: false,
     workspaceId: null,
     message: "No workspace is attached to this MCP session. Call workspace_manage with action=attach and a workspace id/name, or pass workspaceId explicitly."
   };
+}
+
+function stringField(input: WorkspaceScopedInput, key: string): string | undefined {
+  const value = input[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+async function callControllerMethod<T>(controller: RuntimeController, method: string, input: unknown): Promise<T> {
+  const value = Reflect.get(controller, method);
+  if (typeof value !== "function") throw new Error(`Runtime controller method is not callable: ${method}`);
+  return Reflect.apply(value, controller, [input]);
 }

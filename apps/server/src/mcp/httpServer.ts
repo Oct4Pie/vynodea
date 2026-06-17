@@ -4,6 +4,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createOAuthRuntime, type OAuthRuntime } from "../auth/oauthServer.js";
+import type { JsonObject } from "@vynodea/shared";
 import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import { ALL_SCOPES } from "../policy/scopes.js";
@@ -38,7 +39,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
       logger?.debug("HTTP request", { method: req.method, path: url.pathname, origin: header(req, "origin"), sessionId: header(req, "mcp-session-id") });
       if (url.pathname === "/health") {
         const challenge = req.headers["x-vynodea-connector-challenge"];
-        const body: Record<string, unknown> = { ok: true };
+        const body: JsonObject = { ok: true };
         if (typeof challenge === "string" && challenge.length > 0) {
           body.challenge = challenge;
         }
@@ -323,7 +324,7 @@ function sendUnauthorized(res: ServerResponse, oauth: OAuthRuntime, message: str
   sendText(res, 401, message);
 }
 
-function resourceMetadataUrl(metadata: Record<string, unknown>): string {
+function resourceMetadataUrl(metadata: JsonObject): string {
   const resource = typeof metadata.resource === "string" ? metadata.resource : "";
   try {
     const url = new URL(resource);

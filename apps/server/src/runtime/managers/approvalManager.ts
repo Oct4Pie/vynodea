@@ -2,6 +2,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   type Approval,
+  type JsonObject,
   type RiskLevel,
   NotFoundError,
   PolicyDeniedError
@@ -29,7 +30,7 @@ export class ApprovalManager {
     action: string;
     reason: string;
     risk: Exclude<RiskLevel, "safe">;
-    request?: Record<string, unknown>;
+    request?: JsonObject;
     workspaceId?: string;
   }): Promise<Approval> {
     const now = new Date();
@@ -62,14 +63,15 @@ export class ApprovalManager {
     action: string;
     risk: RiskLevel;
     workspaceId?: string;
-    request?: Record<string, unknown>;
+    request?: JsonObject;
     reason?: string;
   }): Promise<void> {
+    if (input.risk === "safe") return;
     if (!approvalRequiredForRisk(this.controller.config.approvalRiskThreshold, input.risk)) return;
     await this.assertApproved({
       approvalId: input.approvalId,
       action: input.action,
-      risk: input.risk as Exclude<RiskLevel, "safe">,
+      risk: input.risk,
       workspaceId: input.workspaceId,
       request: input.request ?? {},
       reason: input.reason
@@ -115,7 +117,7 @@ export class ApprovalManager {
     action: string;
     risk: Exclude<RiskLevel, "safe">;
     workspaceId?: string;
-    request: Record<string, unknown>;
+    request: JsonObject;
     reason?: string;
   }): Promise<void> {
     if (!input.approvalId) {

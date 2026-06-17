@@ -2,14 +2,22 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Workspace, WorkspaceSnapshot } from "@vynodea/shared";
+import { z } from "zod";
+
+const workspaceSnapshotSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  label: z.string().optional(),
+  createdAt: z.string()
+});
 
 export async function listWorkspaceSnapshots(workspace: Workspace): Promise<WorkspaceSnapshot[]> {
   try {
     const raw = await fs.readFile(snapshotIndexPath(workspace), "utf8");
-    const snapshots = JSON.parse(raw) as WorkspaceSnapshot[];
+    const snapshots = z.array(workspaceSnapshotSchema).catch([]).parse(JSON.parse(raw));
     return snapshots.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if (hasErrorCode(error, "ENOENT")) return [];
     throw error;
   }
 }
@@ -56,4 +64,8 @@ async function writeSnapshotIndex(workspace: Workspace, snapshots: WorkspaceSnap
   const target = snapshotIndexPath(workspace);
   await fs.mkdir(path.dirname(target), { recursive: true });
   await fs.writeFile(target, `${JSON.stringify(snapshots, null, 2)}\n`, "utf8");
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }

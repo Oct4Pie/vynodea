@@ -4,15 +4,23 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createLocalJWKSet, createRemoteJWKSet, exportJWK, generateKeyPair, jwtVerify } from "jose";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { InteractionDetails, ProviderInstance } from "oidc-provider";
+import type { JsonObject, JsonValue } from "@vynodea/shared";
 import type { RuntimeConfig } from "../config.js";
 import { DEFAULT_AI_SCOPES } from "../policy/scopes.js";
 
 type DatabaseSyncConstructor = typeof import("node:sqlite").DatabaseSync;
+type OidcPayload = JsonObject & {
+  consumed?: number;
+  grantId?: string;
+  uid?: string;
+  userCode?: string;
+};
 
 export interface OAuthRuntime {
   handle(req: IncomingMessage, res: ServerResponse): Promise<void>;
-  protectedResourceMetadata(): Record<string, unknown>;
-  authorizationServerMetadata(): Record<string, unknown>;
+  protectedResourceMetadata(): JsonObject;
+  authorizationServerMetadata(): JsonObject;
   verifyBearer(token: string): Promise<{ clientId?: string; scopes: string[]; subject?: string }>;
 }
 
@@ -36,7 +44,7 @@ async function createCentralOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
       return {
         resource: config.mcpResource,
         authorization_servers: [config.oauthIssuer],
-        scopes_supported: DEFAULT_AI_SCOPES,
+        scopes_supported: [...DEFAULT_AI_SCOPES],
         bearer_methods_supported: ["header"],
         resource_name: "Vynodea"
       };
@@ -72,7 +80,7 @@ async function createCentralOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
 }
 
 async function createLocalOAuthRuntime(config: RuntimeConfig): Promise<OAuthRuntime> {
-  const { default: Provider } = (await import("oidc-provider")) as { default: any };
+  const { default: Provider } = await import("oidc-provider");
   const { DatabaseSync } = await import("node:sqlite");
   const jwks = await loadOrCreateJwks(config.dataDir);
   if (!process.env.VYNODEA_OAUTH_COOKIE_KEY) {
@@ -170,7 +178,7 @@ async function createLocalOAuthRuntime(config: RuntimeConfig): Promise<OAuthRunt
       return {
         resource: config.mcpResource,
         authorization_servers: [config.oauthIssuer],
-        scopes_supported: DEFAULT_AI_SCOPES,
+        scopes_supported: [...DEFAULT_AI_SCOPES],
         bearer_methods_supported: ["header"],
         resource_name: "Vynodea"
       };
@@ -219,40 +227,90 @@ async function createLocalOAuthRuntime(config: RuntimeConfig): Promise<OAuthRunt
   };
 }
 
-function toPublicJwks(jwks: { keys: Array<Record<string, unknown>> }): { keys: Array<Record<string, unknown>> } {
+type Jwks = { keys: JsonObject[] };
+
+function toPublicJwks(jwks: Jwks): Jwks {
   return {
     keys: jwks.keys.map((key) => {
-      const publicKey = { ...key };
-      delete (publicKey as { d?: unknown }).d;
-      delete (publicKey as { p?: unknown }).p;
-      delete (publicKey as { q?: unknown }).q;
-      delete (publicKey as { dp?: unknown }).dp;
-      delete (publicKey as { dq?: unknown }).dq;
-      delete (publicKey as { qi?: unknown }).qi;
-      delete (publicKey as { oth?: unknown }).oth;
+      const { d, p, q, dp, dq, qi, oth, ...publicKey } = key;
+      void d;
+      void p;
+      void q;
+      void dp;
+      void dq;
+      void qi;
+      void oth;
       return publicKey;
     })
   };
 }
 
-async function loadOrCreateJwks(dataDir: string): Promise<{ keys: Array<Record<string, unknown>> }> {
+async function loadOrCreateJwks(dataDir: string): Promise<Jwks> {
   const authDir = path.join(dataDir, "auth");
   const jwksPath = path.join(authDir, "oauth-jwks.json");
   try {
-    return JSON.parse(await fs.readFile(jwksPath, "utf8")) as { keys: Array<Record<string, unknown>> };
+    return parseJwks(JSON.parse(await fs.readFile(jwksPath, "utf8")));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (!hasErrorCode(error, "ENOENT")) throw error;
   }
 
   await fs.mkdir(authDir, { recursive: true, mode: 0o700 });
   const { privateKey } = await generateKeyPair("RS256", { extractable: true });
-  const key = await exportJWK(privateKey);
+  const key = jsonObjectFrom(await exportJWK(privateKey));
   key.kid = randomUUID();
   key.use = "sig";
   key.alg = "RS256";
-  const jwks = { keys: [key as Record<string, unknown>] };
+  const jwks = { keys: [key] };
   await fs.writeFile(jwksPath, `${JSON.stringify(jwks, null, 2)}\n`, { mode: 0o600 });
   return jwks;
+}
+
+function parseJwks(input: unknown): Jwks {
+  const keys = objectField(input, "keys");
+  return {
+    keys: Array.isArray(keys) ? keys.map(jsonObjectFrom).filter((key) => Object.keys(key).length > 0) : []
+  };
+}
+
+function jsonObjectFrom(input: unknown): JsonObject {
+  if (!isJsonObject(input)) return {};
+  return Object.fromEntries(Object.entries(input).filter((entry): entry is [string, JsonValue] => entry[1] !== undefined && isJsonValue(entry[1])));
+}
+
+function isJsonObject(value: unknown): value is JsonObject {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.values(value).every((item) => item === undefined || isJsonValue(item));
+}
+
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null) return true;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return true;
+  if (Array.isArray(value)) return value.every(isJsonValue);
+  return isJsonObject(value);
+}
+
+function objectField(input: unknown, key: string): unknown {
+  return typeof input === "object" && input !== null && key in input ? Reflect.get(input, key) : undefined;
+}
+
+function nullableNumberField(input: unknown, key: string): number | undefined {
+  const value = objectField(input, key);
+  return typeof value === "number" ? value : undefined;
+}
+
+function stringField(input: unknown, key: string): string | undefined {
+  const value = objectField(input, key);
+  return typeof value === "string" ? value : undefined;
+}
+
+function parseOauthModelIndexRow(input: unknown): { model: string; id: string } | undefined {
+  const model = stringField(input, "model");
+  const id = stringField(input, "id");
+  return model && id ? { model, id } : undefined;
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
 function isInteractionRequest(req: IncomingMessage): boolean {
@@ -261,7 +319,7 @@ function isInteractionRequest(req: IncomingMessage): boolean {
 }
 
 async function handleInteraction(input: {
-  provider: any;
+  provider: ProviderInstance;
   config: RuntimeConfig;
   req: IncomingMessage;
   res: ServerResponse;
@@ -306,15 +364,20 @@ async function handleInteraction(input: {
         clientId: details.params.client_id
       });
     }
-    if (details.prompt.details.missingOIDCScope) {
-      grant.addOIDCScope(details.prompt.details.missingOIDCScope.join(" "));
+    if (!grant) {
+      sendText(input.res, 400, "Authorization grant was not found");
+      return;
     }
-    if (details.prompt.details.missingOIDCClaims) {
-      grant.addOIDCClaims(details.prompt.details.missingOIDCClaims);
+    const promptDetails = details.prompt?.details;
+    if (promptDetails?.missingOIDCScope) {
+      grant.addOIDCScope(promptDetails.missingOIDCScope.join(" "));
     }
-    if (details.prompt.details.missingResourceScopes) {
-      for (const [resource, scopes] of Object.entries(details.prompt.details.missingResourceScopes)) {
-        grant.addResourceScope(resource, (scopes as string[]).join(" "));
+    if (promptDetails?.missingOIDCClaims) {
+      grant.addOIDCClaims(promptDetails.missingOIDCClaims);
+    }
+    if (promptDetails?.missingResourceScopes) {
+      for (const [resource, scopes] of Object.entries(promptDetails.missingResourceScopes)) {
+        grant.addResourceScope(resource, scopes.join(" "));
       }
     }
     await input.provider.interactionFinished(input.req, input.res, { consent: { grantId: await grant.save() } });
@@ -324,7 +387,7 @@ async function handleInteraction(input: {
   sendText(input.res, 501, "Unsupported authorization interaction");
 }
 
-function renderInteractionForm(input: { details: Record<string, any>; clientName: string; hasBootstrapSecret: boolean }): string {
+function renderInteractionForm(input: { details: InteractionDetails; clientName: string; hasBootstrapSecret: boolean }): string {
   const prompt = input.details.prompt?.name;
   if (prompt === "login") {
     return page(
@@ -337,7 +400,7 @@ function renderInteractionForm(input: { details: Record<string, any>; clientName
     );
   }
   if (prompt === "consent") {
-    const details = input.details.prompt.details ?? {};
+    const details = input.details.prompt?.details ?? {};
     const scopes = [
       ...(details.missingOIDCScope ?? []),
       ...Object.values(details.missingResourceScopes ?? {}).flat()
@@ -437,7 +500,7 @@ function createSqliteOidcAdapter(dbPath: string, DatabaseSync: DatabaseSyncConst
   return class SqliteOidcAdapter {
     constructor(private readonly model: string) {}
 
-    async upsert(id: string, payload: Record<string, any>, expiresIn?: number): Promise<void> {
+    async upsert(id: string, payload: OidcPayload, expiresIn?: number): Promise<void> {
       const expiresAt = expiresIn ? Math.floor(Date.now() / 1000) + expiresIn : null;
       db.prepare(
         "insert or replace into oauth_models (model, id, payload_json, expires_at) values (?, ?, ?, ?)"
@@ -454,19 +517,19 @@ function createSqliteOidcAdapter(dbPath: string, DatabaseSync: DatabaseSyncConst
       }
     }
 
-    async find(id: string): Promise<Record<string, any> | undefined> {
+    async find(id: string): Promise<OidcPayload | undefined> {
       const row = db.prepare("select payload_json, expires_at from oauth_models where model = ? and id = ?").get(this.model, id) as
         | { payload_json: string; expires_at: number | null }
         | undefined;
       if (!row || isExpired(row.expires_at)) return undefined;
-      return JSON.parse(row.payload_json) as Record<string, any>;
+      return JSON.parse(row.payload_json);
     }
 
-    async findByUid(uid: string): Promise<Record<string, any> | undefined> {
+    async findByUid(uid: string): Promise<OidcPayload | undefined> {
       return this.findByIndex("sessionUid", uid);
     }
 
-    async findByUserCode(userCode: string): Promise<Record<string, any> | undefined> {
+    async findByUserCode(userCode: string): Promise<OidcPayload | undefined> {
       return this.findByIndex("userCode", userCode);
     }
 
@@ -474,9 +537,10 @@ function createSqliteOidcAdapter(dbPath: string, DatabaseSync: DatabaseSyncConst
       const payload = await this.find(id);
       if (!payload) return;
       payload.consumed = Math.floor(Date.now() / 1000);
-      const row = db.prepare("select expires_at from oauth_models where model = ? and id = ?").get(this.model, id) as { expires_at: number | null };
+      const row = db.prepare("select expires_at from oauth_models where model = ? and id = ?").get(this.model, id);
+      const expiresAt = nullableNumberField(row, "expires_at");
       db.prepare("update oauth_models set payload_json = ? where model = ? and id = ?").run(JSON.stringify(payload), this.model, id);
-      if (row?.expires_at && row.expires_at < Math.floor(Date.now() / 1000)) await this.destroy(id);
+      if (expiresAt && expiresAt < Math.floor(Date.now() / 1000)) await this.destroy(id);
     }
 
     async destroy(id: string): Promise<void> {
@@ -485,17 +549,14 @@ function createSqliteOidcAdapter(dbPath: string, DatabaseSync: DatabaseSyncConst
     }
 
     async revokeByGrantId(grantId: string): Promise<void> {
-      const rows = db.prepare("select model, id from oauth_model_indexes where kind = 'grant' and value = ?").all(grantId) as Array<{
-        model: string;
-        id: string;
-      }>;
+      const rows = db.prepare("select model, id from oauth_model_indexes where kind = 'grant' and value = ?").all(grantId).map(parseOauthModelIndexRow).filter((row) => row !== undefined);
       for (const row of rows) {
         db.prepare("delete from oauth_models where model = ? and id = ?").run(row.model, row.id);
       }
       db.prepare("delete from oauth_model_indexes where kind = 'grant' and value = ?").run(grantId);
     }
 
-    private async findByIndex(kind: string, value: string): Promise<Record<string, any> | undefined> {
+    private async findByIndex(kind: string, value: string): Promise<OidcPayload | undefined> {
       const row = db.prepare("select id, expires_at from oauth_model_indexes where kind = ? and value = ? and model = ? limit 1").get(kind, value, this.model) as
         | { id: string; expires_at: number | null }
         | undefined;

@@ -3,6 +3,21 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { AuditLogEntry, RiskLevel } from "@vynodea/shared";
+import { z } from "zod";
+
+const riskLevelSchema = z.enum(["safe", "medium", "high", "blocked"]);
+const auditLogEntrySchema = z.object({
+  timestamp: z.string(),
+  clientId: z.string(),
+  projectId: z.string().optional(),
+  workspaceId: z.string().optional(),
+  tool: z.string(),
+  argsHash: z.string(),
+  risk: riskLevelSchema,
+  result: z.enum(["success", "error", "denied"]),
+  error: z.string().optional(),
+  approvalId: z.string().optional()
+});
 
 export class AuditLogger {
   constructor(private readonly auditLogPath: string) {}
@@ -32,7 +47,8 @@ export class AuditLogger {
         .trim()
         .split("\n")
         .filter(Boolean)
-        .map((line) => JSON.parse(line) as AuditLogEntry)
+        .map(parseAuditLogLine)
+        .filter((entry) => entry !== undefined)
         .filter((entry) => (input.result ? entry.result === input.result : true))
         .filter((entry) => (input.risk ? entry.risk === input.risk : true))
         .filter((entry) => (input.tool ? entry.tool.includes(input.tool) : true))
@@ -40,10 +56,19 @@ export class AuditLogger {
         .slice(-limit)
         .reverse();
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if (hasErrorCode(error, "ENOENT")) return [];
       throw error;
     }
   }
+}
+
+function parseAuditLogLine(line: string): AuditLogEntry | undefined {
+  const parsed = auditLogEntrySchema.safeParse(JSON.parse(line));
+  return parsed.success ? parsed.data : undefined;
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
 export function hashArgs(args: unknown): string {

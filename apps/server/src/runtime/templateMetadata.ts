@@ -2,6 +2,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Service, Workspace } from "@vynodea/shared";
+import { z } from "zod";
 
 export interface TemplateServiceMetadata {
   name: string;
@@ -26,6 +27,29 @@ export interface TemplateMetadata {
   services?: Array<string | TemplateServiceMetadata>;
 }
 
+const templateServiceMetadataSchema = z.object({
+  name: z.string(),
+  role: z.enum(["dev", "database", "cache", "worker", "preview"]),
+  image: z.string().optional(),
+  containerPort: z.number().optional(),
+  env: z.record(z.string()).optional(),
+  volumePath: z.string().optional(),
+  volumeName: z.string().optional(),
+  command: z.array(z.string()).optional(),
+  autoStart: z.boolean().optional()
+});
+
+const templateMetadataSchema = z.object({
+  name: z.string(),
+  title: z.string().optional(),
+  packageManager: z.string().optional(),
+  defaultPort: z.number().optional(),
+  postCreate: z.array(z.string()).optional(),
+  startCommand: z.string().optional(),
+  testCommand: z.string().optional(),
+  services: z.array(z.union([z.string(), templateServiceMetadataSchema])).optional()
+});
+
 export async function writeWorkspaceTemplateMetadata(workspace: Workspace, metadata: TemplateMetadata): Promise<void> {
   const target = templateMetadataPath(workspace.rootPath);
   await fs.mkdir(path.dirname(target), { recursive: true });
@@ -35,15 +59,19 @@ export async function writeWorkspaceTemplateMetadata(workspace: Workspace, metad
 export async function readWorkspaceTemplateMetadata(workspace: Workspace): Promise<TemplateMetadata | undefined> {
   const target = templateMetadataPath(workspace.rootPath);
   try {
-    return JSON.parse(await fs.readFile(target, "utf8")) as TemplateMetadata;
+    return parseTemplateMetadata(await fs.readFile(target, "utf8"));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (hasErrorCode(error, "ENOENT")) return undefined;
     throw error;
   }
 }
 
+export function parseTemplateMetadata(raw: string): TemplateMetadata {
+  return templateMetadataSchema.parse(JSON.parse(raw));
+}
+
 export function normalizeTemplateServices(metadata?: TemplateMetadata): TemplateServiceMetadata[] {
-  return (metadata?.services ?? ["dev"]).map((service) => normalizeService(service)).filter(Boolean) as TemplateServiceMetadata[];
+  return (metadata?.services ?? ["dev"]).map((service) => normalizeService(service));
 }
 
 export function serviceContainerName(workspace: Workspace, serviceName: string): string {
@@ -73,4 +101,8 @@ function normalizeService(service: string | TemplateServiceMetadata): TemplateSe
     autoStart: true,
     ...service
   };
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }

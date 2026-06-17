@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { RuntimeController } from "../runtimeController.js";
 import { RuntimeError } from "@vynodea/shared";
+import { z } from "zod";
 
 export interface Task {
   id: string;
@@ -15,6 +16,17 @@ export interface Task {
   completedAt?: string;
 }
 
+const taskSchema = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  title: z.string(),
+  description: z.string().optional(),
+  status: z.enum(["todo", "in_progress", "done"]),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  completedAt: z.string().optional()
+});
+
 export class TaskManager {
   constructor(private readonly controller: RuntimeController) {}
 
@@ -25,10 +37,9 @@ export class TaskManager {
   private async read(workspaceId: string): Promise<Task[]> {
     try {
       const raw = await fs.readFile(this.taskPath(workspaceId), "utf8");
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
+      return z.array(taskSchema).catch([]).parse(JSON.parse(raw));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if (hasErrorCode(error, "ENOENT")) return [];
       throw error;
     }
   }
@@ -98,4 +109,8 @@ export class TaskManager {
     this.controller.logger.info("Task deleted", { workspaceId: input.workspaceId, taskId: input.taskId });
     return { deletedTaskId: input.taskId };
   }
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }

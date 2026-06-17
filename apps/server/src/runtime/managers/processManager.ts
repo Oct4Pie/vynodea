@@ -7,6 +7,7 @@ import {
   type ManagedProcess,
   type ExecInput,
   type ExecResult,
+  type JsonObject,
   type RuntimeState,
   type Workspace,
   NotFoundError,
@@ -130,8 +131,8 @@ export class ProcessManager {
       throw new NotFoundError(`Process not found in workspace: ${input.processId}`);
     }
     const maxBytes = input.maxBytes ?? 100_000;
-    const stat = await fs.stat(processRecord.logPath).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
+    const stat = await fs.stat(processRecord.logPath).catch((error: unknown) => {
+      if (hasErrorCode(error, "ENOENT")) return undefined;
       throw error;
     });
     if (!stat) return "";
@@ -168,7 +169,7 @@ export class ProcessManager {
     return processRecord;
   }
 
-  async cleanupProcesses(input: { processId?: string; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async cleanupProcesses(input: { processId?: string; workspaceId?: string } = {}): Promise<JsonObject> {
     const state = await this.controller.store.read();
     const wId = input.workspaceId;
     if (!wId) throw new PolicyDeniedError("workspaceId is required.");
@@ -320,6 +321,10 @@ function withProcessHints(processRecord: ManagedProcess, runtimeOwned?: boolean)
     ...processRecord,
     ...(runtimeOwned === undefined ? {} : { runtimeOwned })
   };
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
 function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {

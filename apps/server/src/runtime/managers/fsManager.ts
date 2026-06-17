@@ -8,6 +8,7 @@ import { execa } from "execa";
 import {
   NotFoundError,
   PolicyDeniedError,
+  type JsonObject,
   type RuntimeState,
   type Workspace
 } from "@vynodea/shared";
@@ -99,7 +100,7 @@ export class FSManager {
     });
   }
 
-  async attachFile(input: { path: string; maxBytes?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+  async attachFile(input: { path: string; maxBytes?: number; workspaceId?: string }): Promise<JsonObject> {
     const workspace = await this.workspace(input.workspaceId);
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.stat(resolved);
@@ -124,8 +125,8 @@ export class FSManager {
   async writeFile(input: { path: string; content: string; workspaceId?: string }): Promise<string> {
     const workspace = await this.workspace(input.workspaceId);
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path);
-    const backup = await fs.readFile(resolved).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
+    const backup = await fs.readFile(resolved).catch((error: unknown) => {
+      if (hasErrorCode(error, "ENOENT")) return undefined;
       throw error;
     });
     const before = await this.controller.git.gitDiff(workspace);
@@ -250,7 +251,7 @@ export class FSManager {
     return diffDelta(before, after);
   }
 
-  async statFile(input: { path: string; workspaceId?: string }): Promise<Record<string, unknown>> {
+  async statFile(input: { path: string; workspaceId?: string }): Promise<JsonObject> {
     const workspace = await this.workspace(input.workspaceId);
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.lstat(resolved);
@@ -442,8 +443,8 @@ async function backupPatchPaths(repoPath: string, paths: string[]): Promise<Patc
   const backups: PatchBackup[] = [];
   for (const filePath of paths) {
     const resolved = await resolveWorkspacePath(repoPath, filePath);
-    const stat = await fs.lstat(resolved).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
+    const stat = await fs.lstat(resolved).catch((error: unknown) => {
+      if (hasErrorCode(error, "ENOENT")) return undefined;
       throw error;
     });
     if (!stat) {
@@ -509,8 +510,8 @@ function parseRipgrepMatches(stdout: string, repoPath: string): Array<{ path: st
   for (const line of stdout.split("\n")) {
     if (!line.trim()) continue;
     try {
-      const parsed = JSON.parse(line) as Record<string, any>;
-      if (parsed.type !== "match") continue;
+      const parsed: unknown = JSON.parse(line);
+      if (!isRipgrepMatch(parsed)) continue;
       matches.push({
         path: normalizeMatchPath(parsed.data.path.text, repoPath),
         line: parsed.data.line_number,
@@ -521,6 +522,17 @@ function parseRipgrepMatches(stdout: string, repoPath: string): Array<{ path: st
     }
   }
   return matches;
+}
+
+function isRipgrepMatch(value: unknown): value is { type: "match"; data: { path: { text: string }; line_number: number; lines: { text: string } } } {
+  if (typeof value !== "object" || value === null || !("type" in value) || value.type !== "match" || !("data" in value)) return false;
+  const data = value.data;
+  if (typeof data !== "object" || data === null || !("path" in data) || !("line_number" in data) || !("lines" in data)) return false;
+  const matchPath = data.path;
+  const lines = data.lines;
+  return typeof matchPath === "object" && matchPath !== null && "text" in matchPath && typeof matchPath.text === "string"
+    && typeof data.line_number === "number"
+    && typeof lines === "object" && lines !== null && "text" in lines && typeof lines.text === "string";
 }
 
 function parseGrepMatches(output: string, repoPath: string): Array<{ path: string; line: number; text: string }> {
@@ -640,6 +652,10 @@ function encodeWorkspaceUriPath(inputPath: string): string {
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/");
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
 function splitPreserveNewlines(value: string): string[] {

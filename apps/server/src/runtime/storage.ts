@@ -31,8 +31,8 @@ export async function measureWorkspaceStorage(workspace: Workspace, quotaBytes: 
 }
 
 export async function directorySize(targetPath: string): Promise<number> {
-  const stat = await fs.lstat(targetPath).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return undefined;
+  const stat = await fs.lstat(targetPath).catch((error: unknown) => {
+    if (hasErrorCode(error, "ENOENT")) return undefined;
     throw error;
   });
   if (!stat) return 0;
@@ -50,4 +50,8 @@ export async function directorySize(targetPath: string): Promise<number> {
     }
   }
   return total;
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }

@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { z } from "zod";
-import { PolicyDeniedError, type RiskLevel } from "@vynodea/shared";
+import { PolicyDeniedError, type JsonObject, type JsonValue, type RiskLevel } from "@vynodea/shared";
 import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
@@ -36,7 +36,7 @@ export type ToolContent =
 
 export type ToolResult = {
   content: ToolContent[];
-  structuredContent?: Record<string, unknown>;
+  structuredContent?: JsonObject;
   isError?: boolean;
 };
 
@@ -50,6 +50,16 @@ export interface McpAuthContext {
   scopes: string[];
 }
 
+interface McpServerContext {
+  authContext: McpAuthContext;
+  logger?: Logger;
+  runtimeController?: RuntimeController;
+  baseRuntimeController?: RuntimeController;
+  mcpSessionState?: McpSessionState;
+}
+
+const serverContexts = new WeakMap<McpServer, McpServerContext>();
+
 export function createMcpServer(controller: RuntimeController, auth: McpAuthContext = { scopes: [...ALL_SCOPES] }, logger?: Logger, session?: McpSessionState): McpServer {
   const config = loadConfig();
   const scopedController = session ? createSessionRuntimeController(controller, session) : controller;
@@ -57,11 +67,13 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     name: "vynodea",
     version: JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../package.json"), "utf8")).version
   });
-  (server as unknown as { authContext: McpAuthContext }).authContext = auth;
-  (server as unknown as { logger?: Logger }).logger = logger;
-  (server as unknown as { runtimeController?: RuntimeController }).runtimeController = scopedController;
-  (server as unknown as { baseRuntimeController?: RuntimeController }).baseRuntimeController = controller;
-  (server as unknown as { mcpSessionState?: McpSessionState }).mcpSessionState = session;
+  serverContexts.set(server, {
+    authContext: auth,
+    logger,
+    runtimeController: scopedController,
+    baseRuntimeController: controller,
+    mcpSessionState: session
+  });
   const audit = new AuditLogger(config.auditLogPath);
   const toolProfile = (process.env.VYNODEA_TOOL_PROFILE ?? "compact").toLowerCase();
   const requireScope = (scope: RuntimeScope): void => {
@@ -82,37 +94,37 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   return server;
 }
 
-export function registerTool(
+export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
   server: McpServer,
   audit: AuditLogger,
   name: string,
   description: string,
-  inputSchema: Record<string, z.ZodTypeAny>,
-  handler: (args: any) => Promise<ToolResult | RegisteredToolResult>,
-  risk: (args: any) => RiskLevel = () => riskForTool(name)
+  inputSchema: TSchema,
+  handler: (args: z.infer<z.ZodObject<TSchema>>) => Promise<ToolResult | RegisteredToolResult>,
+  risk: (args: z.infer<z.ZodObject<TSchema>>) => RiskLevel = () => riskForTool(name)
 ): void {
-  const logger = (server as unknown as { logger?: Logger }).logger;
-  const controller = (server as unknown as { runtimeController?: RuntimeController }).runtimeController;
-  const baseController = (server as unknown as { baseRuntimeController?: RuntimeController }).baseRuntimeController ?? controller;
-  const session = (server as unknown as { mcpSessionState?: McpSessionState }).mcpSessionState;
+  const context = serverContexts.get(server);
+  const logger = context?.logger;
+  const controller = context?.runtimeController;
+  const baseController = context?.baseRuntimeController ?? controller;
+  const session = context?.mcpSessionState;
   const requiredScope = TOOL_SCOPES[name];
-  const authContext = (server as unknown as { authContext?: McpAuthContext }).authContext ?? { scopes: [...ALL_SCOPES] };
+  const authContext = context?.authContext ?? { scopes: [...ALL_SCOPES] };
   const authorized = requiredScope ? hasScope(authContext.scopes, requiredScope) : false;
   const outputSchema = outputSchemaForTool(name);
   const publicName = publicToolName(name);
-  const publicInputSchema = Object.keys(inputSchema).length ? inputSchema : z.object({}).strict();
+  const toolInputSchema = z.object(inputSchema);
 
   const registeredTool = server.registerTool(
     publicName,
     {
       title: titleForTool(name),
       description,
-      // Cast is required due to slight type differences between Zod definitions in Model Context Protocol SDK and the local package version
-      inputSchema: publicInputSchema as any,
+      inputSchema: toolInputSchema,
       outputSchema,
       annotations: annotationsForTool(name)
     },
-    async (args: any): Promise<ToolResult> => {
+    async (args): Promise<ToolResult> => {
       const computedRisk = risk(args);
       logger?.info("MCP tool call", { tool: name, risk: computedRisk });
       logger?.verbose("MCP tool args", { tool: name, args });
@@ -124,7 +136,7 @@ export function registerTool(
             action: name,
             risk: computedRisk,
             workspaceId,
-            request: args && typeof args === "object" ? args : {}
+            request: args
           });
         }
         const result = await handler(args);
@@ -158,7 +170,7 @@ export function registerTool(
   }
 }
 
-function toolErrorEnvelope(error: unknown, tool: string): Record<string, unknown> {
+function toolErrorEnvelope(error: unknown, tool: string): JsonObject {
   const message = error instanceof Error ? error.message : String(error);
   const blockedBy =
     message.includes("Approval required") || message.includes("Approval ") ? "vynodea_policy" :
@@ -196,13 +208,15 @@ function nextActionForError(message: string, blockedBy: string): string {
   return "diagnose files, logs, or command options and retry";
 }
 
-function controllerHandlesApproval(name: string, args: any): boolean {
-  if (name === "workspace.manage" && ["delete", "restore"].includes(args?.action)) return true;
+function controllerHandlesApproval(name: string, args: unknown): boolean {
+  if (!isJsonObject(args)) return false;
+  const action = typeof args.action === "string" ? args.action : undefined;
+  if (name === "workspace.manage" && action && ["delete", "restore"].includes(action)) return true;
   if (name === "workspace.delete" || name === "workspace.restore") return true;
-  if (name === "git.restore" || (name === "git.manage" && args?.action === "restore")) return true;
-  if (name === "network.set_policy" || (name === "network.manage" && args?.action === "set_policy")) return true;
-  if (name === "fs.delete" && args?.recursive) return true;
-  if (name === "fs.manage" && args?.action === "delete" && args?.recursive) return true;
+  if (name === "git.restore" || (name === "git.manage" && action === "restore")) return true;
+  if (name === "network.set_policy" || (name === "network.manage" && action === "set_policy")) return true;
+  if (name === "fs.delete" && args.recursive === true) return true;
+  if (name === "fs.manage" && action === "delete" && args.recursive === true) return true;
   return false;
 }
 
@@ -215,7 +229,6 @@ function titleForTool(name: string): string {
   return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
 }
 
-// Casts to any are required because ToolAnnotations defined by the Model Context Protocol SDK has strict or incompatible properties for optional hint keys depending on the SDK version
 function annotationsForTool(name: string): ToolAnnotations {
   const title = titleForTool(name);
   const readOnlyTools = new Set([
@@ -253,111 +266,103 @@ function annotationsForTool(name: string): ToolAnnotations {
     "audit.list"
   ]);
   if (readOnlyTools.has(name)) {
-    return { title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as any;
+    return { title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   }
 
   if (name === "fs.manage" || name === "workspace.manage" || name === "git.manage") {
-    return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as any;
+    return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
   }
 
   if (name.startsWith("fs.")) {
-    return { title, readOnlyHint: false, destructiveHint: ["fs.write", "fs.move", "fs.patch", "fs.delete"].includes(name), idempotentHint: false, openWorldHint: false } as any;
+    return { title, readOnlyHint: false, destructiveHint: ["fs.write", "fs.move", "fs.patch", "fs.delete"].includes(name), idempotentHint: false, openWorldHint: false };
   }
 
   if (name.startsWith("workspace.")) {
-    return { title, readOnlyHint: false, destructiveHint: ["workspace.delete", "workspace.restore"].includes(name), idempotentHint: false, openWorldHint: false } as any;
+    return { title, readOnlyHint: false, destructiveHint: ["workspace.delete", "workspace.restore"].includes(name), idempotentHint: false, openWorldHint: false };
   }
 
   if (name.startsWith("git.")) {
-    return { title, readOnlyHint: false, destructiveHint: name === "git.restore", idempotentHint: false, openWorldHint: false } as any;
+    return { title, readOnlyHint: false, destructiveHint: name === "git.restore", idempotentHint: false, openWorldHint: false };
   }
 
   if (name.startsWith("fs.delete") || name.startsWith("workspace.delete") || name.startsWith("workspace.restore") || name.startsWith("git.restore")) {
-    return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as any;
+    return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
   }
 
   if (name === "exec.manage" || name.startsWith("exec.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } as any;
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
   }
 
   if (name === "browser.manage" || name.startsWith("browser.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as any;
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
   }
 
   if (name === "network.manage" || name.startsWith("network.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true } as any;
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
   }
 
   if (name === "secrets.manage" || name.startsWith("secrets.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as any;
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
   }
 
   if (name === "approval.manage" || name.startsWith("approval.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as any;
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
   }
 
   if (name === "service.manage" || name.startsWith("service.") || name === "preview.manage" || name.startsWith("preview.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as any;
+    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
   }
 
-  return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true } as any;
+  return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
 }
 
-function outputSchemaForTool(name: string): z.ZodObject<any> | undefined {
-  const commandOutput = z
-    .object({
+function outputSchemaForTool(name: string): z.ZodObject<z.ZodRawShape> | undefined {
+  const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
+    z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(jsonValueSchema)])
+  );
+  const outputObject = <TShape extends z.ZodRawShape>(shape: TShape) => z.object(shape).catchall(jsonValueSchema);
+  const commandOutput = outputObject({
       toolStatus: z.string().optional(),
       commandStatus: z.enum(["succeeded", "failed"]).optional(),
       exitCode: z.number().nullable().optional(),
       stdout: z.string().optional(),
       stderr: z.string().optional()
-    })
-    .passthrough();
-  const mutationOutput = z
-    .object({
+    });
+  const mutationOutput = outputObject({
       ok: z.boolean().optional(),
       operation: z.string().optional(),
       path: z.string().optional(),
       diff: z.string().optional(),
       diffTruncated: z.boolean().optional(),
       warnings: z.array(z.string()).optional()
-    })
-    .passthrough();
-  const textOutput = z
-    .object({
+    });
+  const textOutput = outputObject({
       text: z.string().optional(),
-      result: z.unknown().optional()
-    })
-    .passthrough();
-  const workspaceOutput = z
-    .object({
+      result: jsonValueSchema.optional()
+    });
+  const workspaceOutput = outputObject({
       id: z.string().optional(),
       name: z.string().optional(),
       status: z.string().optional(),
-      result: z.unknown().optional()
-    })
-    .passthrough();
-  const previewOutput = z
-    .object({
+      result: jsonValueSchema.optional()
+    });
+  const previewOutput = outputObject({
       url: z.string().optional(),
       port: z.number().optional(),
       hostPort: z.number().optional(),
       reachable: z.boolean().optional(),
       httpStatus: z.number().optional(),
-      result: z.unknown().optional()
-    })
-    .passthrough();
-  const browserOutput = z
-    .object({
+      result: jsonValueSchema.optional()
+    });
+  const browserOutput = outputObject({
       url: z.string().optional(),
       title: z.string().optional(),
       text: z.string().optional(),
       path: z.string().optional(),
       mimeType: z.string().optional(),
       contentTypes: z.array(z.string()).optional(),
-      result: z.unknown().optional()
-    })
-    .passthrough();
+      result: jsonValueSchema.optional()
+    });
 
   if (name === "exec.manage" || name.startsWith("exec.") || name === "secrets.use") return commandOutput;
   if (name.startsWith("fs.write") || name.startsWith("fs.patch") || name.startsWith("fs.move") || name.startsWith("fs.delete") || name === "git.restore") return mutationOutput;
@@ -376,7 +381,7 @@ function ensureStructuredContent(result: ToolResult): ToolResult {
   };
 }
 
-function structuredFromContent(content: ToolContent[]): Record<string, unknown> {
+function structuredFromContent(content: ToolContent[]): JsonObject {
   const textBlocks = content.filter((item): item is Extract<ToolContent, { type: "text" }> => item.type === "text").map((item) => item.text);
   if (textBlocks.length === 1) {
     const parsed = tryParseJsonObject(textBlocks[0]);
@@ -388,12 +393,13 @@ function structuredFromContent(content: ToolContent[]): Record<string, unknown> 
   };
 }
 
-function structuredFromValue(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
-  return { result: value };
+function structuredFromValue(value: unknown): JsonObject {
+  const object = jsonObjectFrom(value);
+  if (object) return object;
+  return { result: jsonValueFrom(value) ?? String(value) };
 }
 
-function tryParseJsonObject(value: string): Record<string, unknown> | undefined {
+function tryParseJsonObject(value: string): JsonObject | undefined {
   try {
     return structuredFromValue(JSON.parse(value));
   } catch {
@@ -429,7 +435,7 @@ export function json(value: unknown): ToolResult {
   };
 }
 
-export function screenshotResult(value: Record<string, unknown>, attach: boolean): ToolResult {
+export function screenshotResult(value: JsonObject, attach: boolean): ToolResult {
   const metadata = { url: value.url, title: value.title, screenshotPath: value.screenshotPath };
   const content: ToolContent[] = [];
   if (attach && typeof value.screenshotBase64 === "string") {
@@ -440,7 +446,7 @@ export function screenshotResult(value: Record<string, unknown>, attach: boolean
   return { content, structuredContent: metadata };
 }
 
-export function attachedFileResult(value: Record<string, unknown>): ToolResult {
+export function attachedFileResult(value: JsonObject): ToolResult {
   const { path: relativePath, data, text: fileText, mimeType, ...metadata } = value;
   const uri = `workspace://${relativePath}`;
   const content: ToolContent[] = [];
@@ -450,22 +456,46 @@ export function attachedFileResult(value: Record<string, unknown>): ToolResult {
     case "image/jpeg":
     case "image/webp":
     case "image/gif":
-      if (data) content.push({ type: "image", data: data as string, mimeType: mime ?? "image/png" });
+      if (typeof data === "string") content.push({ type: "image", data, mimeType: mime ?? "image/png" });
       break;
     case "audio/mpeg":
     case "audio/wav":
     case "audio/ogg":
-      if (data) content.push({ type: "audio", data: data as string, mimeType: mime ?? "audio/mpeg" });
+      if (typeof data === "string") content.push({ type: "audio", data, mimeType: mime ?? "audio/mpeg" });
       break;
     default:
       if (typeof fileText === "string") {
         content.push({ type: "resource", resource: { uri, mimeType: mime, text: fileText } });
-      } else if (data) {
-        content.push({ type: "resource", resource: { uri, mimeType: mime, blob: data as string } });
+      } else if (typeof data === "string") {
+        content.push({ type: "resource", resource: { uri, mimeType: mime, blob: data } });
       }
       break;
   }
   return { content, structuredContent: { ...metadata, contentTypes: content.map((item) => item.type) } };
+}
+
+function isJsonObject(value: unknown): value is JsonObject {
+  return jsonObjectFrom(value) !== undefined;
+}
+
+function jsonValueFrom(value: unknown): JsonValue | undefined {
+  if (value === null) return null;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return value;
+  if (Array.isArray(value)) {
+    const items = value.map(jsonValueFrom).filter((item) => item !== undefined);
+    return items;
+  }
+  return jsonObjectFrom(value);
+}
+
+function jsonObjectFrom(value: unknown): JsonObject | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const entries: Array<[string, JsonValue]> = [];
+  for (const [key, item] of Object.entries(value)) {
+    const jsonValue = jsonValueFrom(item);
+    if (jsonValue !== undefined) entries.push([key, jsonValue]);
+  }
+  return Object.fromEntries(entries);
 }
 
 export function runtimeStatus(config: ReturnType<typeof loadConfig>): ToolResult {
@@ -543,7 +573,7 @@ function classifyCommandFailure(output: string): string {
   return "command_failure";
 }
 
-export function diffResult(operation: string, pathValue: string, diff: string): Record<string, unknown> {
+export function diffResult(operation: string, pathValue: string, diff: string): JsonObject {
   const trimmed = diff.trim();
   const diffTruncated = trimmed.length > 120_000;
   return {

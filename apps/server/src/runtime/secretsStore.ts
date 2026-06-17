@@ -2,11 +2,20 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { SecretMetadata } from "@vynodea/shared";
+import { z } from "zod";
 
 interface StoredSecret extends SecretMetadata {
   value: string;
   createdAt: string;
 }
+
+const storedSecretSchema = z.object({
+  workspaceId: z.string(),
+  name: z.string(),
+  value: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
 
 export class SecretsStore {
   constructor(private readonly secretsPath: string) {}
@@ -61,10 +70,9 @@ export class SecretsStore {
   private async readAll(): Promise<StoredSecret[]> {
     try {
       const raw = await fs.readFile(this.secretsPath, "utf8");
-      const parsed = JSON.parse(raw) as StoredSecret[];
-      return Array.isArray(parsed) ? parsed : [];
+      return z.array(storedSecretSchema).catch([]).parse(JSON.parse(raw));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if (hasErrorCode(error, "ENOENT")) return [];
       throw error;
     }
   }
@@ -74,4 +82,8 @@ export class SecretsStore {
     await fs.writeFile(this.secretsPath, `${JSON.stringify(data, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
     await fs.chmod(this.secretsPath, 0o600).catch(() => undefined);
   }
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }

@@ -10,8 +10,10 @@ import {
   type SetupScriptTemplate,
   type RuntimeOrphanCleanupResult,
   type ExecResult,
+  type JsonObject,
   type RuntimeState,
 } from "@vynodea/shared";
+import type { TemplateMetadata } from "../templateMetadata.js";
 import type { RuntimeController } from "../runtimeController.js";
 import { WorkspaceLifecycleManager } from "./workspace/lifecycle.js";
 import { WorkspaceSourceStatusManager } from "./workspace/sourceStatus.js";
@@ -69,7 +71,7 @@ export class WorkspaceManager {
     return this.lifecycle.listWorkspaces();
   }
 
-  async workspaceAttachmentStatus(): Promise<Record<string, unknown>> {
+  async workspaceAttachmentStatus(): Promise<JsonObject> {
     return this.lifecycle.workspaceAttachmentStatus();
   }
 
@@ -77,7 +79,7 @@ export class WorkspaceManager {
     return this.lifecycle.createWorkspace(input);
   }
 
-  async listTemplates(): Promise<Array<Record<string, unknown>>> {
+  async listTemplates(): Promise<TemplateMetadata[]> {
     return this.lifecycle.listTemplates();
   }
 

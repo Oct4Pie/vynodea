@@ -4,6 +4,8 @@ import crypto from "node:crypto";
 import path from "node:path";
 import {
   type GitHubRepoSource,
+  type JsonObject,
+  type JsonValue,
   PolicyDeniedError
 } from "@vynodea/shared";
 import type { RuntimeController } from "../../runtimeController.js";
@@ -61,8 +63,8 @@ export class AppTokenManager {
       if (!appConfig.appId) return { ok: false, error: "GitHub App ID is not configured." };
       const privateKey = await this.githubPrivateKey();
       const jwt = this.createGithubAppJwtSafe(appConfig.appId, privateKey);
-      const response = (await this.githubJson(appConfig.apiBaseUrl, "/app", { method: "GET", token: jwt })) as { name?: string; html_url?: string };
-      return { ok: true, appName: response.name, appUrl: response.html_url };
+      const response = await this.githubJson(appConfig.apiBaseUrl, "/app", { method: "GET", token: jwt });
+      return { ok: true, appName: stringField(response, "name"), appUrl: stringField(response, "html_url") };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return { ok: false, error: message };
@@ -121,15 +123,15 @@ export class AppTokenManager {
     return `${signingInput}.${signature}`;
   }
 
-  base64UrlJson(input: Record<string, unknown>): string {
+  base64UrlJson(input: JsonObject): string {
     return Buffer.from(JSON.stringify(input)).toString("base64url");
   }
 
   async githubJson(
     apiBaseUrl: string,
     pathName: string,
-    input: { method: "POST" | "GET"; token: string; body?: Record<string, unknown> }
-  ): Promise<unknown> {
+    input: { method: "POST" | "GET"; token: string; body?: JsonObject }
+  ): Promise<JsonValue> {
     const url = new URL(pathName, apiBaseUrl);
     const response = await fetch(url, {
       method: input.method,
@@ -145,7 +147,7 @@ export class AppTokenManager {
     });
     const body = await responseJson(response);
     if (!response.ok) {
-      const detail = typeof body.message === "string" ? body.message : `HTTP ${response.status}`;
+      const detail = stringField(body, "message") ?? `HTTP ${response.status}`;
       throw new PolicyDeniedError(`GitHub API error: ${detail}`);
     }
     return body;
@@ -177,11 +179,12 @@ export class AppTokenManager {
       signal: AbortSignal.timeout(10_000)
     });
     const body = await responseJson(response);
-    if (!response.ok || typeof body.token !== "string") {
-      const detail = typeof body.error === "string" && body.error ? body.error : `HTTP ${response.status}`;
+    const token = stringField(body, "token");
+    if (!response.ok || !token) {
+      const detail = stringField(body, "error") ?? `HTTP ${response.status}`;
       throw new PolicyDeniedError(`Could not create a Vynodea Cloud GitHub token for ${repoSource.fullName}: ${detail}`);
     }
-    return body.token;
+    return token;
   }
 
   private async createGithubInstallationToken(repoSource: GitHubRepoSource, purpose: "clone" | "pull_request"): Promise<string> {
@@ -190,7 +193,7 @@ export class AppTokenManager {
     if (!repoSource.installationId) throw new PolicyDeniedError("This repo source needs a GitHub App installation ID.");
     const privateKey = await this.githubPrivateKey();
     const jwt = this.createGithubAppJwtSafe(appConfig.appId, privateKey);
-    const response = (await this.githubJson(appConfig.apiBaseUrl, `/app/installations/${repoSource.installationId}/access_tokens`, {
+    const response = await this.githubJson(appConfig.apiBaseUrl, `/app/installations/${repoSource.installationId}/access_tokens`, {
       method: "POST",
       token: jwt,
       body: {
@@ -200,11 +203,12 @@ export class AppTokenManager {
             ? { contents: "write", pull_requests: "write", metadata: "read" }
             : { contents: "read", metadata: "read" }
       }
-    })) as { token?: string };
-    if (typeof response.token !== "string" || !response.token) {
+    });
+    const token = stringField(response, "token");
+    if (!token) {
       throw new PolicyDeniedError("GitHub did not return an installation token. Check your app credentials.");
     }
-    return response.token;
+    return token;
   }
 }
 
@@ -212,7 +216,7 @@ async function loadSavedCloudProfile(config: { dataDir: string }): Promise<Runti
   const profilePath = path.join(config.dataDir, "profile.json");
   try {
     const raw = await fs.readFile(profilePath, "utf8");
-    return JSON.parse(raw) as RuntimeCloudProfile;
+    return parseRuntimeCloudProfile(JSON.parse(raw));
   } catch {
     return undefined;
   }
@@ -228,10 +232,34 @@ function runtimeSlugFromPublicUrl(urlStr: string): string | null {
   }
 }
 
-async function responseJson(response: Response): Promise<Record<string, unknown>> {
+async function responseJson(response: Response): Promise<JsonValue> {
   try {
-    return (await response.json()) as Record<string, unknown>;
+    const body: unknown = await response.json();
+    return isJsonValue(body) ? body : {};
   } catch {
     return {};
   }
+}
+
+function parseRuntimeCloudProfile(input: unknown): RuntimeCloudProfile | undefined {
+  const publicUrl = stringField(input, "publicUrl");
+  const controlUrl = stringField(input, "controlUrl");
+  const connectorToken = stringField(input, "connectorToken");
+  return publicUrl && controlUrl && connectorToken ? { publicUrl, controlUrl, connectorToken } : undefined;
+}
+
+function stringField(input: unknown, key: string): string | undefined {
+  return isJsonObject(input) && typeof input[key] === "string" ? input[key] : undefined;
+}
+
+function isJsonObject(value: unknown): value is JsonObject {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  return Object.values(value).every((item) => item === undefined || isJsonValue(item));
+}
+
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === undefined || value === null) return true;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return true;
+  if (Array.isArray(value)) return value.every(isJsonValue);
+  return isJsonObject(value);
 }

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
 import type { Browser, BrowserContext, ConsoleMessage, Page, Request } from "playwright";
-import type { Workspace } from "@vynodea/shared";
+import type { JsonObject, JsonValue, Workspace } from "@vynodea/shared";
 import { PolicyDeniedError } from "@vynodea/shared";
 
 export interface BrowserOpenInput {
@@ -98,7 +98,7 @@ export class BrowserSessionManager {
     };
   }
 
-  async snapshot(input: { maxTextBytes?: number } = {}): Promise<Record<string, unknown>> {
+  async snapshot(input: { maxTextBytes?: number } = {}): Promise<JsonObject> {
     const page = this.requirePage();
     const maxTextBytes = input.maxTextBytes ?? 20_000;
     const [title, bodyText, controls] = await Promise.all([
@@ -109,16 +109,16 @@ export class BrowserSessionManager {
           Array.from(document.querySelectorAll("a,button,input,textarea,select,[role='button'],[role='link']"))
             .slice(0, 100)
             .map((element) => {
-              const htmlElement = element as HTMLElement;
-              const input = element as HTMLInputElement;
+              const htmlElement = element instanceof HTMLElement ? element : undefined;
+              const input = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement ? element : undefined;
               return {
                 tag: element.tagName.toLowerCase(),
-                id: htmlElement.id || null,
-                name: input.name || null,
-                type: input.type || null,
-                text: (htmlElement.innerText || input.value || "").trim().slice(0, 200),
+                id: htmlElement?.id || null,
+                name: input?.name || null,
+                type: input instanceof HTMLInputElement ? input.type : null,
+                text: (htmlElement?.innerText || input?.value || "").trim().slice(0, 200),
                 ariaLabel: element.getAttribute("aria-label"),
-                placeholder: input.placeholder || null,
+                placeholder: input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement ? input.placeholder || null : null,
                 role: element.getAttribute("role")
               };
             })
@@ -136,7 +136,7 @@ export class BrowserSessionManager {
     };
   }
 
-  async screenshot(workspace: Workspace, input: { fullPage?: boolean; includeData?: boolean; maxBytes?: number; repoPath?: string; repoRelativePath?: string } = {}): Promise<Record<string, unknown>> {
+  async screenshot(workspace: Workspace, input: { fullPage?: boolean; includeData?: boolean; maxBytes?: number; repoPath?: string; repoRelativePath?: string } = {}): Promise<JsonObject> {
     const page = this.requirePage();
     const browserDir = path.join(workspace.rootPath, ".runtime", "browser");
     await fs.mkdir(browserDir, { recursive: true });
@@ -148,15 +148,16 @@ export class BrowserSessionManager {
       await fs.copyFile(absolutePath, input.repoPath);
     }
     const stat = await fs.stat(input.repoPath ?? absolutePath);
-    const result: Record<string, unknown> = {
+    const result: JsonObject = {
       url: page.url(),
       runtimePath: `.runtime/browser/${filename}`,
       bytes: stat.size,
       mimeType: "image/png"
     };
     if (input.repoPath) {
-      result.path = input.repoRelativePath ?? path.relative(workspace.repoPath, input.repoPath).replaceAll(path.sep, "/");
-      result.uri = `workspace://${workspace.id}/repo/${result.path}`;
+      const relativePath = input.repoRelativePath ?? path.relative(workspace.repoPath, input.repoPath).replaceAll(path.sep, "/");
+      result.path = relativePath;
+      result.uri = `workspace://${workspace.id}/repo/${relativePath}`;
     }
     if (input.includeData ?? false) {
       const maxBytes = input.maxBytes ?? 5_000_000;
@@ -203,10 +204,10 @@ export class BrowserSessionManager {
     return entries.slice(-(input.maxEntries ?? 100));
   }
 
-  async evaluate(input: { expression: string; timeoutMs?: number }): Promise<{ value: unknown }> {
+  async evaluate(input: { expression: string; timeoutMs?: number }): Promise<JsonObject> {
     const page = this.requirePage();
     const result = await page.evaluate(input.expression, { timeout: input.timeoutMs ?? 5_000 });
-    return { value: result };
+    return { value: isJsonValue(result) ? result : String(result) };
   }
 
   async close(): Promise<{ closed: boolean }> {
@@ -266,21 +267,29 @@ export class BrowserSessionManager {
   }
 }
 
-interface BrowserConsoleEntry {
-  type: string;
-  text: string;
-  location: { url: string; lineNumber: number; columnNumber: number };
-  timestamp: string;
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null) return true;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return true;
+  if (Array.isArray(value)) return value.every(isJsonValue);
+  if (typeof value !== "object") return false;
+  return Object.values(value).every((item) => item === undefined || isJsonValue(item));
 }
 
-interface BrowserNetworkEntry {
+type BrowserConsoleEntry = JsonObject & {
+  type: string;
+  text: string;
+  location: JsonObject & { url: string; lineNumber: number; columnNumber: number };
+  timestamp: string;
+};
+
+type BrowserNetworkEntry = JsonObject & {
   method: string;
   url: string;
   resourceType: string;
   timestamp: string;
   status?: number;
   failure?: string;
-}
+};
 
 function toConsoleEntry(message: ConsoleMessage): BrowserConsoleEntry {
   return {

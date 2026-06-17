@@ -123,10 +123,9 @@ export class WorkspaceSourceStatusManager {
 
   private async packageJsonScripts(repoPath: string): Promise<string[]> {
     try {
-      const parsed = JSON.parse(
-        await fs.readFile(path.join(repoPath, "package.json"), "utf8")
-      ) as { scripts?: Record<string, unknown> };
-      return Object.keys(parsed.scripts ?? {}).sort();
+      const parsed: unknown = JSON.parse(await fs.readFile(path.join(repoPath, "package.json"), "utf8"));
+      const scripts = objectField(parsed, "scripts");
+      return isObject(scripts) ? Object.keys(scripts).sort() : [];
     } catch {
       return [];
     }
@@ -179,6 +178,14 @@ export class WorkspaceSourceStatusManager {
     const cmd = runScriptCommand(packageManager, script, args);
     return this.controller.process.exec({ workspaceId: workspace.id, cmd, approvalId: input.approvalId });
   }
+}
+
+function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function objectField(input: unknown, key: string): unknown {
+  return isObject(input) && key in input ? Reflect.get(input, key) : undefined;
 }
 
 function packageManagerBinary(packageManager: string): string | undefined {

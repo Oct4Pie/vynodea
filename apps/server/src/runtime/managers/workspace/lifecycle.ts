@@ -18,7 +18,7 @@ import {
   attachWorkspaceSources,
   runtimeProfileFingerprint,
 } from "../../helpers/sharedHelpers.js";
-import { writeWorkspaceTemplateMetadata, type TemplateMetadata } from "../../templateMetadata.js";
+import { parseTemplateMetadata, writeWorkspaceTemplateMetadata, type TemplateMetadata } from "../../templateMetadata.js";
 
 export class WorkspaceLifecycleManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -35,7 +35,7 @@ export class WorkspaceLifecycleManager {
     return attachWorkspaceSources(state);
   }
 
-  async workspaceAttachmentStatus(): Promise<Record<string, unknown>> {
+  async workspaceAttachmentStatus(): Promise<{ attached: false; workspaceId: null; message: string }> {
     return {
       attached: false,
       workspaceId: null,
@@ -151,18 +151,18 @@ export class WorkspaceLifecycleManager {
     return workspace;
   }
 
-  async listTemplates(): Promise<Array<Record<string, unknown>>> {
-    const entries = await fs.readdir(this.controller.config.templatesDir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [];
+  async listTemplates(): Promise<TemplateMetadata[]> {
+    const entries = await fs.readdir(this.controller.config.templatesDir, { withFileTypes: true }).catch((error: unknown) => {
+      if (hasErrorCode(error, "ENOENT")) return [];
       throw error;
     });
-    const templates: Array<Record<string, unknown>> = [];
+    const templates: TemplateMetadata[] = [];
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
       const metadataPath = path.join(this.controller.config.templatesDir, entry.name, "template.json");
       try {
         const raw = await fs.readFile(metadataPath, "utf8");
-        templates.push(JSON.parse(raw) as Record<string, unknown>);
+        templates.push(parseTemplateMetadata(raw));
       } catch {
         templates.push({ name: entry.name, title: entry.name });
       }
@@ -186,14 +186,14 @@ export class WorkspaceLifecycleManager {
     const templateRoot = path.join(this.controller.config.templatesDir, templateName);
     const starterPath = path.join(templateRoot, "starter");
     const metadataPath = path.join(templateRoot, "template.json");
-    const stat = await fs.stat(starterPath).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
+    const stat = await fs.stat(starterPath).catch((error: unknown) => {
+      if (hasErrorCode(error, "ENOENT")) return undefined;
       throw error;
     });
     if (!stat?.isDirectory()) {
       throw new NotFoundError(`Template not found: ${templateName}`);
     }
-    const metadata = JSON.parse(await fs.readFile(metadataPath, "utf8")) as TemplateMetadata;
+    const metadata = parseTemplateMetadata(await fs.readFile(metadataPath, "utf8"));
     await fs.cp(starterPath, repoPath, { recursive: true, errorOnExist: false });
     return metadata;
   }
@@ -346,4 +346,8 @@ export class WorkspaceLifecycleManager {
     this.controller.logger.info("Workspace runtime recreated", { workspaceId: workspace.id });
     return this.controller.workspace.status(workspace.id);
   }
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }

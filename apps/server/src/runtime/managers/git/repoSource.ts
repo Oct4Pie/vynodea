@@ -329,24 +329,24 @@ export class RepoSourceManager {
     const privateKey = await this.controller.git.githubPrivateKey();
     const jwt = this.controller.git.createGithubAppJwtSafe(appConfig.appId, privateKey);
 
-    const installations = (await this.controller.git.githubJson(appConfig.apiBaseUrl, "/app/installations", { method: "GET", token: jwt })) as Array<{ id: number; account: { login: string } }>;
+    const installations = parseGithubInstallations(await this.controller.git.githubJson(appConfig.apiBaseUrl, "/app/installations", { method: "GET", token: jwt }));
     const repos: Array<{ fullName: string; cloneUrl: string; defaultBranch: string; installationId: string; private: boolean }> = [];
 
     for (const inst of installations ?? []) {
-      const instToken = (await this.controller.git.githubJson(appConfig.apiBaseUrl, `/app/installations/${inst.id}/access_tokens`, {
+      const instToken = stringField(await this.controller.git.githubJson(appConfig.apiBaseUrl, `/app/installations/${inst.id}/access_tokens`, {
         method: "POST",
         token: jwt,
         body: { permissions: { contents: "read", metadata: "read" } }
-      })) as { token?: string };
-      if (typeof instToken.token !== "string") continue;
+      }), "token");
+      if (!instToken) continue;
 
       let page = 1;
       while (true) {
-        const pageRepos = (await this.controller.git.githubJson(
+        const pageRepos = parseGithubRepositories(await this.controller.git.githubJson(
           appConfig.apiBaseUrl,
           `/installations/${inst.id}/repositories?per_page=100&page=${page}`,
-          { method: "GET", token: instToken.token }
-        )) as Array<{ full_name: string; clone_url: string; default_branch: string; private: boolean }>;
+          { method: "GET", token: instToken }
+        ));
         if (!pageRepos?.length) break;
         for (const repo of pageRepos) {
           repos.push({
@@ -444,4 +444,51 @@ export class RepoSourceManager {
     const result = await execa("git", ["rev-parse", `--verify`, `refs/heads/${branch}`], { cwd: mirrorPath, reject: false });
     return result.exitCode === 0 ? result.stdout.trim() : "";
   }
+}
+
+function parseGithubInstallations(input: unknown): Array<{ id: number }> {
+  if (!Array.isArray(input)) return [];
+  return input
+    .map((item) => {
+      const id = numberField(item, "id");
+      return id === undefined ? undefined : { id };
+    })
+    .filter((item) => item !== undefined);
+}
+
+function parseGithubRepositories(input: unknown): Array<{ full_name: string; clone_url: string; default_branch: string; private: boolean }> {
+  if (!Array.isArray(input)) return [];
+  return input
+    .map((item) => {
+      const fullName = stringField(item, "full_name");
+      const cloneUrl = stringField(item, "clone_url");
+      const defaultBranch = stringField(item, "default_branch");
+      if (!fullName || !cloneUrl || !defaultBranch) return undefined;
+      return {
+        full_name: fullName,
+        clone_url: cloneUrl,
+        default_branch: defaultBranch,
+        private: booleanField(item, "private") ?? false
+      };
+    })
+    .filter((item) => item !== undefined);
+}
+
+function objectField(input: unknown, key: string): unknown {
+  return typeof input === "object" && input !== null && key in input ? Reflect.get(input, key) : undefined;
+}
+
+function stringField(input: unknown, key: string): string | undefined {
+  const value = objectField(input, key);
+  return typeof value === "string" ? value : undefined;
+}
+
+function numberField(input: unknown, key: string): number | undefined {
+  const value = objectField(input, key);
+  return typeof value === "number" ? value : undefined;
+}
+
+function booleanField(input: unknown, key: string): boolean | undefined {
+  const value = objectField(input, key);
+  return typeof value === "boolean" ? value : undefined;
 }

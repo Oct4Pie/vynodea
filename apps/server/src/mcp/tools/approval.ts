@@ -5,7 +5,7 @@ import { AuditLogger } from "../../audit/auditLogger.js";
 import { RuntimeController } from "../../runtime/runtimeController.js";
 import { loadConfig } from "../../config.js";
 import { RuntimeScope } from "../../policy/scopes.js";
-import { PolicyDeniedError, type Workspace } from "@vynodea/shared";
+import { PolicyDeniedError } from "@vynodea/shared";
 import {
   registerTool,
   json,
@@ -48,7 +48,7 @@ export function registerApprovalTools(
           return args.approvalId ? json(await controller.approvalStatus(args.approvalId)) : json({ enabled: true, respondRequiresSecret: true });
         case "respond":
           requireScope("approval:respond");
-          return json(await controller.respondApproval({ approvalId: required(args.approvalId, "approvalId"), decision: required(args.decision, "decision") as "approved" | "denied", secret: args.secret }));
+          return json(await controller.respondApproval({ approvalId: required(args.approvalId, "approvalId"), decision: required(args.decision, "decision"), secret: args.secret }));
       }
       throw new PolicyDeniedError(`Unsupported approval.manage action: ${args.action}`);
     },
@@ -73,7 +73,7 @@ export function registerApprovalTools(
           return json(await controller.networkStatus(args.workspaceId));
         case "set_policy":
           requireScope("network:write");
-          return json(await controller.setNetworkPolicy({ workspaceId: args.workspaceId, policy: required(args.policy, "policy") as Workspace["networkPolicy"], approvalId: args.approvalId }));
+          return json(await controller.setNetworkPolicy({ workspaceId: args.workspaceId, policy: required(args.policy, "policy"), approvalId: args.approvalId }));
       }
       throw new PolicyDeniedError(`Unsupported network.manage action: ${args.action}`);
     },

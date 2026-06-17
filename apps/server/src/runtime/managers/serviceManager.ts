@@ -6,6 +6,7 @@ import {
   type Preview,
   type Workspace,
   type RuntimeState,
+  type JsonObject,
   NotFoundError,
   PolicyDeniedError
 } from "@vynodea/shared";
@@ -185,7 +186,7 @@ export class ServiceManager {
     return preview;
   }
 
-  async verifyPreview(input: { port?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async verifyPreview(input: { port?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     await this.syncPreviewMappings(state, workspace);
@@ -219,7 +220,7 @@ export class ServiceManager {
     };
   }
 
-  async portStatus(input: { port: number; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+  async portStatus(input: { port: number; timeoutMs?: number; workspaceId?: string }): Promise<JsonObject> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     await this.syncPreviewMappings(state, workspace);
@@ -269,7 +270,7 @@ export class ServiceManager {
     };
   }
 
-  async detectDevServer(input: { timeoutMs?: number; workspaceId?: string } = {}): Promise<Record<string, unknown>> {
+  async detectDevServer(input: { timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     const services = await this.controller.provider.listServices(workspace);
@@ -307,7 +308,7 @@ export class ServiceManager {
   }
 
   async syncPreviewMappings(state: RuntimeState, workspace: Workspace, options: { closeUnmapped?: boolean } = {}): Promise<void> {
-    const services = await this.controller.provider.listServices(workspace).catch(() => [] as Service[]);
+    const services = await this.controller.provider.listServices(workspace).catch((): Service[] => []);
     const devService = services.find((service) => service.name === "dev");
     let changed = false;
 

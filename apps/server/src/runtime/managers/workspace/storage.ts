@@ -23,7 +23,7 @@ import {
   snapshotRepoPath,
   snapshotTemplateMetadataPath
 } from "../../snapshots.js";
-import type { TemplateMetadata } from "../../templateMetadata.js";
+import { parseTemplateMetadata, type TemplateMetadata } from "../../templateMetadata.js";
 
 export class WorkspaceStorageManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -52,7 +52,7 @@ export class WorkspaceStorageManager {
     let templateMetadata: TemplateMetadata | undefined;
     try {
       const raw = await fs.readFile(path.join(workspace.repoPath, ".runtime", "template.json"), "utf8");
-      templateMetadata = JSON.parse(raw) as TemplateMetadata;
+      templateMetadata = parseTemplateMetadata(raw);
     } catch {
       // Ignored
     }
@@ -121,7 +121,7 @@ export class WorkspaceStorageManager {
     try {
       await fs.copyFile(snapshotTemplateMetadataPath(workspace, snapshot.id), templateMetadataTarget);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      if (hasErrorCode(error, "ENOENT")) {
         await fs.rm(templateMetadataTarget, { force: true });
       } else {
         throw error;
@@ -156,6 +156,10 @@ export class WorkspaceStorageManager {
       );
     }
   }
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
 function id(prefix: string): string {

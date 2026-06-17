@@ -1,16 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { workspaceProfileUpdateInputSchema } from "@vynodea/shared";
+import { workspaceNetworkPolicySchema, workspaceProfileUpdateInputSchema } from "@vynodea/shared";
 import type { Workspace } from "@vynodea/shared";
+import type { z } from "zod";
 
-export type WorkspaceProfileUpdateInput = {
-  workspaceId?: string;
-  approvalId?: string;
-  runtimeImage?: string;
-  runtimeEnv?: Record<string, string>;
+export type WorkspaceProfileUpdateInput = z.infer<typeof workspaceProfileUpdateInputSchema> & {
   networkPolicy?: Workspace["networkPolicy"];
-  setupPackagePresets?: string[];
-  setupPackages?: string[];
-  setupSecretNames?: string[];
 };
 
 export function buildWorkspaceProfileUpdateInput(input: unknown): WorkspaceProfileUpdateInput {
@@ -18,35 +12,39 @@ export function buildWorkspaceProfileUpdateInput(input: unknown): WorkspaceProfi
     return {};
   }
 
-  const raw = input as Record<string, unknown>;
-  const cleaned: Record<string, unknown> = {};
+  const cleaned: Partial<z.input<typeof workspaceProfileUpdateInputSchema>> = {};
 
-  if (typeof raw.workspaceId === "string") cleaned.workspaceId = raw.workspaceId;
-  if (typeof raw.approvalId === "string") cleaned.approvalId = raw.approvalId;
-  if (typeof raw.runtimeImage === "string") cleaned.runtimeImage = raw.runtimeImage;
+  const workspaceId = field(input, "workspaceId");
+  if (typeof workspaceId === "string") cleaned.workspaceId = workspaceId;
+  const approvalId = field(input, "approvalId");
+  if (typeof approvalId === "string") cleaned.approvalId = approvalId;
+  const runtimeImage = field(input, "runtimeImage");
+  if (typeof runtimeImage === "string") cleaned.runtimeImage = runtimeImage;
 
-  if (typeof raw.runtimeEnv === "object" && raw.runtimeEnv !== null && !Array.isArray(raw.runtimeEnv)) {
-    cleaned.runtimeEnv = Object.fromEntries(
-      Object.entries(raw.runtimeEnv).filter((entry): entry is [string, string] => typeof entry[1] === "string")
-    );
+  const runtimeEnv = field(input, "runtimeEnv");
+  if (isObject(runtimeEnv)) {
+    cleaned.runtimeEnv = Object.fromEntries(Object.entries(runtimeEnv).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
   }
 
-  if (typeof raw.networkPolicy === "string") {
-    cleaned.networkPolicy = raw.networkPolicy;
+  const networkPolicy = field(input, "networkPolicy");
+  if (typeof networkPolicy === "string") {
+    cleaned.networkPolicy = workspaceNetworkPolicySchema.parse(networkPolicy);
   }
 
-  if (Array.isArray(raw.setupPackagePresets)) {
-    cleaned.setupPackagePresets = raw.setupPackagePresets.filter((item): item is string => typeof item === "string");
+  const setupPackagePresets = field(input, "setupPackagePresets");
+  if (Array.isArray(setupPackagePresets)) {
+    cleaned.setupPackagePresets = setupPackagePresets.filter((item): item is string => typeof item === "string");
   }
-  if (Array.isArray(raw.setupPackages)) {
-    cleaned.setupPackages = raw.setupPackages.filter((item): item is string => typeof item === "string");
+  const setupPackages = field(input, "setupPackages");
+  if (Array.isArray(setupPackages)) {
+    cleaned.setupPackages = setupPackages.filter((item): item is string => typeof item === "string");
   }
-  if (Array.isArray(raw.setupSecretNames)) {
-    cleaned.setupSecretNames = raw.setupSecretNames.filter((item): item is string => typeof item === "string");
+  const setupSecretNames = field(input, "setupSecretNames");
+  if (Array.isArray(setupSecretNames)) {
+    cleaned.setupSecretNames = setupSecretNames.filter((item): item is string => typeof item === "string");
   }
 
-  const parsed = workspaceProfileUpdateInputSchema.parse(cleaned);
-  return parsed as WorkspaceProfileUpdateInput;
+  return workspaceProfileUpdateInputSchema.parse(cleaned);
 }
 
 export function hasWorkspaceProfileUpdateFields(input: WorkspaceProfileUpdateInput): boolean {
@@ -58,4 +56,12 @@ export function hasWorkspaceProfileUpdateFields(input: WorkspaceProfileUpdateInp
     input.setupPackages !== undefined ||
     input.setupSecretNames !== undefined
   );
+}
+
+function field(input: object, key: string): unknown {
+  return key in input ? Reflect.get(input, key) : undefined;
+}
+
+function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   type GitHubRepoSource,
+  type JsonObject,
   type PullRequestDraft,
   type Workspace,
   type RuntimeState,
@@ -59,7 +60,7 @@ export class GitManager {
   async githubJson(
     apiBaseUrl: string,
     pathName: string,
-    input: { method: "POST" | "GET"; token: string; body?: Record<string, unknown> }
+    input: { method: "POST" | "GET"; token: string; body?: JsonObject }
   ) {
     return this.appToken.githubJson(apiBaseUrl, pathName, input);
   }
@@ -276,7 +277,7 @@ export class GitManager {
     return this.command.discardWorkspaceChanges(workspace);
   }
 
-  async gitDiff(workspace = undefined as Workspace | undefined, input: { path?: string; baseRef?: string } = {}) {
+  async gitDiff(workspace?: Workspace, input: { path?: string; baseRef?: string } = {}) {
     return this.command.gitDiff(workspace, input);
   }
 
