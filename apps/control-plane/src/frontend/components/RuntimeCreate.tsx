@@ -1,138 +1,126 @@
 // SPDX-License-Identifier: Apache-2.0
-import { FormEvent, useEffect, useState } from "react";
+import { useState } from "react";
+import { ArrowLeft, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import type { Summary } from "./shared";
-import { useDebounce, navigate } from "./shared";
-import { api } from "./shared/api";
+import { navigate } from "./shared";
 
 interface RuntimeCreateProps {
   summary: Summary | null;
   suggestedSlug: string;
   isCreating: boolean;
-  onCreate: (slug: string, localService: string) => void;
+  onCreate: (slug: string, localService: string) => Promise<void>;
 }
 
 export function RuntimeCreate({ summary, suggestedSlug, isCreating, onCreate }: RuntimeCreateProps) {
-  const [slug, setSlug] = useState("");
-  const [localService, setLocalService] = useState("");
-  const [slugTouched, setSlugTouched] = useState(false);
-  const [slugAvailable, setSlugAvailable] = useState<"unknown" | "checking" | "available" | "taken">("unknown");
+  const [slug, setSlug] = useState(suggestedSlug);
+  const [localService, setLocalService] = useState("http://127.0.0.1:3940");
+  const [error, setError] = useState<string | null>(null);
 
-  const slugValid = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(slug);
-  const debouncedSlug = useDebounce(slug, 400);
+  const runtimeCount = summary?.runtimes.length ?? 0;
+  const runtimeLimit = summary?.maxRuntimesPerUser ?? 5;
+  const atLimit = runtimeCount >= runtimeLimit;
 
-  // Debounced slug availability check
-  useEffect(() => {
-    if (!debouncedSlug || !slugValid) {
-      setSlugAvailable("unknown");
-      return;
-    }
-    let cancelled = false;
-    setSlugAvailable("checking");
-
-    void (async () => {
-      try {
-        // Use a simple fetch to check if the slug is taken
-        const res = await fetch(`/api/runtimes/${encodeURIComponent(debouncedSlug)}`);
-        if (cancelled) return;
-        if (res.status === 404 || res.status === 401) {
-          // 404 = not found (available), 401 = not authenticated but slug doesn't exist
-          setSlugAvailable("available");
-        } else if (res.ok) {
-          setSlugAvailable("taken");
-        } else {
-          setSlugAvailable("available"); // Assume available on other errors
-        }
-      } catch {
-        if (!cancelled) setSlugAvailable("available"); // Assume available on network error
-      }
-    })();
-
-    return () => { cancelled = true; };
-  }, [debouncedSlug, slugValid]);
-
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!slugValid || slugAvailable === "taken") return;
-    onCreate(slug, localService);
+    setError(null);
+    try {
+      await onCreate(slug, localService);
+    } catch (err: any) {
+      setError(err?.message ?? "Failed to create runtime.");
+    }
   }
 
-  const formValid = slugValid && slugAvailable !== "taken" && slugAvailable !== "checking";
-
   return (
-    <div className="runtime-create-page">
-      <div className="page-header">
-        <h2>Reserve a Runtime URL</h2>
-        <p className="page-desc">
-          Pick a hosted slug to get a stable public URL for your machine.
-          This stays stable while the connector reconnects behind the scenes.
+    <div className="space-y-6">
+      <div>
+        <Button variant="ghost" size="sm" onClick={() => navigate({ page: "runtimes" })} className="mb-2 -ml-2">
+          <ArrowLeft className="h-4 w-4" />
+          Back to runtimes
+        </Button>
+        <h2 className="text-2xl font-bold tracking-tight">Create runtime</h2>
+        <p className="text-sm text-muted-foreground">
+          Reserve a public URL and connect your local MCP server.
         </p>
       </div>
 
-      <form className="create-runtime-form" onSubmit={handleSubmit} noValidate>
-        <div className="form-field">
-          <label htmlFor="slug-input">
-            Slug
-            <span className="field-tooltip" title="A unique identifier that becomes part of your public URL. Use lowercase letters, numbers, and hyphens.">
-              What is this?
-            </span>
-          </label>
-          <div className="slug-input-wrapper">
-            <input
-              id="slug-input"
-              value={slug}
-              onChange={(e) => setSlug(e.currentTarget.value.toLowerCase())}
-              onBlur={() => setSlugTouched(true)}
-              placeholder={suggestedSlug}
-              required
-              className={slugTouched && slug && !slugValid ? "input-error" : ""}
-              aria-invalid={slugTouched && slug ? !slugValid : undefined}
-              aria-describedby="slug-hint slug-status"
-            />
-            {slug && slugValid ? (
-              <span id="slug-status" className={`slug-status slug-status-${slugAvailable}`} aria-live="polite">
-                {slugAvailable === "checking" ? "⟳" : slugAvailable === "available" ? "✓" : slugAvailable === "taken" ? "✗" : ""}
-              </span>
-            ) : null}
-          </div>
-          <span id="slug-hint" className="field-hint">
-            Lowercase letters, numbers, and hyphens. 3–63 characters. Your URL will be:{" "}
-            <code>{slug || suggestedSlug}-rt.{summary?.runtimeDomain ?? "vynodea.dev"}</code>
-          </span>
-          {slugTouched && slug && !slugValid ? (
-            <span className="field-error">Must be 3–63 chars: lowercase, numbers, hyphens only. Must start and end with a letter or number.</span>
-          ) : null}
-          {slugAvailable === "taken" ? (
-            <span className="field-error">This slug is already taken. Try another one.</span>
-          ) : null}
-        </div>
+      {atLimit ? (
+        <Card className="border-destructive/30">
+          <CardContent className="p-6 text-center">
+            <p className="font-medium">Runtime limit reached</p>
+            <p className="text-sm text-muted-foreground mt-1">
+              You have used all {runtimeLimit} runtimes. Revoke one to create a new one.
+            </p>
+            <Button variant="outline" className="mt-4" onClick={() => navigate({ page: "runtimes" })}>
+              View runtimes
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardHeader>
+            <CardTitle>Runtime details</CardTitle>
+            <CardDescription>
+              Choose a unique slug for your runtime. This becomes part of your public URL.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="space-y-2">
+                <label className="text-sm font-medium" htmlFor="slug">
+                  Slug
+                </label>
+                <Input
+                  id="slug"
+                  value={slug}
+                  onChange={(e) => setSlug(e.target.value)}
+                  placeholder="my-runtime"
+                  pattern="[a-z0-9][a-z0-9-]*[a-z0-9]"
+                  required
+                />
+                <p className="text-xs text-muted-foreground">
+                  Your URL will be <span className="font-mono">{slug || "..."}.vynodea.dev</span>
+                </p>
+              </div>
 
-        <div className="form-field">
-          <label htmlFor="local-service-input">Local service</label>
-          <span className="field-hint" style={{ marginBottom: "4px" }}>
-            The local address your MCP server listens on. The connector forwards traffic here.
-            Leave blank to use the default.
-          </span>
-          <input
-            id="local-service-input"
-            value={localService}
-            onChange={(e) => setLocalService(e.currentTarget.value)}
-            placeholder={summary?.runtimeLocalService ?? "http://127.0.0.1:3939"}
-            aria-describedby="local-service-hint"
-          />
-          <span id="local-service-hint" className="field-hint">
-            Example: <code>http://127.0.0.1:3939</code> or <code>http://localhost:8080</code>
-          </span>
-        </div>
+              <div className="space-y-2">
+                <label className="text-sm font-medium" htmlFor="local-service">
+                  Local MCP server URL
+                </label>
+                <Input
+                  id="local-service"
+                  value={localService}
+                  onChange={(e) => setLocalService(e.target.value)}
+                  placeholder="http://127.0.0.1:3940"
+                />
+                <p className="text-xs text-muted-foreground">
+                  The URL where your local MCP server is running.
+                </p>
+              </div>
 
-        <div className="form-actions">
-          <button type="submit" className="btn-primary" disabled={isCreating || !formValid}>
-            {isCreating ? "Reserving..." : "Reserve runtime URL"}
-          </button>
-          <button type="button" className="btn-ghost" onClick={() => navigate({ page: "runtimes" })}>
-            Cancel
-          </button>
-        </div>
-      </form>
+              {error && <p className="text-sm text-destructive">{error}</p>}
+
+              <div className="flex gap-3 pt-2">
+                <Button type="submit" disabled={isCreating || !slug}>
+                  {isCreating ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Creating...
+                    </>
+                  ) : (
+                    "Create runtime"
+                  )}
+                </Button>
+                <Button type="button" variant="ghost" onClick={() => navigate({ page: "runtimes" })}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

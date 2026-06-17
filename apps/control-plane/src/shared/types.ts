@@ -49,6 +49,7 @@ export interface ControlPlaneRuntimeConfig {
     accountId?: string;
     zoneId?: string;
   };
+  skipConnectorHandshake?: boolean;
   githubApp: {
     centralAppId?: string;
     centralAppSlug?: string;

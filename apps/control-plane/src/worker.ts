@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createControlPlaneApi } from "./shared/api.js";
 import { DEFAULT_AI_SCOPES } from "@vynodea/shared";
+import { ClientNotificationSchema, ClientRequestSchema, ServerNotificationSchema, ServerResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import { ControlPlaneAuthService } from "./shared/auth.js";
 import { ControlPlaneService, isReservedRuntimeSlug, redactedRuntime, runtimeDomain, runtimeHostnameSuffix } from "./shared/controlPlane.js";
 import { ControlPlaneGitHubAppService } from "./shared/githubApp.js";
@@ -31,6 +32,25 @@ interface Env {
   VYNODEA_GITHUB_API_BASE_URL?: string;
   VYNODEA_GITHUB_WEB_BASE_URL?: string;
   VYNODEA_GITHUB_CUSTOM_APP_MODE?: string;
+  SKIP_CONNECTOR_HANDSHAKE?: string;
+}
+
+// Per-runtime rate limiter (in-memory, per Worker instance).
+// Tracks POST /mcp requests per slug. Resets every 60 seconds.
+const runtimeRateCounters = new Map<string, { count: number; resetAt: number }>();
+const RATE_LIMIT_MAX = 120; // requests per 60s window
+const RATE_LIMIT_WINDOW_MS = 60_000;
+
+function checkRuntimeRateLimit(slug: string): boolean {
+  const now = Date.now();
+  const entry = runtimeRateCounters.get(slug);
+  if (!entry || now > entry.resetAt) {
+    runtimeRateCounters.set(slug, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= RATE_LIMIT_MAX) return false;
+  entry.count++;
+  return true;
 }
 
 export default {
@@ -105,7 +125,8 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
       apiBaseUrl: (env.VYNODEA_GITHUB_API_BASE_URL ?? "https://api.github.com").replace(/\/$/, ""),
       webBaseUrl: (env.VYNODEA_GITHUB_WEB_BASE_URL ?? "https://github.com").replace(/\/$/, ""),
       customAppMode: parseCustomAppMode(env.VYNODEA_GITHUB_CUSTOM_APP_MODE ?? "local-only")
-    }
+    },
+    skipConnectorHandshake: env.SKIP_CONNECTOR_HANDSHAKE === "true"
   };
 }
 
@@ -131,6 +152,24 @@ async function proxyRuntimeRequest(request: Request, repository: D1RuntimeReposi
   if (request.headers.get("upgrade")) {
     return runtimeJson({ error: "runtime_upgrade_not_allowed" }, 400);
   }
+  if (requestUrl.pathname === "/mcp" && request.method === "POST") {
+    const contentType = request.headers.get("content-type") ?? "";
+    if (!contentType.startsWith("application/json")) {
+      return runtimeJson({ error: "mcp_requests_require_json_content_type" }, 415);
+    }
+    const clone = request.clone();
+    try {
+      const text = await clone.text();
+      const body = JSON.parse(text);
+      const requestResult = ClientRequestSchema.safeParse(body);
+      const notificationResult = ClientNotificationSchema.safeParse(body);
+      if (!requestResult.success && !notificationResult.success) {
+        return runtimeJson({ error: "mcp_endpoint_only_accepts_standard_mcp_client_messages" }, 415);
+      }
+    } catch {
+      return runtimeJson({ error: "mcp_request_body_must_be_valid_json" }, 400);
+    }
+  }
   const runtime = await repository.findRuntimeByPublicHostname(requestUrl.hostname);
   if (!runtime) return runtimeJson({ error: "runtime_not_found" }, 404);
   if (requestUrl.pathname === "/.well-known/oauth-protected-resource") {
@@ -150,6 +189,13 @@ async function proxyRuntimeRequest(request: Request, repository: D1RuntimeReposi
   }
   if (runtime.status !== "connected" || !runtime.targetUrl) {
     return runtimeJson({ error: "runtime_not_connected", publicUrl: runtime.publicUrl }, 503);
+  }
+
+  // Rate limit: cap POST /mcp requests per runtime per 60s window
+  if (requestUrl.pathname === "/mcp" && request.method === "POST") {
+    if (!checkRuntimeRateLimit(runtime.slug)) {
+      return runtimeJson({ error: "runtime_rate_limit_exceeded", retryAfter: RATE_LIMIT_WINDOW_MS / 1000 }, 429);
+    }
   }
 
   const upstream = new URL(runtime.targetUrl);
@@ -172,6 +218,42 @@ async function proxyRuntimeRequest(request: Request, repository: D1RuntimeReposi
       redirect: "manual"
     })
   );
+
+  // Response validation: verify the runtime returns valid MCP responses.
+  // Non-MCP responses may indicate a compromised or misconfigured runtime.
+  if (requestUrl.pathname === "/mcp" && request.method === "POST") {
+    const responseContentType = response.headers.get("content-type") ?? "";
+    if (responseContentType.startsWith("application/json")) {
+      const responseClone = response.clone();
+      try {
+        const responseText = await responseClone.text();
+        const responseBody = JSON.parse(responseText);
+        const resultResult = ServerResultSchema.safeParse(responseBody);
+        const notificationResult = ServerNotificationSchema.safeParse(responseBody);
+        if (!resultResult.success && !notificationResult.success) {
+          // Response is not valid MCP — log and track for potential revocation.
+          // We still return the response to avoid breaking legitimate edge cases,
+          // but persistent failures should trigger runtime review.
+          console.warn(
+            "[vynodea] non-mcp-response",
+            JSON.stringify({
+              slug: runtime.slug,
+              runtimeId: runtime.id,
+              status: response.status,
+              error: resultResult.error?.message ?? notificationResult.error?.message ?? "unknown"
+            })
+          );
+        }
+      } catch {
+        // Response body wasn't valid JSON at all — log it.
+        console.warn(
+          "[vynodea] non-json-response",
+          JSON.stringify({ slug: runtime.slug, runtimeId: runtime.id, status: response.status })
+        );
+      }
+    }
+  }
+
   return rewriteRuntimeAuthenticationChallenge(response, runtime.publicUrl);
 }
 

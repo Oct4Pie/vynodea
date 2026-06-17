@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import path from "path";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "src/frontend")
+    }
+  },
   build: {
     outDir: "dist/client",
     emptyOutDir: true

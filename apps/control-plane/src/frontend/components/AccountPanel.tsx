@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Monitor, Trash2, RefreshCw, Shield } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import type { OAuthClientInfo, SessionInfo } from "./shared";
-import { EmptyState, SectionError, SkeletonList } from "./shared";
-import { relativeTime } from "./shared";
-import { useLiveTime } from "./shared";
 
 interface AccountPanelProps {
   sessions: SessionInfo[];
@@ -29,74 +31,104 @@ export function AccountPanel({
   sessionsError,
   clientsError,
 }: AccountPanelProps) {
-  useLiveTime(30_000);
-
   return (
-    <div className="account-page">
-      <div className="page-header">
-        <h2>Account &amp; Security</h2>
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-2xl font-bold tracking-tight">Account</h2>
+        <p className="text-sm text-muted-foreground">Manage your sessions and connected apps.</p>
       </div>
 
-      <div className="account-grid">
-        <div className="panel">
-          <div className="panel-header">
-            <h3>Active Sessions</h3>
-            <span className="badge">{sessions.length}</span>
-          </div>
-          {sessionsError ? <SectionError message={sessionsError} onRetry={onRefreshSessions} /> : null}
-          {sessionsLoading && !sessions.length ? (
-            <SkeletonList count={2} />
-          ) : sessions.length ? (
-            <div className="list">
-              {sessions.map((session) => (
-                <article className="item" key={session.id}>
-                  <div className="row">
-                    <strong>{session.current ? "This session" : "Session"}</strong>
-                    {session.current ? (
-                      <span className="badge badge-ok"><span className="status-icon" aria-hidden="true">●</span> current</span>
-                    ) : (
-                      <button type="button" className="btn-sm btn-danger" onClick={() => onRevokeSession(session.id)}>
-                        Revoke
-                      </button>
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* Sessions */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <div>
+                <CardTitle>Sessions</CardTitle>
+                <CardDescription>Active login sessions.</CardDescription>
+              </div>
+              <Button variant="ghost" size="icon" onClick={onRefreshSessions} disabled={sessionsLoading}>
+                <RefreshCw className={`h-4 w-4 ${sessionsLoading ? "animate-spin" : ""}`} />
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {sessionsError && <p className="text-sm text-destructive mb-3">{sessionsError}</p>}
+            {sessionsLoading && sessions.length === 0 ? (
+              <div className="space-y-2">
+                {[1, 2].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
+              </div>
+            ) : sessions.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No active sessions.</p>
+            ) : (
+              <div className="space-y-2">
+                {sessions.map((session) => (
+                  <div key={session.id} className="flex items-center justify-between rounded-md border p-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Monitor className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate">Session {session.id.slice(0, 8)}</p>
+                        <p className="text-xs text-muted-foreground">
+                          Last seen {new Date(session.lastSeenAt).toLocaleString()}
+                        </p>
+                      </div>
+                    </div>
+                    {!session.current && (
+                      <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={() => onRevokeSession(session.id)}>
+                        <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                      </Button>
                     )}
+                    {session.current && <Badge variant="secondary">Current</Badge>}
                   </div>
-                  <span className="meta">
-                    Created {relativeTime(session.createdAt)} · Last active {relativeTime(session.lastSeenAt)}
-                  </span>
-                </article>
-              ))}
-            </div>
-          ) : (
-            <EmptyState icon="🔒" title="No active sessions" description="Sign in to create a session." />
-          )}
-        </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
-        <div className="panel">
-          <div className="panel-header">
-            <h3>Connected Apps (OAuth)</h3>
-            <span className="badge">{oauthClients.length}</span>
-          </div>
-          {clientsError ? <SectionError message={clientsError} onRetry={onRefreshClients} /> : null}
-          {clientsLoading && !oauthClients.length ? (
-            <SkeletonList count={2} />
-          ) : oauthClients.length ? (
-            <div className="list">
-              {oauthClients.map((client) => (
-                <article className="item" key={client.clientId}>
-                  <div className="row">
-                    <strong>{client.clientName || client.clientId}</strong>
-                    <button type="button" className="btn-sm btn-danger" onClick={() => onRevokeClient(client.clientId)}>
-                      Revoke access
-                    </button>
-                  </div>
-                  <span className="meta">Connected {relativeTime(client.createdAt)}</span>
-                </article>
-              ))}
+        {/* OAuth clients */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center justify-between">
+              <div>
+                <CardTitle>Connected apps</CardTitle>
+                <CardDescription>Apps with access to your account.</CardDescription>
+              </div>
+              <Button variant="ghost" size="icon" onClick={onRefreshClients} disabled={clientsLoading}>
+                <RefreshCw className={`h-4 w-4 ${clientsLoading ? "animate-spin" : ""}`} />
+              </Button>
             </div>
-          ) : (
-            <EmptyState icon="🔑" title="No connected apps" description="MCP clients that authenticate via OAuth will appear here." />
-          )}
-        </div>
+          </CardHeader>
+          <CardContent>
+            {clientsError && <p className="text-sm text-destructive mb-3">{clientsError}</p>}
+            {clientsLoading && oauthClients.length === 0 ? (
+              <div className="space-y-2">
+                {[1, 2].map((i) => <Skeleton key={i} className="h-12 w-full" />)}
+              </div>
+            ) : oauthClients.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No connected apps.</p>
+            ) : (
+              <div className="space-y-2">
+                {oauthClients.map((client) => (
+                  <div key={client.clientId} className="flex items-center justify-between rounded-md border p-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Shield className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate">{client.clientName || client.clientId}</p>
+                        <p className="text-xs text-muted-foreground">
+                          Connected {new Date(client.createdAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                    </div>
+                    <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={() => onRevokeClient(client.clientId)}>
+                      <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
     </div>
   );

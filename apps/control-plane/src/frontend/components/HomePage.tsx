@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { AuthStatus, ConnectionBundle, ConnectionState, LocalSetupRequest, PendingOAuthRequest, RuntimeListItem, Summary } from "./shared";
-import { CopyButton, EmptyState, SectionError, SkeletonPanel } from "./shared";
-import { cancelPendingOAuth, navigate, runtimeConnectionState } from "./shared";
-import { SetupChecklist } from "./SetupChecklist";
-import { ConnectionPanel } from "./ConnectionPanel";
+import { Server, Plus, ExternalLink, Copy, Check, RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { AuthStatus, ConnectionBundle, LocalSetupRequest, PendingOAuthRequest, Summary } from "./shared";
+import { cancelPendingOAuth, navigate } from "./shared";
 
 interface HomePageProps {
   auth: AuthStatus;
@@ -33,141 +36,192 @@ export function HomePage({
   onConfigureRuntime,
 }: HomePageProps) {
   const runtimes = summary?.runtimes ?? [];
-  const selectedRuntime = selectedBundle
-    ? runtimes.find((r) => r.id === selectedBundle.runtimeId) ?? runtimes[0]
-    : runtimes[0];
-  const connectionState: ConnectionState = selectedRuntime
-    ? runtimeConnectionState(selectedRuntime)
-    : "missing";
+  const connectedCount = runtimes.filter((r) => r.status === "connected").length;
 
   return (
-    <div className="home-page">
-      {/* Pending OAuth banner */}
-      {pendingOAuth ? (
-        <div className="panel oauth-panel">
-          <div>
-            <div className="eyebrow">Authorization</div>
-            <h2>Continue connecting {pendingOAuth.clientLabel}</h2>
-            <p>
-              {pendingOAuth.clientLabel} is asking to use <code>{pendingOAuth.resourceLabel}</code> with your Vynodea account.
-            </p>
-            <div className="oauth-scopes">
-              <span className="oauth-scope-badge">mcp:read</span>
-              <span className="oauth-scope-badge">mcp:write</span>
-              <span className="oauth-scope-badge">runtime:connect</span>
+    <div className="space-y-6">
+      {/* Pending OAuth */}
+      {pendingOAuth && (
+        <Card className="border-primary/30 bg-primary/5">
+          <CardContent className="flex items-center justify-between p-4">
+            <div>
+              <p className="font-medium">Authorize {pendingOAuth.clientLabel}</p>
+              <p className="text-sm text-muted-foreground">Complete the connection for this MCP client.</p>
             </div>
-            <p className="meta">Callback: {pendingOAuth.redirectHost}</p>
-          </div>
-          <div className="button-row">
-            <button type="button" className="btn-primary" onClick={() => window.location.assign(pendingOAuth.returnTo)}>
-              Approve &amp; Continue
-            </button>
-            <button type="button" onClick={() => cancelPendingOAuth(pendingOAuth)}>
-              Deny
-            </button>
-          </div>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => runtimes[0] && onConfigureRuntime(runtimes[0].id)} disabled={runtimes.length === 0}>
+                Continue
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => cancelPendingOAuth(pendingOAuth)}>
+                Dismiss
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Local setup banner */}
+      {localSetup && !localConfigured && runtimes.length > 0 && (
+        <Card className="border-primary/30 bg-primary/5">
+          <CardContent className="flex items-center justify-between p-4">
+            <div>
+              <p className="font-medium">Configure local CLI</p>
+              <p className="text-sm text-muted-foreground">Connect your local machine to Vynodea Cloud.</p>
+            </div>
+            <Button size="sm" onClick={() => onConfigureRuntime(runtimes[0].id)} disabled={isActionPending(`runtime:${runtimes[0].id}:configure`)}>
+              {isActionPending(`runtime:${runtimes[0].id}:configure`) ? "Configuring..." : "Configure"}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight">
+            Welcome{auth.user?.name ? `, ${auth.user.name}` : ""}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            Manage your runtimes and connect AI agents.
+          </p>
         </div>
-      ) : null}
+        <Button variant="outline" size="sm" onClick={onLoadSummary} disabled={summaryLoading}>
+          <RefreshCw className={`h-4 w-4 ${summaryLoading ? "animate-spin" : ""}`} />
+          Refresh
+        </Button>
+      </div>
 
-      {summaryError ? (
-        <SectionError message={summaryError} onRetry={onLoadSummary} />
-      ) : null}
+      {/* Error */}
+      {summaryError && (
+        <Card className="border-destructive/30 bg-destructive/5">
+          <CardContent className="p-4 text-sm text-destructive">{summaryError}</CardContent>
+        </Card>
+      )}
 
-      {summaryLoading && !summary ? (
-        <SkeletonPanel />
-      ) : runtimes.length === 0 ? (
-        <GettingStartedGuide />
-      ) : (
-        <>
-          {/* Quick access hero */}
-          {selectedRuntime ? (
-            <div className="panel hero-panel">
-              <div>
-                <h2>Your runtime is ready</h2>
-                <p>
-                  Use <code>{selectedRuntime.publicUrl}</code> as the stable public home for this machine.
-                </p>
-                <p className="meta">
-                  {summary?.routing.runtimeWildcard ? `Runtime hosts: ${summary.routing.runtimeWildcard}` : ""}
-                </p>
-              </div>
-              <div className="provision-form">
-                <label>
-                  Agent URL
-                  <div className="copy-wrapper">
-                    <input readOnly value={`${selectedRuntime.publicUrl}/mcp`} />
-                    <CopyButton text={`${selectedRuntime.publicUrl}/mcp`} label="Agent URL copied!" />
+      {/* Stats */}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Total runtimes</CardDescription>
+            <CardTitle className="text-3xl">{summaryLoading ? <Skeleton className="h-8 w-12" /> : runtimes.length}</CardTitle>
+          </CardHeader>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Connected</CardDescription>
+            <CardTitle className="text-3xl text-emerald-600">{summaryLoading ? <Skeleton className="h-8 w-12" /> : connectedCount}</CardTitle>
+          </CardHeader>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Limit</CardDescription>
+            <CardTitle className="text-3xl">{summary?.maxRuntimesPerUser ?? 0}</CardTitle>
+          </CardHeader>
+        </Card>
+      </div>
+
+      {/* Runtimes */}
+      <div>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-semibold">Your runtimes</h3>
+          <Button size="sm" onClick={() => navigate({ page: "runtime-create" })}>
+            <Plus className="h-4 w-4" />
+            New runtime
+          </Button>
+        </div>
+
+        {summaryLoading && runtimes.length === 0 ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[1, 2].map((i) => (
+              <Card key={i}>
+                <CardContent className="p-4 space-y-2">
+                  <Skeleton className="h-4 w-24" />
+                  <Skeleton className="h-3 w-40" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        ) : runtimes.length === 0 ? (
+          <Card>
+            <CardContent className="flex flex-col items-center justify-center p-8 text-center">
+              <Server className="h-8 w-8 text-muted-foreground mb-3" />
+              <p className="font-medium">No runtimes yet</p>
+              <p className="text-sm text-muted-foreground mb-4">Create your first runtime to get started.</p>
+              <Button onClick={() => navigate({ page: "runtime-create" })}>
+                <Plus className="h-4 w-4" />
+                Create runtime
+              </Button>
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {runtimes.map((runtime) => (
+              <Card
+                key={runtime.id}
+                className="cursor-pointer hover:border-primary/30 transition-colors"
+                onClick={() => navigate({ page: "runtime-detail", id: runtime.id })}
+              >
+                <CardContent className="p-4">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-medium">{runtime.slug}</span>
+                    <Badge variant={runtime.status === "connected" ? "success" : runtime.status === "reserved" ? "warning" : "secondary"}>
+                      {runtime.status}
+                    </Badge>
                   </div>
-                </label>
-                <label>
-                  Start command
-                  <div className="copy-wrapper">
-                    <input readOnly value="vynodea start --cloud" />
-                    <CopyButton text="vynodea start --cloud" label="Command copied!" />
-                  </div>
-                </label>
-              </div>
-            </div>
-          ) : null}
+                  {runtime.publicUrl && (
+                    <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                      <ExternalLink className="h-3 w-3" />
+                      <span className="truncate">{new URL(runtime.publicUrl).hostname}</span>
+                    </div>
+                  )}
+                  {runtime.targetUpdatedAt && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Last seen {new Date(runtime.targetUpdatedAt).toLocaleString()}
+                    </p>
+                  )}
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+      </div>
 
-          <SetupChecklist
-            auth={auth}
-            selectedRuntime={selectedRuntime}
-            connectionState={connectionState}
-            localSetup={localSetup}
-            localConfigured={localConfigured}
-            runtimeCount={runtimes.length}
-          />
-
-          {selectedRuntime ? (
-            <ConnectionPanel
-              selectedBundle={selectedBundle}
-              localSetup={localSetup}
-              localConfigured={localConfigured}
-              isConfiguring={isActionPending(`runtime:${selectedRuntime.id}:configure`)}
-              onConfigureLocal={onConfigureRuntime}
-            />
-          ) : null}
-        </>
+      {/* Selected bundle */}
+      {selectedBundle && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Connection details</CardTitle>
+            <CardDescription>Use these values to connect your MCP client.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <CopyField label="Public URL" value={selectedBundle.publicUrl} />
+            <CopyField label="MCP URL" value={selectedBundle.mcpUrl} />
+            <CopyField label="Connector token" value={selectedBundle.connectorToken} secret />
+          </CardContent>
+        </Card>
       )}
     </div>
   );
 }
 
-function GettingStartedGuide() {
+function CopyField({ label, value, secret }: { label: string; value: string; secret?: boolean }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    await navigator.clipboard.writeText(value);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
   return (
-    <div className="getting-started">
-      <div className="panel getting-started-panel">
-        <div className="getting-started-content">
-          <span className="getting-started-icon" aria-hidden="true">🚀</span>
-          <h2>Welcome to Vynodea Cloud</h2>
-          <p>
-            Get a stable public URL for your MCP server in three steps.
-            Your runtime URL stays the same even when your machine reconnects.
-          </p>
-          <ol className="getting-started-steps">
-            <li>
-              <strong>Reserve a runtime URL</strong>
-              <span>Pick a slug to get your unique endpoint</span>
-            </li>
-            <li>
-              <strong>Start the connector</strong>
-              <span>Run <code>vynodea start --cloud</code> on your machine</span>
-            </li>
-            <li>
-              <strong>Connect your client</strong>
-              <span>Point any MCP client to your public URL</span>
-            </li>
-          </ol>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => navigate({ page: "runtime-create" })}
-          >
-            Create your first runtime
-          </button>
-        </div>
+    <div className="flex items-center justify-between gap-2 rounded-md border px-3 py-2">
+      <div className="min-w-0">
+        <p className="text-xs font-medium text-muted-foreground">{label}</p>
+        <p className="text-sm font-mono truncate">{secret ? "••••••••" : value}</p>
       </div>
+      <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={copy}>
+        {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+      </Button>
     </div>
   );
 }

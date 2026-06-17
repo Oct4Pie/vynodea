@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+import { useState } from "react";
+import { ArrowLeft, ExternalLink, Copy, Check, Key, Trash2, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Separator } from "@/components/ui/separator";
 import type { ConnectionBundle, LocalSetupRequest, RuntimeListItem } from "./shared";
-import { CopyButton, EmptyState, SkeletonPanel, StatusBadge } from "./shared";
-import { connectionLabel, navigate, relativeTime, runtimeConnectionState, shellQuote } from "./shared";
-import { useLiveTime } from "./shared";
+import { navigate } from "./shared";
 
 interface RuntimeDetailProps {
   runtimeId: string;
@@ -12,10 +17,10 @@ interface RuntimeDetailProps {
   localSetup: LocalSetupRequest;
   localConfigured: boolean;
   isActionPending: (key: string) => boolean;
-  onLoadBundle: (runtimeId: string) => void;
-  onConfigureRuntime: (runtimeId: string) => void;
-  onRotateToken: (runtimeId: string) => void;
-  onRevokeRuntime: (runtimeId: string) => void;
+  onLoadBundle: (id: string) => void;
+  onConfigureRuntime: (id: string) => void;
+  onRotateToken: (id: string) => void;
+  onRevokeRuntime: (id: string) => void;
 }
 
 export function RuntimeDetail({
@@ -31,182 +36,147 @@ export function RuntimeDetail({
   onRotateToken,
   onRevokeRuntime,
 }: RuntimeDetailProps) {
-  useLiveTime(10_000);
-
-  const runtime = runtimes.find((r) => r.id === runtimeId || r.slug === runtimeId);
+  const runtime = runtimes.find((r) => r.id === runtimeId);
+  const bundle = selectedBundle?.runtimeId === runtimeId ? selectedBundle : null;
 
   if (loading && !runtime) {
-    return <SkeletonPanel />;
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="h-32 w-full" />
+      </div>
+    );
   }
 
   if (!runtime) {
     return (
-      <EmptyState
-        icon="🔍"
-        title="Runtime not found"
-        description="This runtime may have been revoked or doesn't exist."
-        action={
-          <button type="button" className="btn-primary" onClick={() => navigate({ page: "runtimes" })}>
-            Back to Runtimes
-          </button>
-        }
-      />
+      <div className="space-y-4">
+        <Button variant="ghost" size="sm" onClick={() => navigate({ page: "runtimes" })}>
+          <ArrowLeft className="h-4 w-4" />
+          Back
+        </Button>
+        <Card>
+          <CardContent className="p-8 text-center">
+            <p className="text-muted-foreground">Runtime not found.</p>
+          </CardContent>
+        </Card>
+      </div>
     );
   }
 
-  const state = runtimeConnectionState(runtime);
-  const bundle = selectedBundle?.runtimeId === runtime.id ? selectedBundle : null;
-
   return (
-    <div className="runtime-detail-page">
-      <div className="page-header">
-        <div className="page-header-row">
-          <h2>{runtime.slug}</h2>
-          <StatusBadge state={state} label={connectionLabel(state)} />
+    <div className="space-y-6">
+      <div>
+        <Button variant="ghost" size="sm" onClick={() => navigate({ page: "runtimes" })} className="mb-2 -ml-2">
+          <ArrowLeft className="h-4 w-4" />
+          Back to runtimes
+        </Button>
+        <div className="flex items-center gap-3">
+          <h2 className="text-2xl font-bold tracking-tight">{runtime.slug}</h2>
+          <Badge variant={runtime.status === "connected" ? "success" : runtime.status === "reserved" ? "warning" : "secondary"}>
+            {runtime.status}
+          </Badge>
         </div>
+        {runtime.publicUrl && (
+          <a
+            href={runtime.publicUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground mt-1"
+          >
+            <ExternalLink className="h-3 w-3" />
+            {runtime.publicUrl}
+          </a>
+        )}
       </div>
 
-      <div className="runtime-detail-grid">
-        <div className="panel">
-          <div className="panel-header">
-            <h3>Overview</h3>
-          </div>
-          <div className="runtime-detail-info">
-            <div className="detail-row">
-              <span className="detail-label">Public URL</span>
-              <div className="copy-wrapper">
-                <a href={runtime.publicUrl} target="_blank" rel="noreferrer">{runtime.publicUrl}</a>
-                <CopyButton text={runtime.publicUrl} label="URL copied!" />
-              </div>
-            </div>
-            <div className="detail-row">
-              <span className="detail-label">MCP Endpoint</span>
-              <div className="copy-wrapper">
-                <code>{runtime.publicUrl}/mcp</code>
-                <CopyButton text={`${runtime.publicUrl}/mcp`} label="MCP URL copied!" />
-              </div>
-            </div>
-            <div className="detail-row">
-              <span className="detail-label">Target</span>
-              <code>{runtime.targetUrl ?? "not connected"}</code>
-            </div>
-            <div className="detail-row">
-              <span className="detail-label">Local Service</span>
-              <code>{runtime.localService}</code>
-            </div>
-            {runtime.targetUpdatedAt ? (
-              <div className="detail-row">
-                <span className="detail-label">Last Seen</span>
-                <span className="runtime-last-seen-live">{relativeTime(runtime.targetUpdatedAt)}</span>
-              </div>
-            ) : null}
-            {state === "stale" ? (
-              <div className="runtime-action-needed badge badge-warn" style={{ marginTop: "var(--space-sm)" }}>
-                ⚠ Connector is stale — run <code>vynodea start --cloud</code> to reconnect
-              </div>
-            ) : null}
-            {runtime.lastError && state === "error" ? (
-              <div className="runtime-error" role="alert">
-                <span aria-hidden="true">✕</span> {runtime.lastError}
-              </div>
-            ) : null}
-          </div>
-        </div>
+      {/* Info */}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm">Created</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm">{new Date(runtime.createdAt).toLocaleString()}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-sm">Last seen</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm">{runtime.targetUpdatedAt ? new Date(runtime.targetUpdatedAt).toLocaleString() : "Never"}</p>
+          </CardContent>
+        </Card>
+      </div>
 
-        <div className="panel">
-          <div className="panel-header">
-            <h3>Connection Bundle</h3>
-            {!bundle ? (
-              <button
-                type="button"
-                className="btn-sm"
-                disabled={isActionPending(`bundle:load:${runtime.id}`)}
-                onClick={() => onLoadBundle(runtime.id)}
-              >
-                {isActionPending(`bundle:load:${runtime.id}`) ? "Loading..." : "Load details"}
-              </button>
-            ) : null}
+      {/* Connection bundle */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <div>
+              <CardTitle>Connection bundle</CardTitle>
+              <CardDescription>Use these values to connect your local machine.</CardDescription>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onLoadBundle(runtimeId)}
+              disabled={isActionPending(`bundle:load:${runtimeId}`)}
+            >
+              <RefreshCw className={`h-4 w-4 ${isActionPending(`bundle:load:${runtimeId}`) ? "animate-spin" : ""}`} />
+              {bundle ? "Refresh" : "Load bundle"}
+            </Button>
           </div>
+        </CardHeader>
+        <CardContent>
           {bundle ? (
-            <div className="bundle">
-              <label>
-                Agent URL
-                <div className="copy-wrapper">
-                  <input readOnly value={bundle.mcpUrl} />
-                  <CopyButton text={bundle.mcpUrl} label="Agent URL copied!" />
-                </div>
-              </label>
-              <label>
-                Start command
-                <div className="copy-wrapper">
-                  <input
-                    readOnly
-                    value={localSetup ? "vynodea start --cloud" : bundle.vynodeaCommand.map(shellQuote).join(" ")}
-                  />
-                  <CopyButton
-                    text={localSetup ? "vynodea start --cloud" : bundle.vynodeaCommand.map(shellQuote).join(" ")}
-                    label="Command copied!"
-                  />
-                </div>
-              </label>
-              <details>
-                <summary>Advanced details</summary>
-                <label>
-                  Runtime env
-                  <textarea
-                    readOnly
-                    value={Object.entries(bundle.env).map(([k, v]) => `${k}=${v}`).join("\n")}
-                  />
-                </label>
-                <label>
-                  Connector token
-                  <textarea readOnly value={bundle.connectorToken} />
-                </label>
-              </details>
-              {localSetup && !localConfigured ? (
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={isActionPending(`runtime:${runtime.id}:configure`)}
-                  onClick={() => onConfigureRuntime(runtime.id)}
-                >
-                  Configure this machine
-                </button>
-              ) : null}
+            <div className="space-y-3">
+              <CopyField label="Public URL" value={bundle.publicUrl} />
+              <CopyField label="MCP URL" value={bundle.mcpUrl} />
+              <CopyField label="Connector token" value={bundle.connectorToken} secret />
+              <Separator />
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => onConfigureRuntime(runtimeId)} disabled={isActionPending(`runtime:${runtimeId}:configure`)}>
+                  {isActionPending(`runtime:${runtimeId}:configure`) ? "Configuring..." : "Configure local CLI"}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => onRotateToken(runtimeId)}>
+                  <Key className="h-4 w-4" />
+                  Rotate token
+                </Button>
+                <Button size="sm" variant="destructive" onClick={() => onRevokeRuntime(runtimeId)}>
+                  <Trash2 className="h-4 w-4" />
+                  Revoke
+                </Button>
+              </div>
             </div>
           ) : (
-            <div className="bundle-placeholder">
-              <p className="meta">Click “Load details” to view the connection bundle and connector token.</p>
-            </div>
+            <p className="text-sm text-muted-foreground">Click Load bundle to view connection details.</p>
           )}
-        </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
 
-        <div className="panel">
-          <div className="panel-header">
-            <h3>Actions</h3>
-          </div>
-          <div className="runtime-actions-panel">
-            <button
-              type="button"
-              className="btn-danger"
-              disabled={isActionPending(`runtime:${runtime.id}:rotate-token`)}
-              onClick={() => onRotateToken(runtime.id)}
-            >
-              Rotate connector token
-            </button>
-            <p className="meta">Invalidates the current token. Existing connectors will need to be reconfigured.</p>
-            <button
-              type="button"
-              className="btn-danger"
-              disabled={isActionPending(`runtime:${runtime.id}:revoke`)}
-              onClick={() => onRevokeRuntime(runtime.id)}
-            >
-              Revoke runtime
-            </button>
-            <p className="meta">Permanently removes this runtime. The public URL will stop working.</p>
-          </div>
-        </div>
+function CopyField({ label, value, secret }: { label: string; value: string; secret?: boolean }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    await navigator.clipboard.writeText(value);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-md border px-3 py-2">
+      <div className="min-w-0">
+        <p className="text-xs font-medium text-muted-foreground">{label}</p>
+        <p className="text-sm font-mono truncate">{secret ? "••••••••" : value}</p>
       </div>
+      <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" onClick={copy}>
+        {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+      </Button>
     </div>
   );
 }

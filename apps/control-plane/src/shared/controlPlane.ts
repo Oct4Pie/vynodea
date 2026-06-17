@@ -146,6 +146,13 @@ export class ControlPlaneService {
   async updateConnectorTarget(input: { slug: string; connectorToken: string; targetUrl: string }): Promise<ConnectorTargetUpdate> {
     const runtime = await this.authenticateConnector({ slug: input.slug, connectorToken: input.connectorToken });
     const targetUrl = normalizeConnectorTargetUrl(input.targetUrl);
+
+    // Handshake: verify the target is a legitimate Vynodea MCP runtime,
+    // not an arbitrary service tunnelled through Vynodea's infrastructure.
+    if (!this.config.skipConnectorHandshake) {
+      await verifyRuntimeTarget(targetUrl);
+    }
+
     const now = new Date().toISOString();
     const next: RuntimeRegistration = {
       ...runtime,
@@ -228,6 +235,37 @@ export function normalizeConnectorTargetUrl(input: string): string {
   url.search = "";
   url.hash = "";
   return url.href.replace(/\/$/, "");
+}
+
+async function verifyRuntimeTarget(targetUrl: string): Promise<void> {
+  const healthUrl = `${targetUrl}/health`;
+  const challenge = `vynodea-connector-challenge-${crypto.randomUUID()}`;
+  let response: Response;
+  try {
+    response = await fetch(healthUrl, {
+      method: "GET",
+      headers: { "x-vynodea-connector-challenge": challenge },
+      signal: AbortSignal.timeout(10_000)
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new HttpError(400, `Connector target health check failed: could not reach ${healthUrl} (${detail}). Ensure the Vynodea runtime is running and the Cloudflare tunnel is active.`);
+  }
+  if (!response.ok) {
+    throw new HttpError(400, `Connector target health check failed: ${healthUrl} returned HTTP ${response.status}. This tunnel must point to a running Vynodea runtime, not an arbitrary service.`);
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new HttpError(400, `Connector target health check failed: ${healthUrl} did not return valid JSON. Only Vynodea runtimes can be registered as connector targets.`);
+  }
+  if (typeof body !== "object" || body === null || (body as Record<string, unknown>).ok !== true) {
+    throw new HttpError(400, `Connector target health check failed: ${healthUrl} did not confirm a running Vynodea runtime. This tunnel cannot be used for non-Vynodea services.`);
+  }
+  if ((body as Record<string, unknown>).challenge !== challenge) {
+    throw new HttpError(400, `Connector target handshake failed: ${healthUrl} did not echo the connector challenge. The tunnel target is not a genuine Vynodea runtime.`);
+  }
 }
 
 export function runtimeDomain(rootDomainValue: string): string {

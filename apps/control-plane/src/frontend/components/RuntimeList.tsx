@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ConnectionBundle, LocalSetupRequest, RuntimeListItem, Summary } from "./shared";
-import { EmptyState, SkeletonList, StatusBadge } from "./shared";
-import { connectionLabel, navigate, relativeTime, runtimeConnectionState } from "./shared";
-import { useLiveTime } from "./shared";
+import { Server, Plus, ExternalLink, Trash2, Key, Settings } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import type { ConnectionBundle, LocalSetupRequest, Summary, RuntimeListItem } from "./shared";
+import { navigate } from "./shared";
 
 interface RuntimeListProps {
   summary: Summary | null;
@@ -11,181 +20,128 @@ interface RuntimeListProps {
   localSetup: LocalSetupRequest;
   localConfigured: boolean;
   isActionPending: (key: string) => boolean;
-  onLoadBundle: (runtimeId: string) => void;
-  onConfigureRuntime: (runtimeId: string) => void;
-  onRotateToken: (runtimeId: string) => void;
-  onRevokeRuntime: (runtimeId: string) => void;
+  onLoadBundle: (id: string) => void;
+  onConfigureRuntime: (id: string) => void;
+  onRotateToken: (id: string) => void;
+  onRevokeRuntime: (id: string) => void;
 }
 
 export function RuntimeList({
   summary,
   runtimes,
   loading,
-  localSetup,
-  localConfigured,
   isActionPending,
   onLoadBundle,
-  onConfigureRuntime,
   onRotateToken,
   onRevokeRuntime,
 }: RuntimeListProps) {
-  useLiveTime(15_000);
-
   return (
-    <div className="runtime-list-page">
-      <div className="page-header">
-        <div className="page-header-row">
-          <h2>Runtimes</h2>
-          {summary ? (
-            <span className="runtime-limit">
-              {runtimes.length}/{summary.maxRuntimesPerUser} used
-            </span>
-          ) : null}
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-2xl font-bold tracking-tight">Runtimes</h2>
+          <p className="text-sm text-muted-foreground">
+            Manage your cloud runtime instances.
+          </p>
         </div>
-        {runtimes.length < (summary?.maxRuntimesPerUser ?? 5) ? (
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => navigate({ page: "runtime-create" })}
-          >
-            + New Runtime
-          </button>
-        ) : null}
+        <Button onClick={() => navigate({ page: "runtime-create" })}>
+          <Plus className="h-4 w-4" />
+          New runtime
+        </Button>
       </div>
 
-      {summary ? (
-        <div className="runtime-limit-bar">
-          <div
-            className={`runtime-limit-fill${
-              runtimes.length >= summary.maxRuntimesPerUser
-                ? " limit-full"
-                : runtimes.length >= summary.maxRuntimesPerUser - 1
-                  ? " limit-warning"
-                  : ""
-            }`}
-            style={{ width: `${Math.min(100, (runtimes.length / summary.maxRuntimesPerUser) * 100)}%` }}
-          />
+      {/* Limit bar */}
+      {summary && (
+        <div className="text-sm text-muted-foreground">
+          {runtimes.length} of {summary.maxRuntimesPerUser} runtimes used
         </div>
-      ) : null}
+      )}
 
-      {loading && !runtimes.length ? (
-        <SkeletonList count={3} />
-      ) : runtimes.length ? (
-        <div className="list">
-          {runtimes.map((runtime) => (
-            <RuntimeCard
-              key={runtime.id}
-              runtime={runtime}
-              localSetup={localSetup}
-              localConfigured={localConfigured}
-              isConfiguring={isActionPending(`runtime:${runtime.id}:configure`)}
-              isBundleLoading={isActionPending(`bundle:load:${runtime.id}`)}
-              isRotating={isActionPending(`runtime:${runtime.id}:rotate-token`)}
-              isRevoking={isActionPending(`runtime:${runtime.id}:revoke`)}
-              onConfigure={() => onConfigureRuntime(runtime.id)}
-              onLoadBundle={() => onLoadBundle(runtime.id)}
-              onRotateToken={() => onRotateToken(runtime.id)}
-              onRevoke={() => onRevokeRuntime(runtime.id)}
-            />
+      {/* List */}
+      {loading && runtimes.length === 0 ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((i) => (
+            <Card key={i}>
+              <CardContent className="p-4 space-y-2">
+                <Skeleton className="h-4 w-24" />
+                <Skeleton className="h-3 w-48" />
+              </CardContent>
+            </Card>
           ))}
         </div>
+      ) : runtimes.length === 0 ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center p-12 text-center">
+            <Server className="h-10 w-10 text-muted-foreground mb-4" />
+            <p className="text-lg font-medium">No runtimes</p>
+            <p className="text-sm text-muted-foreground mb-6">Create your first runtime to expose your local MCP server.</p>
+            <Button onClick={() => navigate({ page: "runtime-create" })}>
+              <Plus className="h-4 w-4" />
+              Create runtime
+            </Button>
+          </CardContent>
+        </Card>
       ) : (
-        <EmptyState
-          icon="🚀"
-          title="No runtimes yet"
-          description="Reserve your first runtime URL to get a stable public endpoint for your MCP server."
-          action={
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => navigate({ page: "runtime-create" })}
+        <div className="space-y-3">
+          {runtimes.map((runtime) => (
+            <Card
+              key={runtime.id}
+              className="cursor-pointer hover:border-primary/30 transition-colors"
             >
-              Create your first runtime
-            </button>
-          }
-        />
+              <CardContent className="flex items-center justify-between p-4">
+                <div
+                  className="flex-1 min-w-0 cursor-pointer"
+                  onClick={() => navigate({ page: "runtime-detail", id: runtime.id })}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="font-medium">{runtime.slug}</span>
+                    <Badge variant={runtime.status === "connected" ? "success" : runtime.status === "reserved" ? "warning" : "secondary"}>
+                      {runtime.status}
+                    </Badge>
+                  </div>
+                  {runtime.publicUrl && (
+                    <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                      <ExternalLink className="h-3 w-3" />
+                      <span className="truncate">{runtime.publicUrl}</span>
+                    </div>
+                  )}
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Created {new Date(runtime.createdAt).toLocaleDateString()}
+                    {runtime.targetUpdatedAt && ` · Last seen ${new Date(runtime.targetUpdatedAt).toLocaleString()}`}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 ml-4">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={(e) => { e.stopPropagation(); onLoadBundle(runtime.id); }}
+                  >
+                    View bundle
+                  </Button>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={(e) => e.stopPropagation()}>
+                        <Settings className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem onClick={() => onRotateToken(runtime.id)}>
+                        <Key className="h-4 w-4" />
+                        Rotate token
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => onRevokeRuntime(runtime.id)} className="text-destructive">
+                        <Trash2 className="h-4 w-4" />
+                        Revoke runtime
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
       )}
     </div>
-  );
-}
-
-// ─── RuntimeCard ─────────────────────────────────────────────────────────────
-
-function RuntimeCard({
-  runtime,
-  localSetup,
-  localConfigured,
-  isConfiguring,
-  isBundleLoading,
-  isRotating,
-  isRevoking,
-  onConfigure,
-  onLoadBundle,
-  onRotateToken,
-  onRevoke,
-}: {
-  runtime: RuntimeListItem;
-  localSetup: LocalSetupRequest;
-  localConfigured: boolean;
-  isConfiguring: boolean;
-  isBundleLoading: boolean;
-  isRotating: boolean;
-  isRevoking: boolean;
-  onConfigure: () => void;
-  onLoadBundle: () => void;
-  onRotateToken: () => void;
-  onRevoke: () => void;
-}) {
-  const state = runtimeConnectionState(runtime);
-
-  return (
-    <article className="runtime-card">
-      <div className="row">
-        <a
-          href={`#/runtimes/${runtime.id}`}
-          className="runtime-card-title"
-          onClick={(e) => {
-            e.preventDefault();
-            navigate({ page: "runtime-detail", id: runtime.id });
-          }}
-        >
-          <strong>{runtime.slug}</strong>
-        </a>
-        <StatusBadge state={state} label={connectionLabel(state)} />
-      </div>
-      <a href={runtime.publicUrl} target="_blank" rel="noreferrer" className="runtime-url">
-        {runtime.publicUrl}
-      </a>
-      <code className="runtime-target">{runtime.targetUrl ?? "not connected yet"}</code>
-      <span className="meta">{runtime.localService}</span>
-      {state === "connected" && runtime.targetUpdatedAt ? (
-        <span className="runtime-last-seen">Last seen: {relativeTime(runtime.targetUpdatedAt)}</span>
-      ) : state === "stale" ? (
-        <span className="runtime-action-needed badge badge-warn">⚠ Action needed — connector is stale</span>
-      ) : null}
-      {runtime.lastError && (runtime.status === "error" || state === "error") ? (
-        <div className="runtime-error" role="alert">
-          <span aria-hidden="true">✕</span> {runtime.lastError}
-        </div>
-      ) : null}
-      {localSetup && !localConfigured ? (
-        <div className="button-row">
-          <button type="button" className="btn-primary btn-sm" disabled={isConfiguring} onClick={onConfigure}>
-            Configure this machine
-          </button>
-        </div>
-      ) : null}
-      <div className="runtime-card-actions">
-        <button type="button" className="btn-sm" disabled={isBundleLoading} onClick={onLoadBundle}>
-          Connection details
-        </button>
-        <button type="button" className="btn-sm btn-danger" disabled={isRotating} onClick={onRotateToken}>
-          Rotate token
-        </button>
-        <button type="button" className="btn-sm btn-danger" disabled={isRevoking} onClick={onRevoke}>
-          Revoke
-        </button>
-      </div>
-    </article>
   );
 }

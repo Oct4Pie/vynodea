@@ -855,7 +855,8 @@ function configFor(dataDir, port) {
       apiBaseUrl: "https://api.github.com",
       webBaseUrl: "https://github.com",
       customAppMode: "local-only"
-    }
+    },
+    skipConnectorHandshake: true
   };
 }
 
@@ -1043,6 +1044,7 @@ function createWorkerEnv() {
     RUNTIME_LOCAL_SERVICE: "http://127.0.0.1:3939",
     CONTROL_PLANE_MODE: "mock",
     CONTROL_PLANE_AUTH_MODE: "mock",
+    SKIP_CONNECTOR_HANDSHAKE: "true",
     DB: new FakeD1(),
     ARTIFACTS: {
       objects: [],
