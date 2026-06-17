@@ -1,15 +1,47 @@
 {
   "name": "@vynodea/cli",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.1.2",
+  "description": "Vynodea command-line interface: manage the local MCP runtime, workspaces, dashboards, and Cloud connector.",
   "type": "module",
   "bin": {
     "vynodea": "dist/index.js"
   },
+  "main": "dist/index.js",
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "vynodea": "node dist/index.js"
+    "clean": "rm -rf dist 2>/dev/null; rm -f *.tsbuildinfo 2>/dev/null; true",
+    "prepublishOnly": "pnpm run clean && pnpm run build && chmod +x dist/index.js"
+  },
+  "keywords": [
+    "vynodea",
+    "mcp",
+    "cli",
+    "workspace",
+    "docker",
+    "runtime",
+    "developer-tools"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Oct4Pie/vynodea.git",
+    "directory": "apps/cli"
+  },
+  "homepage": "https://github.com/Oct4Pie/vynodea#readme",
+  "bugs": {
+    "url": "https://github.com/Oct4Pie/vynodea/issues"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "dependencies": {
     "@vynodea/shared": "workspace:*",

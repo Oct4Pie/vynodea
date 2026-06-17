@@ -1,7 +1,7 @@
 {
   "name": "@vynodea/server",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.1.2",
+  "description": "Vynodea MCP server: Docker-backed isolated workspaces, policy enforcement, approvals, and audit logging.",
   "type": "module",
   "main": "dist/main.js",
   "types": "dist/main.d.ts",
@@ -9,16 +9,57 @@
     ".": {
       "types": "./dist/main.d.ts",
       "import": "./dist/main.js"
+    },
+    "./admin-api": {
+      "types": "./dist/admin/api.d.ts",
+      "import": "./dist/admin/api.js"
     }
   },
+  "files": [
+    "dist",
+    "web",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "build": "tsc -p tsconfig.json && mkdir -p web && cp ../web/dist/index.html web/ && cp -r ../web/dist/assets web/",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist web 2>/dev/null; rm -f *.tsbuildinfo 2>/dev/null; true",
+    "prepublishOnly": "pnpm run clean && pnpm run build"
+  },
+  "keywords": [
+    "vynodea",
+    "mcp",
+    "model-context-protocol",
+    "workspace",
+    "docker",
+    "sandbox",
+    "runtime",
+    "developer-tools",
+    "approval-workflow"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Oct4Pie/vynodea.git",
+    "directory": "apps/server"
+  },
+  "homepage": "https://github.com/Oct4Pie/vynodea#readme",
+  "bugs": {
+    "url": "https://github.com/Oct4Pie/vynodea/issues"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "dependencies": {
-    "@vynodea/shared": "workspace:*",
+    "@hono/zod-validator": "^0.7.6",
     "@modelcontextprotocol/sdk": "^1.29.0",
+    "@vynodea/shared": "workspace:*",
     "execa": "^9.6.1",
+    "hono": "^4.12.25",
     "jose": "^6.2.3",
     "oidc-provider": "^9.8.3",
     "playwright": "^1.59.1",

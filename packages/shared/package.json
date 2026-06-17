@@ -1,7 +1,7 @@
 {
   "name": "@vynodea/shared",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.1.1",
+  "description": "Shared types, schemas, and validation helpers for the Vynodea workspace runtime.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -11,9 +11,39 @@
       "import": "./dist/index.js"
     }
   },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist 2>/dev/null; rm -f *.tsbuildinfo 2>/dev/null; true",
+    "prepublishOnly": "pnpm run clean && pnpm run build"
+  },
+  "keywords": [
+    "vynodea",
+    "mcp",
+    "workspace",
+    "schemas",
+    "zod"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Oct4Pie/vynodea.git",
+    "directory": "packages/shared"
+  },
+  "homepage": "https://github.com/Oct4Pie/vynodea#readme",
+  "bugs": {
+    "url": "https://github.com/Oct4Pie/vynodea/issues"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "dependencies": {
     "zod": "^3.25.2"

@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
 import { Command } from "commander";
 import { registerCloudCommands } from "./commands/cloud.js";
 import { registerDashboardCommands } from "./commands/dashboard.js";
@@ -9,12 +12,14 @@ import { registerSecretsCommands } from "./commands/secrets.js";
 import { registerWorkspaceCommands } from "./commands/workspace.js";
 import { bold, brightRed, style } from "./terminal.js";
 
+const pkg = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../package.json"), "utf8"));
+
 const program = new Command();
 
 program
   .name("vynodea")
   .description("Safe workspace runtime for AI-assisted development.")
-  .version("0.1.0");
+  .version(pkg.version);
 
 program.showHelpAfterError();
 program.showSuggestionAfterError();

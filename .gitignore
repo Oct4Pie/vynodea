@@ -1,5 +1,7 @@
 node_modules/
 dist/
+/web/
+apps/server/web/
 .vynodea/
 .runtime/
 .DS_Store

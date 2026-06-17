@@ -1,6 +1,6 @@
 {
   "name": "vynodea",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "private": true,
   "description": "Safe workspace runtime for AI-assisted development — isolated Docker-backed workspaces with MCP tools, policy enforcement, approvals, and audit logging.",
   "keywords": [
@@ -64,18 +64,22 @@
     "fast-check": "^4.8.0",
     "globals": "^17.6.0",
     "playwright": "^1.59.1",
-    "tsx": "^4.22.3",
+    "tsx": "^4.22.4",
     "typescript": "^5.8.3",
-    "typescript-eslint": "^8.59.4"
+    "typescript-eslint": "^8.59.4",
+    "wrangler": "4.100.0"
   },
   "pnpm": {
     "overrides": {
-      "esbuild@<=0.24.2": "^0.25.12",
+      "esbuild": "0.28.1",
+      "@babel/core": "7.29.6",
       "fast-uri": "^3.1.2",
-      "hono": "^4.12.21",
+      "hono": "4.12.25",
       "ip-address": "^10.1.1",
+      "js-yaml": "4.2.0",
       "qs": ">=6.15.2",
-      "ws": "^8.20.1"
+      "vite": "7.3.5",
+      "ws": "8.21.0"
     }
   }
 }
