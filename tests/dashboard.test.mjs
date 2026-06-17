@@ -83,6 +83,10 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(summary.audit.length, 1);
     assert.equal(summary.prDrafts.length, 1);
     assert.equal(summary.githubRepos.length, 0);
+    assert.ok(summary.runtime.clientSetup.some((entry) => entry.title === "Claude" && entry.value.includes("vynodea")));
+
+    const status = await fetch(`${handle.url}/api/status`).then((response) => response.json());
+    assert.ok(status.clientSetup.some((entry) => entry.title === "Gemini CLI" && entry.value.includes("/mcp")));
 
     const runtimeImagePresets = await fetch(`${handle.url}/api/runtime-image-presets`).then((response) => response.json());
     assert.ok(runtimeImagePresets.some((preset) => preset.name === "python312" && preset.image === "python:3.12-bookworm"));
@@ -106,6 +110,8 @@ test("dashboard serves static app and local admin endpoints", async () => {
 
     const diff = await fetch(`${handle.url}/api/workspaces/${workspace.id}/diff`).then((response) => response.text());
     assert.match(diff, /DASHBOARD.md/);
+    const services = await fetch(`${handle.url}/api/services?workspaceId=${workspace.id}`).then((response) => response.json());
+    assert.equal(services[0].name, "dev");
 
     const draftDetail = await fetch(`${handle.url}/api/pr-drafts/${draft.id}`).then((response) => response.json());
     assert.equal(draftDetail.branchName, "vynodea/dashboard-draft");
@@ -113,6 +119,19 @@ test("dashboard serves static app and local admin endpoints", async () => {
     await controller.writeFile({ workspaceId: workspace.id, path: "DASHBOARD.md", content: "dashboard smoke\nupdated draft\n" });
     const updatedDraft = await fetch(`${handle.url}/api/pr-drafts/${draft.id}/update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((response) => response.json());
     assert.match(updatedDraft.diff, /updated draft/);
+    const general = await fetch(`${handle.url}/api/config/general`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ branchFormat: "custom/{name}", diffDisplay: "split" })
+    }).then((response) => response.json());
+    assert.equal(general.branchFormat, "custom/{name}");
+    assert.equal(general.diffDisplay, "split");
+    const formattedDraft = await fetch(`${handle.url}/api/pr-drafts`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: workspace.id, title: "Branch Format Check" })
+    }).then((response) => response.json());
+    assert.equal(formattedDraft.branchName, "vynodea/custom/branch-format-check");
 
     await controller.gitCommitForWorkspace(workspace.id, "baseline for stash", undefined, true);
     await controller.writeFile({ workspaceId: workspace.id, path: "STASH.md", content: "stash this\n" });
@@ -126,16 +145,13 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(stashes.length, 1);
     const stashDiff = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes/show?ref=${encodeURIComponent(stash.ref)}`, { method: "POST" }).then((response) => response.text());
     assert.match(stashDiff, /STASH.md/);
-    const droppedStash = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes/drop`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ref: stash.ref })
-    }).then((response) => response.text());
+    const droppedStash = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes/drop?ref=${encodeURIComponent(stash.ref)}`, { method: "POST" }).then((response) => response.text());
     assert.match(droppedStash, /Dropped/);
 
     const deletedDraft = await fetch(`${handle.url}/api/pr-drafts/${draft.id}`, { method: "DELETE" }).then((response) => response.json());
     assert.equal(deletedDraft.ok, true);
     assert.equal(deletedDraft.draftId, draft.id);
+    await fetch(`${handle.url}/api/pr-drafts/${formattedDraft.id}`, { method: "DELETE" }).then((response) => response.json());
     const missingDraft = await fetch(`${handle.url}/api/pr-drafts/${draft.id}`);
     assert.equal(missingDraft.status, 404);
 
@@ -208,7 +224,11 @@ test("dashboard serves static app and local admin endpoints", async () => {
     const storage = await fetch(`${handle.url}/api/storage?workspaceId=${workspace.id}`).then((response) => response.json());
     assert.equal(storage.workspaceId, workspace.id);
     assert.match(JSON.stringify(storage), /quotaBytes/);
-    const cleanup = await fetch(`${handle.url}/api/processes/cleanup`, { method: "POST", body: JSON.stringify({ workspaceId: workspace.id }) }).then((response) => response.json());
+    const cleanup = await fetch(`${handle.url}/api/processes/cleanup`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ workspaceId: workspace.id })
+    }).then((response) => response.json());
     assert.equal(cleanup.workspaceId, workspace.id);
     const runtimeOrphans = await fetch(`${handle.url}/api/runtime-orphans`).then((response) => response.json());
     assert.deepEqual(runtimeOrphans.resources.map((resource) => resource.name), ["vynodea_ws_deleted_dev"]);
