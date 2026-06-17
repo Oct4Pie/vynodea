@@ -10,11 +10,7 @@ import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import { normalizeApprovalRiskThreshold } from "../policy/approvalPolicy.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
-import { handleWorkspaceRoutes } from "./routes/workspaceRoutes.js";
-import { handleProcessRoutes } from "./routes/processRoutes.js";
-import { handleGitRoutes } from "./routes/gitRoutes.js";
-import { handleApprovalRoutes } from "./routes/approvalRoutes.js";
-import { handleGeneralRoutes } from "./routes/generalRoutes.js";
+import { createDashboardApi } from "./api.js";
 
 export type CloudGithubTokenPurpose = "clone" | "pull_request";
 
@@ -52,16 +48,6 @@ export interface DashboardServerHandle {
   close(): Promise<void>;
 }
 
-export interface AdminRequestContext {
-  req: IncomingMessage;
-  res: ServerResponse;
-  url: URL;
-  controller: RuntimeController;
-  audit: AuditLogger;
-  config: RuntimeConfig;
-  dashboardOrigin: string;
-  pendingCloudSetups: Map<string, PendingCloudSetup>;
-}
 
 export async function startDashboardServer(
   controller: RuntimeController,
@@ -75,11 +61,12 @@ export async function startDashboardServer(
   }
   const port = input.port ?? 3941;
   const audit = new AuditLogger(config.auditLogPath);
-  const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../web");
+  const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web");
   const tokenHash = config.dashboardToken ? sha256(config.dashboardToken) : undefined;
   const secureCookie = host !== "127.0.0.1" && host !== "localhost" && host !== "::1";
   const dashboardOrigin = setupOriginForDashboard(host, port);
   const pendingCloudSetups = new Map<string, PendingCloudSetup>();
+  const dashboardApi = createDashboardApi({ controller, audit, config });
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -124,15 +111,37 @@ export async function startDashboardServer(
       }
 
       const authenticated = isAuthenticated(req, tokenHash);
-      if (url.pathname.startsWith("/admin/")) {
+
+      // Hono API routes (source of truth)
+      if (url.pathname.startsWith("/api/")) {
         if (!authenticated) {
-          sendJson(res, 401, { error: "unauthorized" }, { "www-authenticate": 'Bearer realm="vynodea-dashboard"' });
+          sendJson(res, 401, { error: "unauthorized" });
           return;
         }
-        await handleAdminRequest({ req, res, url, controller, audit, config, dashboardOrigin, pendingCloudSetups });
+        // Convert Node.js IncomingMessage to Hono-compatible Request
+        const chunks: Uint8Array[] = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+        const honoReq = new Request(url.toString(), {
+          method: req.method,
+          headers: new Headers(req.headers as Record<string, string>),
+          body: body && req.method !== "GET" && req.method !== "HEAD" ? body : undefined
+        });
+        const honoRes = await dashboardApi.fetch(honoReq);
+        res.writeHead(honoRes.status, Object.fromEntries(honoRes.headers.entries()));
+        if (honoRes.body) {
+          const reader = honoRes.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(value);
+          }
+        }
+        res.end();
         return;
       }
 
+      // Serve static SPA for all non-API routes
       if (tokenHash && !authenticated) {
         if (wantsHtml(req)) {
           res.writeHead(303, { location: "/login" });
@@ -164,25 +173,6 @@ export async function startDashboardServer(
   };
 }
 
-async function handleAdminRequest(input: {
-  req: IncomingMessage;
-  res: ServerResponse;
-  url: URL;
-  controller: RuntimeController;
-  audit: AuditLogger;
-  config: RuntimeConfig;
-  dashboardOrigin: string;
-  pendingCloudSetups: Map<string, PendingCloudSetup>;
-}): Promise<void> {
-  const ctx = input;
-  if (await handleWorkspaceRoutes(ctx)) return;
-  if (await handleProcessRoutes(ctx)) return;
-  if (await handleGitRoutes(ctx)) return;
-  if (await handleApprovalRoutes(ctx)) return;
-  if (await handleGeneralRoutes(ctx)) return;
-
-  sendJson(input.res, 404, { error: "not_found" });
-}
 
 
 

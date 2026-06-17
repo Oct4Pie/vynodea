@@ -37,7 +37,12 @@ export async function startHttpServer(controller: RuntimeController, config: Run
       const url = new URL(req.url, `http://${req.headers.host ?? `${config.httpHost}:${config.httpPort}`}`);
       logger?.debug("HTTP request", { method: req.method, path: url.pathname, origin: header(req, "origin"), sessionId: header(req, "mcp-session-id") });
       if (url.pathname === "/health") {
-        sendJson(res, 200, { ok: true });
+        const challenge = req.headers["x-vynodea-connector-challenge"];
+        const body: Record<string, unknown> = { ok: true };
+        if (typeof challenge === "string" && challenge.length > 0) {
+          body.challenge = challenge;
+        }
+        sendJson(res, 200, body);
         return;
       }
       if (isProtectedResourceMetadataPath(url.pathname)) {

@@ -30,7 +30,7 @@ export function registerWorkspaceTools(
     "workspace.manage",
     "Manage workspace lifecycle and recovery. Use this for creating workspaces, attaching this MCP session to a workspace, checking the session attachment, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["list", "attached", "create", "attach", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_run", "setup_log", "setup_doctor", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "maintenance_update", "maintenance_run", "maintenance_log", "setup_clear_cache", "setup_cache_list", "setup_cache_prune", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
+      action: z.enum(["list", "attached", "create", "attach", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_log", "setup_doctor", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "maintenance_log", "setup_cache_list", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
@@ -46,10 +46,6 @@ export function registerWorkspaceTools(
       setupPackagePresets: z.array(z.string()).optional(),
       setupPackages: z.array(z.string()).optional(),
       setupSecretNames: z.array(z.string()).optional(),
-      maintenanceScript: z.string().optional(),
-      maintenanceEnabled: z.boolean().optional(),
-      maintenanceFailurePolicy: z.enum(["continue", "fail"]).optional(),
-      setupCachePruneMode: z.enum(["stale", "all"]).default("stale"),
       approvalId: z.string().optional()
     },
     async (args) => {
@@ -93,9 +89,6 @@ export function registerWorkspaceTools(
         case "recreate":
           requireScope("workspace:start");
           return json(await controller.recreateWorkspace({ workspaceId: args.workspaceId }));
-        case "setup_run":
-          requireScope("workspace:start");
-          return commandResult(controller, await controller.runWorkspaceSetup({ workspaceId: args.workspaceId, force: true }));
         case "setup_log":
           requireScope("workspace:read");
           return boundedText(controller, (await controller.workspaceSetupLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-setup-log", extension: "log" });
@@ -111,24 +104,15 @@ export function registerWorkspaceTools(
         case "setup_script_templates":
           requireScope("workspace:read");
           return json(controller.listSetupScriptTemplates());
-        case "maintenance_update":
-          requireScope("workspace:start");
-          return json(await controller.updateWorkspaceMaintenance({ workspaceId: args.workspaceId, script: args.maintenanceScript ?? "", enabled: args.maintenanceEnabled, failurePolicy: args.maintenanceFailurePolicy }));
-        case "maintenance_run":
-          requireScope("workspace:start");
-          return commandResult(controller, await controller.runWorkspaceMaintenance({ workspaceId: args.workspaceId, force: true }));
         case "maintenance_log":
           requireScope("workspace:read");
           return boundedText(controller, (await controller.workspaceMaintenanceLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-maintenance-log", extension: "log" });
-        case "setup_clear_cache":
-          requireScope("workspace:start");
-          return json(await controller.clearWorkspaceSetupCache({ workspaceId: args.workspaceId }));
         case "setup_cache_list":
           requireScope("workspace:read");
           return json(await controller.listWorkspaceSetupCaches());
-        case "setup_cache_prune":
-          requireScope("workspace:start");
-          return json(await controller.pruneWorkspaceSetupCaches({ mode: args.setupCachePruneMode }));
+        case "setup_cache_list":
+          requireScope("workspace:read");
+          return json(await controller.listWorkspaceSetupCaches());
         case "runtime_orphans":
           requireScope("workspace:read");
           return json(await controller.listRuntimeOrphanResources());
@@ -156,7 +140,7 @@ export function registerWorkspaceTools(
       }
       throw new PolicyDeniedError(`Unsupported workspace.manage action: ${args.action}`);
     },
-    (args) => (["delete", "restore"].includes(args.action) || (args.action === "update_profile" && args.networkPolicy === "open") ? "high" : ["start", "stop", "recreate", "setup_run", "maintenance_update", "maintenance_run", "setup_clear_cache", "setup_cache_prune", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
+    (args) => (["delete", "restore"].includes(args.action) || (args.action === "update_profile" && args.networkPolicy === "open") ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
   );
 
   if (toolProfile !== "compact") {
@@ -257,19 +241,6 @@ export function registerWorkspaceTools(
     registerTool(
       server,
       audit,
-      "workspace.setup_run",
-      "Run a workspace setup script now. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => commandResult(controller, await controller.runWorkspaceSetup({ workspaceId: args.workspaceId, force: true })),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
       "workspace.setup_log",
       "Return the latest workspace setup log.",
       {
@@ -283,35 +254,10 @@ export function registerWorkspaceTools(
     registerTool(
       server,
       audit,
-      "workspace.setup_clear_cache",
-      "Clear a workspace setup cache image. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.clearWorkspaceSetupCache({ workspaceId: args.workspaceId })),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
       "workspace.setup_cache_list",
       "List Docker setup cache images known to this runtime, including stale and orphaned images.",
       {},
       async () => json(await controller.listWorkspaceSetupCaches())
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.setup_cache_prune",
-      "Prune stale/orphaned setup cache images, or all setup cache images when mode is all.",
-      {
-        mode: z.enum(["stale", "all"]).default("stale")
-      },
-      async (args) => json(await controller.pruneWorkspaceSetupCaches({ mode: args.mode })),
-      () => "medium"
     );
 
     registerTool(

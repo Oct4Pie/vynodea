@@ -96,7 +96,7 @@ export class ApprovalManager {
     if (!this.controller.config.approvalSecret || !input.secret ||
         !secretsMatch(input.secret, this.controller.config.approvalSecret)) {
       throw new PolicyDeniedError(
-        "Approval password is not set for this runtime. Set it in the dashboard System screen or set VYNODEA_APPROVAL_SECRET."
+        "Approval password is not set for this runtime. Set it in Settings > Security in the local dashboard or set VYNODEA_APPROVAL_SECRET."
       );
     }
     const state = await this.controller.store.read();

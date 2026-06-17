@@ -38,6 +38,7 @@ import { SecretManager } from "./managers/secretManager.js";
 import { ApprovalManager } from "./managers/approvalManager.js";
 import { ServiceManager } from "./managers/serviceManager.js";
 import { BrowserManager } from "./managers/browserManager.js";
+import { TaskManager } from "./managers/taskManager.js";
 
 export class RuntimeController {
   public readonly store: StateStore;
@@ -56,6 +57,7 @@ export class RuntimeController {
   public readonly approval: ApprovalManager;
   public readonly service: ServiceManager;
   public readonly browserManager: BrowserManager;
+  public readonly taskManager: TaskManager;
 
   constructor(
     public readonly config: RuntimeConfig,
@@ -74,6 +76,7 @@ export class RuntimeController {
     this.approval = new ApprovalManager(this);
     this.service = new ServiceManager(this);
     this.browserManager = new BrowserManager(this);
+    this.taskManager = new TaskManager(this);
   }
 
   // Workspace Manager methods
@@ -249,6 +252,10 @@ export class RuntimeController {
 
   async readWorkspaceFile(workspaceId: string, filePath: string, maxBytes = 500_000): Promise<string> {
     return this.fs.readWorkspaceFile(workspaceId, filePath, maxBytes);
+  }
+
+  async listDirectory(workspaceId: string, dirPath: string): Promise<Array<{ name: string; path: string; size: number; isDirectory: boolean }>> {
+    return this.fs.listDirectory(workspaceId, dirPath);
   }
 
   async attachFile(input: { path: string; maxBytes?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
@@ -431,6 +438,31 @@ export class RuntimeController {
 
   async browserClose(input: { workspaceId?: string } = {}): Promise<Record<string, unknown>> {
     return this.browserManager.browserClose(input);
+  }
+
+  async browserEvaluate(input: { expression: string; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+    return this.browserManager.browserEvaluate(input);
+  }
+
+  // Task Manager methods
+  async taskCreate(input: { workspaceId: string; title: string; description?: string }): Promise<import("./managers/taskManager.js").Task> {
+    return this.taskManager.create(input);
+  }
+
+  async taskList(input: { workspaceId: string; status?: "todo" | "in_progress" | "done" }): Promise<import("./managers/taskManager.js").Task[]> {
+    return this.taskManager.list(input);
+  }
+
+  async taskUpdate(input: { workspaceId: string; taskId: string; title?: string; description?: string; status?: "todo" | "in_progress" | "done" }): Promise<import("./managers/taskManager.js").Task> {
+    return this.taskManager.update(input);
+  }
+
+  async taskComplete(input: { workspaceId: string; taskId: string }): Promise<import("./managers/taskManager.js").Task> {
+    return this.taskManager.complete(input);
+  }
+
+  async taskDelete(input: { workspaceId: string; taskId: string }): Promise<{ deletedTaskId: string }> {
+    return this.taskManager.delete(input);
   }
 
   // Approval Manager methods

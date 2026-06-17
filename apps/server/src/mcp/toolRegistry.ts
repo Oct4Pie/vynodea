@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { accessSync, constants as fsConstants } from "node:fs";
@@ -21,6 +24,7 @@ import { registerGitTools } from "./tools/git.js";
 import { registerProcessTools } from "./tools/process.js";
 import { registerSecretsTools } from "./tools/secrets.js";
 import { registerBrowserTools } from "./tools/browser.js";
+import { registerTaskTools } from "./tools/task.js";
 import { registerApprovalTools } from "./tools/approval.js";
 
 export type ToolContent =
@@ -51,7 +55,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   const scopedController = session ? createSessionRuntimeController(controller, session) : controller;
   const server = new McpServer({
     name: "vynodea",
-    version: "0.1.0"
+    version: JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../package.json"), "utf8")).version
   });
   (server as unknown as { authContext: McpAuthContext }).authContext = auth;
   (server as unknown as { logger?: Logger }).logger = logger;
@@ -72,6 +76,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   registerProcessTools(server, audit, scopedController, config, requireScope, toolProfile);
   registerSecretsTools(server, audit, scopedController, config, requireScope, toolProfile);
   registerBrowserTools(server, audit, scopedController, config, requireScope, toolProfile);
+  registerTaskTools(server, audit, scopedController, config, requireScope, toolProfile);
   registerApprovalTools(server, audit, scopedController, config, requireScope, toolProfile);
 
   return server;

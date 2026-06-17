@@ -76,6 +76,11 @@ export class BrowserManager {
     return result;
   }
 
+  async browserEvaluate(input: { expression: string; timeoutMs?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
+    this.assertBrowserWorkspace(input.workspaceId);
+    return this.controller.browser.evaluate(input);
+  }
+
   private assertBrowserWorkspace(workspaceId?: string): void {
     if (!workspaceId) {
       throw new PolicyDeniedError("workspaceId is required.");

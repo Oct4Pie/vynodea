@@ -27,7 +27,7 @@ export function registerBrowserTools(
     "browser.manage",
     "Inspect and interact with a runtime-managed Playwright browser for local workspace previews. Use open with a previewId, preview URL, or port, then snapshot/console/network/screenshot to verify UI state. Set saveToRepo on screenshot when the image should also be accessible through fs_manage attach. Navigation is restricted to local preview URLs; click and type mutate only the browser/app session and are audited.",
     {
-      action: z.enum(["open", "navigate", "snapshot", "screenshot", "console", "network", "click", "type", "close"]).describe("Browser operation to perform."),
+      action: z.enum(["open", "navigate", "snapshot", "screenshot", "console", "network", "click", "type", "evaluate", "close"]).describe("Browser operation to perform."),
       url: z.string().url().optional().describe("Local preview URL to open or navigate to."),
       previewId: z.string().optional().describe("Preview id returned by preview.manage open/list."),
       workspaceId: z.string().optional(),
@@ -46,6 +46,7 @@ export function registerBrowserTools(
       failedOnly: z.boolean().default(false),
       selector: z.string().optional(),
       text: z.string().optional(),
+      expression: z.string().optional().describe("JavaScript expression to evaluate in the browser page context."),
       submit: z.boolean().default(false),
       approvalId: z.string().optional()
     },
@@ -75,6 +76,9 @@ export function registerBrowserTools(
         case "type":
           requireScope("browser:interact");
           return json(await controller.browserType({ workspaceId: args.workspaceId, selector: required(args.selector, "selector"), text: args.text ?? "", submit: args.submit, timeoutMs: args.timeoutMs }));
+        case "evaluate":
+          requireScope("browser:interact");
+          return json(await controller.browserEvaluate({ workspaceId: args.workspaceId, expression: required(args.expression, "expression"), timeoutMs: args.timeoutMs }));
         case "close":
           requireScope("browser:interact");
           return json(await controller.browserClose({ workspaceId: args.workspaceId }));
@@ -212,6 +216,21 @@ export function registerBrowserTools(
       "Close the current browser session.",
       { workspaceId: z.string().optional(), approvalId: z.string().optional() },
       async (args) => json(await controller.browserClose(args)),
+      () => "medium"
+    );
+
+    registerTool(
+      server,
+      audit,
+      "browser.evaluate",
+      "Evaluate a JavaScript expression in the current browser page context and return the result.",
+      {
+        expression: z.string().min(1).max(10_000),
+        workspaceId: z.string().optional(),
+        timeoutMs: z.number().int().min(100).max(30_000).default(5_000),
+        approvalId: z.string().optional()
+      },
+      async (args) => json(await controller.browserEvaluate(args)),
       () => "medium"
     );
   }

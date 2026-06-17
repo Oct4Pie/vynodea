@@ -203,6 +203,12 @@ export class BrowserSessionManager {
     return entries.slice(-(input.maxEntries ?? 100));
   }
 
+  async evaluate(input: { expression: string; timeoutMs?: number }): Promise<{ value: unknown }> {
+    const page = this.requirePage();
+    const result = await page.evaluate(input.expression, { timeout: input.timeoutMs ?? 5_000 });
+    return { value: result };
+  }
+
   async close(): Promise<{ closed: boolean }> {
     const hadPage = Boolean(this.page || this.context || this.browser);
     await this.context?.close().catch(() => undefined);

@@ -75,6 +75,30 @@ export class FSManager {
     return buffer.toString("utf8");
   }
 
+  async listDirectory(workspaceId: string, dirPath: string): Promise<Array<{ name: string; path: string; size: number; isDirectory: boolean }>> {
+    const state = await this.controller.store.read();
+    const workspace = this.findWorkspace(state, workspaceId);
+    const resolved = await resolveWorkspacePath(workspace.repoPath, dirPath, { mustExist: false });
+    const entries = await fs.readdir(resolved, { withFileTypes: true });
+    const result = await Promise.all(entries.filter(e => !e.name.startsWith('.')).map(async (entry) => {
+      const fullPath = path.join(resolved, entry.name);
+      const relPath = dirPath ? `${dirPath}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        return { name: entry.name, path: relPath, size: 0, isDirectory: true };
+      }
+      try {
+        const stat = await fs.stat(fullPath);
+        return { name: entry.name, path: relPath, size: stat.size, isDirectory: false };
+      } catch {
+        return { name: entry.name, path: relPath, size: 0, isDirectory: false };
+      }
+    }));
+    return result.sort((a, b) => {
+      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
   async attachFile(input: { path: string; maxBytes?: number; workspaceId?: string }): Promise<Record<string, unknown>> {
     const workspace = await this.workspace(input.workspaceId);
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
