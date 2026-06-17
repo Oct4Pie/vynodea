@@ -73,7 +73,7 @@ The default path is the central Vynodea GitHub App.
 3. Connect Vynodea Cloud if this machine is not connected yet.
 4. Open the Vynodea GitHub App and choose repositories.
 
-Repositories appear in the dashboard automatically after the app is installed. Custom/self-hosted GitHub Apps are supported from the advanced section of the GitHub screen.
+Repositories appear in the dashboard automatically after the app is installed. Custom/self-hosted GitHub Apps are supported from Settings > GitHub; the GitHub screen links there with Configure.
 
 ## CLI Shape
 
@@ -158,7 +158,7 @@ Tools publish structured MCP metadata and output schemas where supported, and th
 - Workspaces are isolated in Docker-backed project directories.
 - Prepared GitHub workspaces do not keep GitHub tokens or origin remotes.
 - GitHub PR publishing uses short-lived app tokens held by the runtime or Vynodea Cloud.
-- High-risk actions create approvals before they can run. Set the local approval password from the dashboard System screen.
+- High-risk actions create approvals before they can run. Set the local approval password from Settings > Security in the local dashboard.
 - Secrets are stored as local sensitive state and are never returned raw by list/read APIs.
 - Hosted Vynodea runtime routes only proxy runtime MCP, OAuth metadata, and health paths, so quick tunnels are not general-purpose hosting endpoints.
 

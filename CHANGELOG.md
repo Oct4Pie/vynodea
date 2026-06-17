@@ -5,6 +5,38 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] — 2026-06-12
+
+### Security
+
+- **Tunnel abuse prevention**: Challenge-response handshake at runtime
+  registration — only genuine Vynodea runtimes can connect to the control
+  plane proxy.
+- **MCP protocol enforcement**: Worker proxy validates all POST `/mcp`
+  traffic against `ClientRequestSchema` and `ClientNotificationSchema`
+  from `@modelcontextprotocol/sdk` — only known MCP methods with correct
+  params pass through.
+- **Response validation**: Runtime responses are validated against
+  `ServerResultSchema` and `ServerNotificationSchema` — non-MCP responses
+  are logged for abuse detection.
+- **Rate limiting**: 120 POST `/mcp` requests per runtime per 60-second
+  window at the Worker proxy.
+- **Content-Type enforcement**: POST `/mcp` requires `application/json`.
+
+### Fixed
+
+- Dashboard now works when installed via npm (`@vynodea/server` bundles
+  the web app in its package).
+- CLI `--version` and MCP server implementation info now read from
+  `package.json` at runtime instead of hardcoded strings.
+
+## [0.1.1] — 2026-06-12
+
+### Fixed
+
+- `@vynodea/shared`, `@vynodea/server`, and `@vynodea/cli` published to
+  npm with correct `workspace:*` → exact version conversion.
+
 ## [0.1.0] — 2026-06-09
 
 Initial open-source release of Vynodea.
