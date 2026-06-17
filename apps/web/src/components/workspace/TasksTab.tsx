@@ -10,6 +10,7 @@ import { api, apiJson } from "@/lib/api";
 import type { WorkspaceTask } from "@/lib/api";
 
 type TaskStatus = "all" | WorkspaceTask["status"];
+const taskFilters: TaskStatus[] = ["all", "todo", "in_progress", "done"];
 
 interface TasksTabProps {
   workspaceId: string;
@@ -29,7 +30,7 @@ export function TasksTab({ workspaceId, toastError }: TasksTabProps) {
       setTasks(await apiJson<WorkspaceTask[]>(
         api.api.workspaces[":id"].tasks.$get({
           param: { id: workspaceId },
-          query: filter !== "all" ? { status: filter } : {} as Record<string, string>
+          query: { status: filter === "all" ? undefined : filter }
         })
       ));
     } catch (e) {
@@ -88,7 +89,7 @@ export function TasksTab({ workspaceId, toastError }: TasksTabProps) {
           {creating ? "..." : "Add"}
         </Button>
         <div className="flex-1" />
-        {(["all", "todo", "in_progress", "done"] as const).map((nextFilter) => (
+        {taskFilters.map((nextFilter) => (
           <Button key={nextFilter} size="sm" variant={filter === nextFilter ? "default" : "ghost"} onClick={() => setFilter(nextFilter)} className="text-xs capitalize">
             {nextFilter.replace("_", " ")}
           </Button>

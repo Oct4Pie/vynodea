@@ -25,11 +25,33 @@ import type {
 } from "@/lib/api";
 
 type SettingsTab = "general" | "cloud" | "github" | "runtime" | "security";
+type DiffDisplay = GeneralConfig["diffDisplay"];
+type ApprovalRiskThreshold = RuntimeConfig["approvalRiskThreshold"];
+type RuntimeSubTab = "images" | "packages" | "scripts" | "caches" | "orphans";
+
+const runtimeSubTabs: RuntimeSubTab[] = ["images", "packages", "scripts", "caches", "orphans"];
 
 interface SettingsProps { initialTab?: string | null; darkMode: boolean; onToggleDarkMode: () => void; }
 
 function isSettingsTab(value: string | null | undefined): value is SettingsTab {
   return value === "general" || value === "cloud" || value === "github" || value === "runtime" || value === "security";
+}
+
+function diffDisplayFromValue(value: string): DiffDisplay {
+  return value === "split" ? "split" : "unified";
+}
+
+function approvalRiskThresholdFromValue(value: string): ApprovalRiskThreshold {
+  switch (value) {
+    case "blocked":
+      return "blocked";
+    case "high":
+      return "high";
+    case "medium":
+      return "medium";
+    default:
+      return "never";
+  }
 }
 
 export function Settings({ initialTab, darkMode, onToggleDarkMode }: SettingsProps) {
@@ -85,7 +107,7 @@ function Row({ label, value, mono, children }: { label: string; value?: string |
 
 function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeConfig | null; darkMode: boolean; onToggleDarkMode: () => void }) {
   const [branchFormat, setBranchFormat] = useState("vynodea/{name}");
-  const [diffDisplay, setDiffDisplay] = useState<GeneralConfig["diffDisplay"]>("unified");
+  const [diffDisplay, setDiffDisplay] = useState<DiffDisplay>("unified");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -110,7 +132,7 @@ function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeCon
     <div><h3 className="text-lg font-semibold">General</h3><p className="text-sm text-muted-foreground">Appearance, runtime, and agent behavior settings.</p></div>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2">{darkMode ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}Appearance</CardTitle><CardDescription>Toggle between light and dark mode.</CardDescription></CardHeader><CardContent><div className="flex items-center justify-between"><span className="text-sm">Theme</span><Button variant="outline" size="sm" onClick={onToggleDarkMode}>Switch to {darkMode ? "light" : "dark"}</Button></div></CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><GitBranch className="h-4 w-4" />Branch format</CardTitle><CardDescription>Template for workspace branch names. Available variables: &#123;name&#125;, &#123;date&#125;, &#123;time&#125;.</CardDescription></CardHeader><CardContent className="space-y-3"><div className="flex gap-2"><Input value={branchFormat} onChange={e => setBranchFormat(e.target.value)} className="max-w-xs font-mono text-sm" placeholder="vynodea/{name}" /><Button size="sm" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button></div><p className="text-xs text-muted-foreground">Example: <code className="bg-muted px-1 rounded text-xs">vynodea/unit-tests</code></p></CardContent></Card>
-    <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><FileDiff className="h-4 w-4" />Diff display</CardTitle><CardDescription>How diffs appear in the Git tab.</CardDescription></CardHeader><CardContent className="flex items-center gap-2"><select value={diffDisplay} onChange={e => setDiffDisplay(e.target.value as GeneralConfig["diffDisplay"])} className="rounded-md border bg-background px-3 py-1.5 text-sm"><option value="unified">Unified</option><option value="split">Split</option></select><Button size="sm" variant="outline" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button></CardContent></Card>
+    <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><FileDiff className="h-4 w-4" />Diff display</CardTitle><CardDescription>How diffs appear in the Git tab.</CardDescription></CardHeader><CardContent className="flex items-center gap-2"><select value={diffDisplay} onChange={e => setDiffDisplay(diffDisplayFromValue(e.target.value))} className="rounded-md border bg-background px-3 py-1.5 text-sm"><option value="unified">Unified</option><option value="split">Split</option></select><Button size="sm" variant="outline" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button></CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Server className="h-4 w-4" />Runtime</CardTitle><CardDescription>Server bind address and public URL.</CardDescription></CardHeader><CardContent className="space-y-3"><Row label="Data directory" value={config?.dataDir} mono /><Row label="Listen address" value={`${config?.httpHost}:${config?.httpPort}`} mono /><Row label="Public URL" value={config?.publicUrl} mono /><Row label="OAuth"><Badge variant={config?.oauthEnabled ? "success" : "secondary"}>{config?.oauthEnabled ? `Enabled (${config?.oauthMode})` : "Disabled"}</Badge></Row></CardContent></Card>
   </div>;
 }
@@ -150,7 +172,7 @@ function GitHubTab({ config }: { config: RuntimeConfig | null }) {
 
   const localConfigured = Boolean(status?.appConfigured);
   const cloudGithub = config?.cloudProfile?.githubConfigured;
-  const installUrl = (status?.installUrl as string) || config?.cloudProfile?.githubInstallUrl;
+  const installUrl = status?.installUrl || config?.cloudProfile?.githubInstallUrl;
 
   return <div className="space-y-6">
     <div><h3 className="text-lg font-semibold">GitHub</h3><p className="text-sm text-muted-foreground">Configure the GitHub App for PR drafts and repository sync.</p></div>
@@ -167,12 +189,11 @@ function GitHubTab({ config }: { config: RuntimeConfig | null }) {
 // ─── Runtime (Images, Presets, Caches, Orphans) ──────────────────────────────
 
 function RuntimeTab() {
-  type SubTab = "images" | "packages" | "scripts" | "caches" | "orphans";
-  const [sub, setSub] = useState<SubTab>("images");
+  const [sub, setSub] = useState<RuntimeSubTab>("images");
   return <div className="space-y-6">
     <div><h3 className="text-lg font-semibold">Runtime</h3><p className="text-sm text-muted-foreground">Docker images, package presets, setup scripts, and maintenance.</p></div>
     <div className="flex gap-2 border-b pb-2">
-      {(["images","packages","scripts","caches","orphans"] as SubTab[]).map(s => (
+      {runtimeSubTabs.map(s => (
         <Button key={s} size="sm" variant={sub === s ? "default" : "ghost"} onClick={() => setSub(s)} className="text-xs capitalize">{s}</Button>
       ))}
     </div>
@@ -254,7 +275,7 @@ function OrphanResources() {
 function SecurityTab({ config }: { config: RuntimeConfig | null }) {
   const [secret, setSecret] = useState("");
   const [saving, setSaving] = useState(false);
-  const [threshold, setThreshold] = useState(config?.approvalRiskThreshold ?? "never");
+  const [threshold, setThreshold] = useState<ApprovalRiskThreshold>(config?.approvalRiskThreshold ?? "never");
   const [savingThresh, setSavingThresh] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -320,7 +341,7 @@ function SecurityTab({ config }: { config: RuntimeConfig | null }) {
         <div className="space-y-2">
           <label className="text-sm font-medium">Risk threshold</label>
           <div className="flex gap-2 items-center">
-            <select value={threshold} onChange={e => setThreshold(e.target.value as RuntimeConfig["approvalRiskThreshold"])} className="rounded-md border bg-background px-3 py-1.5 text-sm">
+            <select value={threshold} onChange={e => setThreshold(approvalRiskThresholdFromValue(e.target.value))} className="rounded-md border bg-background px-3 py-1.5 text-sm">
               <option value="never">Never require approval</option>
               <option value="blocked">Block all risky tools</option>
               <option value="high">High risk only</option>

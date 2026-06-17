@@ -11,10 +11,12 @@ import { GithubIcon } from "@/components/icons";
 import { api, apiJson } from "@/lib/api";
 import type { GitHubStatus, GitHubRepo, CloudProfile } from "@/lib/api";
 
+type ConfiguredCloudProfile = Extract<CloudProfile, { configured: true }>;
+
 export function GitHub() {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
-  const [cloudProfile, setCloudProfile] = useState<CloudProfile | null>(null);
+  const [cloudProfile, setCloudProfile] = useState<ConfiguredCloudProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
@@ -32,8 +34,8 @@ export function GitHub() {
       setRepos(r);
     } catch (e) { console.error("GitHub load error:", e); }
     try {
-      const response = await api.api.cloud.profile.$get();
-      setCloudProfile(response.ok ? await response.json() as CloudProfile : null);
+      const profile = await apiJson<CloudProfile>(api.api.cloud.profile.$get());
+      setCloudProfile(profile.configured ? profile : null);
     } catch { setCloudProfile(null); }
     finally { setLoading(false); }
   }, []);

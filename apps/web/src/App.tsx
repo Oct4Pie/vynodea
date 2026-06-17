@@ -13,6 +13,20 @@ import type { RuntimeSummary, Workspace } from "./lib/api";
 
 export type Screen = "overview" | "workspaces" | "workspace-detail" | "github" | "audit" | "settings";
 
+function screenFromHash(value: string | undefined): Screen | null {
+  switch (value) {
+    case "overview":
+    case "workspaces":
+    case "workspace-detail":
+    case "github":
+    case "audit":
+    case "settings":
+      return value;
+    default:
+      return null;
+  }
+}
+
 export function App() {
   const [screen, setScreen] = useState<Screen>("overview");
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
@@ -56,8 +70,8 @@ export function App() {
     function onHash() {
       const hash = window.location.hash.slice(1) || "overview";
       const parts = hash.split("/");
-      const s = parts[0] as Screen;
-      if (["overview", "workspaces", "workspace-detail", "github", "audit", "settings"].includes(s)) {
+      const s = screenFromHash(parts[0]);
+      if (s) {
         setScreen(s);
         setWorkspaceId(parts[1] || null);
       }

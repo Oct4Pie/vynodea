@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { hc, type InferResponseType } from "hono/client";
-import type { DashboardApi, WorkspaceFilesResponse as BackendWorkspaceFilesResponse } from "@vynodea/server/admin-api";
+import type { DashboardApi } from "@vynodea/server/admin-api";
 
 function getAuthToken(): string | null {
   try { return localStorage.getItem("vynodea-auth-token"); } catch { return null; }
@@ -55,7 +55,7 @@ export type RuntimeOrphanResources = InferResponseType<DashboardRoutes["runtime-
 export type RuntimeOrphanResource = RuntimeOrphanResources["resources"][number];
 export type PreviewRecord = InferResponseType<DashboardRoutes["previews"]["$get"]>[number];
 export type WorkspaceTask = InferResponseType<WorkspaceRoutes["tasks"]["$get"]>[number];
-export type WorkspaceFilesResponse = BackendWorkspaceFilesResponse;
+export type WorkspaceFilesResponse = InferResponseType<WorkspaceRoutes["files"]["$get"]>;
 export type WorkspaceFileEntry = Extract<WorkspaceFilesResponse, { type: "directory" }>["entries"][number];
 export type ExecResult = InferResponseType<WorkspaceRoutes["dependencies"]["install"]["$post"]>;
 export type GitBranchResponse = InferResponseType<WorkspaceRoutes["git-branch"]["$get"]>;

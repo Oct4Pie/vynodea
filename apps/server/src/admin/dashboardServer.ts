@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { z } from "zod";
 import { RuntimeError, type GitHubRepoSource, type PullRequestDraft } from "@vynodea/shared";
 import { AuditLogger } from "../audit/auditLogger.js";
 import type { RuntimeConfig } from "../config.js";
@@ -47,6 +48,94 @@ export interface DashboardServerHandle {
   url: string;
   close(): Promise<void>;
 }
+
+interface CloudGithubRepository {
+  fullName: string;
+  cloneUrl?: string;
+  defaultBranch?: string;
+  installationId: string;
+  private?: boolean;
+  htmlUrl?: string;
+}
+
+interface CloudApiErrorBody {
+  error?: string;
+}
+
+interface DashboardRuntimeSummary {
+  dataDir: string;
+  workspaceRoot: string;
+  runtimeLogPath: string;
+  auditLogPath: string;
+  mcpUrl: string;
+  httpHost: string;
+  httpPort: number;
+  publicUrl: string;
+  oauthEnabled: boolean;
+  oauthMode: RuntimeConfig["oauthMode"];
+  githubAppConfigured: boolean;
+  approvalRespondEnabled: boolean;
+  approvalRiskThreshold: RuntimeConfig["approvalRiskThreshold"];
+}
+
+const dashboardCloudProfileSchema = z.object({
+  name: z.string(),
+  controlUrl: z.string(),
+  publicUrl: z.string(),
+  mcpUrl: z.string(),
+  registerUrl: z.string(),
+  connectorToken: z.string(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+
+const dashboardCloudStoreSchema = z.object({
+  current: z.string().optional(),
+  profiles: z.record(dashboardCloudProfileSchema).default({})
+});
+
+const cloudConfigureBodySchema = z.object({
+  nonce: z.string().min(1),
+  profileName: z.string().optional(),
+  controlUrl: z.string().min(1),
+  publicUrl: z.string().min(1),
+  mcpUrl: z.string().min(1),
+  registerUrl: z.string().min(1),
+  connectorToken: z.string().min(1)
+});
+
+const cloudApiErrorBodySchema = z.object({
+  error: z.string().optional()
+});
+
+const cloudGithubRepositorySchema = z.object({
+  fullName: z.string(),
+  cloneUrl: z.string().optional(),
+  defaultBranch: z.string().optional(),
+  installationId: z.string(),
+  private: z.boolean().optional(),
+  htmlUrl: z.string().optional()
+});
+
+const cloudGithubRepositoriesResponseSchema = cloudApiErrorBodySchema.extend({
+  repositories: z.array(cloudGithubRepositorySchema).optional()
+});
+
+const cloudGithubTokenResponseSchema = cloudApiErrorBodySchema.extend({
+  token: z.string().optional()
+});
+
+const loginFormSchema = z.object({ token: z.string().optional() });
+const approvalSettingsSchema = z.object({
+  secret: z.string().optional(),
+  riskThreshold: z.enum(["never", "blocked", "high", "medium"]).optional(),
+  updatedAt: z.string().optional()
+});
+
+type DashboardCloudStore = z.infer<typeof dashboardCloudStoreSchema>;
+type CloudConfigureBody = z.infer<typeof cloudConfigureBodySchema>;
+type LoginForm = z.infer<typeof loginFormSchema>;
+type ApprovalSettings = z.infer<typeof approvalSettingsSchema>;
 
 
 export async function startDashboardServer(
@@ -124,7 +213,7 @@ export async function startDashboardServer(
         const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
         const honoReq = new Request(url.toString(), {
           method: req.method,
-          headers: new Headers(req.headers as Record<string, string>),
+          headers: requestHeaders(req),
           body: body && req.method !== "GET" && req.method !== "HEAD" ? body : undefined
         });
         const honoRes = await dashboardApi.fetch(honoReq);
@@ -204,19 +293,19 @@ async function handleCloudConfigure(input: {
     sendJson(input.res, 403, { error: "Local setup origin mismatch." }, corsHeaders);
     return;
   }
-  const body = await readJson(input.req);
-  if (optionalString(body.nonce) !== setup.nonce) {
+  const body = await readJson(input.req, cloudConfigureBodySchema);
+  if (body.nonce !== setup.nonce) {
     sendJson(input.res, 400, { error: "Local setup nonce mismatch." }, corsHeaders);
     return;
   }
   const now = new Date().toISOString();
   const profile: DashboardCloudProfile = {
-    name: optionalString(body.profileName) ?? setup.profileName,
-    controlUrl: requiredString(body.controlUrl, "controlUrl"),
-    publicUrl: requiredString(body.publicUrl, "publicUrl"),
-    mcpUrl: requiredString(body.mcpUrl, "mcpUrl"),
-    registerUrl: requiredString(body.registerUrl, "registerUrl"),
-    connectorToken: requiredString(body.connectorToken, "connectorToken"),
+    name: body.profileName ?? setup.profileName,
+    controlUrl: body.controlUrl,
+    publicUrl: body.publicUrl,
+    mcpUrl: body.mcpUrl,
+    registerUrl: body.registerUrl,
+    connectorToken: body.connectorToken,
     createdAt: now,
     updatedAt: now
   };
@@ -299,10 +388,9 @@ async function listCloudGithubRepositories(config: RuntimeConfig): Promise<
     headers: { authorization: `Bearer ${profile.connectorToken}` },
     signal: AbortSignal.timeout(10_000)
   });
-  const body = await responseJson(response);
+  const body = await responseJson(response, cloudGithubRepositoriesResponseSchema, {});
   if (!response.ok) throw new Error(cloudApiError(response, body, "Could not check repositories from the Vynodea GitHub App."));
-  const repositories = Array.isArray(body.repositories) ? body.repositories : [];
-  return repositories.map(cloudGithubRepoFromRecord).filter((repo): repo is NonNullable<ReturnType<typeof cloudGithubRepoFromRecord>> => Boolean(repo));
+  return (body.repositories ?? []).map(cloudGithubRepoFromCloud);
 }
 
 async function cloudGithubTokenForPrDraft(config: RuntimeConfig, controller: RuntimeController, draftId: string): Promise<string | undefined> {
@@ -327,7 +415,7 @@ async function cloudGithubTokenForRepo(config: RuntimeConfig, repoSource: GitHub
     body: JSON.stringify({ fullName: repoSource.fullName, purpose }),
     signal: AbortSignal.timeout(10_000)
   });
-  const body = await responseJson(response);
+  const body = await responseJson(response, cloudGithubTokenResponseSchema, {});
   if (response.status === 403 || response.status === 404) return undefined;
   if (!response.ok || typeof body.token !== "string") throw new Error(cloudApiError(response, body, `Could not create a GitHub token for ${repoSource.fullName}.`));
   return body.token;
@@ -358,35 +446,25 @@ async function findGithubRepoSourceForDraft(controller: RuntimeController, draft
 }
 
 async function loadSavedCloudProfile(config: RuntimeConfig): Promise<DashboardCloudProfile | undefined> {
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(await fs.readFile(path.join(config.dataDir, "cloud.json"), "utf8"));
+    const store = dashboardCloudStoreSchema.parse(JSON.parse(await fs.readFile(path.join(config.dataDir, "cloud.json"), "utf8")));
+    const current = store.current && store.profiles[store.current] ? store.current : Object.keys(store.profiles)[0];
+    return current ? store.profiles[current] : undefined;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (hasErrorCode(error, "ENOENT")) return undefined;
     throw error;
   }
-  if (!isRecord(parsed)) return undefined;
-  const profiles = isRecord(parsed.profiles) ? parsed.profiles : {};
-  const current = typeof parsed.current === "string" && parsed.current ? parsed.current : Object.keys(profiles)[0];
-  const profile = current ? profiles[current] : undefined;
-  return cloudProfileFromRecord(profile);
 }
 
 async function saveCloudProfile(config: RuntimeConfig, profile: DashboardCloudProfile): Promise<void> {
   const target = path.join(config.dataDir, "cloud.json");
-  let store: { current?: string; profiles: Record<string, DashboardCloudProfile> } = { profiles: {} };
+  let store: DashboardCloudStore = { profiles: {} };
   try {
-    const parsed = JSON.parse(await fs.readFile(target, "utf8"));
-    if (isRecord(parsed)) {
-      store = {
-        current: typeof parsed.current === "string" ? parsed.current : undefined,
-        profiles: isRecord(parsed.profiles) ? (parsed.profiles as Record<string, DashboardCloudProfile>) : {}
-      };
-    }
+    store = dashboardCloudStoreSchema.parse(JSON.parse(await fs.readFile(target, "utf8")));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (!hasErrorCode(error, "ENOENT")) throw error;
   }
-  const existing = cloudProfileFromRecord(store.profiles[profile.name]);
+  const existing = store.profiles[profile.name];
   store.current = profile.name;
   store.profiles[profile.name] = {
     ...profile,
@@ -397,65 +475,38 @@ async function saveCloudProfile(config: RuntimeConfig, profile: DashboardCloudPr
   await fs.writeFile(target, `${JSON.stringify(store, null, 2)}\n`, { mode: 0o600 });
 }
 
-function cloudProfileFromRecord(input: unknown): DashboardCloudProfile | undefined {
-  if (!isRecord(input)) return undefined;
-  const name = stringField(input, "name");
-  const controlUrl = stringField(input, "controlUrl");
-  const publicUrl = stringField(input, "publicUrl");
-  const mcpUrl = stringField(input, "mcpUrl");
-  const registerUrl = stringField(input, "registerUrl");
-  const connectorToken = stringField(input, "connectorToken");
-  if (!name || !controlUrl || !publicUrl || !mcpUrl || !registerUrl || !connectorToken) return undefined;
+function cloudGithubRepoFromCloud(input: CloudGithubRepository): {
+  fullName: string;
+  cloneUrl: string;
+  defaultBranch: string;
+  installationId: string;
+  private: boolean;
+  htmlUrl?: string;
+  source: "vynodea-cloud";
+} {
   return {
-    name,
-    controlUrl,
-    publicUrl,
-    mcpUrl,
-    registerUrl,
-    connectorToken,
-    createdAt: stringField(input, "createdAt") ?? "",
-    updatedAt: stringField(input, "updatedAt") ?? ""
-  };
-}
-
-function cloudGithubRepoFromRecord(input: unknown):
-  | {
-      fullName: string;
-      cloneUrl: string;
-      defaultBranch: string;
-      installationId: string;
-      private: boolean;
-      htmlUrl?: string;
-      source: "vynodea-cloud";
-    }
-  | undefined {
-  if (!isRecord(input)) return undefined;
-  const fullName = stringField(input, "fullName");
-  const installationId = stringField(input, "installationId");
-  if (!fullName || !installationId) return undefined;
-  return {
-    fullName,
-    cloneUrl: stringField(input, "cloneUrl") ?? `https://github.com/${fullName}.git`,
-    defaultBranch: stringField(input, "defaultBranch") ?? "main",
-    installationId,
+    fullName: input.fullName,
+    cloneUrl: input.cloneUrl ?? `https://github.com/${input.fullName}.git`,
+    defaultBranch: input.defaultBranch ?? "main",
+    installationId: input.installationId,
     private: input.private === true,
-    htmlUrl: stringField(input, "htmlUrl"),
+    htmlUrl: input.htmlUrl,
     source: "vynodea-cloud"
   };
 }
 
-async function responseJson(response: Response): Promise<Record<string, any>> {
+async function responseJson<T extends CloudApiErrorBody>(response: Response, schema: z.ZodType<T>, fallback: T): Promise<T> {
   const text = await response.text();
-  if (!text) return {};
+  if (!text) return fallback;
   try {
-    const parsed = JSON.parse(text);
-    return isRecord(parsed) ? parsed : {};
+    const parsed = schema.safeParse(JSON.parse(text));
+    return parsed.success ? parsed.data : fallback;
   } catch {
-    return { error: text.slice(0, 300) };
+    return schema.parse({ ...fallback, error: text.slice(0, 300) });
   }
 }
 
-function cloudApiError(response: Response, body: Record<string, any>, fallback: string): string {
+function cloudApiError(response: Response, body: CloudApiErrorBody, fallback: string): string {
   const detail = typeof body.error === "string" && body.error ? body.error : `HTTP ${response.status}`;
   const recovery = [401, 403, 404].includes(response.status) ? " Reconnect Vynodea Cloud from the GitHub screen." : "";
   const normalizedDetail = detail.endsWith(".") ? detail : `${detail}.`;
@@ -488,11 +539,6 @@ function runtimeSlugFromPublicUrl(publicUrl: string): string | undefined {
   }
 }
 
-function stringField(input: Record<string, unknown>, key: string): string | undefined {
-  const value = input[key];
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
 function setupOriginForDashboard(host: string, port: number): string {
   if (host === "::1") return `http://[::1]:${port}`;
   if (host === "localhost") return `http://localhost:${port}`;
@@ -503,8 +549,20 @@ function base64Url(buffer: Buffer): string {
   return buffer.toString("base64").replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
 }
 
-function isRecord(input: unknown): input is Record<string, unknown> {
-  return typeof input === "object" && input !== null && !Array.isArray(input);
+function requestHeaders(req: IncomingMessage): Headers {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers)) {
+    if (typeof value === "string") {
+      headers.append(name, value);
+    } else if (Array.isArray(value)) {
+      for (const entry of value) headers.append(name, entry);
+    }
+  }
+  return headers;
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
 async function serveStatic(input: { res: ServerResponse; url: URL; staticRoot: string }): Promise<void> {
@@ -525,10 +583,19 @@ async function serveStatic(input: { res: ServerResponse; url: URL; staticRoot: s
   sendBuffer(input.res, 200, body, contentType(resolved));
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, any>> {
+async function readJson<T>(req: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
   const body = await readBody(req, 100_000);
-  if (!body) return {};
-  return JSON.parse(body) as Record<string, any>;
+  let value: unknown = {};
+  try {
+    value = body ? JSON.parse(body) : {};
+  } catch {
+    throw new RuntimeError("Request body must be valid JSON.", "VALIDATION_ERROR", 400);
+  }
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) {
+    throw new RuntimeError(parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join(", "), "VALIDATION_ERROR", 400);
+  }
+  return parsed.data;
 }
 
 function requiredString(input: unknown, name: string): string {
@@ -570,7 +637,7 @@ async function optionalValue<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
   }
 }
 
-function runtimeSummary(config: RuntimeConfig): Record<string, unknown> {
+function runtimeSummary(config: RuntimeConfig): DashboardRuntimeSummary {
   const localOrigin = `http://${config.httpHost}:${config.httpPort}`;
   return {
     dataDir: config.dataDir,
@@ -596,23 +663,32 @@ async function saveApprovalSecret(config: RuntimeConfig, secret: string): Promis
 async function saveApprovalSettings(config: RuntimeConfig, input: { secret?: string; riskThreshold?: RuntimeConfig["approvalRiskThreshold"] }): Promise<void> {
   const target = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
   await fs.mkdir(path.dirname(target), { recursive: true });
-  const existing = await fs.readFile(target, "utf8").then((raw) => JSON.parse(raw) as Record<string, unknown>).catch(() => ({}));
-  const next = {
+  const existing = await readApprovalSettings(config);
+  const next = approvalSettingsSchema.parse({
     ...existing,
     ...(input.secret !== undefined ? { secret: input.secret } : {}),
     ...(input.riskThreshold !== undefined ? { riskThreshold: input.riskThreshold } : {}),
     updatedAt: new Date().toISOString()
-  };
+  });
   await fs.writeFile(target, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   await fs.chmod(target, 0o600).catch(() => undefined);
   if (input.secret !== undefined) config.approvalSecret = input.secret;
   if (input.riskThreshold !== undefined) config.approvalRiskThreshold = input.riskThreshold;
 }
 
-async function readForm(req: IncomingMessage): Promise<Record<string, string>> {
+async function readApprovalSettings(config: RuntimeConfig): Promise<ApprovalSettings> {
+  const target = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
+  try {
+    return approvalSettingsSchema.parse(JSON.parse(await fs.readFile(target, "utf8")));
+  } catch {
+    return {};
+  }
+}
+
+async function readForm(req: IncomingMessage): Promise<LoginForm> {
   const body = await readBody(req, 20_000);
   const params = new URLSearchParams(body);
-  return Object.fromEntries(params.entries());
+  return loginFormSchema.parse(Object.fromEntries(params.entries()));
 }
 
 async function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
@@ -634,6 +710,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown, headers: R
 
 function statusForError(error: unknown): number {
   if (error instanceof RuntimeError) {
+    if (error.httpStatus >= 400 && error.httpStatus <= 599) return error.httpStatus;
     if (error.code === "NOT_FOUND") return 404;
     if (error.code === "POLICY_DENIED") return 403;
   }

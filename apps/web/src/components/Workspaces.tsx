@@ -19,6 +19,21 @@ interface WorkspacesProps {
   onNavigate: (screen: Screen, id?: string) => void;
 }
 
+type WorkspaceNetworkPolicy = Workspace["networkPolicy"];
+
+function networkPolicyFromValue(value: string): WorkspaceNetworkPolicy {
+  switch (value) {
+    case "offline":
+      return "offline";
+    case "deps":
+      return "deps";
+    case "open":
+      return "open";
+    default:
+      return "dev";
+  }
+}
+
 export function Workspaces({ workspaces, loading, onRefresh, onNavigate }: WorkspacesProps) {
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
@@ -126,7 +141,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
   const [selectedImage, setSelectedImage] = useState("");
   const [packages, setPackages] = useState<SetupPackagePreset[]>([]);
   const [selectedPackagePreset, setSelectedPackagePreset] = useState("");
-  const [networkPolicy, setNetworkPolicy] = useState("dev");
+  const [networkPolicy, setNetworkPolicy] = useState<WorkspaceNetworkPolicy>("dev");
   const [setupScript, setSetupScript] = useState("");
   const [setupEnabled, setSetupEnabled] = useState(true);
   const [cacheEnabled, setCacheEnabled] = useState(true);
@@ -179,7 +194,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
           param: { id: wsId },
           json: {
             runtimeImage: selectedImage || undefined,
-            networkPolicy: networkPolicy !== "dev" ? networkPolicy as "dev" | "open" | "deps" | "offline" : undefined,
+            networkPolicy: networkPolicy !== "dev" ? networkPolicy : undefined,
             setupPackagePresets: selectedPackagePreset ? [selectedPackagePreset] : undefined
           }
         }));
@@ -303,7 +318,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
               </select>
               {selectedImage && (
                 <p className="text-xs text-muted-foreground mt-1">
-                  {images.find(i => String(i.image ?? i.name ?? "") === selectedImage)?.description as string ?? ""}
+                  {images.find(i => String(i.image ?? i.name ?? "") === selectedImage)?.description ?? ""}
                 </p>
               )}
             </div>
@@ -338,7 +353,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
               <p className="text-xs text-muted-foreground mt-1 mb-2">Control internet access for the workspace.</p>
               <select
                 value={networkPolicy}
-                onChange={(e) => setNetworkPolicy(e.target.value)}
+                onChange={(e) => setNetworkPolicy(networkPolicyFromValue(e.target.value))}
                 className="rounded-md border bg-background px-3 py-1.5 text-sm max-w-xs w-full"
               >
                 <option value="dev">Dev — full internet access</option>

@@ -10,17 +10,12 @@ import path from "node:path";
 
 import { RuntimeError } from "@vynodea/shared";
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// RESPONSE SCHEMAS — match actual controller return types (SSOT: controller)
-// Using .passthrough() so Zod validates known fields, passes through unknown ones.
-// ═══════════════════════════════════════════════════════════════════════════════
-
 const clientUrlsSchema = z.object({
   local: z.string(),
   remote: z.string().nullable(),
   mcpLocal: z.string(),
   mcpRemote: z.string().nullable()
-}).passthrough();
+});
 
 const clientSetupSchema = z.array(z.object({
   title: z.string(),
@@ -44,8 +39,8 @@ const runtimeSummarySchema = z.object({
     profileName: z.string().optional(),
     publicUrl: z.string().optional(),
     controlUrl: z.string().optional()
-  }).passthrough().optional()
-}).passthrough();
+  }).optional()
+});
 
 const generalConfigSchema = z.object({
   branchFormat: z.string().min(1).max(160).default("vynodea/{name}"),
@@ -56,47 +51,7 @@ const execResultSchema = z.object({
   exitCode: z.number(),
   stdout: z.string(),
   stderr: z.string()
-}).passthrough();
-
-const approvalSchema = z.object({
-  id: z.string(),
-  action: z.string(),
-  risk: z.string(),
-  status: z.string(),
-  reason: z.string(),
-  createdAt: z.string(),
-  workspaceId: z.string().optional(),
-  request: z.record(z.unknown()).optional()
-}).passthrough();
-
-const githubStatusSchema = z.object({
-  enabled: z.boolean(),
-  mode: z.string(),
-  createsRemotePr: z.boolean(),
-  appConfigured: z.boolean(),
-  installUrl: z.string().optional()
-}).passthrough();
-
-const githubRepoSchema = z.object({
-  id: z.string(),
-  fullName: z.string(),
-  defaultBranch: z.string(),
-  cloneUrl: z.string(),
-  htmlUrl: z.string(),
-  installationId: z.string().optional(),
-  visibility: z.string().optional(),
-  status: z.string()
-}).passthrough();
-
-const auditEntrySchema = z.object({
-  timestamp: z.string(),
-  clientId: z.string(),
-  workspaceId: z.string().optional(),
-  tool: z.string(),
-  result: z.string(),
-  risk: z.string(),
-  error: z.string().optional()
-}).passthrough();
+});
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // REQUEST SCHEMAS
@@ -167,11 +122,13 @@ const browserSchema = z.object({ workspaceId: z.string().optional(), url: z.stri
 const processCleanupSchema = z.object({ workspaceId: z.string().optional() });
 const stashRefSchema = z.object({ stashRef: z.string().optional(), ref: z.string().optional() });
 const approvalSecretSchema = z.object({ secret: z.string().min(1) });
-const approvalThresholdSchema = z.object({ threshold: z.enum(["never", "blocked", "high", "medium"]) });
+const approvalRiskThresholdSchema = z.enum(["never", "blocked", "high", "medium"]);
+const approvalThresholdSchema = z.object({ threshold: approvalRiskThresholdSchema });
 const browserClickSchema = z.object({ selector: z.string().optional(), text: z.string().optional(), workspaceId: z.string().optional() });
 const browserTypeSchema = z.object({ selector: z.string().min(1), text: z.string().min(1), workspaceId: z.string().optional() });
 const browserCloseSchema = z.object({ workspaceId: z.string().optional() });
 const workspaceIdQuerySchema = z.object({ workspaceId: z.string().optional() });
+const workspaceFileQuerySchema = z.object({ path: z.string().optional() });
 const githubWorkspaceSchema = z.object({ workspaceName: z.string().optional(), branch: z.string().optional() });
 const workspaceSetupSchema = z.object({ script: z.string().optional(), enabled: z.boolean().optional(), cacheEnabled: z.boolean().optional() });
 const workspaceMaintenanceSchema = z.object({ script: z.string().optional(), enabled: z.boolean().optional(), failurePolicy: z.enum(["continue", "fail"]).optional() });
@@ -200,7 +157,7 @@ async function optionalValue<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
 }
 
 interface AdminCloudProfile {
-  configured: boolean;
+  configured: true;
   profileName: string;
   publicUrl: string;
   controlUrl: string;
@@ -209,11 +166,24 @@ interface AdminCloudProfile {
   githubInstallUrl: string;
 }
 
+const savedCloudProfileSchema = z.object({
+  name: z.string().optional(),
+  publicUrl: z.string().optional(),
+  controlUrl: z.string().optional(),
+  githubAppUrl: z.string().optional(),
+  githubInstallUrl: z.string().optional()
+});
+
+const savedCloudConfigSchema = z.object({
+  current: z.string().optional(),
+  profiles: z.record(savedCloudProfileSchema).optional()
+});
+
 async function loadCloudProfile(config: RuntimeConfig): Promise<AdminCloudProfile | null> {
   try {
     const raw = await fs.readFile(path.join(config.dataDir, "cloud.json"), "utf8");
-    const data = JSON.parse(raw);
-    const current: string = data.current ?? "default";
+    const data = savedCloudConfigSchema.parse(JSON.parse(raw));
+    const current = data.current ?? "default";
     const profile = data.profiles?.[current];
     if (!profile) return null;
     return {
@@ -234,7 +204,15 @@ export type ClientUrls = z.infer<typeof clientUrlsSchema>;
 export type DashboardClientSetup = z.infer<typeof clientSetupSchema>;
 export type DashboardGeneralConfig = z.infer<typeof generalConfigSchema>;
 
+const dashboardConfigFileSchema = generalConfigSchema.partial();
+const approvalSettingsSchema = z.object({
+  secret: z.string().optional(),
+  riskThreshold: approvalRiskThresholdSchema.optional()
+});
+
 type GeneralConfig = DashboardGeneralConfig;
+type ApprovalSettings = z.infer<typeof approvalSettingsSchema>;
+type DashboardErrorStatus = 400 | 401 | 403 | 404 | 409 | 429 | 500;
 
 function dashboardOrigin(config: RuntimeConfig): string {
   return `http://${config.httpHost}:${config.httpPort}`;
@@ -265,9 +243,9 @@ function buildClientSetup(clientUrls: ClientUrls): z.infer<typeof clientSetupSch
   ];
 }
 
-async function readDashboardConfig(config: RuntimeConfig): Promise<Record<string, unknown>> {
+async function readDashboardConfig(config: RuntimeConfig): Promise<Partial<GeneralConfig>> {
   try {
-    return JSON.parse(await fs.readFile(path.join(config.dataDir, "config.json"), "utf8")) as Record<string, unknown>;
+    return dashboardConfigFileSchema.parse(JSON.parse(await fs.readFile(path.join(config.dataDir, "config.json"), "utf8")));
   } catch {
     return {};
   }
@@ -285,8 +263,60 @@ async function saveGeneralConfig(config: RuntimeConfig, input: Partial<GeneralCo
     ...existing,
     ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined))
   });
-  await fs.writeFile(cfgPath, JSON.stringify({ ...existing, ...next }, null, 2));
+  await fs.writeFile(cfgPath, JSON.stringify(next, null, 2));
   return next;
+}
+
+async function readApprovalSettings(config: RuntimeConfig): Promise<ApprovalSettings> {
+  const approvalPath = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
+  try {
+    return approvalSettingsSchema.parse(JSON.parse(await fs.readFile(approvalPath, "utf8")));
+  } catch {
+    return {};
+  }
+}
+
+async function saveApprovalSettings(config: RuntimeConfig, input: Partial<ApprovalSettings>): Promise<ApprovalSettings> {
+  const approvalPath = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
+  await fs.mkdir(path.dirname(approvalPath), { recursive: true });
+  const next = approvalSettingsSchema.parse({ ...await readApprovalSettings(config), ...input });
+  await fs.writeFile(approvalPath, JSON.stringify(next, null, 2));
+  if (next.secret !== undefined) config.approvalSecret = next.secret;
+  if (next.riskThreshold !== undefined) config.approvalRiskThreshold = next.riskThreshold;
+  return next;
+}
+
+async function readWorkspaceFiles(controller: RuntimeController, workspaceId: string, requestedPath: string): Promise<WorkspaceFilesResponse> {
+  const filePath = requestedPath.replace(/^\//, "");
+  try {
+    if (!filePath) {
+      const entries = await controller.listDirectory(workspaceId, "");
+      return { type: "directory", path: "", entries };
+    }
+    const content = await controller.readWorkspaceFile(workspaceId, filePath);
+    return { type: "file", path: filePath, content };
+  } catch (e) {
+    try {
+      const entries = await controller.listDirectory(workspaceId, filePath);
+      return { type: "directory", path: filePath, entries };
+    } catch {
+      throw e;
+    }
+  }
+}
+
+function runtimeErrorStatus(status: number): DashboardErrorStatus {
+  switch (status) {
+    case 400:
+    case 401:
+    case 403:
+    case 404:
+    case 409:
+    case 429:
+      return status;
+    default:
+      return 500;
+  }
 }
 
 function formatPrBranchName(template: string, title: string, date = new Date()): string {
@@ -318,7 +348,7 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
 
   app.onError((error, c) => {
     if (error instanceof RuntimeError) {
-      return c.json({ error: error.message }, error.httpStatus as 400 | 404 | 403 | 401 | 409 | 429);
+      return c.json({ error: error.message }, runtimeErrorStatus(error.httpStatus));
     }
     if (error instanceof z.ZodError) {
       return c.json({ error: error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join(", ") }, 400);
@@ -393,8 +423,7 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
   })
     .get("/cloud/profile", async (c) => {
     const cloud = await loadCloudProfile(config);
-    if (!cloud) return c.json({ configured: false }, 404);
-    return c.json(cloud);
+    return c.json(cloud ?? { configured: false });
   })
 
   // ─── Templates & Storage ───────────────────────────────────────────────
@@ -490,23 +519,11 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
   })
 
   // ─── Workspace Files ───────────────────────────────────────────────────
+    .get("/workspaces/:id/files", zValidator("query", workspaceFileQuerySchema), async (c) => {
+    return c.json(await readWorkspaceFiles(controller, c.req.param("id"), c.req.valid("query").path ?? ""));
+  })
     .get("/workspaces/:id/files/*", async (c) => {
-    const filePath = (c.req.param("*") || "").replace(/^\//, "");
-    try {
-      if (!filePath) {
-        const entries = await controller.listDirectory(c.req.param("id"), "");
-        return c.json({ type: "directory", path: "", entries });
-      }
-      const content = await controller.readWorkspaceFile(c.req.param("id"), filePath);
-      return c.json({ type: "file", path: filePath, content });
-    } catch (e) {
-      try {
-        const entries = await controller.listDirectory(c.req.param("id"), filePath);
-        return c.json({ type: "directory", path: filePath, entries });
-      } catch {
-        throw e;
-      }
-    }
+    return c.json(await readWorkspaceFiles(controller, c.req.param("id"), c.req.param("*") || ""));
   })
 
   // ─── Processes ─────────────────────────────────────────────────────────
@@ -713,24 +730,12 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
   })
     .post("/config/approval-secret", zValidator("json", approvalSecretSchema), async (c) => {
     const body = c.req.valid("json");
-    const approvalPath = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
-    await fs.mkdir(path.dirname(approvalPath), { recursive: true });
-    let existing: Record<string, unknown> = {};
-    try { existing = JSON.parse(await fs.readFile(approvalPath, "utf8")); } catch { /* new file */ }
-    existing.secret = body.secret;
-    await fs.writeFile(approvalPath, JSON.stringify(existing, null, 2));
-    config.approvalSecret = body.secret;
+    await saveApprovalSettings(config, { secret: body.secret });
     return c.json({ ok: true, approvalSecretConfigured: true });
   })
     .post("/config/approval-threshold", zValidator("json", approvalThresholdSchema), async (c) => {
     const body = c.req.valid("json");
-    const approvalPath = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
-    await fs.mkdir(path.dirname(approvalPath), { recursive: true });
-    let existing: Record<string, unknown> = {};
-    try { existing = JSON.parse(await fs.readFile(approvalPath, "utf8")); } catch { /* new file */ }
-    existing.riskThreshold = body.threshold;
-    await fs.writeFile(approvalPath, JSON.stringify(existing, null, 2));
-    config.approvalRiskThreshold = body.threshold as "never" | "blocked" | "high" | "medium";
+    await saveApprovalSettings(config, { riskThreshold: body.threshold });
     return c.json({ ok: true, approvalRiskThreshold: body.threshold });
   })
     .post("/config/general", zValidator("json", generalConfigSchema.partial()), async (c) => {

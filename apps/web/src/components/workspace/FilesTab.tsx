@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { FileText, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { dashboardFetch } from "@/lib/api";
+import { api, apiJson } from "@/lib/api";
 import type { WorkspaceFileEntry, WorkspaceFilesResponse } from "@/lib/api";
 
 interface FilesTabProps {
@@ -23,8 +23,9 @@ export function FilesTab({ workspaceId }: FilesTabProps) {
     setContent(null);
     const path = dirPath || "";
     try {
-      const response = await dashboardFetch(`/api/workspaces/${workspaceId}/files/${path}`);
-      const data = await response.json() as WorkspaceFilesResponse;
+      const data = await apiJson<WorkspaceFilesResponse>(
+        api.api.workspaces[":id"].files.$get({ param: { id: workspaceId }, query: { path } })
+      );
       if (data.type === "directory") {
         setFiles(data.entries);
         setCurrentPath(dirPath);
@@ -42,8 +43,9 @@ export function FilesTab({ workspaceId }: FilesTabProps) {
     setLoading(true);
     setError("");
     try {
-      const response = await dashboardFetch(`/api/workspaces/${workspaceId}/files/${filePath}`);
-      const data = await response.json() as WorkspaceFilesResponse;
+      const data = await apiJson<WorkspaceFilesResponse>(
+        api.api.workspaces[":id"].files.$get({ param: { id: workspaceId }, query: { path: filePath } })
+      );
       if (data.type === "file") setContent(data.content);
     } catch (e) {
       setError(String(e));
