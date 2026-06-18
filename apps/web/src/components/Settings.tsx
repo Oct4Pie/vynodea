@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import {
   Sun, Moon, Server, Cloud, Shield, Monitor, Key,
-  Globe, Package, Image, Boxes, HardDrive, Trash2, GitBranch, FileDiff
+  Globe, Package, Image, Boxes, HardDrive, Trash2, GitBranch, FileDiff, RefreshCw
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -165,10 +165,29 @@ function GitHubTab() {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
   const [appId, setAppId] = useState(""); const [privateKey, setPrivateKey] = useState("");
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
-  useEffect(() => { void (async () => { try { setStatus(await apiJson<GitHubStatus>(api.api.github.status.$get())); } catch { /* */ } })(); }, []);
+  async function loadStatus() {
+    try { setStatus(await apiJson<GitHubStatus>(api.api.github.status.$get())); } catch { /* */ }
+  }
 
-  async function saveConfig() { if (!appId && !privateKey) return; setSaving(true); try { await apiJson<unknown>(api.api.github["app-config"].$post({ json: { appId: appId || undefined, privateKey: privateKey || undefined } })); setStatus(await apiJson<GitHubStatus>(api.api.github.status.$get())); setAppId(""); setPrivateKey(""); } catch { /* */ } finally { setSaving(false); } }
+  useEffect(() => { void loadStatus(); }, []);
+
+  async function saveConfig() { if (!appId && !privateKey) return; setSaving(true); try { await apiJson<unknown>(api.api.github["app-config"].$post({ json: { appId: appId || undefined, privateKey: privateKey || undefined } })); await loadStatus(); setAppId(""); setPrivateKey(""); } catch { /* */ } finally { setSaving(false); } }
+
+  async function syncGithubApp() {
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      await apiJson<unknown>(api.api.github.sync.$post());
+      await loadStatus();
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   const localConfigured = Boolean(status?.appConfigured);
   const installUrl = status?.installUrl;
@@ -179,7 +198,11 @@ function GitHubTab() {
       <CardContent className="space-y-4">
         {!localConfigured && <><Separator /><div className="space-y-3"><Row label="Mode" value={status?.mode} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">Local drafts stay on your machine. Configure a GitHub App to push PRs to GitHub.</p></div><Separator /><div className="space-y-3"><p className="text-sm font-medium">Configure manually</p><Input placeholder="GitHub App ID" value={appId} onChange={e => setAppId(e.target.value)} className="max-w-xs" /><Input placeholder="Private key path or value" value={privateKey} onChange={e => setPrivateKey(e.target.value)} className="max-w-sm" /><Button size="sm" onClick={saveConfig} disabled={saving || (!appId && !privateKey)}>{saving ? "Saving..." : "Save configuration"}</Button></div></>}
         {localConfigured && <><Separator /><div className="space-y-3 text-sm"><Row label="Mode" value={status?.mode} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">{status?.createsRemotePr ? "GitHub App publishing is enabled for PR drafts." : "Saved configuration exists, but PR publishing still needs valid GitHub App credentials."}</p></div></>}
-        {installUrl && <><Separator /><Button variant="outline" size="sm" asChild><a href={installUrl} target="_blank" rel="noopener noreferrer"><Globe className="h-4 w-4 mr-2" />Install GitHub App</a></Button></>}
+        {syncError && <p className="text-xs text-destructive">{syncError}</p>}
+        {(installUrl || localConfigured) && <><Separator /><div className="flex flex-wrap gap-2">
+          {installUrl && <Button variant="outline" size="sm" asChild><a href={installUrl} target="_blank" rel="noopener noreferrer"><Globe className="h-4 w-4 mr-2" />Install GitHub App</a></Button>}
+          {localConfigured && <Button variant="outline" size="sm" onClick={syncGithubApp} disabled={syncing}><RefreshCw className={`h-4 w-4 mr-2 ${syncing ? "animate-spin" : ""}`} />{syncing ? "Syncing..." : "Sync / relink installed repositories"}</Button>}
+        </div></>}
       </CardContent></Card>
   </div>;
 }

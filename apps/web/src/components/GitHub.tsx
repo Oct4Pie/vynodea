@@ -156,7 +156,7 @@ export function GitHub() {
             {status?.appConfigured && (
               <Button variant="outline" size="sm" onClick={syncGithubApp} disabled={syncing}>
                 <RefreshCw className={`h-4 w-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
-                {syncing ? "Syncing..." : "Sync installed repositories"}
+                {syncing ? "Syncing..." : "Sync / relink installed repositories"}
               </Button>
             )}
             <Button variant="outline" size="sm" onClick={() => window.location.hash = "settings/github"}>

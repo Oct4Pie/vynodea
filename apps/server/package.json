@@ -25,7 +25,9 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && mkdir -p web && cp ../web/dist/index.html web/ && cp -r ../web/dist/assets web/",
+    "build": "pnpm build:ts && pnpm --filter @vynodea/web build && pnpm build:web",
+    "build:ts": "tsc -p tsconfig.json",
+    "build:web": "node ../../scripts/copy-server-web.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "clean": "rm -rf dist web 2>/dev/null; rm -f *.tsbuildinfo 2>/dev/null; true",
     "prepublishOnly": "pnpm run clean && pnpm run build"
