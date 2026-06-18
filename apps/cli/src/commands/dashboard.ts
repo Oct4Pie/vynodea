@@ -46,6 +46,7 @@ export function registerDashboardCommands(program: Command): void {
         ["GitHub automation", "vynodea github ..."],
         ["Secrets", "vynodea secrets ..."],
         ["Templates", "vynodea template ..."],
+        ["User-owned Cloudflare", "vynodea expose cloudflare --project-local ..."],
         ["MCP stdio", "vynodea mcp --stdio"]
       ]);
       print("");

@@ -3,6 +3,7 @@ dist/
 /web/
 apps/server/web/
 .vynodea/
+.cloudflared/
 .runtime/
 .DS_Store
 *.log

@@ -39,6 +39,8 @@ node apps/cli/dist/index.js start --cloud
 
 `login --cloud` opens Vynodea Cloud in the browser and configures this machine. `start --cloud` starts the local runtime, connects the stable public runtime URL, and starts the local dashboard.
 
+This hosted flow does not create a named Cloudflare Tunnel or DNS record in the Vynodea Cloud account. It reserves a stable `*-rt.vynodea.dev` Worker-dispatched URL and registers the current local Quick Tunnel target when you start the connector, so Cloudflare's named-tunnel account quota does not block `login --cloud`.
+
 The dashboard shows client-specific setup cards for Claude, ChatGPT, Cursor, Gemini CLI, and stdio clients, so the normal flow is copy-from-UI rather than assemble-from-docs.
 
 Open the local dashboard:
@@ -63,6 +65,29 @@ node apps/cli/dist/index.js start --open-dashboard
 ```
 
 The dashboard runs on loopback by default and is the preferred place to create workspaces, connect GitHub, view logs, review changes, approve sensitive actions, and publish draft PRs.
+
+## User-Owned Cloudflare Mode
+
+For a durable custom domain, use your own Cloudflare account and let Vynodea create a project-local named tunnel:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --hostname runtime.example.com \
+  --project-local \
+  --bootstrap-secret change-me
+```
+
+Named tunnels count against the Cloudflare account that owns them. If that account is full, `cloudflared tunnel login` can still refresh the local origin certificate, then you can retry with opt-in cleanup for old inactive Vynodea-created tunnels:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --hostname runtime.example.com \
+  --project-local \
+  --bootstrap-secret change-me \
+  --prune-stale
+```
+
+Vynodea only prunes inactive tunnels whose names start with `vynodea-`; arbitrary Cloudflare tunnels are left alone.
 
 ## GitHub
 

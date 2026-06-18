@@ -87,6 +87,8 @@ export interface ProjectCloudflareBootstrapOptions {
   cwd?: string;
   tunnelName?: string;
   overwriteDns?: boolean;
+  pruneStale?: boolean;
+  pruneStaleDays?: number;
 }
 
 export class ConnectorTokenRejectedError extends Error {
@@ -106,6 +108,26 @@ interface ProjectCloudflareMetadata {
   credentialsFile: string;
   certPath: string;
 }
+
+export interface CloudflareTunnelPruneResult {
+  inspected: number;
+  deleted: Array<{ id?: string; name: string; lastUsedAt?: string }>;
+  skipped: Array<{ id?: string; name: string; reason: string }>;
+}
+
+interface CloudflaredTunnelListItem {
+  id?: string;
+  name: string;
+  createdAt?: string;
+  deletedAt?: string;
+  connsActiveAt?: string;
+  connsInactiveAt?: string;
+  status?: string;
+  connections: unknown[];
+}
+
+const VYNODEA_TUNNEL_NAME_PREFIX = "vynodea-";
+const DEFAULT_PRUNE_STALE_DAYS = 30;
 
 export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): ResolvedCloudflareExposeOptions {
   const quick = input.quick === true;
@@ -201,7 +223,8 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
 }
 
 export function deriveProjectTunnelName(cwd: string): string {
-  const base = path.basename(cwd).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "vynodea";
+  const label = path.basename(cwd).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "") || "runtime";
+  const base = label.startsWith(VYNODEA_TUNNEL_NAME_PREFIX) ? label : `${VYNODEA_TUNNEL_NAME_PREFIX}${label}`;
   const suffix = createHash("sha1").update(path.resolve(cwd)).digest("hex").slice(0, 8);
   return `${base}-${suffix}`;
 }
@@ -476,11 +499,23 @@ export async function bootstrapProjectCloudflare(input: ProjectCloudflareBootstr
   }
 
   if (!(await fileExists(project.credentialsFile))) {
-    await runCloudflaredCommand({
-      bin: cloudflaredBin,
-      args: ["tunnel", "--origincert", project.certPath, "create", tunnelName, "--cred-file", project.credentialsFile],
-      stdio: "inherit"
-    });
+    if (input.pruneStale) {
+      const pruneResult = await pruneStaleVynodeaCloudflareTunnels({
+        cloudflaredBin,
+        certPath: project.certPath,
+        staleDays: input.pruneStaleDays ?? DEFAULT_PRUNE_STALE_DAYS
+      });
+      writePruneSummary(pruneResult, input.pruneStaleDays ?? DEFAULT_PRUNE_STALE_DAYS);
+    }
+    try {
+      await runCloudflaredCommand({
+        bin: cloudflaredBin,
+        args: ["tunnel", "--origincert", project.certPath, "create", tunnelName, "--cred-file", project.credentialsFile],
+        stdio: "inherit"
+      });
+    } catch (error) {
+      throw new Error(projectTunnelCreateErrorMessage(error, input.pruneStaleDays ?? DEFAULT_PRUNE_STALE_DAYS));
+    }
   }
 
   const tunnelId = await readTunnelId(project.credentialsFile);
@@ -546,6 +581,53 @@ export async function bootstrapProjectCloudflare(input: ProjectCloudflareBootstr
     configPath: project.configPath,
     cwd
   };
+}
+
+export async function pruneStaleVynodeaCloudflareTunnels(input: {
+  cloudflaredBin?: string;
+  certPath: string;
+  staleDays?: number;
+  now?: Date;
+}): Promise<CloudflareTunnelPruneResult> {
+  const staleDays = input.staleDays ?? DEFAULT_PRUNE_STALE_DAYS;
+  if (!Number.isInteger(staleDays) || staleDays < 1) {
+    throw new Error("--prune-stale-days must be a positive integer.");
+  }
+  const cloudflaredBin = input.cloudflaredBin ?? "cloudflared";
+  const tunnels = await listCloudflaredTunnels({
+    cloudflaredBin,
+    certPath: input.certPath,
+    namePrefix: VYNODEA_TUNNEL_NAME_PREFIX
+  });
+  const cutoff = (input.now ?? new Date()).getTime() - staleDays * 24 * 60 * 60 * 1000;
+  const result: CloudflareTunnelPruneResult = { inspected: tunnels.length, deleted: [], skipped: [] };
+  for (const tunnel of tunnels) {
+    const lastUsed = tunnelLastUsedAt(tunnel);
+    if (isDeletedTunnel(tunnel)) {
+      result.skipped.push({ id: tunnel.id, name: tunnel.name, reason: "already deleted" });
+      continue;
+    }
+    if (isActiveTunnel(tunnel)) {
+      result.skipped.push({ id: tunnel.id, name: tunnel.name, reason: "active connections" });
+      continue;
+    }
+    if (!lastUsed) {
+      result.skipped.push({ id: tunnel.id, name: tunnel.name, reason: "missing age metadata" });
+      continue;
+    }
+    if (lastUsed.getTime() > cutoff) {
+      result.skipped.push({ id: tunnel.id, name: tunnel.name, reason: `inactive for less than ${staleDays} days` });
+      continue;
+    }
+    const target = tunnel.id ?? tunnel.name;
+    await runCloudflaredCommand({
+      bin: cloudflaredBin,
+      args: ["tunnel", "--origincert", input.certPath, "delete", target],
+      stdio: "pipe"
+    });
+    result.deleted.push({ id: tunnel.id, name: tunnel.name, lastUsedAt: lastUsed.toISOString() });
+  }
+  return result;
 }
 
 async function resolveEffectiveCloudflareExposeOptions(input: ResolvedCloudflareExposeOptions): Promise<ResolvedCloudflareExposeOptions> {
@@ -664,6 +746,45 @@ async function runCloudflaredCommand(input: { bin: string; args: string[]; stdio
   }
 }
 
+async function listCloudflaredTunnels(input: { cloudflaredBin: string; certPath: string; namePrefix: string }): Promise<CloudflaredTunnelListItem[]> {
+  const result = await execa(input.cloudflaredBin, ["tunnel", "--origincert", input.certPath, "list", "--output", "json", "--name-prefix", input.namePrefix], {
+    reject: false
+  });
+  if (result.exitCode !== 0) {
+    throw new Error(`cloudflared tunnel list failed: ${(result.stderr || result.shortMessage || "command failed").trim()}`);
+  }
+  return parseCloudflaredTunnelList(result.stdout);
+}
+
+function parseCloudflaredTunnelList(raw: string): CloudflaredTunnelListItem[] {
+  const parsed = parseJson(raw || "[]");
+  if (!Array.isArray(parsed)) throw new Error("cloudflared tunnel list did not return a JSON array.");
+  const tunnels: CloudflaredTunnelListItem[] = [];
+  for (const item of parsed) {
+    const name = stringField(item, "name") ?? stringField(item, "Name");
+    if (!name) continue;
+    const rawConnections = objectField(item, "connections");
+    const tunnel: CloudflaredTunnelListItem = {
+      name,
+      connections: Array.isArray(rawConnections) ? rawConnections : []
+    };
+    const id = stringField(item, "id") ?? stringField(item, "ID") ?? stringField(item, "uuid");
+    const createdAt = stringField(item, "created_at") ?? stringField(item, "createdAt");
+    const deletedAt = stringField(item, "deleted_at") ?? stringField(item, "deletedAt");
+    const connsActiveAt = stringField(item, "conns_active_at") ?? stringField(item, "connsActiveAt");
+    const connsInactiveAt = stringField(item, "conns_inactive_at") ?? stringField(item, "connsInactiveAt");
+    const status = stringField(item, "status") ?? stringField(item, "Status");
+    if (id) tunnel.id = id;
+    if (createdAt) tunnel.createdAt = createdAt;
+    if (deletedAt) tunnel.deletedAt = deletedAt;
+    if (connsActiveAt) tunnel.connsActiveAt = connsActiveAt;
+    if (connsInactiveAt) tunnel.connsInactiveAt = connsInactiveAt;
+    if (status) tunnel.status = status;
+    tunnels.push(tunnel);
+  }
+  return tunnels;
+}
+
 async function readTunnelId(credentialsFile: string): Promise<string | undefined> {
   const raw = await fs.readFile(credentialsFile, "utf8");
   return stringField(parseJson(raw), "TunnelID");
@@ -754,6 +875,48 @@ function objectField(input: unknown, key: string): unknown {
 
 function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
+}
+
+function writePruneSummary(result: CloudflareTunnelPruneResult, staleDays: number): void {
+  if (result.deleted.length === 0) {
+    process.stderr.write(`No inactive Vynodea Cloudflare tunnels older than ${staleDays} days were pruned.\n`);
+    return;
+  }
+  const names = result.deleted.map((tunnel) => tunnel.name).join(", ");
+  process.stderr.write(`Pruned ${result.deleted.length} inactive Vynodea Cloudflare tunnel(s): ${names}\n`);
+}
+
+function projectTunnelCreateErrorMessage(error: unknown, staleDays: number): string {
+  const original = error instanceof Error ? error.message : String(error);
+  const quotaHint = /quota|limit|maximum|exceeded|1000|too many/iu.test(original)
+    ? "Cloudflare appears to be refusing the new named tunnel because the account quota may be full."
+    : "Cloudflare refused to create the named tunnel.";
+  return [
+    quotaHint,
+    "The browser login/origin certificate step is still usable without tunnel quota; only named tunnel creation consumes a slot.",
+    `Retry with --prune-stale to remove inactive Vynodea-created tunnels older than ${staleDays} days, or use --prune-stale-days <days> to choose a different cutoff.`,
+    "Manual recovery: run `cloudflared tunnel list`, then `cloudflared tunnel delete <NAME or UUID>` for tunnels you no longer use.",
+    `Original error: ${original}`
+  ].join("\n");
+}
+
+function isDeletedTunnel(tunnel: CloudflaredTunnelListItem): boolean {
+  return Boolean(tunnel.deletedAt) || tunnel.status?.toLowerCase() === "deleted";
+}
+
+function isActiveTunnel(tunnel: CloudflaredTunnelListItem): boolean {
+  const status = tunnel.status?.toLowerCase();
+  return tunnel.connections.length > 0 || status === "healthy" || status === "degraded";
+}
+
+function tunnelLastUsedAt(tunnel: CloudflaredTunnelListItem): Date | undefined {
+  return parseOptionalDate(tunnel.connsInactiveAt) ?? parseOptionalDate(tunnel.connsActiveAt) ?? parseOptionalDate(tunnel.createdAt);
+}
+
+function parseOptionalDate(value: string | undefined): Date | undefined {
+  if (!value) return undefined;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
 }
 
 function normalizePublicUrl(value?: string): string {

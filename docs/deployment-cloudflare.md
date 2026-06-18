@@ -22,6 +22,8 @@ User-owned mode:
 
 The hosted path does not create per-runtime DNS records and does not allocate one named Cloudflare Tunnel per runtime in Vynodea's account. It still needs the normal Cloudflare prerequisite for Worker routes: proxied DNS records for the hostnames that should invoke the Worker.
 
+Cloudflare's named-tunnel account quota applies to registered `cloudflared` tunnel objects, not to Vynodea's hosted runtime URL reservations. `vynodea login --cloud` and `vynodea start --cloud` therefore remain available even if a Cloudflare account has exhausted its named-tunnel quota. The hosted connector uses the stable Worker-dispatched `https://<slug>-rt.vynodea.dev` URL plus the current local Quick Tunnel target.
+
 Create these once in the `vynodea.dev` zone:
 
 ```txt
@@ -113,6 +115,20 @@ That command:
 - stores Cloudflare files in `$PWD/.cloudflared/`
 - provisions the user-owned DNS route
 - starts `cloudflared`
+
+This mode consumes one named Cloudflare Tunnel slot in the user's Cloudflare account. The project-local metadata is reused on later runs, so restarting the same project does not create another named tunnel.
+
+If the account is at the named-tunnel quota, the browser login/origin-certificate step can still complete. Retry with `--prune-stale` to delete inactive Vynodea-created tunnels whose names start with `vynodea-` before creating the new project tunnel:
+
+```bash
+node apps/cli/dist/index.js expose cloudflare \
+  --hostname runtime.example.com \
+  --project-local \
+  --bootstrap-secret change-me \
+  --prune-stale
+```
+
+By default pruning only removes inactive Vynodea tunnels older than 30 days. Use `--prune-stale-days <days>` for a different cutoff. Vynodea does not prune arbitrary Cloudflare tunnels; delete those manually with `cloudflared tunnel list` and `cloudflared tunnel delete <NAME or UUID>` or in the Cloudflare dashboard.
 
 Use `--auth central --central-issuer https://vynodea.dev` only when that runtime hostname is intentionally registered in the hosted control plane. Otherwise local OAuth is the correct self-owned default.
 
@@ -216,6 +232,7 @@ pnpm smoke
 
 - Hosted default URLs are stable at `https://<slug>-rt.vynodea.dev`.
 - Hosted connector targets are ephemeral and refreshed by `vynodea start --cloud`.
+- Hosted Cloud login does not allocate named tunnels; user-owned project-local mode does.
 - Connector tokens remain valid until explicit rotation; viewing setup commands should not break an existing machine.
 - Keep the runtime itself bound to loopback. Let Cloudflare handle public ingress.
 - Treat connector tokens, tunnel tokens, and local OAuth bootstrap secrets as sensitive.

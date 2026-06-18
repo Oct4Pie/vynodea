@@ -17,6 +17,7 @@ import { connectRemote, loadConnectionProfile, startProxy } from "../proxy.js";
 import {
   hiddenOption,
   parsePortOption,
+  parsePositiveIntegerOption,
   parseRequiredPortOption,
   closeHandles,
   waitForShutdown,
@@ -475,6 +476,8 @@ export function registerCloudCommands(program: Command): void {
     .option("--project-local", "Create and reuse a project-local .cloudflared/ setup under the current working directory")
     .option("--tunnel-name <name>", "Tunnel name to use when bootstrapping project-local Cloudflare config")
     .option("--overwrite-dns", "Overwrite the Cloudflare DNS route during project-local bootstrap")
+    .option("--prune-stale", "Before creating a project-local tunnel, delete inactive Vynodea Cloudflare tunnels from this account")
+    .option("--prune-stale-days <days>", "Only prune inactive Vynodea tunnels older than this many days", "30")
     .option("--config-path <path>", "Existing cloudflared config file to run instead of generating one")
     .option("--credentials-file <path>", "Locally-managed Cloudflare Tunnel credentials JSON path")
     .option("--public-url <url>", "Public runtime origin. Defaults to https://<hostname>")
@@ -499,6 +502,8 @@ export function registerCloudCommands(program: Command): void {
         projectLocal?: boolean;
         tunnelName?: string;
         overwriteDns?: boolean;
+        pruneStale?: boolean;
+        pruneStaleDays: string;
         configPath?: string;
         credentialsFile?: string;
         publicUrl?: string;
@@ -518,6 +523,9 @@ export function registerCloudCommands(program: Command): void {
         if (options.projectLocal && !options.hostname) {
           throw new Error("Project-local Cloudflare bootstrap requires --hostname.");
         }
+        if (!options.projectLocal && options.pruneStale) {
+          throw new Error("--prune-stale is only supported with --project-local.");
+        }
         const exposureOptions = options.projectLocal
           ? await bootstrapProjectCloudflare({
               hostname: options.hostname!,
@@ -533,7 +541,9 @@ export function registerCloudCommands(program: Command): void {
               logLevel: options.logLevel,
               noAutoupdate: !options.autoupdate,
               tunnelName: options.tunnelName,
-              overwriteDns: options.overwriteDns
+              overwriteDns: options.overwriteDns,
+              pruneStale: options.pruneStale,
+              pruneStaleDays: parsePositiveIntegerOption(options.pruneStaleDays, "--prune-stale-days")
             })
           : {
               quick: options.quick,

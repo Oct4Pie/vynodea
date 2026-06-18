@@ -13,6 +13,7 @@ import {
   deriveProjectTunnelName,
   extractQuickTunnelUrl,
   planProjectCloudflarePaths,
+  pruneStaleVynodeaCloudflareTunnels,
   resolveCloudflareExposeOptions,
   startCloudflareExposure
 } from "../apps/cli/dist/cloudflare.js";
@@ -394,6 +395,74 @@ test("project-local tunnel name is stable for a given working directory", () => 
   const cwd = "/tmp/work/demo-app";
   assert.equal(deriveProjectTunnelName(cwd), deriveProjectTunnelName(cwd));
   assert.notEqual(deriveProjectTunnelName(cwd), deriveProjectTunnelName("/tmp/work/another-app"));
+  assert.match(deriveProjectTunnelName(cwd), /^vynodea-demo-app-[a-f0-9]{8}$/u);
+});
+
+test("Cloudflare prune deletes only stale inactive Vynodea tunnels", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-prune-cloudflared-"));
+  const callsPath = path.join(dir, "calls.jsonl");
+  const cloudflaredBin = path.join(dir, "cloudflared");
+  const tunnels = [
+    {
+      id: "tun_stale",
+      name: "vynodea-old-runtime",
+      created_at: "2026-01-01T00:00:00Z",
+      conns_inactive_at: "2026-01-02T00:00:00Z",
+      connections: []
+    },
+    {
+      id: "tun_active",
+      name: "vynodea-active-runtime",
+      created_at: "2026-01-01T00:00:00Z",
+      status: "healthy",
+      connections: [{ id: "conn_1" }]
+    },
+    {
+      id: "tun_fresh",
+      name: "vynodea-fresh-runtime",
+      created_at: "2026-06-15T00:00:00Z",
+      connections: []
+    }
+  ];
+  await fs.writeFile(
+    cloudflaredBin,
+    `#!/usr/bin/env node
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(callsPath)}, JSON.stringify(args) + "\\n");
+if (args.includes("--version")) {
+  console.log("cloudflared version fake");
+  process.exit(0);
+}
+if (args.includes("list")) {
+  console.log(${JSON.stringify(JSON.stringify(tunnels))});
+  process.exit(0);
+}
+if (args.includes("delete")) {
+  process.exit(0);
+}
+process.exit(1);
+`,
+    { mode: 0o755 }
+  );
+  try {
+    const result = await pruneStaleVynodeaCloudflareTunnels({
+      cloudflaredBin,
+      certPath: "/tmp/cert.pem",
+      staleDays: 30,
+      now: new Date("2026-06-17T00:00:00Z")
+    });
+    assert.equal(result.inspected, 3);
+    assert.deepEqual(result.deleted.map((tunnel) => tunnel.name), ["vynodea-old-runtime"]);
+    assert.deepEqual(
+      result.skipped.map((tunnel) => tunnel.reason).sort(),
+      ["active connections", "inactive for less than 30 days"]
+    );
+    const calls = (await fs.readFile(callsPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    assert.deepEqual(calls.at(-1), ["tunnel", "--origincert", "/tmp/cert.pem", "delete", "tun_stale"]);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("Cloudflare quick mode extracts the random trycloudflare URL from logs", () => {

@@ -35,6 +35,12 @@ The first record lets `vynodea.dev/*` reach the control-plane Worker. The wildca
 
 User-owned Cloudflare tunnels are still supported through CLI project-local, generated-config, and existing-config modes. Those modes are for custom domains or teams that want tunnel credentials and DNS in their own Cloudflare account.
 
+Quota behavior:
+
+- Hosted control-plane login and runtime reservation do not consume named Cloudflare Tunnel quota.
+- The local hosted connector uses a Quick Tunnel target and registers that target with the Worker dispatch layer.
+- User-owned project-local mode consumes named-tunnel quota in the user's own Cloudflare account, reuses the project metadata on later runs, and supports opt-in pruning of inactive Vynodea-created tunnels.
+
 ## Packages
 
 ```bash
