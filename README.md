@@ -98,7 +98,7 @@ The default path is the central Vynodea GitHub App.
 3. Connect Vynodea Cloud if this machine is not connected yet.
 4. Open the Vynodea GitHub App and choose repositories.
 
-Repositories appear in the dashboard automatically after the app is installed. Custom/self-hosted GitHub Apps are supported from Settings > GitHub; the GitHub screen links there with Configure.
+Repositories appear in the dashboard automatically after the app is installed. If GitHub shows Configure because the app is already installed, paste that installation URL or its numeric installation ID into the GitHub screen to link it to this Vynodea account after GitHub user verification. Custom/self-hosted GitHub Apps are supported from Settings > GitHub; the GitHub screen links there with Configure.
 
 ## CLI Shape
 

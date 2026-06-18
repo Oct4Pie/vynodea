@@ -28,6 +28,8 @@ interface Env {
   CENTRAL_OAUTH_REFRESH_TOKEN_TTL_SECONDS?: string;
   VYNODEA_GITHUB_APP_ID?: string;
   VYNODEA_GITHUB_APP_SLUG?: string;
+  VYNODEA_GITHUB_APP_CLIENT_ID?: string;
+  VYNODEA_GITHUB_APP_CLIENT_SECRET?: string;
   VYNODEA_GITHUB_APP_PRIVATE_KEY?: string;
   VYNODEA_GITHUB_API_BASE_URL?: string;
   VYNODEA_GITHUB_WEB_BASE_URL?: string;
@@ -121,6 +123,8 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     githubApp: {
       centralAppId: env.VYNODEA_GITHUB_APP_ID,
       centralAppSlug: env.VYNODEA_GITHUB_APP_SLUG,
+      centralAppClientId: env.VYNODEA_GITHUB_APP_CLIENT_ID,
+      centralAppClientSecret: env.VYNODEA_GITHUB_APP_CLIENT_SECRET,
       centralAppPrivateKey: normalizePrivateKey(env.VYNODEA_GITHUB_APP_PRIVATE_KEY),
       apiBaseUrl: (env.VYNODEA_GITHUB_API_BASE_URL ?? "https://api.github.com").replace(/\/$/, ""),
       webBaseUrl: (env.VYNODEA_GITHUB_WEB_BASE_URL ?? "https://github.com").replace(/\/$/, ""),

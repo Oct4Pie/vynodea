@@ -284,10 +284,26 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
         state: c.req.query("state")
       });
     })
+    .get("/api/github/link/start", async (c) => {
+      if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
+      const user = await requireUser(c, deps);
+      return deps.github.startLinkExisting(user.id, {
+        installationId: c.req.query("installationId") ?? c.req.query("installation_id"),
+        returnTo: c.req.query("returnTo") ?? "/"
+      });
+    })
+    .get("/api/github/link/callback", async (c) => {
+      if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
+      const user = await requireUser(c, deps);
+      return deps.github.completeLinkExisting(user.id, {
+        code: c.req.query("code"),
+        state: c.req.query("state")
+      });
+    })
     .post("/api/github/installations/:installationId/sync", async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
       const user = await requireUser(c, deps);
-      return c.json(await deps.github.syncInstallation(user.id, c.req.param("installationId")));
+      return c.json(await deps.github.resyncInstallation(user.id, c.req.param("installationId")));
     })
     .get("/api/connectors/:slug/github/repositories", async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");

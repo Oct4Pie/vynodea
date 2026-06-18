@@ -220,15 +220,17 @@ Configure the official app in the Worker with:
 {
   "vars": {
     "VYNODEA_GITHUB_APP_ID": "...",
-    "VYNODEA_GITHUB_APP_SLUG": "vynodea"
+    "VYNODEA_GITHUB_APP_SLUG": "vynodea",
+    "VYNODEA_GITHUB_APP_CLIENT_ID": "Iv1..."
   }
 }
 ```
 
-Set the private key as a Worker secret:
+Set the private key and client secret as Worker secrets:
 
 ```bash
 pnpm --filter @vynodea/control-plane exec wrangler secret put VYNODEA_GITHUB_APP_PRIVATE_KEY
+pnpm --filter @vynodea/control-plane exec wrangler secret put VYNODEA_GITHUB_APP_CLIENT_SECRET
 ```
 
 The GitHub App setup URL should be:
@@ -236,6 +238,8 @@ The GitHub App setup URL should be:
 ```txt
 https://vynodea.dev/api/github/install/callback
 ```
+
+If GitHub shows **Configure** because the app is already installed, paste the installation configuration URL or numeric installation ID into the GitHub screen. Vynodea sends the user through the GitHub App OAuth flow, verifies that `/user/installations` includes that installation, and only then syncs repositories.
 
 ## Runtime Connector Flow
 
@@ -304,6 +308,8 @@ POST /api/connectors/:slug/target
 GET  /api/github/status
 GET  /api/github/install/start
 GET  /api/github/install/callback
+GET  /api/github/link/start
+GET  /api/github/link/callback
 POST /api/github/installations/:installationId/sync
 GET  /api/connectors/:slug/github/repositories
 POST /api/connectors/:slug/github/installations/:installationId/access-token

@@ -628,6 +628,93 @@ test("central GitHub App install syncs repositories and serves connector-scoped 
   }
 });
 
+test("central GitHub App links an existing installation through verified GitHub user access", async () => {
+  const github = await startFakeGithubApi();
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-github-link-"));
+  const port = await freePort();
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs1", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" }
+  });
+  const config = {
+    ...configFor(dataDir, port),
+    auth: {
+      ...configFor(dataDir, port).auth,
+      mode: "mock"
+    },
+    githubApp: {
+      apiBaseUrl: github.url,
+      webBaseUrl: github.url,
+      customAppMode: "local-only",
+      centralAppId: "12345",
+      centralAppSlug: "vynodea",
+      centralAppClientId: "github-app-client",
+      centralAppClientSecret: "github-app-secret"
+    }
+  };
+  config.githubApp.centralAppPrivateKey = privateKey;
+  const handle = await startControlPlaneServer({ config });
+  try {
+    const cookie = await fetch(`${handle.url}/api/auth/mock-login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "GitHub Link User" })
+    }).then((response) => {
+      assert.equal(response.status, 200);
+      const setCookie = response.headers.get("set-cookie");
+      assert.ok(setCookie);
+      return setCookie;
+    });
+
+    const status = await fetch(`${handle.url}/api/github/status`, { headers: { cookie } }).then((response) => response.json());
+    assert.equal(status.central.userVerificationConfigured, true);
+    assert.equal(status.central.linkExistingUrl, `${handle.url}/api/github/link/start`);
+
+    const unlinkedSync = await fetch(`${handle.url}/api/github/installations/123/sync`, {
+      method: "POST",
+      headers: { cookie }
+    });
+    assert.equal(unlinkedSync.status, 404);
+
+    const start = await fetch(
+      `${handle.url}/api/github/link/start?installationId=${encodeURIComponent("https://github.com/settings/installations/123")}&returnTo=${encodeURIComponent("/#/github")}`,
+      { headers: { cookie }, redirect: "manual" }
+    );
+    assert.equal(start.status, 302);
+    const authorizeLocation = new URL(start.headers.get("location"));
+    assert.equal(authorizeLocation.origin + authorizeLocation.pathname, `${github.url}/login/oauth/authorize`);
+    assert.equal(authorizeLocation.searchParams.get("client_id"), "github-app-client");
+    const state = authorizeLocation.searchParams.get("state");
+    assert.ok(state);
+
+    const callback = await fetch(`${handle.url}/api/github/link/callback?code=link-code&state=${encodeURIComponent(state)}`, {
+      headers: { cookie },
+      redirect: "manual"
+    });
+    assert.equal(callback.status, 302);
+    assert.equal(new URL(callback.headers.get("location")).searchParams.get("github"), "connected");
+
+    const synced = await fetch(`${handle.url}/api/github/status`, { headers: { cookie } }).then((response) => response.json());
+    assert.equal(synced.connections.length, 1);
+    assert.equal(synced.connections[0].installationId, "123");
+    assert.deepEqual(
+      synced.repositories.map((repo) => repo.fullName).sort(),
+      ["octo-org/repo-private", "octo-org/repo-public"]
+    );
+
+    const tokenExchange = github.requests.find((request) => request.path === "/login/oauth/access_token");
+    assert.equal(tokenExchange.body.client_id, "github-app-client");
+    assert.equal(tokenExchange.body.client_secret, "github-app-secret");
+    const userInstallations = github.requests.find((request) => request.path === "/user/installations");
+    assert.equal(userInstallations.authorization, "Bearer user-access-token");
+  } finally {
+    await handle.close();
+    await github.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("control plane reserves multiple hosted slugs without allocating per-runtime Cloudflare tunnels", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-slugs-"));
   const port = await freePort();
@@ -924,6 +1011,21 @@ function startFakeGithubApi() {
     const body = await readJson(req);
     const url = new URL(req.url, "http://127.0.0.1");
     requests.push({ method: req.method, path: url.pathname, query: url.search, body, authorization: req.headers.authorization });
+    if (req.method === "POST" && url.pathname === "/login/oauth/access_token") {
+      sendJson(res, 200, {
+        access_token: body.code === "link-code" ? "user-access-token" : undefined,
+        error: body.code === "link-code" ? undefined : "bad_verification_code"
+      });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/user/installations") {
+      if (req.headers.authorization !== "Bearer user-access-token") {
+        sendJson(res, 401, { message: "bad credentials" });
+        return;
+      }
+      sendJson(res, 200, { installations: [{ id: 123 }] });
+      return;
+    }
     if (req.method === "GET" && url.pathname === "/app/installations/123") {
       sendJson(res, 200, {
         id: 123,
@@ -994,6 +1096,9 @@ async function readJson(req) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   const text = Buffer.concat(chunks).toString("utf8");
+  if (req.headers["content-type"]?.startsWith("application/x-www-form-urlencoded")) {
+    return Object.fromEntries(new URLSearchParams(text));
+  }
   return text ? JSON.parse(text) : {};
 }
 

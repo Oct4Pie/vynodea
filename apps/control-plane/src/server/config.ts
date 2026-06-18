@@ -52,6 +52,8 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
       customAppMode: parseCustomAppMode(process.env.VYNODEA_GITHUB_CUSTOM_APP_MODE ?? process.env.VYNODEA_GITHUB_APP_MODE ?? "local-only"),
       centralAppId: process.env.VYNODEA_GITHUB_APP_ID,
       centralAppSlug: process.env.VYNODEA_GITHUB_APP_SLUG,
+      centralAppClientId: process.env.VYNODEA_GITHUB_APP_CLIENT_ID,
+      centralAppClientSecret: process.env.VYNODEA_GITHUB_APP_CLIENT_SECRET,
       centralAppPrivateKey: normalizePrivateKey(process.env.VYNODEA_GITHUB_APP_PRIVATE_KEY)
     }
   };

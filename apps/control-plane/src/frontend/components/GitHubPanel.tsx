@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { RefreshCw, ExternalLink } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { RefreshCw, ExternalLink, Link2 } from "lucide-react";
 
 function GithubIcon({ className }: { className?: string }) {
   return (
@@ -27,6 +28,7 @@ export function GitHubPanel({ githubStatus, loading, error, onRetry, onSync, isS
   const connections = githubStatus?.connections ?? [];
   const repositories = githubStatus?.repositories ?? [];
   const installUrl = githubStatus?.central.installUrl ?? githubStatus?.central.appUrl;
+  const linkExistingUrl = githubStatus?.central.linkExistingUrl;
 
   return (
     <div className="space-y-6">
@@ -72,6 +74,7 @@ export function GitHubPanel({ githubStatus, loading, error, onRetry, onSync, isS
                 Install GitHub App
               </a>
             </Button>
+            {linkExistingUrl && <ExistingInstallationLink linkUrl={linkExistingUrl} />}
           </CardContent>
         </Card>
       ) : (
@@ -110,8 +113,54 @@ export function GitHubPanel({ githubStatus, loading, error, onRetry, onSync, isS
             </Card>
             );
           })}
+          {linkExistingUrl && (
+            <Card>
+              <CardContent className="p-4">
+                <ExistingInstallationLink linkUrl={linkExistingUrl} />
+              </CardContent>
+            </Card>
+          )}
         </div>
       )}
     </div>
+  );
+}
+
+function ExistingInstallationLink({ linkUrl }: { linkUrl: string }) {
+  const [value, setValue] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const installationInput = value.trim();
+    if (!installationInput) {
+      setError("Enter a GitHub installation URL or numeric installation ID.");
+      return;
+    }
+    const url = new URL(linkUrl, window.location.origin);
+    url.searchParams.set("installationId", installationInput);
+    url.searchParams.set("returnTo", "/#/github");
+    window.location.assign(url.href);
+  }
+
+  return (
+    <form className="mt-4 flex w-full max-w-xl flex-col gap-2 sm:flex-row sm:items-start" onSubmit={submit}>
+      <div className="min-w-0 flex-1">
+        <input
+          className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          placeholder="Installation URL or ID"
+          value={value}
+          onChange={(event) => {
+            setValue(event.target.value);
+            setError(null);
+          }}
+        />
+        {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
+      </div>
+      <Button type="submit" variant="outline" size="sm">
+        <Link2 className="h-4 w-4" />
+        Link existing
+      </Button>
+    </form>
   );
 }

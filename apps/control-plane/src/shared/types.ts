@@ -54,6 +54,8 @@ export interface ControlPlaneRuntimeConfig {
     centralAppId?: string;
     centralAppSlug?: string;
     centralAppPrivateKey?: string;
+    centralAppClientId?: string;
+    centralAppClientSecret?: string;
     apiBaseUrl: string;
     webBaseUrl: string;
     customAppMode: "disabled" | "local-only";
@@ -124,8 +126,10 @@ export interface GitHubAppStatus {
     configured: boolean;
     appSlug?: string;
     installUrl?: string;
+    linkExistingUrl?: string;
     appUrl?: string;
     setupCallbackUrl: string;
+    userVerificationConfigured: boolean;
   };
   custom: {
     enabled: boolean;

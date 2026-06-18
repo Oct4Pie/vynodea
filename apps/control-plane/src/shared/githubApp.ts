@@ -6,10 +6,15 @@ import { badRequest, HttpError, notFound } from "./controlPlane.js";
 import type { ControlPlaneRuntimeConfig, GitHubAppConnection, GitHubAppRepository, GitHubAppStatus } from "./types.js";
 
 const GITHUB_APP_INSTALL_STATE_PROVIDER = "github_app_install";
+const GITHUB_APP_LINK_STATE_PROVIDER = "github_app_link";
 
 interface GitHubInstallState {
   userId: string;
   returnTo: string;
+}
+
+interface GitHubLinkState extends GitHubInstallState {
+  installationId: string;
 }
 
 interface GitHubInstallationResponse {
@@ -43,6 +48,16 @@ interface GitHubTokenResponse {
   expires_at?: string;
 }
 
+interface GitHubOAuthTokenResponse {
+  access_token?: string;
+  error?: string;
+  error_description?: string;
+}
+
+interface GitHubUserInstallationResponse {
+  id?: number | string;
+}
+
 interface GitHubInstallationTokenRequestBody {
   repositories?: string[];
   permissions?: {
@@ -55,6 +70,12 @@ interface GitHubInstallationTokenRequestBody {
 const gitHubInstallStateSchema: z.ZodType<GitHubInstallState> = z.object({
   userId: z.string(),
   returnTo: z.string()
+});
+
+const gitHubLinkStateSchema: z.ZodType<GitHubLinkState> = z.object({
+  userId: z.string(),
+  returnTo: z.string(),
+  installationId: z.string()
 });
 
 const gitHubInstallationResponseSchema: z.ZodType<GitHubInstallationResponse> = z.object({
@@ -88,6 +109,20 @@ const gitHubTokenResponseSchema: z.ZodType<GitHubTokenResponse> = z.object({
   expires_at: z.string().optional()
 });
 
+const gitHubOAuthTokenResponseSchema: z.ZodType<GitHubOAuthTokenResponse> = z.object({
+  access_token: z.string().optional(),
+  error: z.string().optional(),
+  error_description: z.string().optional()
+});
+
+const gitHubUserInstallationResponseSchema: z.ZodType<GitHubUserInstallationResponse> = z.object({
+  id: z.union([z.number(), z.string()]).optional()
+});
+
+const gitHubUserInstallationsResponseSchema = z.object({
+  installations: z.array(gitHubUserInstallationResponseSchema).optional()
+});
+
 const gitHubRepositoriesResponseSchema = z.union([
   z.array(gitHubRepositoryResponseSchema),
   z.object({ repositories: z.array(gitHubRepositoryResponseSchema).optional() })
@@ -110,8 +145,10 @@ export class ControlPlaneGitHubAppService {
         configured: centralConfigured,
         appSlug: this.config.githubApp.centralAppSlug,
         installUrl: centralConfigured ? `${this.config.publicBaseUrl}/api/github/install/start` : undefined,
+        linkExistingUrl: centralConfigured && this.githubUserVerificationConfigured() ? `${this.config.publicBaseUrl}/api/github/link/start` : undefined,
         appUrl: centralConfigured ? `${this.config.githubApp.webBaseUrl}/apps/${this.config.githubApp.centralAppSlug}/installations/new` : undefined,
-        setupCallbackUrl: `${this.config.publicBaseUrl}/api/github/install/callback`
+        setupCallbackUrl: `${this.config.publicBaseUrl}/api/github/install/callback`,
+        userVerificationConfigured: this.githubUserVerificationConfigured()
       },
       custom: {
         enabled: customEnabled,
@@ -145,11 +182,8 @@ export class ControlPlaneGitHubAppService {
   async completeInstall(userId: string, input: { installationId?: string; setupAction?: string; state?: string }): Promise<Response> {
     const installationId = normalizeInstallationId(input.installationId);
     if (!input.state) {
-      await this.syncInstallation(userId, installationId, { setupAction: input.setupAction });
-      const destination = new URL("/", this.config.publicBaseUrl);
-      destination.searchParams.set("github", "connected");
-      destination.searchParams.set("installation", installationId);
-      return Response.redirect(destination.href, 302);
+      if (input.setupAction === "delete") return this.syncInstallationRedirect(userId, installationId, input.setupAction, "/");
+      return this.startLinkExisting(userId, { installationId, returnTo: "/" });
     }
     const oauthState = await this.repository.consumeOAuthState(input.state, GITHUB_APP_INSTALL_STATE_PROVIDER, new Date().toISOString());
     if (!oauthState) throw badRequest("GitHub App setup state expired. Start the install again from the dashboard.");
@@ -161,6 +195,55 @@ export class ControlPlaneGitHubAppService {
     destination.searchParams.set("github", "connected");
     destination.searchParams.set("installation", installationId);
     return Response.redirect(destination.href, 302);
+  }
+
+  async startLinkExisting(userId: string, input: { installationId?: string; returnTo?: string }): Promise<Response> {
+    const installationId = normalizeInstallationId(input.installationId);
+    const app = this.requireGitHubUserVerification();
+    const state = id("ghlink");
+    const now = new Date();
+    await this.repository.createOAuthState({
+      state,
+      provider: GITHUB_APP_LINK_STATE_PROVIDER,
+      returnTo: JSON.stringify({
+        userId,
+        installationId,
+        returnTo: safeReturnTo(input.returnTo) ?? "/"
+      } satisfies GitHubLinkState),
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + 10 * 60 * 1000).toISOString()
+    });
+    const url = new URL("/login/oauth/authorize", this.config.githubApp.webBaseUrl);
+    url.searchParams.set("client_id", app.clientId);
+    url.searchParams.set("redirect_uri", `${this.config.publicBaseUrl}/api/github/link/callback`);
+    url.searchParams.set("state", state);
+    return Response.redirect(url.href, 302);
+  }
+
+  async completeLinkExisting(userId: string, input: { code?: string; state?: string }): Promise<Response> {
+    const code = input.code?.trim();
+    if (!code) throw badRequest("GitHub authorization code is required.");
+    const stateId = input.state?.trim();
+    if (!stateId) throw badRequest("GitHub App link state is required.");
+    const oauthState = await this.repository.consumeOAuthState(stateId, GITHUB_APP_LINK_STATE_PROVIDER, new Date().toISOString());
+    if (!oauthState) throw badRequest("GitHub App link state expired. Start linking again from the dashboard.");
+    const state = parseLinkState(oauthState.returnTo);
+    if (state.userId !== userId) throw new HttpError(403, "GitHub App link state belongs to a different Vynodea account.");
+    const app = this.requireGitHubUserVerification();
+    const accessToken = await this.exchangeGitHubUserCode(app, code);
+    await this.verifyUserCanAccessInstallation(accessToken, state.installationId);
+    await this.syncInstallation(userId, state.installationId);
+    const destination = new URL(safeReturnTo(state.returnTo) ?? "/", this.config.publicBaseUrl);
+    destination.searchParams.set("github", "connected");
+    destination.searchParams.set("installation", state.installationId);
+    return Response.redirect(destination.href, 302);
+  }
+
+  async resyncInstallation(userId: string, installationId: string): Promise<{ connection: GitHubAppConnection; repositories: GitHubAppRepository[] }> {
+    const normalizedInstallationId = normalizeInstallationId(installationId);
+    const existing = await this.repository.findGithubAppConnectionForUser(userId, "vynodea", normalizedInstallationId);
+    if (!existing) throw notFound("GitHub App installation is not linked to this account yet.");
+    return this.syncInstallation(userId, normalizedInstallationId);
   }
 
   async syncInstallation(userId: string, installationId: string, options: { setupAction?: string } = {}): Promise<{ connection: GitHubAppConnection; repositories: GitHubAppRepository[] }> {
@@ -278,6 +361,74 @@ export class ControlPlaneGitHubAppService {
     return repositories;
   }
 
+  private async syncInstallationRedirect(userId: string, installationId: string, setupAction: string | undefined, returnTo: string): Promise<Response> {
+    const existing = await this.repository.findGithubAppConnectionForUser(userId, "vynodea", installationId);
+    if (!existing) throw notFound("GitHub App installation is not linked to this account yet.");
+    await this.syncInstallation(userId, installationId, { setupAction });
+    const destination = new URL(safeReturnTo(returnTo) ?? "/", this.config.publicBaseUrl);
+    destination.searchParams.set("github", "connected");
+    destination.searchParams.set("installation", installationId);
+    return Response.redirect(destination.href, 302);
+  }
+
+  private githubUserVerificationConfigured(): boolean {
+    return Boolean(this.config.githubApp.centralAppClientId && this.config.githubApp.centralAppClientSecret);
+  }
+
+  private requireGitHubUserVerification(): { clientId: string; clientSecret: string } {
+    const clientId = this.config.githubApp.centralAppClientId;
+    const clientSecret = this.config.githubApp.centralAppClientSecret;
+    if (!clientId || !clientSecret) {
+      throw new HttpError(
+        409,
+        "GitHub App user verification is not configured. Set VYNODEA_GITHUB_APP_CLIENT_ID and VYNODEA_GITHUB_APP_CLIENT_SECRET to link an existing installation."
+      );
+    }
+    return { clientId, clientSecret };
+  }
+
+  private async exchangeGitHubUserCode(app: { clientId: string; clientSecret: string }, code: string): Promise<string> {
+    const response = await fetch(new URL("/login/oauth/access_token", this.config.githubApp.webBaseUrl), {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/x-www-form-urlencoded",
+        "user-agent": "vynodea"
+      },
+      body: new URLSearchParams({
+        client_id: app.clientId,
+        client_secret: app.clientSecret,
+        code,
+        redirect_uri: `${this.config.publicBaseUrl}/api/github/link/callback`
+      })
+    });
+    const parsed = gitHubOAuthTokenResponseSchema.parse(await response.json());
+    if (!response.ok || !parsed.access_token) {
+      throw new HttpError(502, parsed.error_description || parsed.error || "GitHub App user authorization failed.");
+    }
+    return parsed.access_token;
+  }
+
+  private async verifyUserCanAccessInstallation(accessToken: string, installationId: string): Promise<void> {
+    let page = 1;
+    while (true) {
+      const response = await githubJson(
+        this.config.githubApp.apiBaseUrl,
+        `/user/installations?per_page=100&page=${page}`,
+        gitHubUserInstallationsResponseSchema,
+        {
+          method: "GET",
+          token: accessToken
+        }
+      );
+      const installations = response.installations ?? [];
+      if (installations.some((installation) => String(installation.id ?? "") === installationId)) return;
+      if (installations.length < 100) break;
+      page++;
+    }
+    throw new HttpError(403, "The authorized GitHub user cannot access that GitHub App installation.");
+  }
+
   private centralConfigured(): boolean {
     return Boolean(this.config.githubApp.centralAppId && this.config.githubApp.centralAppSlug && this.config.githubApp.centralAppPrivateKey);
   }
@@ -307,6 +458,15 @@ function parseInstallState(input: string): GitHubInstallState {
   throw badRequest("GitHub App setup state is invalid. Start the install again from the dashboard.");
 }
 
+function parseLinkState(input: string): GitHubLinkState {
+  try {
+    return gitHubLinkStateSchema.parse(JSON.parse(input));
+  } catch {
+    // fall through
+  }
+  throw badRequest("GitHub App link state is invalid. Start linking again from the dashboard.");
+}
+
 function safeReturnTo(input: string | undefined): string | undefined {
   if (!input || !input.startsWith("/") || input.startsWith("//")) return undefined;
   try {
@@ -318,9 +478,24 @@ function safeReturnTo(input: string | undefined): string | undefined {
 }
 
 function normalizeInstallationId(input: string | undefined): string {
-  const value = input?.trim();
+  const value = installationIdCandidate(input);
   if (!value || !/^[0-9]+$/u.test(value)) throw badRequest("GitHub App installation id is required.");
   return value;
+}
+
+function installationIdCandidate(input: string | undefined): string | undefined {
+  const value = input?.trim();
+  if (!value) return undefined;
+  if (/^[0-9]+$/u.test(value)) return value;
+  try {
+    const url = new URL(value);
+    const match = url.pathname.match(/(?:^|\/)installations\/([0-9]+)(?:$|\/)/u);
+    return match?.[1];
+  } catch {
+    const match = value.match(/(?:^|\/)installations\/([0-9]+)(?:$|[/?#])/u);
+    return match?.[1];
+  }
+  return undefined;
 }
 
 function normalizeFullName(input: string): string {
