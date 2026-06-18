@@ -653,10 +653,11 @@ export async function loadCloudProfileIfPresent(profileName?: string): Promise<A
   }
 }
 
-export async function shouldUseCloudGithub(options: { cloud?: boolean; selfHosted?: boolean; profile?: string }): Promise<boolean> {
-  if (options.cloud && options.selfHosted) throw new Error("Choose either --cloud or --self-hosted, not both.");
+export async function shouldUseCloudGithub(options: { cloud?: boolean; remote?: boolean; selfHosted?: boolean; profile?: string }): Promise<boolean> {
+  const wantsRemote = options.remote === true || options.cloud === true;
+  if (wantsRemote && options.selfHosted) throw new Error("Choose either --remote or --self-hosted, not both.");
   if (options.selfHosted) return false;
-  return options.cloud === true;
+  return wantsRemote;
 }
 
 export async function syncCloudGithubRepositories(profileName: string | undefined): Promise<void> {
@@ -711,7 +712,7 @@ export async function resolveGithubSource(controller: RuntimeController, repo: s
   const profile = await loadCloudProfile(profileName);
   const cloudRepos = await fetchCloudGithubRepositories(profile);
   const cloudRepo = cloudRepos.find((source) => source.fullName.toLowerCase() === repo.toLowerCase());
-  if (!cloudRepo) throw new Error(`The saved remote profile does not list ${repo}. Run vynodea github connect --cloud and install the app on that repo.`);
+  if (!cloudRepo) throw new Error(`The saved remote profile does not list ${repo}. Run vynodea github connect --remote and install the app on that repo.`);
   return controller.addGithubRepository({
     fullName: cloudRepo.fullName,
     cloneUrl: cloudRepo.cloneUrl,
