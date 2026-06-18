@@ -91,14 +91,15 @@ Vynodea only prunes inactive tunnels whose names start with `vynodea-`; arbitrar
 
 ## GitHub
 
-The default path is the central Vynodea GitHub App.
+The default path is a local GitHub App configured on this machine.
 
 1. Open the dashboard.
 2. Go to GitHub.
-3. Connect Vynodea Cloud if this machine is not connected yet.
-4. Open the Vynodea GitHub App and choose repositories.
+3. Configure the local GitHub App ID and private key in Settings > GitHub.
+4. Install the app on selected repositories in GitHub.
+5. Return to GitHub and sync installed repositories.
 
-Repositories appear in the dashboard automatically after the app is installed. If GitHub shows Configure because the app is already installed, paste that installation URL or its numeric installation ID into the GitHub screen to link it to this Vynodea account after GitHub user verification. Custom/self-hosted GitHub Apps are supported from Settings > GitHub; the GitHub screen links there with Configure.
+If GitHub shows Configure because the app is already installed, use Sync installed repositories in the local dashboard. Vynodea Remote is optional connection infrastructure for exposing the local runtime; it is not required for local GitHub App ownership or repository sync.
 
 ## CLI Shape
 
@@ -182,7 +183,7 @@ Tools publish structured MCP metadata and output schemas where supported, and th
 
 - Workspaces are isolated in Docker-backed project directories.
 - Prepared GitHub workspaces do not keep GitHub tokens or origin remotes.
-- GitHub PR publishing uses short-lived app tokens held by the runtime or Vynodea Cloud.
+- GitHub PR publishing uses short-lived app tokens held by the local runtime.
 - High-risk actions create approvals before they can run. Set the local approval password from Settings > Security in the local dashboard.
 - Secrets are stored as local sensitive state and are never returned raw by list/read APIs.
 - Hosted Vynodea runtime routes only proxy runtime MCP, OAuth metadata, and health paths, so quick tunnels are not general-purpose hosting endpoints.

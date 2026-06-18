@@ -355,7 +355,7 @@ export class RepoSourceManager {
       while (true) {
         const pageRepos = parseGithubRepositories(await this.controller.git.githubJson(
           appConfig.apiBaseUrl,
-          `/installations/${inst.id}/repositories?per_page=100&page=${page}`,
+          `/installation/repositories?per_page=100&page=${page}`,
           { method: "GET", token: instToken }
         ));
         if (!pageRepos?.length) break;
@@ -373,6 +373,22 @@ export class RepoSourceManager {
       }
     }
     return repos;
+  }
+
+  async syncGithubAppRepositories(): Promise<{ synced: number; repositories: GitHubRepoSource[] }> {
+    const repositories: GitHubRepoSource[] = [];
+    for (const repo of await this.listGithubAppRepositories()) {
+      repositories.push(
+        await this.addGithubRepository({
+          fullName: repo.fullName,
+          cloneUrl: repo.cloneUrl,
+          defaultBranch: repo.defaultBranch,
+          installationId: repo.installationId,
+          visibility: repo.private ? "private" : "public"
+        })
+      );
+    }
+    return { synced: repositories.length, repositories };
   }
 
   async removeGithubRepository(repoSourceId: string): Promise<void> {
@@ -468,8 +484,9 @@ function parseGithubInstallations(input: unknown): Array<{ id: number }> {
 }
 
 function parseGithubRepositories(input: unknown): Array<{ full_name: string; clone_url: string; default_branch: string; private: boolean }> {
-  if (!Array.isArray(input)) return [];
-  return input
+  const repositories = Array.isArray(input) ? input : objectField(input, "repositories");
+  if (!Array.isArray(repositories)) return [];
+  return repositories
     .map((item) => {
       const fullName = stringField(item, "full_name");
       const cloneUrl = stringField(item, "clone_url");

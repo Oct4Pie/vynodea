@@ -1301,6 +1301,38 @@ test("github repo source prepare does not persist half-created workspaces when p
   });
 });
 
+test("local GitHub App sync imports installed repositories with local credentials", async () => {
+  const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const api = await startFakeGithubApi();
+  try {
+    await withController(
+      async (controller) => {
+        const synced = await controller.syncGithubAppRepositories();
+        assert.equal(synced.synced, 2);
+        assert.deepEqual(
+          synced.repositories.map((repo) => ({ fullName: repo.fullName, installationId: repo.installationId, visibility: repo.visibility })).sort((left, right) => left.fullName.localeCompare(right.fullName)),
+          [
+            { fullName: "acme/app", installationId: "123", visibility: "private" },
+            { fullName: "acme/docs", installationId: "123", visibility: "public" }
+          ]
+        );
+
+        const resynced = await controller.syncGithubAppRepositories();
+        assert.equal(resynced.synced, 2);
+        assert.equal((await controller.listGithubRepositories()).length, 2);
+      },
+      {
+        githubAppId: "98765",
+        githubAppPrivateKey: privateKey,
+        githubApiBaseUrl: api.url,
+        githubWebBaseUrl: "https://github.test"
+      }
+    );
+  } finally {
+    await api.close();
+  }
+});
+
 test("github pr drafts publish through app-layer installation token and create a remote PR", async () => {
   const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
   const api = await startFakeGithubApi();
@@ -1558,10 +1590,36 @@ function startFakeGithubApi() {
   };
   const server = http.createServer(async (req, res) => {
     const body = await readJson(req);
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (req.method === "GET" && url.pathname === "/app/installations") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify([{ id: 123 }]));
+      return;
+    }
     if (req.method === "POST" && req.url === "/app/installations/123/access_tokens") {
       requests.tokens.push({ authorization: req.headers.authorization ?? "", body });
       res.writeHead(201, { "content-type": "application/json" });
       res.end(JSON.stringify({ token: "fake-installation-token", expires_at: new Date(Date.now() + 3600_000).toISOString() }));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/installation/repositories") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        repositories: [
+          {
+            full_name: "acme/app",
+            clone_url: "https://github.com/acme/app.git",
+            default_branch: "main",
+            private: true
+          },
+          {
+            full_name: "acme/docs",
+            clone_url: "https://github.com/acme/docs.git",
+            default_branch: "trunk",
+            private: false
+          }
+        ]
+      }));
       return;
     }
     if (req.method === "POST" && req.url === "/repos/acme/app/pulls") {

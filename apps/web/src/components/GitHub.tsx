@@ -9,15 +9,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { GithubIcon } from "@/components/icons";
 import { api, apiJson } from "@/lib/api";
-import type { GitHubStatus, GitHubRepo, CloudProfile } from "@/lib/api";
-
-type ConfiguredCloudProfile = Extract<CloudProfile, { configured: true }>;
+import type { GitHubStatus, GitHubRepo } from "@/lib/api";
 
 export function GitHub() {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
-  const [cloudProfile, setCloudProfile] = useState<ConfiguredCloudProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
   const [fullName, setFullName] = useState("");
@@ -33,10 +32,6 @@ export function GitHub() {
       setStatus(s);
       setRepos(r);
     } catch (e) { console.error("GitHub load error:", e); }
-    try {
-      const profile = await apiJson<CloudProfile>(api.api.cloud.profile.$get());
-      setCloudProfile(profile.configured ? profile : null);
-    } catch { setCloudProfile(null); }
     finally { setLoading(false); }
   }, []);
 
@@ -61,11 +56,24 @@ export function GitHub() {
     } catch { /* ignore */ }
   }
 
+  async function syncGithubApp() {
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      await apiJson<unknown>(api.api.github.sync.$post());
+      await load();
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   const filtered = repos.filter((r) =>
     r.fullName.toLowerCase().includes(search.toLowerCase())
   );
 
-  const installUrl = status?.installUrl || cloudProfile?.githubInstallUrl;
+  const installUrl = status?.installUrl;
 
   if (loading) {
     return (
@@ -135,13 +143,20 @@ export function GitHub() {
               <span className="font-medium">{status?.repoSources ?? 0}</span>
             </div>
           </div>
-          <div className="flex gap-2 mt-4">
+          {syncError && <p className="mt-4 text-xs text-destructive">{syncError}</p>}
+          <div className="flex flex-wrap gap-2 mt-4">
             {installUrl && (
               <Button variant="default" size="sm" asChild>
                 <a href={installUrl} target="_blank" rel="noopener noreferrer">
                   <ExternalLink className="h-4 w-4 mr-2" />
                   Install GitHub App
                 </a>
+              </Button>
+            )}
+            {status?.appConfigured && (
+              <Button variant="outline" size="sm" onClick={syncGithubApp} disabled={syncing}>
+                <RefreshCw className={`h-4 w-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
+                {syncing ? "Syncing..." : "Sync installed repositories"}
               </Button>
             )}
             <Button variant="outline" size="sm" onClick={() => window.location.hash = "settings/github"}>
@@ -151,39 +166,6 @@ export function GitHub() {
           </div>
         </CardContent>
       </Card>
-
-      {/* Cloud GitHub App (if available) */}
-      {cloudProfile?.githubConfigured && (
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-                  <Globe className="h-5 w-5 text-primary" />
-                </div>
-                <div>
-                  <CardTitle className="text-base">Cloud GitHub App</CardTitle>
-                  <CardDescription>
-                    Vynodea Cloud hosted GitHub integration for remote PR creation.
-                  </CardDescription>
-                </div>
-              </div>
-              <Badge variant="success" className="shrink-0">Available via Cloud</Badge>
-            </div>
-          </CardHeader>
-          {cloudProfile.githubInstallUrl && (
-            <CardContent>
-              <Separator className="mb-4" />
-              <Button variant="outline" size="sm" asChild>
-                <a href={cloudProfile.githubInstallUrl} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink className="h-4 w-4 mr-2" />
-                  Install Cloud GitHub App
-                </a>
-              </Button>
-            </CardContent>
-          )}
-        </Card>
-      )}
 
       {/* Add Repository */}
       <Card>

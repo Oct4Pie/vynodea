@@ -170,17 +170,12 @@ interface AdminCloudProfile {
   profileName: string;
   publicUrl: string;
   controlUrl: string;
-  githubConfigured: boolean;
-  githubAppUrl: string;
-  githubInstallUrl: string;
 }
 
 const savedCloudProfileSchema = z.object({
   name: z.string().optional(),
   publicUrl: z.string().optional(),
-  controlUrl: z.string().optional(),
-  githubAppUrl: z.string().optional(),
-  githubInstallUrl: z.string().optional()
+  controlUrl: z.string().optional()
 });
 
 const savedCloudConfigSchema = z.object({
@@ -199,10 +194,7 @@ async function loadCloudProfile(config: RuntimeConfig): Promise<AdminCloudProfil
       configured: true,
       profileName: String(profile.name ?? current),
       publicUrl: String(profile.publicUrl ?? ""),
-      controlUrl: String(profile.controlUrl ?? ""),
-      githubConfigured: Boolean(profile.githubAppUrl),
-      githubAppUrl: String(profile.githubAppUrl ?? ""),
-      githubInstallUrl: String(profile.githubInstallUrl ?? "")
+      controlUrl: String(profile.controlUrl ?? "")
     };
   } catch {
     return null;
@@ -627,14 +619,13 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
   // ─── GitHub ────────────────────────────────────────────────────────────
     .get("/github/status", async (c) => {
     const status = await controller.githubStatus();
-    const cloud = await loadCloudProfile(config);
-    const cloudConfigured = cloud?.configured && typeof cloud?.githubInstallUrl === "string";
     return c.json({
       ...status,
-      installUrl: status.installUrl ?? (cloudConfigured ? cloud.githubInstallUrl : undefined)
+      installUrl: status.installUrl
     });
   })
     .get("/github/repos", async (c) => c.json(await controller.listGithubRepositories()))
+    .post("/github/sync", async (c) => c.json(await controller.syncGithubAppRepositories()))
     .post("/github/repos", zValidator("json", addRepoSchema), async (c) => {
     const body = c.req.valid("json");
     return c.json(await controller.addGithubRepository(body));
@@ -662,11 +653,9 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
   })
     .get("/github/app-config", async (c) => {
     const status = await controller.githubStatus();
-    const cloud = await loadCloudProfile(config);
     return c.json({
       appConfigured: status.appConfigured,
-      installUrl: status.installUrl,
-      cloud: cloud ? { configured: cloud.configured, githubAppUrl: cloud.githubAppUrl, githubInstallUrl: cloud.githubInstallUrl } : null
+      installUrl: status.installUrl
     });
   })
     .post("/github/app-config", zValidator("json", githubAppConfigSchema), async (c) => {
@@ -882,5 +871,6 @@ export type WorkspaceTaskResponse = Awaited<ReturnType<RuntimeController["taskLi
 export type PrDraftResponse = Awaited<ReturnType<RuntimeController["listPullRequestDrafts"]>>[number];
 export type ApprovalResponse = Awaited<ReturnType<RuntimeController["listApprovals"]>>[number];
 export type GitHubStatusResponse = Awaited<ReturnType<RuntimeController["githubStatus"]>> & { installUrl?: string };
+export type GitHubSyncResponse = Awaited<ReturnType<RuntimeController["syncGithubAppRepositories"]>>;
 export type GitHubRepoResponse = Awaited<ReturnType<RuntimeController["listGithubRepositories"]>>[number];
 export type AuditEntryResponse = Awaited<ReturnType<AuditLogger["list"]>>[number];

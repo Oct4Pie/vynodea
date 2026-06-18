@@ -509,7 +509,7 @@ export function printConnectorReadinessWarning(checks: CloudDoctorCheck[]): void
     if (firstProblem.fix) printNote(`Fix: ${firstProblem.fix}`);
   }
   printNote("If this repeats while Cloudflare WARP is enabled, allow outbound TCP 7844 to Cloudflare Tunnel or exclude the Tunnel destinations from WARP Split Tunnels.");
-  printNote("Press Ctrl-C to stop it, or leave it running and retry `vynodea doctor --cloud` in another terminal.");
+  printNote("Press Ctrl-C to stop it, or leave it running and retry `vynodea remote doctor` in another terminal.");
 }
 
 export function normalizeMcpUrl(value: string): string {
@@ -656,8 +656,7 @@ export async function loadCloudProfileIfPresent(profileName?: string): Promise<A
 export async function shouldUseCloudGithub(options: { cloud?: boolean; selfHosted?: boolean; profile?: string }): Promise<boolean> {
   if (options.cloud && options.selfHosted) throw new Error("Choose either --cloud or --self-hosted, not both.");
   if (options.selfHosted) return false;
-  if (options.cloud) return true;
-  return Boolean(await loadCloudProfileIfPresent(options.profile));
+  return options.cloud === true;
 }
 
 export async function syncCloudGithubRepositories(profileName: string | undefined): Promise<void> {
@@ -675,7 +674,7 @@ export async function syncCloudGithubRepositories(profileName: string | undefine
       visibility: repo.private === true ? "private" : "public"
     });
   }
-  printSuccess(`Imported ${repos.length} repo source${repos.length === 1 ? "" : "s"} from Vynodea Cloud.`);
+  printSuccess(`Imported ${repos.length} repo source${repos.length === 1 ? "" : "s"} from Vynodea Remote.`);
   if (repos.length) {
     printTable(
       repos.slice(0, 8).map((repo) => [String(repo.fullName ?? "unknown"), String(repo.defaultBranch ?? "main")]),
@@ -712,7 +711,7 @@ export async function resolveGithubSource(controller: RuntimeController, repo: s
   const profile = await loadCloudProfile(profileName);
   const cloudRepos = await fetchCloudGithubRepositories(profile);
   const cloudRepo = cloudRepos.find((source) => source.fullName.toLowerCase() === repo.toLowerCase());
-  if (!cloudRepo) throw new Error(`Cloud GitHub App does not list ${repo}. Run vynodea github connect --cloud and install the app on that repo.`);
+  if (!cloudRepo) throw new Error(`The saved remote profile does not list ${repo}. Run vynodea github connect --cloud and install the app on that repo.`);
   return controller.addGithubRepository({
     fullName: cloudRepo.fullName,
     cloneUrl: cloudRepo.cloneUrl,
@@ -724,7 +723,7 @@ export async function resolveGithubSource(controller: RuntimeController, repo: s
 
 export async function fetchCloudGithubRepositories(profile: Awaited<ReturnType<typeof loadCloudProfile>>): Promise<CloudGithubRepository[]> {
   const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
-  if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea login --cloud again.`);
+  if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea remote login again.`);
   const response = await fetch(`${profile.controlUrl}/api/connectors/${encodeURIComponent(slug)}/github/repositories`, {
     headers: { authorization: `Bearer ${profile.connectorToken}` }
   });
@@ -738,7 +737,7 @@ export async function cloudGithubInstallationToken(profileName: string | undefin
   if (!source.installationId) throw new Error(`${source.fullName} does not have a GitHub App installation id. Open the dashboard GitHub screen and reconnect the repository.`);
   const profile = await loadCloudProfile(profileName);
   const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
-  if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea login --cloud again.`);
+  if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea remote login again.`);
   const response = await fetch(`${profile.controlUrl}/api/connectors/${encodeURIComponent(slug)}/github/installations/${encodeURIComponent(source.installationId)}/access-token`, {
     method: "POST",
     headers: {

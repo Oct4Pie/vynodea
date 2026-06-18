@@ -78,7 +78,7 @@ export function Settings({ initialTab, darkMode, onToggleDarkMode }: SettingsPro
       <div className="flex gap-8">
         <nav className="w-44 shrink-0 space-y-1">
           <TabBtn active={tab === "general"} onClick={() => setTab("general")} icon={<Monitor className="h-4 w-4" />}>General</TabBtn>
-          <TabBtn active={tab === "cloud"} onClick={() => setTab("cloud")} icon={<Cloud className="h-4 w-4" />}>Cloud</TabBtn>
+          <TabBtn active={tab === "cloud"} onClick={() => setTab("cloud")} icon={<Cloud className="h-4 w-4" />}>Remote</TabBtn>
           <TabBtn active={tab === "github"} onClick={() => setTab("github")} icon={<GithubIcon className="h-4 w-4" />}>GitHub</TabBtn>
           <TabBtn active={tab === "runtime"} onClick={() => setTab("runtime")} icon={<Boxes className="h-4 w-4" />}>Runtime</TabBtn>
           <TabBtn active={tab === "security"} onClick={() => setTab("security")} icon={<Shield className="h-4 w-4" />}>Security</TabBtn>
@@ -86,7 +86,7 @@ export function Settings({ initialTab, darkMode, onToggleDarkMode }: SettingsPro
         <div className="flex-1 min-w-0 space-y-6">
           {tab === "general" && <GeneralTab config={config} darkMode={darkMode} onToggleDarkMode={onToggleDarkMode} />}
           {tab === "cloud" && <CloudTab config={config} />}
-          {tab === "github" && <GitHubTab config={config} />}
+          {tab === "github" && <GitHubTab />}
           {tab === "runtime" && <RuntimeTab />}
           {tab === "security" && <SecurityTab config={config} />}
         </div>
@@ -137,31 +137,31 @@ function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeCon
   </div>;
 }
 
-// ─── Cloud ───────────────────────────────────────────────────────────────────
+// ─── Remote ──────────────────────────────────────────────────────────────────
 
 function CloudTab({ config }: { config: RuntimeConfig | null }) {
   const connected = config?.cloudConfigured && config?.cloudProfile?.configured;
   return <div className="space-y-6">
-    <div><h3 className="text-lg font-semibold">Cloud</h3><p className="text-sm text-muted-foreground">Vynodea Cloud tunneling and hosted connector.</p></div>
+    <div><h3 className="text-lg font-semibold">Remote</h3><p className="text-sm text-muted-foreground">Vynodea Remote access and hosted connector.</p></div>
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10"><Cloud className="h-5 w-5 text-primary" /></div>
-            <div><CardTitle className="text-base">Vynodea Cloud</CardTitle><CardDescription>{connected ? `Connected to ${config?.cloudProfile?.profileName || "cloud"}` : "Connect for remote access and hosted GitHub integration."}</CardDescription></div>
+            <div><CardTitle className="text-base">Vynodea Remote</CardTitle><CardDescription>{connected ? `Connected to ${config?.cloudProfile?.profileName || "cloud"}` : "Connect for remote access and tunnel provisioning."}</CardDescription></div>
           </div>
           <Badge variant={connected ? "success" : "secondary"}>{connected ? "Connected" : "Not connected"}</Badge>
         </div>
       </CardHeader>
-      {connected && <CardContent className="space-y-3"><Separator /><Row label="Profile" value={config?.cloudProfile?.profileName} /><Row label="Control plane" value={config?.cloudProfile?.controlUrl} mono /><Row label="Public URL" value={config?.cloudProfile?.publicUrl} mono /><Separator /><p className="text-xs text-muted-foreground">Run <code className="bg-muted px-1 rounded text-xs">vynodea login --cloud</code> to reconfigure.</p></CardContent>}
-      {!connected && <CardContent><Separator className="mb-4" /><div className="rounded-md bg-muted/50 p-4 text-sm"><p className="font-medium mb-1">Get started</p><p className="text-muted-foreground mb-3">Run the CLI command below:</p><code className="block bg-muted px-3 py-2 rounded text-xs font-mono">vynodea login --cloud</code></div></CardContent>}
+      {connected && <CardContent className="space-y-3"><Separator /><Row label="Profile" value={config?.cloudProfile?.profileName} /><Row label="Control plane" value={config?.cloudProfile?.controlUrl} mono /><Row label="Public URL" value={config?.cloudProfile?.publicUrl} mono /><Separator /><p className="text-xs text-muted-foreground">Run <code className="bg-muted px-1 rounded text-xs">vynodea remote login</code> to reconfigure.</p></CardContent>}
+      {!connected && <CardContent><Separator className="mb-4" /><div className="rounded-md bg-muted/50 p-4 text-sm"><p className="font-medium mb-1">Get started</p><p className="text-muted-foreground mb-3">Run the CLI command below:</p><code className="block bg-muted px-3 py-2 rounded text-xs font-mono">vynodea remote login</code></div></CardContent>}
     </Card>
   </div>;
 }
 
 // ─── GitHub ──────────────────────────────────────────────────────────────────
 
-function GitHubTab({ config }: { config: RuntimeConfig | null }) {
+function GitHubTab() {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
   const [appId, setAppId] = useState(""); const [privateKey, setPrivateKey] = useState("");
   const [saving, setSaving] = useState(false);
@@ -171,8 +171,7 @@ function GitHubTab({ config }: { config: RuntimeConfig | null }) {
   async function saveConfig() { if (!appId && !privateKey) return; setSaving(true); try { await apiJson<unknown>(api.api.github["app-config"].$post({ json: { appId: appId || undefined, privateKey: privateKey || undefined } })); setStatus(await apiJson<GitHubStatus>(api.api.github.status.$get())); setAppId(""); setPrivateKey(""); } catch { /* */ } finally { setSaving(false); } }
 
   const localConfigured = Boolean(status?.appConfigured);
-  const cloudGithub = config?.cloudProfile?.githubConfigured;
-  const installUrl = status?.installUrl || config?.cloudProfile?.githubInstallUrl;
+  const installUrl = status?.installUrl;
 
   return <div className="space-y-6">
     <div><h3 className="text-lg font-semibold">GitHub</h3><p className="text-sm text-muted-foreground">Configure the GitHub App for PR drafts and repository sync.</p></div>
@@ -182,7 +181,6 @@ function GitHubTab({ config }: { config: RuntimeConfig | null }) {
         {localConfigured && <><Separator /><div className="space-y-3 text-sm"><Row label="Mode" value={status?.mode} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">{status?.createsRemotePr ? "GitHub App publishing is enabled for PR drafts." : "Saved configuration exists, but PR publishing still needs valid GitHub App credentials."}</p></div></>}
         {installUrl && <><Separator /><Button variant="outline" size="sm" asChild><a href={installUrl} target="_blank" rel="noopener noreferrer"><Globe className="h-4 w-4 mr-2" />Install GitHub App</a></Button></>}
       </CardContent></Card>
-    {cloudGithub && <Card><CardHeader><div className="flex items-center justify-between"><div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10"><Globe className="h-5 w-5 text-primary" /></div><div><CardTitle className="text-base">Cloud GitHub App</CardTitle><CardDescription>Vynodea Cloud hosted GitHub integration.</CardDescription></div></div><Badge variant="success">Available</Badge></div></CardHeader>{config?.cloudProfile?.githubInstallUrl && <CardContent><Separator className="mb-4" /><Button variant="outline" size="sm" asChild><a href={config.cloudProfile.githubInstallUrl} target="_blank" rel="noopener noreferrer"><Globe className="h-4 w-4 mr-2" />Install Cloud GitHub App</a></Button></CardContent>}</Card>}
   </div>;
 }
 

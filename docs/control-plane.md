@@ -210,11 +210,11 @@ The hosted Worker scopes the session cookie to `.vynodea.dev` and strips cookies
 
 ## GitHub App Connections
 
-The default hosted GitHub path is the central Vynodea GitHub App. Users sign in with email/password or GitHub OAuth, open the GitHub screen, and install the official app on selected repositories. Repository access appears in the dashboard automatically after installation.
+Vynodea is local-first for GitHub. The default GitHub path is a local GitHub App configured from the local runtime dashboard, then synced with Sync installed repositories. The control plane is optional connection infrastructure for remote access and tunnel provisioning; it is not required for local GitHub App ownership or repository sync.
 
-The control plane stores installation and repository metadata, not long-lived user GitHub tokens. Local runtimes use their connector token to request short-lived GitHub App installation tokens for clone, refresh, or PR publishing. Custom GitHub Apps remain available from the local runtime dashboard for advanced/self-hosted setups; their private keys stay on that machine.
+Hosted deployments may still enable the compatibility GitHub App endpoints below for centrally managed installations. In that mode, the control plane stores installation and repository metadata, not long-lived user GitHub tokens, and runtimes use their connector token to request short-lived GitHub App installation tokens for clone, refresh, or PR publishing.
 
-Configure the official app in the Worker with:
+Configure the optional hosted app in the Worker with:
 
 ```jsonc
 {

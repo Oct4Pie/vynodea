@@ -159,6 +159,10 @@ export class GitManager {
     return this.repoSource.listGithubAppRepositories();
   }
 
+  async syncGithubAppRepositories() {
+    return this.repoSource.syncGithubAppRepositories();
+  }
+
   async removeGithubRepository(repoSourceId: string) {
     return this.repoSource.removeGithubRepository(repoSourceId);
   }

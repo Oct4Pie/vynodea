@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import crypto from "node:crypto";
-import path from "node:path";
 import {
   type GitHubRepoSource,
   type JsonObject,
@@ -9,12 +8,6 @@ import {
   PolicyDeniedError
 } from "@vynodea/shared";
 import type { RuntimeController } from "../../runtimeController.js";
-
-interface RuntimeCloudProfile {
-  publicUrl: string;
-  controlUrl: string;
-  connectorToken: string;
-}
 
 export class AppTokenManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -157,34 +150,9 @@ export class AppTokenManager {
     const appConfig = await this.githubAppConfig();
     if (appConfig.installationToken) return appConfig.installationToken;
     if (!repoSource.installationId) return undefined;
-    if (!appConfig.appId) return this.cloudGithubInstallationTokenForRepo(repoSource, purpose);
-    if (!appConfig.privateKey && !this.controller.config.githubAppPrivateKeyPath) return this.cloudGithubInstallationTokenForRepo(repoSource, purpose);
+    if (!appConfig.appId) return undefined;
+    if (!appConfig.privateKey && !this.controller.config.githubAppPrivateKeyPath) return undefined;
     return this.createGithubInstallationToken(repoSource, purpose);
-  }
-
-  private async cloudGithubInstallationTokenForRepo(repoSource: GitHubRepoSource, purpose: "clone" | "pull_request"): Promise<string | undefined> {
-    if (!repoSource.installationId) return undefined;
-    const profile = await loadSavedCloudProfile(this.controller.config);
-    if (!profile) return undefined;
-    const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
-    if (!slug) throw new PolicyDeniedError(`Could not infer the runtime slug from ${profile.publicUrl}. Reconnect Vynodea Cloud from the GitHub screen.`);
-    const url = new URL(`/api/connectors/${encodeURIComponent(slug)}/github/installations/${encodeURIComponent(repoSource.installationId)}/access-token`, profile.controlUrl);
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${profile.connectorToken}`,
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({ fullName: repoSource.fullName, purpose }),
-      signal: AbortSignal.timeout(10_000)
-    });
-    const body = await responseJson(response);
-    const token = stringField(body, "token");
-    if (!response.ok || !token) {
-      const detail = stringField(body, "error") ?? `HTTP ${response.status}`;
-      throw new PolicyDeniedError(`Could not create a Vynodea Cloud GitHub token for ${repoSource.fullName}: ${detail}`);
-    }
-    return token;
   }
 
   private async createGithubInstallationToken(repoSource: GitHubRepoSource, purpose: "clone" | "pull_request"): Promise<string> {
@@ -212,26 +180,6 @@ export class AppTokenManager {
   }
 }
 
-async function loadSavedCloudProfile(config: { dataDir: string }): Promise<RuntimeCloudProfile | undefined> {
-  const profilePath = path.join(config.dataDir, "profile.json");
-  try {
-    const raw = await fs.readFile(profilePath, "utf8");
-    return parseRuntimeCloudProfile(JSON.parse(raw));
-  } catch {
-    return undefined;
-  }
-}
-
-function runtimeSlugFromPublicUrl(urlStr: string): string | null {
-  try {
-    const url = new URL(urlStr);
-    const match = url.hostname.match(/^([a-z0-9-]+)\.vynodea\.app$/i);
-    return match ? match[1] : null;
-  } catch {
-    return null;
-  }
-}
-
 async function responseJson(response: Response): Promise<JsonValue> {
   try {
     const body: unknown = await response.json();
@@ -239,13 +187,6 @@ async function responseJson(response: Response): Promise<JsonValue> {
   } catch {
     return {};
   }
-}
-
-function parseRuntimeCloudProfile(input: unknown): RuntimeCloudProfile | undefined {
-  const publicUrl = stringField(input, "publicUrl");
-  const controlUrl = stringField(input, "controlUrl");
-  const connectorToken = stringField(input, "connectorToken");
-  return publicUrl && controlUrl && connectorToken ? { publicUrl, controlUrl, connectorToken } : undefined;
 }
 
 function stringField(input: unknown, key: string): string | undefined {

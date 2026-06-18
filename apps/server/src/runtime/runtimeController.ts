@@ -609,6 +609,10 @@ export class RuntimeController {
     return this.git.listGithubAppRepositories();
   }
 
+  async syncGithubAppRepositories(): Promise<{ synced: number; repositories: GitHubRepoSource[] }> {
+    return this.git.syncGithubAppRepositories();
+  }
+
   async removeGithubRepository(repoSourceId: string): Promise<void> {
     return this.git.removeGithubRepository(repoSourceId);
   }

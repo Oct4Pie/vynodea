@@ -15,9 +15,7 @@ import {
 } from "../shared.js";
 import {
   brightCyan,
-  brightWhite,
   printSuccess,
-  printWarning,
   printPair,
   printNote
 } from "../terminal.js";
@@ -96,39 +94,30 @@ export function registerGitCommands(program: Command): void {
   github
     .command("connect")
     .description("Show the GitHub App connection flow.")
-    .option("--cloud", "Use the central Vynodea GitHub App for the saved cloud profile")
-    .option("--self-hosted", "Use a custom GitHub App configured on this machine")
-    .option("--profile <name>", "Local cloud profile name")
+    .option("--cloud", "Compatibility: use the GitHub App integration from a saved remote profile")
+    .option("--self-hosted", "Use the GitHub App configured on this machine")
+    .option("--profile <name>", "Local remote profile name")
     .action(async (options: { cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
       if (options.cloud && options.selfHosted) throw new Error("Choose either --cloud or --self-hosted, not both.");
-      if (!options.selfHosted) {
-        const profile = await loadCloudProfile(options.profile).catch((error: unknown) => {
-          if (options.cloud) throw error;
-          return undefined;
-        });
-        if (!profile) {
-          printWarning("No Vynodea Cloud profile is configured on this machine.");
-          printPair("Recommended", "vynodea login --cloud", brightCyan);
-          printPair("Self-hosted", "vynodea github connect --self-hosted", brightWhite);
-          return;
-        }
+      if (options.cloud) {
+        const profile = await loadCloudProfile(options.profile);
         const url = `${profile.controlUrl}/api/github/install/start?returnTo=/`;
-        printSuccess("Use the central Vynodea GitHub App for this account.");
+        printSuccess("Use the GitHub App integration from the saved remote profile.");
         printPair("GitHub App", url, brightCyan);
-        printNote("Open the URL and install the app on selected repos. Repositories appear in the dashboard automatically.");
+        printNote("Open the URL and install the app on selected repos, then sync explicitly.");
         return;
       }
-      printSuccess("Use a custom self-hosted GitHub App on this machine.");
+      printSuccess("Use the local GitHub App on this machine.");
       printPair("Dashboard", "http://127.0.0.1:3941/#github", brightCyan);
-      printNote("Run `vynodea start` if the dashboard is not already running, then open Self-host or custom GitHub App.");
+      printNote("Run `vynodea start` if the dashboard is not already running, configure the local App ID/private key, then sync installed repositories.");
     });
 
   github
     .command("sync", { hidden: true })
     .description("Advanced: reconcile repositories from a connected GitHub App.")
-    .option("--cloud", "Import repos from the central Vynodea GitHub App for the saved cloud profile")
+    .option("--cloud", "Compatibility: import repos from the GitHub App integration in a saved remote profile")
     .option("--self-hosted", "Import repos from the custom GitHub App configured on this machine")
-    .option("--profile <name>", "Local cloud profile name")
+    .option("--profile <name>", "Local remote profile name")
     .action(async (options: { cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
       if (await shouldUseCloudGithub(options)) {
         const profile = await loadCloudProfile(options.profile);
@@ -143,7 +132,7 @@ export function registerGitCommands(program: Command): void {
             visibility: repo.private ? "private" : "public"
           });
         }
-        printSuccess(`Imported ${repos.length} repo source${repos.length === 1 ? "" : "s"} from Vynodea Cloud.`);
+        printSuccess(`Imported ${repos.length} repo source${repos.length === 1 ? "" : "s"} from Vynodea Remote.`);
         return;
       }
       const controller = createCliRuntimeController();
@@ -235,9 +224,9 @@ export function registerGitCommands(program: Command): void {
     .option("--project <name>", "Project name")
     .option("--target-branch <branch>", "Target branch")
     .option("--auth-token <token>", "Short-lived app-layer token used for this clone only")
-    .option("--cloud", "Use a short-lived token from the central Vynodea GitHub App")
+    .option("--cloud", "Compatibility: use a short-lived token from a saved remote profile")
     .option("--self-hosted", "Use custom self-hosted GitHub credentials on this machine")
-    .option("--profile <name>", "Local cloud profile name")
+    .option("--profile <name>", "Local remote profile name")
     .description("Create a workspace from a GitHub repo and remove remote references for safe use.")
     .action(async (repo: string, options: { workspace?: string; project?: string; targetBranch?: string; authToken?: string; cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
       const controller = createCliRuntimeController();
@@ -264,9 +253,9 @@ export function registerGitCommands(program: Command): void {
     .requiredOption("--workspace <id>", "Workspace id")
     .option("--local-changes <mode>", "How to handle local changes: fail, stash, discard, or draft", "fail")
     .option("--auth-token <token>", "Short-lived app-layer token used for this fetch only")
-    .option("--cloud", "Use a short-lived token from the central Vynodea GitHub App")
+    .option("--cloud", "Compatibility: use a short-lived token from a saved remote profile")
     .option("--self-hosted", "Use custom self-hosted GitHub credentials on this machine")
-    .option("--profile <name>", "Local cloud profile name")
+    .option("--profile <name>", "Local remote profile name")
     .description("Reset a GitHub-backed workspace to the latest source branch.")
     .action(async (options: { workspace?: string; localChanges: string; authToken?: string; cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
       const controller = createCliRuntimeController();
@@ -371,9 +360,9 @@ export function registerGitCommands(program: Command): void {
     .argument("<draftId>", "Internal PR draft id")
     .option("--ready", "Create a normal PR instead of a GitHub draft PR")
     .option("--installation-token <token>", "Short-lived installation token for this publish only")
-    .option("--cloud", "Use a short-lived token from the central Vynodea GitHub App")
+    .option("--cloud", "Compatibility: use a short-lived token from a saved remote profile")
     .option("--self-hosted", "Use custom self-hosted GitHub credentials on this machine")
-    .option("--profile <name>", "Local cloud profile name")
+    .option("--profile <name>", "Local remote profile name")
     .description("Publish a PR draft to GitHub using app credentials.")
     .action(async (draftId: string, options: { ready?: boolean; installationToken?: string; cloud?: boolean; selfHosted?: boolean; profile?: string }) => {
       const controller = createCliRuntimeController();
