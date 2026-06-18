@@ -108,6 +108,8 @@ export function registerGitTools(
       defaultBranch: z.string().max(160).optional(),
       workspaceName: z.string().max(100).optional(),
       projectName: z.string().max(100).optional(),
+      runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
+      deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
       title: z.string().min(1).optional(),
       description: z.string().optional(),
       branchName: z.string().max(160).optional().describe("Suggested PR branch name. The runtime normalizes it to vynodea/*."),
@@ -150,7 +152,9 @@ export function registerGitTools(
               fullName: args.fullName,
               workspaceName: args.workspaceName,
               projectName: args.projectName,
-              targetBranch: args.targetBranch
+              targetBranch: args.targetBranch,
+              runtimeProvider: args.runtimeProvider,
+              deviceAccessMode: args.deviceAccessMode
             })
           );
         case "refresh_workspace":
@@ -191,7 +195,7 @@ export function registerGitTools(
       }
       throw new PolicyDeniedError(`Unsupported github.manage action: ${args.action}`);
     },
-    (args) => (["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "delete_pr_draft"].includes(args.action) ? "medium" : "safe")
+    (args) => (args.action === "prepare_workspace" && args.runtimeProvider === "device" && args.deviceAccessMode === "full" ? "high" : ["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "delete_pr_draft"].includes(args.action) ? "medium" : "safe")
   );
 
   if (toolProfile !== "compact") {

@@ -30,7 +30,7 @@ export function registerWorkspaceTools(
     "workspace.manage",
     "Manage workspace lifecycle and recovery. Use this for creating workspaces, attaching this MCP session to a workspace, checking the session attachment, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["list", "attached", "create", "attach", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_log", "setup_doctor", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "maintenance_log", "setup_cache_list", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
+      action: z.enum(["list", "attached", "create", "attach", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_log", "setup_doctor", "runtime_capabilities", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "maintenance_log", "setup_cache_list", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
@@ -40,6 +40,8 @@ export function registerWorkspaceTools(
       label: z.string().min(1).max(120).optional(),
       maxBytes: z.number().int().min(1).max(1_000_000).optional(),
       maxOutputChars: z.number().int().min(1).optional(),
+      runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
+      deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
       runtimeImage: z.string().optional(),
       runtimeEnv: z.record(z.string()).optional(),
       networkPolicy: z.enum(["offline", "deps", "dev", "open"]).optional(),
@@ -58,7 +60,7 @@ export function registerWorkspaceTools(
           return json(await controller.workspaceAttachmentStatus());
         case "create":
           requireScope("workspace:create");
-          return json(await controller.createWorkspace({ name: required(args.name, "name"), projectName: args.projectName, template: args.template }));
+          return json(await controller.createWorkspace({ name: required(args.name, "name"), projectName: args.projectName, template: args.template, runtimeProvider: args.runtimeProvider, deviceAccessMode: args.deviceAccessMode }));
         case "attach":
           requireScope("workspace:attach");
           return json(await controller.attachWorkspace(required(args.workspace ?? args.workspaceId, "workspace")));
@@ -95,6 +97,9 @@ export function registerWorkspaceTools(
         case "setup_doctor":
           requireScope("workspace:read");
           return json(await controller.workspaceSetupDoctor({ workspaceId: args.workspaceId }));
+        case "runtime_capabilities":
+          requireScope("workspace:read");
+          return json(await controller.runtimeCapabilities());
         case "runtime_image_presets":
           requireScope("workspace:read");
           return json(controller.listRuntimeImagePresets());
@@ -140,7 +145,7 @@ export function registerWorkspaceTools(
       }
       throw new PolicyDeniedError(`Unsupported workspace.manage action: ${args.action}`);
     },
-    (args) => (["delete", "restore"].includes(args.action) || (args.action === "update_profile" && args.networkPolicy === "open") ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
+    (args) => (["delete", "restore"].includes(args.action) || (args.action === "create" && args.runtimeProvider === "device" && args.deviceAccessMode === "full") || (args.action === "update_profile" && (args.networkPolicy === "open" || args.runtimeProvider || args.deviceAccessMode === "full")) ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
   );
 
   if (toolProfile !== "compact") {
@@ -153,13 +158,16 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.create",
-      "Create a new Docker-backed workspace and attach this MCP session to it.",
+      "Create a new workspace and attach this MCP session to it. Container mode is the default; on-device mode runs commands directly on this machine with the selected device access mode.",
       {
         name: z.string().min(1).max(80),
         projectName: z.string().min(1).max(80).optional(),
-        template: z.string().min(1).max(80).optional()
+        template: z.string().min(1).max(80).optional(),
+        runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
+        deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional()
       },
-      async (args) => json(await controller.createWorkspace(args))
+      async (args) => json(await controller.createWorkspace(args)),
+      (args) => args.runtimeProvider === "device" && args.deviceAccessMode === "full" ? "high" : "safe"
     );
 
     registerTool(
@@ -264,9 +272,11 @@ export function registerWorkspaceTools(
       server,
       audit,
       "workspace.profile",
-      "Inspect or update a workspace runtime profile: image, network policy, runtime env, setup package presets, and setup secret names. Pass workspaceId explicitly or attach this MCP session first.",
+      "Inspect or update a workspace runtime profile: runtime provider, on-device access mode, image, network policy, runtime env, setup package presets, and setup secret names. Pass workspaceId explicitly or attach this MCP session first.",
       {
         workspaceId: z.string().optional(),
+        runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
+        deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
         runtimeImage: z.string().optional(),
         runtimeEnv: z.record(z.string()).optional(),
         networkPolicy: z.enum(["offline", "deps", "dev", "open"]).optional(),
@@ -284,7 +294,7 @@ export function registerWorkspaceTools(
       },
       (args) => {
         const update = buildWorkspaceProfileUpdateInput(args);
-        if (update.networkPolicy === "open") return "high";
+        if (update.networkPolicy === "open" || update.runtimeProvider || update.deviceAccessMode === "full") return "high";
         return hasWorkspaceProfileUpdateFields(update) ? "medium" : "safe";
       }
     );

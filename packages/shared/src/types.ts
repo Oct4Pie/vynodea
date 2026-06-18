@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-export type RuntimeProviderName = "docker" | "podman" | "containerd";
+export type RuntimeProviderName = "docker" | "podman" | "containerd" | "device";
+
+export type DeviceAccessMode = "sandboxed" | "limited" | "full";
+
+export type RuntimeLocation = "container" | "device";
 
 export type WorkspaceStatus = "created" | "running" | "stopped" | "error";
 
@@ -58,6 +62,39 @@ export interface RuntimeImagePreset {
   image: string;
 }
 
+export interface RuntimeCapabilityFlag {
+  supported: boolean;
+  detail?: string;
+}
+
+export interface DeviceAccessModeCapability {
+  mode: DeviceAccessMode;
+  label: string;
+  description: string;
+  available: boolean;
+  unavailableReason?: string;
+  filesystemIsolation: RuntimeCapabilityFlag;
+  networkIsolation: RuntimeCapabilityFlag;
+}
+
+export interface RuntimeProviderCapability {
+  provider: RuntimeProviderName;
+  location: RuntimeLocation;
+  label: string;
+  description: string;
+  available: boolean;
+  unavailableReason?: string;
+  defaultDeviceAccessMode?: DeviceAccessMode;
+  deviceAccessModes?: DeviceAccessModeCapability[];
+  capabilities: {
+    persistentServices: RuntimeCapabilityFlag;
+    setupCache: RuntimeCapabilityFlag;
+    sidecars: RuntimeCapabilityFlag;
+    previews: RuntimeCapabilityFlag;
+    hostFilesystem: RuntimeCapabilityFlag;
+  };
+}
+
 export interface SetupScriptTemplate {
   name: string;
   label: string;
@@ -97,6 +134,7 @@ export interface Workspace {
   createdAt: string;
   lastUsedAt: string;
   networkPolicy: NetworkPolicy;
+  deviceAccessMode?: DeviceAccessMode;
   runtimeImage?: string;
   runtimeEnv?: Record<string, string>;
   containerName?: string;

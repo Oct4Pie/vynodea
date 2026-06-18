@@ -60,10 +60,14 @@ const execResultSchema = z.object({
 const createWorkspaceSchema = z.object({
   name: z.string().min(1).max(63).regex(/^[a-z0-9][a-z0-9-]*[a-z0-9]$/),
   projectName: z.string().optional(),
-  template: z.string().optional()
+  template: z.string().optional(),
+  runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
+  deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional()
 });
 
 const updateProfileSchema = z.object({
+  runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
+  deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
   runtimeImage: z.string().optional(),
   networkPolicy: z.enum(["dev", "open", "deps", "offline"]).optional(),
   runtimeEnv: z.record(z.string()).optional(),
@@ -129,7 +133,12 @@ const browserTypeSchema = z.object({ selector: z.string().min(1), text: z.string
 const browserCloseSchema = z.object({ workspaceId: z.string().optional() });
 const workspaceIdQuerySchema = z.object({ workspaceId: z.string().optional() });
 const workspaceFileQuerySchema = z.object({ path: z.string().optional() });
-const githubWorkspaceSchema = z.object({ workspaceName: z.string().optional(), branch: z.string().optional() });
+const githubWorkspaceSchema = z.object({
+  workspaceName: z.string().optional(),
+  branch: z.string().optional(),
+  runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
+  deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional()
+});
 const workspaceSetupSchema = z.object({ script: z.string().optional(), enabled: z.boolean().optional(), cacheEnabled: z.boolean().optional() });
 const workspaceMaintenanceSchema = z.object({ script: z.string().optional(), enabled: z.boolean().optional(), failurePolicy: z.enum(["continue", "fail"]).optional() });
 const dependencyInstallSchema = z.object({ packageManager: z.string().optional() });
@@ -361,15 +370,17 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
 
   const routes = app
     .get("/summary", async (c) => {
-    const [workspaces, approvals, prDrafts, githubRepos, processes, templates, cloud] = await Promise.all([
+    const [workspaces, approvals, prDrafts, githubRepos, processes, templates, cloud, runtimeCapabilities] = await Promise.all([
       controller.listWorkspaces(),
       controller.listApprovals(),
       controller.listPullRequestDrafts({ all: true }),
       controller.listGithubRepositories(),
       optionalValue(() => controller.listProcesses({ all: true }), []),
       controller.listTemplates(),
-      loadCloudProfile(config)
+      loadCloudProfile(config),
+      controller.runtimeCapabilities()
     ]);
+    const dockerAvailable = runtimeCapabilities.find((capability) => capability.provider === "docker")?.available ?? false;
     const clientUrls = buildClientUrls(config, cloud);
     const summary = {
       runtime: {
@@ -378,11 +389,12 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
         workspaceCount: workspaces.length,
         processCount: processes.length,
         serviceCount: 0,
-        dockerAvailable: true,
+        dockerAvailable,
         approvalCount: approvals.length,
         setupCacheCount: 0,
         clientUrls,
         clientSetup: buildClientSetup(clientUrls),
+        runtimeCapabilities,
         cloud: cloud ?? undefined
       },
       workspaces,
@@ -399,18 +411,20 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     .get("/status", async (c) => {
     const cloud = await loadCloudProfile(config);
     const clientUrls = buildClientUrls(config, cloud);
-    const [workspaces, processes, approvals] = await Promise.all([
+    const [workspaces, processes, approvals, runtimeCapabilities] = await Promise.all([
       controller.listWorkspaces(),
       optionalValue(() => controller.listProcesses({ all: true }), []),
-      optionalValue(() => controller.listApprovals(), [])
+      optionalValue(() => controller.listApprovals(), []),
+      controller.runtimeCapabilities()
     ]);
+    const dockerAvailable = runtimeCapabilities.find((capability) => capability.provider === "docker")?.available ?? false;
     return c.json(runtimeSummarySchema.parse({
       status: "running",
       version: "0.1.0",
       workspaceCount: workspaces.length,
       processCount: processes.length,
       serviceCount: 0,
-      dockerAvailable: true,
+      dockerAvailable,
       approvalCount: approvals.length,
       setupCacheCount: 0,
       clientUrls,
@@ -437,6 +451,7 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
   // ─── Presets & Config ──────────────────────────────────────────────────
     .get("/setup-package-presets", (c) => c.json(controller.listSetupPackagePresets()))
     .get("/runtime-image-presets", (c) => c.json(controller.listRuntimeImagePresets()))
+    .get("/runtime-capabilities", async (c) => c.json(await controller.runtimeCapabilities()))
     .get("/setup-script-templates", (c) => c.json(controller.listSetupScriptTemplates()))
 
   // ─── Workspaces ────────────────────────────────────────────────────────
@@ -636,7 +651,9 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.prepareGithubWorkspace({
       fullName: c.req.param("fullName"),
       targetBranch: typeof body.branch === "string" ? body.branch : undefined,
-      workspaceName: typeof body.workspaceName === "string" ? body.workspaceName : undefined
+      workspaceName: typeof body.workspaceName === "string" ? body.workspaceName : undefined,
+      runtimeProvider: body.runtimeProvider,
+      deviceAccessMode: body.deviceAccessMode
     }));
   })
     .post("/github/workspaces/:id/refresh", zValidator("json", refreshGithubSchema), async (c) => {

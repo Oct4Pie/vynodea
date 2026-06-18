@@ -2,11 +2,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import { execa } from "execa";
-import { RuntimeError, type ExecInput, type ExecResult, type Preview, type RuntimeOrphanResource, type Service, type SetupCacheEntry, type Workspace, type WorkspaceStatus } from "@vynodea/shared";
+import { RuntimeError, type ExecInput, type ExecResult, type Preview, type RuntimeProviderCapability, type RuntimeOrphanResource, type Service, type SetupCacheEntry, type Workspace, type WorkspaceStatus } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import { buildDevContainerHardeningArgs } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
-import type { RuntimeProvider, SetupExecInput } from "../../types.js";
+import type { RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
 
 const previewPorts = [3000, 3001, 4173, 4174, 5173, 5174, 8000, 8080];
 const workspaceRuntimeBin = "/workspace/repo/.runtime/bin";
@@ -34,11 +34,33 @@ function assertDockerAvailable(result: { exitCode?: number | null; stdout?: stri
   if (isDockerDaemonUnavailableMessage(message)) throw dockerUnavailableError(message);
 }
 
-export class DockerProvider implements RuntimeProvider {
+export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry {
   constructor(
     private readonly image: string,
     private readonly options: { strictContainers: boolean } = { strictContainers: true }
   ) {}
+
+  async runtimeCapabilities(): Promise<RuntimeProviderCapability[]> {
+    const result = await execa("docker", ["info", "--format", "{{.ServerVersion}}"], { reject: false, timeout: 10_000 });
+    const available = result.exitCode === 0;
+    return [
+      {
+        provider: "docker",
+        location: "container",
+        label: "Docker",
+        description: "Run workspaces in Docker containers with container hardening and Docker network policies.",
+        available,
+        unavailableReason: available ? undefined : dockerCommandMessage(result) || "Docker daemon is unavailable.",
+        capabilities: {
+          persistentServices: { supported: true, detail: "Dev and template sidecar services run as containers." },
+          setupCache: { supported: true, detail: "Setup can be committed into workspace cache images." },
+          sidecars: { supported: true, detail: "Template services can run beside the dev container." },
+          previews: { supported: true, detail: "Preview ports are published from the dev container to localhost." },
+          hostFilesystem: { supported: false, detail: "Commands run inside a mounted container workspace." }
+        }
+      }
+    ];
+  }
 
   async createWorkspace(workspace: Workspace): Promise<void> {
     if (workspace.networkPolicy === "deps") await this.ensureNetwork(this.depsNetworkName(workspace));

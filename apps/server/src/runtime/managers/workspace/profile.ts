@@ -2,7 +2,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
+  type DeviceAccessMode,
   PolicyDeniedError,
+  type RuntimeProviderName,
   type Workspace,
   type WorkspaceSetupDoctor,
   type SetupCacheEntry,
@@ -82,6 +84,8 @@ export class WorkspaceProfileManager {
 
   async updateWorkspaceProfile(input: {
     workspaceId?: string;
+    runtimeProvider?: RuntimeProviderName;
+    deviceAccessMode?: DeviceAccessMode;
     runtimeImage?: string;
     runtimeEnv?: Record<string, string>;
     networkPolicy?: Workspace["networkPolicy"];
@@ -90,9 +94,63 @@ export class WorkspaceProfileManager {
     setupSecretNames?: string[];
     approvalId?: string;
   }): Promise<Workspace> {
-    const state = await this.controller.store.read();
-    const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
+    let state = await this.controller.store.read();
+    let workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     let changed = false;
+    let providerChanged = false;
+
+    if (input.runtimeProvider && workspace.runtimeProvider !== input.runtimeProvider) {
+      await this.controller.approval.requireApprovalForRisk({
+        approvalId: input.approvalId,
+        action: "workspace.setRuntimeProvider",
+        risk: "high",
+        workspaceId: workspace.id,
+        request: { runtimeProvider: input.runtimeProvider },
+        reason: `Change runtime provider to ${input.runtimeProvider}`
+      });
+
+      const previousWorkspace = { ...workspace };
+      await this.controller.process.reconcileProcessRecords(state, workspace.id);
+      await this.controller.process.cleanupProcesses({ workspaceId: workspace.id });
+      state = await this.controller.store.read();
+      workspace = this.controller.workspace.findWorkspace(state, previousWorkspace.id);
+      await this.controller.provider.destroyWorkspace(previousWorkspace);
+      workspace.runtimeProvider = input.runtimeProvider;
+      providerChanged = true;
+      changed = true;
+      if (workspace.runtimeProvider === "device") {
+        workspace.deviceAccessMode = input.deviceAccessMode ?? workspace.deviceAccessMode ?? "sandboxed";
+        workspace.containerName = undefined;
+        workspace.networkName = undefined;
+        workspace.setupCacheEnabled = false;
+        workspace.setupCacheStatus = "empty";
+        workspace.setupCacheImage = undefined;
+        workspace.setupPackagePresets = [];
+        workspace.setupPackages = [];
+      } else {
+        workspace.deviceAccessMode = undefined;
+        workspace.containerName = workspace.containerName ?? `vynodea_${workspace.id}_dev`;
+        workspace.networkName = workspace.networkName ?? `vynodea_${workspace.id}`;
+        workspace.setupCacheEnabled = workspace.setupCacheEnabled !== false;
+      }
+    }
+
+    if (input.deviceAccessMode && workspace.runtimeProvider !== "device") {
+      throw new PolicyDeniedError("deviceAccessMode can only be set for on-device workspaces.");
+    }
+
+    if (input.deviceAccessMode && workspace.runtimeProvider === "device" && workspace.deviceAccessMode !== input.deviceAccessMode) {
+      await this.controller.approval.requireApprovalForRisk({
+        approvalId: input.approvalId,
+        action: "workspace.setDeviceAccessMode",
+        risk: input.deviceAccessMode === "full" ? "high" : "medium",
+        workspaceId: workspace.id,
+        request: { deviceAccessMode: input.deviceAccessMode },
+        reason: `Change on-device access mode to ${input.deviceAccessMode}`
+      });
+      workspace.deviceAccessMode = input.deviceAccessMode;
+      changed = true;
+    }
 
     if (input.networkPolicy && workspace.networkPolicy !== input.networkPolicy) {
       await this.controller.approval.requireApprovalForRisk({
@@ -105,8 +163,17 @@ export class WorkspaceProfileManager {
       });
 
       workspace.networkPolicy = input.networkPolicy;
-      await this.controller.provider.applyNetworkPolicy(workspace);
+      if (!providerChanged) await this.controller.provider.applyNetworkPolicy(workspace);
       changed = true;
+    }
+
+    if (providerChanged) {
+      await this.controller.provider.createWorkspace(workspace);
+      workspace.runtimeProfileAppliedFingerprint = runtimeProfileFingerprint(workspace);
+    }
+
+    if (workspace.runtimeProvider === "device" && (input.setupPackagePresets?.length || input.setupPackages?.length)) {
+      throw new PolicyDeniedError("Setup package presets require the container runtime. Use a setup script for on-device workspaces.");
     }
 
     if ("runtimeImage" in input) {
@@ -166,7 +233,7 @@ export class WorkspaceProfileManager {
     const script = normalizeSetupScript(input.script);
     workspace.setupScript = script || undefined;
     workspace.setupScriptEnabled = Boolean(input.enabled && script);
-    workspace.setupCacheEnabled = input.cacheEnabled !== false;
+    workspace.setupCacheEnabled = workspace.runtimeProvider === "device" ? false : input.cacheEnabled !== false;
     markSetupCacheStaleIfNeeded(workspace, "setup script changed");
     if (workspace.setupCacheEnabled === false) {
       workspace.setupCacheImage = undefined;

@@ -2,6 +2,7 @@
 import type { ChildProcess } from "node:child_process";
 import {
   type Approval,
+  type DeviceAccessMode,
   type GitHubRepoSource,
   type JsonObject,
   type ManagedProcess,
@@ -10,8 +11,10 @@ import {
   type ExecResult,
   type RuntimeImagePreset,
   type RuntimeOrphanCleanupResult,
+  type RuntimeProviderName,
   type PullRequestDraft,
   type RiskLevel,
+  type RuntimeProviderCapability,
   type SecretMetadata,
   type Service,
   type SetupCacheEntry,
@@ -27,7 +30,7 @@ import { createNoopLogger, type Logger } from "../logging/logger.js";
 import { StateStore } from "./stateStore.js";
 import { SecretsStore } from "./secretsStore.js";
 import { BrowserSessionManager } from "./browserSession.js";
-import type { RuntimeProvider } from "./types.js";
+import { hasRuntimeProviderRegistry, type RuntimeProvider } from "./types.js";
 import { type WorkspaceStorageStatus } from "./storage.js";
 
 // Import managers
@@ -90,7 +93,14 @@ export class RuntimeController {
     return this.workspace.workspaceAttachmentStatus();
   }
 
-  async createWorkspace(input: { name: string; projectName?: string; template?: string }): Promise<Workspace> {
+  async runtimeCapabilities(): Promise<RuntimeProviderCapability[]> {
+    if (hasRuntimeProviderRegistry(this.provider)) {
+      return this.provider.runtimeCapabilities();
+    }
+    return [];
+  }
+
+  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; deviceAccessMode?: DeviceAccessMode }): Promise<Workspace> {
     return this.workspace.createWorkspace(input);
   }
 
@@ -128,6 +138,8 @@ export class RuntimeController {
 
   async updateWorkspaceProfile(input: {
     workspaceId?: string;
+    runtimeProvider?: RuntimeProviderName;
+    deviceAccessMode?: DeviceAccessMode;
     runtimeImage?: string;
     runtimeEnv?: Record<string, string>;
     networkPolicy?: Workspace["networkPolicy"];
@@ -543,6 +555,8 @@ export class RuntimeController {
     workspaceName?: string;
     projectName?: string;
     authToken?: string;
+    runtimeProvider?: RuntimeProviderName;
+    deviceAccessMode?: DeviceAccessMode;
   }): Promise<Workspace> {
     return this.git.prepareGithubWorkspace(input);
   }

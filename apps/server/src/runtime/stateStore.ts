@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { workspaceNetworkPolicySchema } from "@vynodea/shared";
+import { deviceAccessModeSchema, runtimeProviderNameSchema, workspaceNetworkPolicySchema } from "@vynodea/shared";
 import type {
   Approval,
   ApprovalStatus,
+  DeviceAccessMode,
   GitHubRepoSource,
   GitWorkspaceSource,
   JsonObject,
@@ -38,7 +39,6 @@ const emptyState: RuntimeState = {
   pullRequestDrafts: []
 };
 
-const runtimeProviderNameSchema = z.enum(["docker", "podman", "containerd"]);
 const workspaceStatusSchema = z.enum(["created", "running", "stopped", "error"]);
 const setupCacheStatusSchema = z.enum(["empty", "ready", "failed", "stale"]);
 const workspaceSetupStatusSchema = z.enum(["not_configured", "skipped", "running", "success", "failed"]);
@@ -81,6 +81,7 @@ const workspaceSchema = z.object({
   createdAt: z.string(),
   lastUsedAt: z.string(),
   networkPolicy: workspaceNetworkPolicySchema,
+  deviceAccessMode: deviceAccessModeSchema.optional(),
   runtimeImage: z.string().optional(),
   runtimeEnv: z.record(z.string()).optional(),
   containerName: z.string().optional(),
@@ -290,7 +291,7 @@ export class StateStore {
       const insertWorkspace = db.prepare(
         `insert into workspaces (
           id, project_id, name, slug, runtime_provider, root_path, repo_path, status,
-          network_policy, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
+          network_policy, device_access_mode, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
           maintenance_script, maintenance_script_enabled, maintenance_failure_policy,
           setup_package_presets_json, setup_packages_json, setup_secret_names_json,
           setup_cache_enabled, setup_cache_image, setup_cache_created_at, setup_cache_status, setup_cache_stale_reason, setup_cache_fingerprint,
@@ -298,7 +299,7 @@ export class StateStore {
           setup_last_status, setup_last_run_at, setup_last_exit_code, setup_last_log_path,
           maintenance_last_status, maintenance_last_run_at, maintenance_last_exit_code, maintenance_last_log_path,
           created_at, last_used_at
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const workspace of state.workspaces) {
         insertWorkspace.run(
@@ -311,6 +312,7 @@ export class StateStore {
           workspace.repoPath,
           workspace.status,
           workspace.networkPolicy,
+          workspace.deviceAccessMode ?? null,
           workspace.runtimeImage ?? null,
           JSON.stringify(workspace.runtimeEnv ?? {}),
           workspace.containerName ?? null,
@@ -511,6 +513,7 @@ export class StateStore {
     addColumnIfMissing(db, "workspaces", "maintenance_script", "text");
     addColumnIfMissing(db, "workspaces", "maintenance_script_enabled", "integer not null default 0");
     addColumnIfMissing(db, "workspaces", "maintenance_failure_policy", "text");
+    addColumnIfMissing(db, "workspaces", "device_access_mode", "text");
     addColumnIfMissing(db, "workspaces", "runtime_image", "text");
     addColumnIfMissing(db, "workspaces", "runtime_env_json", "text");
     addColumnIfMissing(db, "workspaces", "setup_package_presets_json", "text");
@@ -606,6 +609,7 @@ function workspaceFromRow(row: unknown): Workspace {
     repoPath: stringValue(record.repo_path),
     status: workspaceStatusValue(record.status),
     networkPolicy: networkPolicyValue(record.network_policy),
+    deviceAccessMode: deviceAccessModeValue(record.device_access_mode),
     runtimeImage: nullableString(record.runtime_image),
     runtimeEnv: parseStringRecord(nullableString(record.runtime_env_json)),
     containerName: nullableString(record.container_name),
@@ -770,6 +774,11 @@ function nullableNumber(value: unknown): number | undefined {
 
 function runtimeProviderValue(value: unknown): RuntimeProviderName {
   return runtimeProviderNameSchema.catch("docker").parse(stringValue(value));
+}
+
+function deviceAccessModeValue(value: unknown): DeviceAccessMode | undefined {
+  const parsed = deviceAccessModeSchema.safeParse(nullableString(value));
+  return parsed.success ? parsed.data : undefined;
 }
 
 function workspaceStatusValue(value: unknown): WorkspaceStatus {

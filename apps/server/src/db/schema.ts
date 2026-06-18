@@ -37,6 +37,7 @@ create table if not exists workspaces (
   repo_path text not null,
   status text not null,
   network_policy text not null,
+  device_access_mode text,
   runtime_image text,
   runtime_env_json text,
   container_name text,

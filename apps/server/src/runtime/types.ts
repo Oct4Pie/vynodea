@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ChildProcess } from "node:child_process";
-import type { ExecInput, ExecResult, Preview, RuntimeOrphanResource, Service, SetupCacheEntry, Workspace, WorkspaceStatus } from "@vynodea/shared";
+import type { ExecInput, ExecResult, Preview, RuntimeOrphanResource, RuntimeProviderCapability, Service, SetupCacheEntry, Workspace, WorkspaceStatus } from "@vynodea/shared";
 
 export type SetupExecInput = ExecInput & {
   packageInstallCmd?: string;
@@ -30,4 +30,12 @@ export interface RuntimeProvider {
   restartService(input: { workspace: Workspace; service: string }): Promise<void>;
   exposePort(input: { workspace: Workspace; previewId: string; port: number }): Promise<Omit<Preview, "id" | "workspaceId" | "port" | "status" | "createdAt" | "closedAt">>;
   closePort(input: { preview: Preview }): Promise<void>;
+}
+
+export interface RuntimeProviderRegistry {
+  runtimeCapabilities(): Promise<RuntimeProviderCapability[]>;
+}
+
+export function hasRuntimeProviderRegistry(provider: RuntimeProvider): provider is RuntimeProvider & RuntimeProviderRegistry {
+  return typeof Reflect.get(provider, "runtimeCapabilities") === "function";
 }

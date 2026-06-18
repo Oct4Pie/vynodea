@@ -234,6 +234,8 @@ export function withWorkspaceRuntimeState(workspace: Workspace): Workspace {
 
 export function runtimeProfileFingerprint(workspace: Workspace): string {
   return sha256Stable({
+    runtimeProvider: workspace.runtimeProvider,
+    deviceAccessMode: workspace.deviceAccessMode ?? "",
     runtimeImage: workspace.runtimeImage ?? "",
     runtimeEnv: sortRecord(workspace.runtimeEnv ?? {})
   });

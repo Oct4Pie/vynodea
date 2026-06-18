@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  type DeviceAccessMode,
   type GitHubRepoSource,
   type JsonObject,
   type PullRequestDraft,
+  type RuntimeProviderName,
   type Workspace,
   type RuntimeState,
 } from "@vynodea/shared";
@@ -143,6 +145,8 @@ export class GitManager {
     projectName?: string;
     targetBranch?: string;
     authToken?: string;
+    runtimeProvider?: RuntimeProviderName;
+    deviceAccessMode?: DeviceAccessMode;
   }) {
     return this.repoSource.prepareGithubWorkspace(input);
   }

@@ -3,8 +3,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
 import {
+  type DeviceAccessMode,
   NotFoundError,
   PolicyDeniedError,
+  type RuntimeProviderName,
   type Workspace,
   type RuntimeState,
 } from "@vynodea/shared";
@@ -43,7 +45,7 @@ export class WorkspaceLifecycleManager {
     };
   }
 
-  async createWorkspace(input: { name: string; projectName?: string; template?: string }): Promise<Workspace> {
+  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; deviceAccessMode?: DeviceAccessMode }): Promise<Workspace> {
     const projectName = input.projectName ?? input.name;
     const projectSlug = slugify(projectName);
     const workspaceSlug = slugify(input.name);
@@ -55,6 +57,8 @@ export class WorkspaceLifecycleManager {
       name: input.name,
       projectName,
       template: input.template?.trim(),
+      runtimeProvider: input.runtimeProvider ?? "docker",
+      deviceAccessMode: input.deviceAccessMode,
       workspaceSlug,
       projectSlug
     });
@@ -72,6 +76,8 @@ export class WorkspaceLifecycleManager {
     name: string;
     projectName: string;
     template?: string;
+    runtimeProvider: RuntimeProviderName;
+    deviceAccessMode?: DeviceAccessMode;
     workspaceSlug: string;
     projectSlug: string;
   }): Promise<Workspace> {
@@ -108,15 +114,16 @@ export class WorkspaceLifecycleManager {
       projectId: project.id,
       name: input.name,
       slug: input.workspaceSlug,
-      runtimeProvider: "docker",
+      runtimeProvider: input.runtimeProvider,
       rootPath,
       repoPath,
       status: "created",
       createdAt: now,
       lastUsedAt: now,
       networkPolicy: "dev",
-      containerName: `vynodea_${workspaceId}_dev`,
-      networkName: `vynodea_${workspaceId}`
+      ...(input.runtimeProvider === "device"
+        ? { deviceAccessMode: input.deviceAccessMode ?? "sandboxed" }
+        : { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}` })
     };
 
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });
@@ -130,6 +137,7 @@ export class WorkspaceLifecycleManager {
     await ensurePackageManagerShims(repoPath);
     try {
       await this.controller.provider.createWorkspace(workspace);
+      workspace.runtimeProfileAppliedFingerprint = runtimeProfileFingerprint(workspace);
     } catch (error) {
       workspace.status = "error";
       await fs.rm(rootPath, { recursive: true, force: true }).catch(() => undefined);

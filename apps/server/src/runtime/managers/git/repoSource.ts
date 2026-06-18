@@ -3,8 +3,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
 import {
+  type DeviceAccessMode,
   type GitHubRepoSource,
   type GitWorkspaceSource,
+  type RuntimeProviderName,
   type Workspace,
   NotFoundError,
   PolicyDeniedError,
@@ -17,7 +19,8 @@ import {
   ensureRuntimeGitExcludes,
   ensurePackageManagerShims,
   isGitClean,
-  assertGitClean
+  assertGitClean,
+  runtimeProfileFingerprint
 } from "../../helpers/sharedHelpers.js";
 
 export class RepoSourceManager {
@@ -187,6 +190,8 @@ export class RepoSourceManager {
     projectName?: string;
     targetBranch?: string;
     authToken?: string;
+    runtimeProvider?: RuntimeProviderName;
+    deviceAccessMode?: DeviceAccessMode;
   }): Promise<Workspace> {
     const state = await this.controller.store.read();
     const source = this.findGithubSource(state, input.repoSourceId, input.fullName);
@@ -209,7 +214,9 @@ export class RepoSourceManager {
       workspaceName: input.workspaceName,
       projectName: input.projectName,
       targetBranch,
-      authToken: input.authToken
+      authToken: input.authToken,
+      runtimeProvider: input.runtimeProvider ?? "docker",
+      deviceAccessMode: input.deviceAccessMode
     });
     this.controller.githubWorkspacePreparationLocks.set(lockKey, prepared);
     try {
@@ -227,6 +234,8 @@ export class RepoSourceManager {
     projectName?: string;
     targetBranch: string;
     authToken?: string;
+    runtimeProvider: RuntimeProviderName;
+    deviceAccessMode?: DeviceAccessMode;
   }): Promise<Workspace> {
     const state = await this.controller.store.read();
     const source = this.findGithubSource(state, input.sourceId);
@@ -265,15 +274,16 @@ export class RepoSourceManager {
       projectId: project.id,
       name: input.workspaceName ?? `${source.repo}-${targetBranch}`,
       slug: this.controller.workspaces.slugify(input.workspaceName ?? `${source.repo}-${targetBranch}`),
-      runtimeProvider: "docker",
+      runtimeProvider: input.runtimeProvider,
       rootPath,
       repoPath,
       status: "created",
       createdAt: now,
       lastUsedAt: now,
       networkPolicy: "dev",
-      containerName: `vynodea_${workspaceId}_dev`,
-      networkName: `vynodea_${workspaceId}`
+      ...(input.runtimeProvider === "device"
+        ? { deviceAccessMode: input.deviceAccessMode ?? "sandboxed" }
+        : { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}` })
     };
 
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });
@@ -306,6 +316,7 @@ export class RepoSourceManager {
       source.lastError = undefined;
       source.updatedAt = now;
       await this.controller.provider.createWorkspace(workspace);
+      workspace.runtimeProfileAppliedFingerprint = runtimeProfileFingerprint(workspace);
       state.workspaces.push(workspace);
       state.gitWorkspaceSources.push(workspaceSource);
       await this.controller.store.write(state);

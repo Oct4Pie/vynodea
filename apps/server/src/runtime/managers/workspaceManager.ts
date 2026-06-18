@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  type DeviceAccessMode,
   type Workspace,
   type WorkspaceSetupDoctor,
   type WorkspaceSourceStatus,
@@ -12,6 +13,7 @@ import {
   type ExecResult,
   type JsonObject,
   type RuntimeState,
+  type RuntimeProviderName,
 } from "@vynodea/shared";
 import type { TemplateMetadata } from "../templateMetadata.js";
 import type { RuntimeController } from "../runtimeController.js";
@@ -75,7 +77,7 @@ export class WorkspaceManager {
     return this.lifecycle.workspaceAttachmentStatus();
   }
 
-  async createWorkspace(input: { name: string; projectName?: string; template?: string }): Promise<Workspace> {
+  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; deviceAccessMode?: DeviceAccessMode }): Promise<Workspace> {
     return this.lifecycle.createWorkspace(input);
   }
 
@@ -172,6 +174,8 @@ export class WorkspaceManager {
   async updateWorkspaceProfile(input: {
     workspaceId?: string;
     runtimeImage?: string;
+    runtimeProvider?: RuntimeProviderName;
+    deviceAccessMode?: DeviceAccessMode;
     runtimeEnv?: Record<string, string>;
     networkPolicy?: Workspace["networkPolicy"];
     setupPackagePresets?: string[];

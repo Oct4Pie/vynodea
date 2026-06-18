@@ -7,18 +7,24 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
+import { RuntimeProviderRouter } from "../apps/server/dist/runtime/providers/router/RuntimeProviderRouter.js";
 
 class FakeProvider {
   previews = new Map();
   appliedPolicies = [];
   serviceStates = new Map();
   execCalls = [];
+  createdWorkspaces = [];
+  destroyedWorkspaces = [];
   devHostPort = 39000;
 
   async createWorkspace(workspace) {
+    this.createdWorkspaces.push({ id: workspace.id, runtimeProvider: workspace.runtimeProvider, deviceAccessMode: workspace.deviceAccessMode });
     this.serviceStates.set(workspace.id, new Map([["dev", "running"]]));
   }
-  async destroyWorkspace() {}
+  async destroyWorkspace(workspace) {
+    this.destroyedWorkspaces.push({ id: workspace.id, runtimeProvider: workspace.runtimeProvider, deviceAccessMode: workspace.deviceAccessMode });
+  }
   async startWorkspace() {}
   async recreateWorkspace(workspace) {
     this.execCalls.push({ cmd: "recreate-workspace", workspaceId: workspace.id });
@@ -727,6 +733,64 @@ test("workspace runtime profile configures image network env presets and setup s
     assert.match(secretChanged.setupCacheStaleReason ?? "", /setup secret PRIVATE_TOKEN changed/);
     await assert.rejects(() => controller.updateWorkspaceProfile({ workspaceId: workspace.id, setupPackages: ["-bad"] }), /Unsupported setup package name/);
   });
+});
+
+test("workspaces can be created in on-device mode with explicit access", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({
+      name: "device-limited",
+      runtimeProvider: "device",
+      deviceAccessMode: "limited"
+    });
+    assert.equal(workspace.runtimeProvider, "device");
+    assert.equal(workspace.deviceAccessMode, "limited");
+    assert.equal(workspace.containerName, undefined);
+    assert.equal(workspace.networkName, undefined);
+
+    const setup = await controller.updateWorkspaceSetup({
+      workspaceId: workspace.id,
+      script: "echo host setup",
+      enabled: true,
+      cacheEnabled: true
+    });
+    assert.equal(setup.setupCacheEnabled, false);
+
+    await assert.rejects(
+      () => controller.updateWorkspaceProfile({ workspaceId: workspace.id, setupPackagePresets: ["git"] }),
+      /Setup package presets require the container runtime/
+    );
+  });
+});
+
+test("runtime profile can switch a workspace from container to on-device", async () => {
+  await withController(async (controller, _config, provider) => {
+    const workspace = await controller.createWorkspace({ name: "switch-runtime" });
+    const updated = await controller.updateWorkspaceProfile({
+      workspaceId: workspace.id,
+      runtimeProvider: "device",
+      deviceAccessMode: "full"
+    });
+    assert.equal(updated.runtimeProvider, "device");
+    assert.equal(updated.deviceAccessMode, "full");
+    assert.equal(updated.containerName, undefined);
+    assert.equal(updated.networkName, undefined);
+    assert.equal(updated.setupCacheEnabled, false);
+    assert.deepEqual(updated.setupPackagePresets, []);
+    assert.deepEqual(updated.setupPackages, []);
+    assert.equal(provider.destroyedWorkspaces.at(-1).runtimeProvider, "docker");
+    assert.equal(provider.createdWorkspaces.at(-1).runtimeProvider, "device");
+    assert.equal(updated.runtimeProfileStatus, "applied");
+  });
+});
+
+test("runtime provider router delegates by workspace provider", async () => {
+  const docker = new FakeProvider();
+  const device = new FakeProvider();
+  const router = new RuntimeProviderRouter({ docker, device });
+  await router.createWorkspace({ id: "ws_docker", runtimeProvider: "docker" });
+  await router.createWorkspace({ id: "ws_device", runtimeProvider: "device" });
+  assert.deepEqual(docker.createdWorkspaces.map((workspace) => workspace.id), ["ws_docker"]);
+  assert.deepEqual(device.createdWorkspaces.map((workspace) => workspace.id), ["ws_device"]);
 });
 
 test("runtime artifacts are ignored by workspace git status", async () => {

@@ -48,6 +48,7 @@ export type GitHubStatus = InferResponseType<DashboardRoutes["github"]["status"]
 export type GitHubRepo = InferResponseType<DashboardRoutes["github"]["repos"]["$get"]>[number];
 export type AuditEntry = InferResponseType<DashboardRoutes["audit"]["$get"]>[number];
 export type RuntimeImagePreset = InferResponseType<DashboardRoutes["runtime-image-presets"]["$get"]>[number];
+export type RuntimeProviderCapability = InferResponseType<DashboardRoutes["runtime-capabilities"]["$get"]>[number];
 export type SetupPackagePreset = InferResponseType<DashboardRoutes["setup-package-presets"]["$get"]>[number];
 export type SetupScriptTemplate = InferResponseType<DashboardRoutes["setup-script-templates"]["$get"]>[number];
 export type SetupCache = InferResponseType<DashboardRoutes["setup-caches"]["$get"]>[number];

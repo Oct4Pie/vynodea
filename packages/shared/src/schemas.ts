@@ -42,10 +42,14 @@ export const fsPatchSchema = z.object({
 });
 
 export const workspaceNetworkPolicySchema = z.enum(["offline", "deps", "dev", "open"]);
+export const runtimeProviderNameSchema = z.enum(["docker", "podman", "containerd", "device"]);
+export const deviceAccessModeSchema = z.enum(["sandboxed", "limited", "full"]);
 
 export const workspaceProfileUpdateInputSchema = z.object({
   workspaceId: z.string().optional(),
   approvalId: z.string().optional(),
+  runtimeProvider: runtimeProviderNameSchema.optional(),
+  deviceAccessMode: deviceAccessModeSchema.optional(),
   runtimeImage: z.string().optional(),
   runtimeEnv: z.record(z.string()).optional(),
   networkPolicy: workspaceNetworkPolicySchema.optional(),

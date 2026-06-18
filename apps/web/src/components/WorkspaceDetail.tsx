@@ -205,6 +205,8 @@ function OverviewTab({ ws, services, processes }: { ws: Workspace; services: Wor
           <DetailRow label="Status"><Badge variant={ws.status === "running" ? "success" : "secondary"}>{ws.status}</Badge></DetailRow>
           <DetailRow label="ID" value={ws.id} mono />
           <DetailRow label="Root path" value={ws.rootPath} mono />
+          <DetailRow label="Runtime" value={ws.runtimeProvider} />
+          {ws.deviceAccessMode && <DetailRow label="Device access" value={ws.deviceAccessMode} />}
           {ws.runtimeImage && <DetailRow label="Image" value={ws.runtimeImage} mono />}
           {ws.networkPolicy && <DetailRow label="Network" value={ws.networkPolicy} />}
           <DetailRow label="Created" value={ws.createdAt ? new Date(ws.createdAt).toLocaleString() : "—"} />

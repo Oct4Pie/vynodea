@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState, useEffect } from "react";
-import { Boxes, Plus, Trash2, Play, Square, Search, RefreshCw, ChevronDown, ChevronRight, Image, Package, Settings, Globe } from "lucide-react";
+import { Boxes, Plus, Trash2, Play, Square, Search, RefreshCw, ChevronDown, ChevronRight, Image, Package, Settings, Globe, Monitor, Shield } from "lucide-react";
 import { GithubIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { api, apiJson } from "@/lib/api";
-import type { GitHubBranchesResponse, GitHubRepo, RuntimeImagePreset, SetupPackagePreset, Workspace } from "@/lib/api";
+import type { GitHubBranchesResponse, GitHubRepo, RuntimeImagePreset, RuntimeProviderCapability, SetupPackagePreset, Workspace } from "@/lib/api";
 import type { Screen } from "@/App";
 
 interface WorkspacesProps {
@@ -20,6 +20,8 @@ interface WorkspacesProps {
 }
 
 type WorkspaceNetworkPolicy = Workspace["networkPolicy"];
+type WorkspaceRuntimeProvider = Workspace["runtimeProvider"];
+type WorkspaceDeviceAccessMode = NonNullable<Workspace["deviceAccessMode"]>;
 
 function networkPolicyFromValue(value: string): WorkspaceNetworkPolicy {
   switch (value) {
@@ -32,6 +34,22 @@ function networkPolicyFromValue(value: string): WorkspaceNetworkPolicy {
     default:
       return "dev";
   }
+}
+
+function runtimeProviderFromValue(value: string, capabilities: RuntimeProviderCapability[]): WorkspaceRuntimeProvider | undefined {
+  return capabilities.find((capability) => capability.provider === value)?.provider;
+}
+
+function deviceAccessModeFromValue(value: string, capability: RuntimeProviderCapability | undefined): WorkspaceDeviceAccessMode | undefined {
+  return capability?.deviceAccessModes?.find((mode) => mode.mode === value)?.mode;
+}
+
+function firstAvailableProvider(capabilities: RuntimeProviderCapability[]): RuntimeProviderCapability | undefined {
+  return capabilities.find((capability) => capability.available);
+}
+
+function firstAvailableDeviceMode(capability: RuntimeProviderCapability | undefined): WorkspaceDeviceAccessMode | undefined {
+  return capability?.defaultDeviceAccessMode ?? capability?.deviceAccessModes?.find((mode) => mode.available)?.mode;
 }
 
 export function Workspaces({ workspaces, loading, onRefresh, onNavigate }: WorkspacesProps) {
@@ -139,6 +157,9 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
   const [branches, setBranches] = useState<string[]>([]);
   const [images, setImages] = useState<RuntimeImagePreset[]>([]);
   const [selectedImage, setSelectedImage] = useState("");
+  const [runtimeCapabilities, setRuntimeCapabilities] = useState<RuntimeProviderCapability[]>([]);
+  const [runtimeProvider, setRuntimeProvider] = useState<WorkspaceRuntimeProvider | "">("");
+  const [deviceAccessMode, setDeviceAccessMode] = useState<WorkspaceDeviceAccessMode | "">("");
   const [packages, setPackages] = useState<SetupPackagePreset[]>([]);
   const [selectedPackagePreset, setSelectedPackagePreset] = useState("");
   const [networkPolicy, setNetworkPolicy] = useState<WorkspaceNetworkPolicy>("dev");
@@ -153,6 +174,15 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
     void (async () => {
       try { setRepos(await apiJson<GitHubRepo[]>(api.api.github.repos.$get())); } catch { /* */ }
       try { setImages(await apiJson<RuntimeImagePreset[]>(api.api["runtime-image-presets"].$get())); } catch { /* */ }
+      try {
+        const capabilities = await apiJson<RuntimeProviderCapability[]>(api.api["runtime-capabilities"].$get());
+        setRuntimeCapabilities(capabilities);
+        const provider = firstAvailableProvider(capabilities);
+        if (provider) {
+          setRuntimeProvider(provider.provider);
+          setDeviceAccessMode(firstAvailableDeviceMode(provider) ?? "");
+        }
+      } catch { /* */ }
       try { setPackages(await apiJson<SetupPackagePreset[]>(api.api["setup-package-presets"].$get())); } catch { /* */ }
     })();
   }, []);
@@ -179,23 +209,34 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
         // Repo path: create workspace AND clone repo in one atomic step
         const ws = await apiJson<Workspace>(api.api.github.repos[":fullName"].workspace.$post({
           param: { fullName: selectedRepo },
-          json: { workspaceName: name, branch: selectedBranch || undefined }
+          json: {
+            workspaceName: name,
+            branch: selectedBranch || undefined,
+            runtimeProvider: runtimeProviderPayload,
+            deviceAccessMode: deviceAccessModePayload
+          }
         }));
         wsId = ws.id;
       } else {
         // Non-repo path: create empty workspace
-        const ws = await apiJson<Workspace>(api.api.workspaces.$post({ json: { name } }));
+        const ws = await apiJson<Workspace>(api.api.workspaces.$post({
+          json: {
+            name,
+            runtimeProvider: runtimeProviderPayload,
+            deviceAccessMode: deviceAccessModePayload
+          }
+        }));
         wsId = ws.id;
       }
 
       // Configure profile (image, network, packages)
-      if (selectedImage || networkPolicy !== "dev" || selectedPackagePreset) {
+      if ((!isDeviceRuntime && selectedImage) || networkPolicy !== "dev" || (!isDeviceRuntime && selectedPackagePreset)) {
         await apiJson<unknown>(api.api.workspaces[":id"].profile.$post({
           param: { id: wsId },
           json: {
-            runtimeImage: selectedImage || undefined,
+            runtimeImage: !isDeviceRuntime ? selectedImage || undefined : undefined,
             networkPolicy: networkPolicy !== "dev" ? networkPolicy : undefined,
-            setupPackagePresets: selectedPackagePreset ? [selectedPackagePreset] : undefined
+            setupPackagePresets: !isDeviceRuntime && selectedPackagePreset ? [selectedPackagePreset] : undefined
           }
         }));
       }
@@ -207,7 +248,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
           json: {
             script: setupScript || "",
             enabled: setupEnabled,
-            cacheEnabled
+            cacheEnabled: supportsSetupCache ? cacheEnabled : false
           }
         }));
       }
@@ -218,6 +259,12 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
   }
 
   const selectedRepoData = repos.find(r => r.fullName === selectedRepo);
+  const selectedRuntimeCapability = runtimeCapabilities.find((capability) => capability.provider === runtimeProvider);
+  const selectedDeviceModeCapability = selectedRuntimeCapability?.deviceAccessModes?.find((mode) => mode.mode === deviceAccessMode);
+  const isDeviceRuntime = selectedRuntimeCapability?.location === "device";
+  const supportsSetupCache = selectedRuntimeCapability?.capabilities.setupCache.supported === true;
+  const runtimeProviderPayload = runtimeProvider || undefined;
+  const deviceAccessModePayload = isDeviceRuntime ? deviceAccessMode || undefined : undefined;
 
   return (
     <Card>
@@ -298,7 +345,72 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 
         {advancedOpen && (
           <div className="space-y-6 pl-6 border-l-2 border-muted">
+            {/* Runtime provider */}
+            {runtimeCapabilities.length > 0 && (
+              <div>
+                <label className="text-sm font-medium flex items-center gap-1.5">
+                  <Monitor className="h-3.5 w-3.5" /> Runtime
+                </label>
+                <p className="text-xs text-muted-foreground mt-1 mb-2">Choose where commands execute.</p>
+                <select
+                  value={runtimeProvider}
+                  onChange={(e) => {
+                    const provider = runtimeProviderFromValue(e.target.value, runtimeCapabilities);
+                    if (!provider) return;
+                    const capability = runtimeCapabilities.find((item) => item.provider === provider);
+                    setRuntimeProvider(provider);
+                    setDeviceAccessMode(firstAvailableDeviceMode(capability) ?? "");
+                  }}
+                  className="rounded-md border bg-background px-3 py-1.5 text-sm max-w-xs w-full"
+                >
+                  {runtimeCapabilities.map((capability) => (
+                    <option key={capability.provider} value={capability.provider} disabled={!capability.available}>
+                      {capability.label}{capability.available ? "" : " — unavailable"}
+                    </option>
+                  ))}
+                </select>
+                {selectedRuntimeCapability && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {selectedRuntimeCapability.available
+                      ? selectedRuntimeCapability.description
+                      : selectedRuntimeCapability.unavailableReason ?? selectedRuntimeCapability.description}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {isDeviceRuntime && selectedRuntimeCapability?.deviceAccessModes && (
+              <div>
+                <label className="text-sm font-medium flex items-center gap-1.5">
+                  <Shield className="h-3.5 w-3.5" /> Device access
+                </label>
+                <p className="text-xs text-muted-foreground mt-1 mb-2">Select how much host access this workspace receives.</p>
+                <select
+                  value={deviceAccessMode}
+                  onChange={(e) => {
+                    const mode = deviceAccessModeFromValue(e.target.value, selectedRuntimeCapability);
+                    if (mode) setDeviceAccessMode(mode);
+                  }}
+                  className="rounded-md border bg-background px-3 py-1.5 text-sm max-w-xs w-full"
+                >
+                  {selectedRuntimeCapability.deviceAccessModes.map((mode) => (
+                    <option key={mode.mode} value={mode.mode} disabled={!mode.available}>
+                      {mode.label}{mode.available ? "" : " — unavailable"}
+                    </option>
+                  ))}
+                </select>
+                {selectedDeviceModeCapability && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {selectedDeviceModeCapability.available
+                      ? selectedDeviceModeCapability.description
+                      : selectedDeviceModeCapability.unavailableReason ?? selectedDeviceModeCapability.description}
+                  </p>
+                )}
+              </div>
+            )}
+
             {/* Container image */}
+            {!isDeviceRuntime && (
             <div>
               <label className="text-sm font-medium flex items-center gap-1.5">
                 <Image className="h-3.5 w-3.5" /> Container image
@@ -322,9 +434,10 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
                 </p>
               )}
             </div>
+            )}
 
             {/* Setup packages */}
-            {packages.length > 0 && (
+            {!isDeviceRuntime && packages.length > 0 && (
               <div>
                 <label className="text-sm font-medium flex items-center gap-1.5">
                   <Package className="h-3.5 w-3.5" /> Package preset <span className="text-muted-foreground font-normal">(optional)</span>
@@ -381,13 +494,15 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
               {setupEnabled && (
                 <>
                   <p className="text-xs text-muted-foreground mt-2">Runs install commands like npm install for common package managers.</p>
-                  <div className="flex items-center gap-3 mt-3">
-                    <label className="flex items-center gap-2 text-sm">
-                      <input type="checkbox" checked={cacheEnabled} onChange={(e) => setCacheEnabled(e.target.checked)} className="accent-primary rounded" />
-                      Cache setup
-                    </label>
-                    <span className="text-xs text-muted-foreground">Speed up container start by caching state after running setup.</span>
-                  </div>
+                  {supportsSetupCache && (
+                    <div className="flex items-center gap-3 mt-3">
+                      <label className="flex items-center gap-2 text-sm">
+                        <input type="checkbox" checked={cacheEnabled} onChange={(e) => setCacheEnabled(e.target.checked)} className="accent-primary rounded" />
+                        Cache setup
+                      </label>
+                      <span className="text-xs text-muted-foreground">Speed up container start by caching state after running setup.</span>
+                    </div>
+                  )}
                 </>
               )}
               <Input
