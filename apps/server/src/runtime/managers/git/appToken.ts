@@ -15,20 +15,23 @@ export class AppTokenManager {
   async githubAppConfig(): Promise<{
     appId?: string;
     privateKey?: string;
+    privateKeyPath?: string;
     slug?: string;
     apiBaseUrl: string;
     webBaseUrl: string;
     installationToken?: string;
   }> {
-    const [appId, privateKey, slug, installationToken] = await Promise.all([
+    const [appId, privateKey, privateKeyPath, slug, installationToken] = await Promise.all([
       this.controller.store.getSetting("github_app_id"),
       this.controller.store.getSetting("github_app_private_key"),
+      this.controller.store.getSetting("github_app_private_key_path"),
       this.controller.store.getSetting("github_app_slug"),
       this.controller.store.getSetting("github_installation_token")
     ]);
     return {
       appId: appId || this.controller.config.githubAppId,
       privateKey: privateKey || this.controller.config.githubAppPrivateKey,
+      privateKeyPath: privateKeyPath || this.controller.config.githubAppPrivateKeyPath,
       slug: slug || this.controller.config.githubAppSlug,
       apiBaseUrl: this.controller.config.githubApiBaseUrl,
       webBaseUrl: this.controller.config.githubWebBaseUrl,
@@ -39,11 +42,13 @@ export class AppTokenManager {
   async saveGithubAppConfig(input: {
     appId?: string;
     privateKey?: string;
+    privateKeyPath?: string;
     slug?: string;
     installationToken?: string;
   }): Promise<{ appId?: string; slug?: string }> {
     await this.controller.store.setSetting("github_app_id", input.appId);
     await this.controller.store.setSetting("github_app_private_key", input.privateKey);
+    await this.controller.store.setSetting("github_app_private_key_path", input.privateKeyPath);
     await this.controller.store.setSetting("github_app_slug", input.slug);
     await this.controller.store.setSetting("github_installation_token", input.installationToken);
     this.controller.logger.info("GitHub App config saved via dashboard");
@@ -71,10 +76,10 @@ export class AppTokenManager {
       if (!normalized) throw new PolicyDeniedError("GitHub App private key is empty. Paste a valid private key.");
       return normalized;
     }
-    if (this.controller.config.githubAppPrivateKeyPath) {
-      const fileKey = await fs.readFile(this.controller.config.githubAppPrivateKeyPath, "utf8");
+    if (appConfig.privateKeyPath) {
+      const fileKey = await fs.readFile(appConfig.privateKeyPath, "utf8");
       const normalized = this.normalizePrivateKey(fileKey);
-      if (!normalized) throw new PolicyDeniedError("GitHub App private key file is empty. Update VYNODEA_GITHUB_APP_PRIVATE_KEY_PATH.");
+      if (!normalized) throw new PolicyDeniedError("GitHub App private key file is empty. Update the configured private key path.");
       return normalized;
     }
     throw new PolicyDeniedError("GitHub App private key is required. Paste it in the GitHub screen.");

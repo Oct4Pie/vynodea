@@ -163,7 +163,9 @@ function CloudTab({ config }: { config: RuntimeConfig | null }) {
 
 function GitHubTab() {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
-  const [appId, setAppId] = useState(""); const [privateKey, setPrivateKey] = useState("");
+  const [appId, setAppId] = useState("");
+  const [privateKey, setPrivateKey] = useState("");
+  const [privateKeyPath, setPrivateKeyPath] = useState("");
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -174,7 +176,24 @@ function GitHubTab() {
 
   useEffect(() => { void loadStatus(); }, []);
 
-  async function saveConfig() { if (!appId && !privateKey) return; setSaving(true); try { await apiJson<unknown>(api.api.github["app-config"].$post({ json: { appId: appId || undefined, privateKey: privateKey || undefined } })); await loadStatus(); setAppId(""); setPrivateKey(""); } catch { /* */ } finally { setSaving(false); } }
+  async function saveConfig() {
+    if (!appId && !privateKey && !privateKeyPath) return;
+    setSaving(true);
+    try {
+      await apiJson<unknown>(api.api.github["app-config"].$post({
+        json: {
+          appId: appId || undefined,
+          privateKey: privateKey || undefined,
+          privateKeyPath: privateKeyPath || undefined
+        }
+      }));
+      await loadStatus();
+      setAppId("");
+      setPrivateKey("");
+      setPrivateKeyPath("");
+    } catch { /* */ }
+    finally { setSaving(false); }
+  }
 
   async function syncGithubApp() {
     setSyncing(true);
@@ -191,18 +210,22 @@ function GitHubTab() {
 
   const localConfigured = Boolean(status?.appConfigured);
   const installUrl = status?.installUrl;
+  const showSyncInstalledRepositories = status?.enabled === true;
+  const canSyncInstalledRepositories = status?.canSyncInstalledRepositories === true;
+  const syncUnavailableReason = status?.syncInstalledRepositoriesUnavailableReason;
 
   return <div className="space-y-6">
     <div><h3 className="text-lg font-semibold">GitHub</h3><p className="text-sm text-muted-foreground">Configure the GitHub App for PR drafts and repository sync.</p></div>
     <Card><CardHeader><div className="flex items-center justify-between"><div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10"><GithubIcon className="h-5 w-5 text-primary" /></div><div><CardTitle className="text-base">GitHub App</CardTitle><CardDescription>{localConfigured ? "Local GitHub App configured." : "Install a GitHub App for PR drafts and branch management."}</CardDescription></div></div><Badge variant={localConfigured ? "success" : "secondary"}>{localConfigured ? "Configured" : "Not configured"}</Badge></div></CardHeader>
       <CardContent className="space-y-4">
-        {!localConfigured && <><Separator /><div className="space-y-3"><Row label="Mode" value={status?.mode} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">Local drafts stay on your machine. Configure a GitHub App to push PRs to GitHub.</p></div><Separator /><div className="space-y-3"><p className="text-sm font-medium">Configure manually</p><Input placeholder="GitHub App ID" value={appId} onChange={e => setAppId(e.target.value)} className="max-w-xs" /><Input placeholder="Private key path or value" value={privateKey} onChange={e => setPrivateKey(e.target.value)} className="max-w-sm" /><Button size="sm" onClick={saveConfig} disabled={saving || (!appId && !privateKey)}>{saving ? "Saving..." : "Save configuration"}</Button></div></>}
+        {!localConfigured && <><Separator /><div className="space-y-3"><Row label="Mode" value={status?.mode} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">Local drafts stay on your machine. Configure a GitHub App to push PRs to GitHub.</p></div><Separator /><div className="space-y-3"><p className="text-sm font-medium">Configure manually</p><Input placeholder="GitHub App ID" value={appId} onChange={e => setAppId(e.target.value)} className="max-w-xs" /><Input placeholder="Private key value" value={privateKey} onChange={e => setPrivateKey(e.target.value)} className="max-w-sm" /><Input placeholder="Private key file path" value={privateKeyPath} onChange={e => setPrivateKeyPath(e.target.value)} className="max-w-sm" /><Button size="sm" onClick={saveConfig} disabled={saving || (!appId && !privateKey && !privateKeyPath)}>{saving ? "Saving..." : "Save configuration"}</Button></div></>}
         {localConfigured && <><Separator /><div className="space-y-3 text-sm"><Row label="Mode" value={status?.mode} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">{status?.createsRemotePr ? "GitHub App publishing is enabled for PR drafts." : "Saved configuration exists, but PR publishing still needs valid GitHub App credentials."}</p></div></>}
         {syncError && <p className="text-xs text-destructive">{syncError}</p>}
-        {(installUrl || localConfigured) && <><Separator /><div className="flex flex-wrap gap-2">
+        {(installUrl || showSyncInstalledRepositories) && <><Separator /><div className="flex flex-wrap gap-2">
           {installUrl && <Button variant="outline" size="sm" asChild><a href={installUrl} target="_blank" rel="noopener noreferrer"><Globe className="h-4 w-4 mr-2" />Install GitHub App</a></Button>}
-          {localConfigured && <Button variant="outline" size="sm" onClick={syncGithubApp} disabled={syncing}><RefreshCw className={`h-4 w-4 mr-2 ${syncing ? "animate-spin" : ""}`} />{syncing ? "Syncing..." : "Sync / relink installed repositories"}</Button>}
+          {showSyncInstalledRepositories && <Button variant="outline" size="sm" onClick={syncGithubApp} disabled={syncing || !canSyncInstalledRepositories} title={canSyncInstalledRepositories ? undefined : syncUnavailableReason}><RefreshCw className={`h-4 w-4 mr-2 ${syncing ? "animate-spin" : ""}`} />{syncing ? "Syncing..." : "Sync / relink installed repositories"}</Button>}
         </div></>}
+        {showSyncInstalledRepositories && !canSyncInstalledRepositories && syncUnavailableReason && <p className="text-xs text-muted-foreground">{syncUnavailableReason}</p>}
       </CardContent></Card>
   </div>;
 }

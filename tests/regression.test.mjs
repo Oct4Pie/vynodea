@@ -133,6 +133,28 @@ test("MCP compact and full tool profiles", async () => {
   }
 });
 
+test("GitHub status owns installed repository sync capability", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-github-status-test-"));
+  const config = configFor(dataDir);
+  const controller = new RuntimeController(config, new FakeProvider());
+
+  try {
+    const initial = await controller.githubStatus();
+    assert.equal(initial.canSyncInstalledRepositories, false);
+    assert.match(initial.syncInstalledRepositoriesUnavailableReason, /local GitHub App ID and private key/);
+
+    const privateKeyPath = path.join(dataDir, "github-app.pem");
+    await fs.writeFile(privateKeyPath, "not-a-real-key\n");
+    await controller.saveGithubAppConfig({ appId: "12345", privateKeyPath });
+    const configured = await controller.githubStatus();
+    assert.equal(configured.canSyncInstalledRepositories, true);
+    assert.equal(configured.syncInstalledRepositoriesUnavailableReason, undefined);
+    assert.equal(await controller.git.githubPrivateKey(), "not-a-real-key");
+  } finally {
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("profile schema validation input building", () => {
   // Test valid payload
   const valid = buildWorkspaceProfileUpdateInput({

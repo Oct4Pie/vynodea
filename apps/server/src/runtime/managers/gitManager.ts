@@ -19,6 +19,21 @@ import fs from "node:fs/promises";
 import crypto from "node:crypto";
 import path from "node:path";
 
+export interface GitHubRuntimeStatus {
+  enabled: boolean;
+  mode: string;
+  createsRemotePr: boolean;
+  remoteCredentialsExposed: boolean;
+  appConfigured: boolean;
+  canSyncInstalledRepositories: boolean;
+  syncInstalledRepositoriesUnavailableReason?: string;
+  installUrl?: string;
+  repoSources: number;
+  preparedWorkspaces: number;
+  branchPrefix: string;
+  workspaceBranchPrefix: string;
+}
+
 export class GitManager {
   public readonly appToken: AppTokenManager;
   public readonly repoSource: RepoSourceManager;
@@ -41,6 +56,7 @@ export class GitManager {
   async saveGithubAppConfig(input: {
     appId?: string;
     privateKey?: string;
+    privateKeyPath?: string;
     slug?: string;
     installationToken?: string;
   }) {
@@ -90,27 +106,25 @@ export class GitManager {
 
   // --- Repository Source Operations ---
 
-  async githubStatus(): Promise<{
-    enabled: boolean;
-    mode: string;
-    createsRemotePr: boolean;
-    remoteCredentialsExposed: boolean;
-    appConfigured: boolean;
-    installUrl?: string;
-    repoSources: number;
-    preparedWorkspaces: number;
-    branchPrefix: string;
-    workspaceBranchPrefix: string;
-  }> {
+  async githubStatus(): Promise<GitHubRuntimeStatus> {
     const state = await this.controller.store.read();
     const appConfig = await this.githubAppConfig();
-    const hasAppCreds = Boolean(appConfig.installationToken || (appConfig.appId && appConfig.privateKey));
+    const hasAppId = Boolean(appConfig.appId);
+    const hasPrivateKey = Boolean(appConfig.privateKey || appConfig.privateKeyPath);
+    const hasAppCreds = Boolean(appConfig.installationToken || (hasAppId && hasPrivateKey));
+    const canSyncInstalledRepositories = hasAppId && hasPrivateKey;
     return {
       enabled: true,
       mode: "repo_sources_and_pr_drafts",
       createsRemotePr: hasAppCreds,
       remoteCredentialsExposed: false,
       appConfigured: hasAppCreds,
+      canSyncInstalledRepositories,
+      syncInstalledRepositoriesUnavailableReason: syncInstalledRepositoriesUnavailableReason({
+        hasAppId,
+        hasPrivateKey,
+        canSyncInstalledRepositories
+      }),
       installUrl: appConfig.slug ? `${appConfig.webBaseUrl}/apps/${appConfig.slug}/installations/new` : undefined,
       repoSources: state.githubRepoSources.length,
       preparedWorkspaces: state.gitWorkspaceSources.length,
@@ -362,4 +376,15 @@ export class GitManager {
   }) {
     return this.command.recommendedSourceAction(input);
   }
+}
+
+function syncInstalledRepositoriesUnavailableReason(input: {
+  hasAppId: boolean;
+  hasPrivateKey: boolean;
+  canSyncInstalledRepositories: boolean;
+}): string | undefined {
+  if (input.canSyncInstalledRepositories) return undefined;
+  if (!input.hasAppId && !input.hasPrivateKey) return "Add the local GitHub App ID and private key before syncing installed repositories.";
+  if (!input.hasAppId) return "Add the local GitHub App ID before syncing installed repositories.";
+  return "Add the local GitHub App private key before syncing installed repositories.";
 }

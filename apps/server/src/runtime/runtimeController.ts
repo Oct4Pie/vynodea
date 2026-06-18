@@ -35,7 +35,7 @@ import { type WorkspaceStorageStatus } from "./storage.js";
 
 // Import managers
 import { WorkspaceManager } from "./managers/workspaceManager.js";
-import { GitManager } from "./managers/gitManager.js";
+import { GitManager, type GitHubRuntimeStatus } from "./managers/gitManager.js";
 import { FSManager } from "./managers/fsManager.js";
 import { ProcessManager } from "./managers/processManager.js";
 import { SecretManager } from "./managers/secretManager.js";
@@ -508,18 +508,7 @@ export class RuntimeController {
   }
 
   // Git Manager methods
-  async githubStatus(): Promise<{
-    enabled: boolean;
-    mode: string;
-    createsRemotePr: boolean;
-    remoteCredentialsExposed: boolean;
-    appConfigured: boolean;
-    installUrl?: string;
-    repoSources: number;
-    preparedWorkspaces: number;
-    branchPrefix: string;
-    workspaceBranchPrefix: string;
-  }> {
+  async githubStatus(): Promise<GitHubRuntimeStatus> {
     return this.git.githubStatus();
   }
 
@@ -597,7 +586,7 @@ export class RuntimeController {
     return this.git.publishPullRequestDraft(input);
   }
 
-  async saveGithubAppConfig(input: { appId?: string; privateKey?: string; slug?: string; installationToken?: string }): Promise<{ appId?: string; slug?: string }> {
+  async saveGithubAppConfig(input: { appId?: string; privateKey?: string; privateKeyPath?: string; slug?: string; installationToken?: string }): Promise<{ appId?: string; slug?: string }> {
     return this.git.saveGithubAppConfig(input);
   }
 

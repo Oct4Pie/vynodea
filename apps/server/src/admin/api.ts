@@ -120,7 +120,13 @@ const updatePrDraftSchema = z.object({
 const approvalResponseSchema = z.object({ secret: z.string().optional() });
 const pruneCachesSchema = z.object({ mode: z.enum(["stale", "all"]).optional() });
 const refreshGithubSchema = z.object({ authToken: z.string().optional(), localChanges: z.enum(["fail", "stash", "discard", "draft"]).optional() });
-const githubAppConfigSchema = z.object({ appId: z.string().optional(), slug: z.string().optional(), privateKey: z.string().optional(), installationToken: z.string().optional() });
+const githubAppConfigSchema = z.object({
+  appId: z.string().optional(),
+  slug: z.string().optional(),
+  privateKey: z.string().optional(),
+  privateKeyPath: z.string().optional(),
+  installationToken: z.string().optional()
+});
 const previewOpenSchema = z.object({ port: z.number().int().positive(), workspaceId: z.string().optional() });
 const browserSchema = z.object({ workspaceId: z.string().optional(), url: z.string().optional(), port: z.number().optional(), width: z.number().optional(), height: z.number().optional(), timeoutMs: z.number().optional() });
 const processCleanupSchema = z.object({ workspaceId: z.string().optional() });

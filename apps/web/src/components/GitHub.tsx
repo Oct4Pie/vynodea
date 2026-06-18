@@ -74,6 +74,9 @@ export function GitHub() {
   );
 
   const installUrl = status?.installUrl;
+  const showSyncInstalledRepositories = status?.enabled === true;
+  const canSyncInstalledRepositories = status?.canSyncInstalledRepositories === true;
+  const syncUnavailableReason = status?.syncInstalledRepositoriesUnavailableReason;
 
   if (loading) {
     return (
@@ -153,8 +156,14 @@ export function GitHub() {
                 </a>
               </Button>
             )}
-            {status?.appConfigured && (
-              <Button variant="outline" size="sm" onClick={syncGithubApp} disabled={syncing}>
+            {showSyncInstalledRepositories && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={syncGithubApp}
+                disabled={syncing || !canSyncInstalledRepositories}
+                title={canSyncInstalledRepositories ? undefined : syncUnavailableReason}
+              >
                 <RefreshCw className={`h-4 w-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
                 {syncing ? "Syncing..." : "Sync / relink installed repositories"}
               </Button>
@@ -164,6 +173,9 @@ export function GitHub() {
               Configure
             </Button>
           </div>
+          {showSyncInstalledRepositories && !canSyncInstalledRepositories && syncUnavailableReason && (
+            <p className="mt-2 text-xs text-muted-foreground">{syncUnavailableReason}</p>
+          )}
         </CardContent>
       </Card>
 
