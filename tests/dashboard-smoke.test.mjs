@@ -114,12 +114,12 @@ test("dashboard playwright smoke test", async (t) => {
     await page.click("text=Settings");
     await page.waitForSelector("text=Manage your Vynodea runtime", { timeout: 10000 });
 
-    // GitHub relink is visible, but disabled until the backend says local App credentials can sync.
+    // GitHub sync is visible, but disabled until the backend says Remote or local App sync can run.
     await page.goto(`${handle.url}/#github`);
-    await page.waitForSelector("text=Sync / relink installed repositories", { timeout: 10000 });
-    const syncButton = page.getByRole("button", { name: "Sync / relink installed repositories" });
+    await page.waitForSelector("text=Sync installed repositories", { timeout: 10000 });
+    const syncButton = page.getByRole("button", { name: "Sync installed repositories" });
     assert.equal(await syncButton.isDisabled(), true);
-    await page.waitForSelector("text=Add the local GitHub App ID and private key before syncing installed repositories.", { timeout: 10000 });
+    await page.waitForSelector("text=This machine is not connected to Vynodea Remote yet.", { timeout: 10000 });
 
     // Assert no browser console/runtime errors occurred
     if (consoleErrors.length > 0) {

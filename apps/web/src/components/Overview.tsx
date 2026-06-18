@@ -18,7 +18,7 @@ interface OverviewProps {
 
 export function Overview({ summary, workspaces, loading, onNavigate }: OverviewProps) {
   const connectedWorkspaces = workspaces.filter((w) => w.status === "running");
-  const hasCloud = Boolean(summary?.cloud?.configured);
+  const hasRemote = Boolean(summary?.cloud?.configured);
 
   return (
     <div className="space-y-6">
@@ -28,12 +28,12 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
           <p className="text-sm text-muted-foreground">Your local Vynodea runtime overview.</p>
         </div>
         <div className="flex items-center gap-2">
-          {hasCloud && (
+          {hasRemote && (
             <Badge variant="success" className="gap-1">
-              <Cloud className="h-3 w-3" /> Cloud connected
+              <Cloud className="h-3 w-3" /> Remote connected
             </Badge>
           )}
-          {!hasCloud && (
+          {!hasRemote && (
             <Badge variant="secondary">Local only</Badge>
           )}
         </div>
@@ -65,14 +65,14 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
             <CopyField label="Local MCP URL" value={summary?.clientUrls?.mcpLocal ?? "—"} />
           </div>
 
-          {/* Remote (if cloud) */}
+          {/* Remote */}
           {summary?.clientUrls?.mcpRemote && (
             <>
               <Separator />
               <div>
                 <div className="flex items-center gap-2 mb-2">
                   <Cloud className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span className="text-xs font-medium text-muted-foreground uppercase">Cloud</span>
+                  <span className="text-xs font-medium text-muted-foreground uppercase">Remote</span>
                 </div>
                 <CopyField label="Remote MCP URL" value={summary.clientUrls.mcpRemote} />
               </div>

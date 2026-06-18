@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -384,6 +385,115 @@ test("dashboard allows non-loopback bind when token is configured", async () => 
   }
 });
 
+test("dashboard GitHub defaults to Vynodea Remote and local config overrides it", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-github-remote-"));
+  const dashboardPort = await freePort();
+  const remote = await startFakeRemoteGithubConnector();
+  const config = configFor(dataDir, dashboardPort);
+  const controller = new RuntimeController(config, new FakeProvider());
+
+  await fs.writeFile(path.join(dataDir, "cloud.json"), JSON.stringify({
+    current: "default",
+    profiles: {
+      default: {
+        name: "default",
+        controlUrl: remote.url,
+        publicUrl: "https://alice-rt.vynodea.dev",
+        mcpUrl: "https://alice-rt.vynodea.dev/mcp",
+        registerUrl: remote.url,
+        connectorToken: "connector-token",
+        createdAt: "2026-06-18T00:00:00.000Z",
+        updatedAt: "2026-06-18T00:00:00.000Z"
+      }
+    }
+  }, null, 2));
+
+  const handle = await startDashboardServer(controller, config, { port: dashboardPort });
+  try {
+    const status = await fetch(`${handle.url}/api/github/status`).then((response) => response.json());
+    assert.equal(status.githubAppProvider, "vynodea_remote");
+    assert.equal(status.githubAppState, "remote_ready");
+    assert.equal(status.githubStatusLabel, "Remote ready");
+    assert.equal(status.mode, "vynodea_remote");
+    assert.equal(status.canSyncInstalledRepositories, true);
+    assert.equal(status.syncInstalledRepositoriesUnavailableReason, undefined);
+    assert.match(status.installUrl, new RegExp(`${remote.url.replaceAll(".", "\\.")}/api/github/install/start`));
+    assert.equal(status.githubActions[0].kind, "sync_installed_repositories");
+    assert.equal(status.githubActions[0].enabled, true);
+
+    const synced = await fetch(`${handle.url}/api/github/sync`, { method: "POST" }).then((response) => response.json());
+    assert.equal(synced.synced, 1);
+    assert.equal(synced.repositories[0].fullName, "acme/remote-repo");
+    assert.equal(synced.repositories[0].installationId, "987");
+    assert.equal(remote.requests.repositories, 1);
+
+    await fetch(`${handle.url}/api/github/app-config`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ appId: "12345", privateKey: "not-a-real-key", slug: "local-test-app" })
+    }).then((response) => response.json());
+
+    const overridden = await fetch(`${handle.url}/api/github/status`).then((response) => response.json());
+    assert.equal(overridden.githubAppProvider, "local");
+    assert.equal(overridden.githubAppState, "local_ready");
+    assert.equal(overridden.mode, "repo_sources_and_pr_drafts");
+    assert.equal(overridden.canSyncInstalledRepositories, true);
+    assert.match(overridden.installUrl, /github\.com\/apps\/local-test-app\/installations\/new/);
+  } finally {
+    await handle.close();
+    await remote.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("dashboard GitHub Remote requires a linked installation before sync", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-github-remote-unlinked-"));
+  const dashboardPort = await freePort();
+  const remote = await startFakeRemoteGithubConnector({ linked: false });
+  const config = configFor(dataDir, dashboardPort);
+  const controller = new RuntimeController(config, new FakeProvider());
+
+  await fs.writeFile(path.join(dataDir, "cloud.json"), JSON.stringify({
+    current: "default",
+    profiles: {
+      default: {
+        name: "default",
+        controlUrl: remote.url,
+        publicUrl: "https://alice-rt.vynodea.dev",
+        mcpUrl: "https://alice-rt.vynodea.dev/mcp",
+        registerUrl: remote.url,
+        connectorToken: "connector-token",
+        createdAt: "2026-06-18T00:00:00.000Z",
+        updatedAt: "2026-06-18T00:00:00.000Z"
+      }
+    }
+  }, null, 2));
+
+  const handle = await startDashboardServer(controller, config, { port: dashboardPort });
+  try {
+    const status = await fetch(`${handle.url}/api/github/status`).then((response) => response.json());
+    assert.equal(status.githubAppProvider, "vynodea_remote");
+    assert.equal(status.githubAppState, "remote_not_linked");
+    assert.equal(status.githubStatusLabel, "Link required");
+    assert.equal(status.githubStatusVariant, "warning");
+    assert.equal(status.canSyncInstalledRepositories, false);
+    assert.match(status.syncInstalledRepositoriesUnavailableReason, /no GitHub App installation is linked/i);
+    assert.equal(status.githubActions[0].kind, "open_url");
+    assert.equal(status.githubActions[0].label, "Link existing GitHub App installation");
+    assert.match(status.githubActions[0].href, /\/api\/github\/link\/start/);
+
+    const syncResponse = await fetch(`${handle.url}/api/github/sync`, { method: "POST" });
+    assert.equal(syncResponse.status, 409);
+    const syncBody = await syncResponse.json();
+    assert.match(syncBody.error, /no GitHub App installation is linked/i);
+    assert.equal(remote.requests.repositories, 0);
+  } finally {
+    await handle.close();
+    await remote.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 function configFor(dataDir, port) {
   return {
     dataDir,
@@ -409,7 +519,9 @@ function configFor(dataDir, port) {
     oauthEnabled: false,
     oauthIssuer: `http://127.0.0.1:${port}`,
     mcpResource: `http://127.0.0.1:${port}/mcp`,
-    oauthBootstrapSecret: undefined
+    oauthBootstrapSecret: undefined,
+    githubApiBaseUrl: "https://api.github.com",
+    githubWebBaseUrl: "https://github.com"
   };
 }
 
@@ -425,4 +537,102 @@ function freePort() {
       });
     });
   });
+}
+
+function startFakeRemoteGithubConnector(options = {}) {
+  const linked = options.linked !== false;
+  const requests = { status: 0, repositories: 0, tokens: 0 };
+  const repositories = linked ? [
+    {
+      fullName: "acme/remote-repo",
+      cloneUrl: "https://github.com/acme/remote-repo.git",
+      defaultBranch: "main",
+      installationId: "987",
+      private: true
+    }
+  ] : [];
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const auth = req.headers.authorization;
+      if (auth !== "Bearer connector-token") {
+        sendJson(res, 401, { error: "invalid connector token" });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/api/connectors/alice/github/status") {
+        requests.status++;
+        const origin = `http://${req.headers.host}`;
+        sendJson(res, 200, linked ? {
+          provider: "vynodea_remote",
+          configured: true,
+          state: "linked",
+          installationCount: 1,
+          repositoryCount: repositories.length,
+          canSyncRepositories: true,
+          canCreatePullRequests: true,
+          message: "Vynodea Remote GitHub App is linked to this Remote account.",
+          installUrl: `${origin}/api/github/install/start?returnTo=%2F`,
+          linkExistingUrl: `${origin}/api/github/link/start?returnTo=%2F`,
+          appUrl: "https://github.com/apps/vynodea/installations/new",
+          secondaryActions: []
+        } : {
+          provider: "vynodea_remote",
+          configured: true,
+          state: "not_linked",
+          installationCount: 0,
+          repositoryCount: 0,
+          canSyncRepositories: false,
+          canCreatePullRequests: false,
+          message: "Vynodea Remote is connected, but no GitHub App installation is linked to this Remote account.",
+          installUrl: `${origin}/api/github/install/start?returnTo=%2F`,
+          linkExistingUrl: `${origin}/api/github/link/start?returnTo=%2F`,
+          appUrl: "https://github.com/apps/vynodea/installations/new",
+          primaryAction: {
+            kind: "link_existing",
+            label: "Link existing GitHub App installation",
+            href: `${origin}/api/github/link/start?returnTo=%2F`
+          },
+          secondaryActions: [
+            {
+              kind: "install",
+              label: "Install Vynodea Remote GitHub App",
+              href: `${origin}/api/github/install/start?returnTo=%2F`
+            }
+          ]
+        });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/api/connectors/alice/github/repositories") {
+        requests.repositories++;
+        sendJson(res, 200, {
+          repositories
+        });
+        return;
+      }
+      if (req.method === "POST" && url.pathname === "/api/connectors/alice/github/installations/987/access-token") {
+        requests.tokens++;
+        sendJson(res, 200, { token: "remote-installation-token" });
+        return;
+      }
+      sendJson(res, 404, { error: "not found" });
+    });
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (typeof address === "object" && address) {
+        resolve({
+          url: `http://127.0.0.1:${address.port}`,
+          requests,
+          close: () => new Promise((closeResolve, closeReject) => server.close((error) => error ? closeReject(error) : closeResolve()))
+        });
+      } else {
+        reject(new Error("Could not allocate fake Remote connector port."));
+      }
+    });
+  });
+}
+
+function sendJson(res, status, body) {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
 }

@@ -25,6 +25,7 @@ export interface GitHubRuntimeStatus {
   createsRemotePr: boolean;
   remoteCredentialsExposed: boolean;
   appConfigured: boolean;
+  localConfigPresent: boolean;
   canSyncInstalledRepositories: boolean;
   syncInstalledRepositoriesUnavailableReason?: string;
   installUrl?: string;
@@ -112,6 +113,7 @@ export class GitManager {
     const hasAppId = Boolean(appConfig.appId);
     const hasPrivateKey = Boolean(appConfig.privateKey || appConfig.privateKeyPath);
     const hasAppCreds = Boolean(appConfig.installationToken || (hasAppId && hasPrivateKey));
+    const localConfigPresent = Boolean(appConfig.installationToken || appConfig.appId || appConfig.privateKey || appConfig.privateKeyPath || appConfig.slug);
     const canSyncInstalledRepositories = hasAppId && hasPrivateKey;
     return {
       enabled: true,
@@ -119,6 +121,7 @@ export class GitManager {
       createsRemotePr: hasAppCreds,
       remoteCredentialsExposed: false,
       appConfigured: hasAppCreds,
+      localConfigPresent,
       canSyncInstalledRepositories,
       syncInstalledRepositoriesUnavailableReason: syncInstalledRepositoriesUnavailableReason({
         hasAppId,

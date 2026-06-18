@@ -9,6 +9,15 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 import { RuntimeError } from "@vynodea/shared";
+import {
+  cloudGithubConfig,
+  cloudGithubTokenForPrDraft,
+  cloudGithubTokenForRepo,
+  cloudGithubTokenForWorkspace,
+  combineGithubStatus,
+  findGithubRepoSourceByFullName,
+  listCloudGithubRepositories
+} from "./cloudGithub.js";
 
 const clientUrlsSchema = z.object({
   local: z.string(),
@@ -291,6 +300,66 @@ async function saveApprovalSettings(config: RuntimeConfig, input: Partial<Approv
   if (next.secret !== undefined) config.approvalSecret = next.secret;
   if (next.riskThreshold !== undefined) config.approvalRiskThreshold = next.riskThreshold;
   return next;
+}
+
+async function dashboardGithubStatus(controller: RuntimeController, config: RuntimeConfig) {
+  const [status, repos, remote] = await Promise.all([
+    controller.githubStatus(),
+    controller.listGithubRepositories(),
+    cloudGithubConfig(config)
+  ]);
+  return combineGithubStatus(status, remote, repos);
+}
+
+async function syncGithubInstalledRepositories(controller: RuntimeController, config: RuntimeConfig) {
+  const status = await controller.githubStatus();
+  if (status.localConfigPresent || status.appConfigured || status.canSyncInstalledRepositories) {
+    return controller.syncGithubAppRepositories();
+  }
+  const remote = await cloudGithubConfig(config);
+  if (remote.configured && !remote.canSyncRepositories) {
+    throw new RuntimeError(
+      remote.message ?? "Vynodea Remote is connected, but no GitHub App installation is linked to this Remote account.",
+      "GITHUB_REMOTE_INSTALLATION_NOT_LINKED",
+      409
+    );
+  }
+  const remoteRepositories = await listCloudGithubRepositories(config);
+  if (!remoteRepositories) {
+    throw new RuntimeError("Vynodea Remote is not configured. Connect this machine before syncing installed repositories.", "GITHUB_REMOTE_NOT_CONFIGURED", 400);
+  }
+  const repositories = [];
+  for (const repo of remoteRepositories) {
+    repositories.push(
+      await controller.addGithubRepository({
+        fullName: repo.fullName,
+        cloneUrl: repo.cloneUrl,
+        defaultBranch: repo.defaultBranch,
+        installationId: repo.installationId,
+        visibility: repo.private ? "private" : "public"
+      })
+    );
+  }
+  return { synced: repositories.length, repositories };
+}
+
+async function remoteGithubTokenForFullName(controller: RuntimeController, config: RuntimeConfig, fullName: string, purpose: "clone" | "pull_request"): Promise<string | undefined> {
+  const status = await controller.githubStatus();
+  if (status.appConfigured) return undefined;
+  const repo = await findGithubRepoSourceByFullName(controller, fullName);
+  return repo ? cloudGithubTokenForRepo(config, repo, purpose) : undefined;
+}
+
+async function remoteGithubTokenForWorkspace(controller: RuntimeController, config: RuntimeConfig, workspaceId: string): Promise<string | undefined> {
+  const status = await controller.githubStatus();
+  if (status.appConfigured) return undefined;
+  return cloudGithubTokenForWorkspace(config, controller, workspaceId);
+}
+
+async function remoteGithubTokenForDraft(controller: RuntimeController, config: RuntimeConfig, draftId: string): Promise<string | undefined> {
+  const status = await controller.githubStatus();
+  if (status.appConfigured) return undefined;
+  return cloudGithubTokenForPrDraft(config, controller, draftId);
 }
 
 async function readWorkspaceFiles(controller: RuntimeController, workspaceId: string, requestedPath: string): Promise<WorkspaceFilesResponse> {
@@ -624,14 +693,10 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
 
   // ─── GitHub ────────────────────────────────────────────────────────────
     .get("/github/status", async (c) => {
-    const status = await controller.githubStatus();
-    return c.json({
-      ...status,
-      installUrl: status.installUrl
-    });
+    return c.json(await dashboardGithubStatus(controller, config));
   })
     .get("/github/repos", async (c) => c.json(await controller.listGithubRepositories()))
-    .post("/github/sync", async (c) => c.json(await controller.syncGithubAppRepositories()))
+    .post("/github/sync", async (c) => c.json(await syncGithubInstalledRepositories(controller, config)))
     .post("/github/repos", zValidator("json", addRepoSchema), async (c) => {
     const body = c.req.valid("json");
     return c.json(await controller.addGithubRepository(body));
@@ -641,24 +706,31 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json({ ok: true });
   })
     .get("/github/repos/:fullName/branches", async (c) => {
-    return c.json(await controller.listGithubBranches({ fullName: c.req.param("fullName") }));
+    const fullName = c.req.param("fullName");
+    const authToken = await remoteGithubTokenForFullName(controller, config, fullName, "clone");
+    return c.json(await controller.listGithubBranches({ fullName, authToken }));
   })
     .post("/github/repos/:fullName/workspace", zValidator("json", githubWorkspaceSchema), async (c) => {
     const body = c.req.valid("json");
+    const fullName = c.req.param("fullName");
+    const authToken = await remoteGithubTokenForFullName(controller, config, fullName, "clone");
     return c.json(await controller.prepareGithubWorkspace({
-      fullName: c.req.param("fullName"),
+      fullName,
       targetBranch: typeof body.branch === "string" ? body.branch : undefined,
       workspaceName: typeof body.workspaceName === "string" ? body.workspaceName : undefined,
+      authToken,
       runtimeProvider: body.runtimeProvider,
       deviceAccessMode: body.deviceAccessMode
     }));
   })
     .post("/github/workspaces/:id/refresh", zValidator("json", refreshGithubSchema), async (c) => {
     const body = c.req.valid("json");
-    return c.json(await controller.refreshGithubWorkspace({ workspaceId: c.req.param("id"), ...body }));
+    const workspaceId = c.req.param("id");
+    const authToken = body.authToken ?? await remoteGithubTokenForWorkspace(controller, config, workspaceId);
+    return c.json(await controller.refreshGithubWorkspace({ workspaceId, ...body, authToken }));
   })
     .get("/github/app-config", async (c) => {
-    const status = await controller.githubStatus();
+    const status = await dashboardGithubStatus(controller, config);
     return c.json({
       appConfigured: status.appConfigured,
       installUrl: status.installUrl
@@ -698,7 +770,9 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.updatePullRequestDraft({ draftId: c.req.param("id"), ...body }));
   })
     .post("/pr-drafts/:id/publish", async (c) => {
-    return c.json(await controller.publishPullRequestDraft({ draftId: c.req.param("id") }));
+    const draftId = c.req.param("id");
+    const installationToken = await remoteGithubTokenForDraft(controller, config, draftId);
+    return c.json(await controller.publishPullRequestDraft({ draftId, installationToken }));
   })
 
   // ─── Audit ─────────────────────────────────────────────────────────────

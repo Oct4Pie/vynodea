@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import {
   Sun, Moon, Server, Cloud, Shield, Monitor, Key,
-  Globe, Package, Image, Boxes, HardDrive, Trash2, GitBranch, FileDiff, RefreshCw
+  Package, Image, Boxes, HardDrive, Trash2, GitBranch, FileDiff
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { Input } from "@/components/ui/input";
+import { GitHubActionButtons } from "@/components/GitHubActionButtons";
 import { GithubIcon } from "@/components/icons";
 import { api, apiJson } from "@/lib/api";
 import type {
@@ -148,7 +149,7 @@ function CloudTab({ config }: { config: RuntimeConfig | null }) {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10"><Cloud className="h-5 w-5 text-primary" /></div>
-            <div><CardTitle className="text-base">Vynodea Remote</CardTitle><CardDescription>{connected ? `Connected to ${config?.cloudProfile?.profileName || "cloud"}` : "Connect for remote access and tunnel provisioning."}</CardDescription></div>
+            <div><CardTitle className="text-base">Vynodea Remote</CardTitle><CardDescription>{connected ? `Connected to ${config?.cloudProfile?.profileName || "remote"}` : "Connect for remote access and tunnel provisioning."}</CardDescription></div>
           </div>
           <Badge variant={connected ? "success" : "secondary"}>{connected ? "Connected" : "Not connected"}</Badge>
         </div>
@@ -208,24 +209,18 @@ function GitHubTab() {
     }
   }
 
-  const localConfigured = Boolean(status?.appConfigured);
-  const installUrl = status?.installUrl;
-  const showSyncInstalledRepositories = status?.enabled === true;
-  const canSyncInstalledRepositories = status?.canSyncInstalledRepositories === true;
-  const syncUnavailableReason = status?.syncInstalledRepositoriesUnavailableReason;
+  const localConfigured = Boolean(status?.localConfigPresent);
+  const actions = status?.githubActions ?? [];
 
   return <div className="space-y-6">
     <div><h3 className="text-lg font-semibold">GitHub</h3><p className="text-sm text-muted-foreground">Configure the GitHub App for PR drafts and repository sync.</p></div>
-    <Card><CardHeader><div className="flex items-center justify-between"><div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10"><GithubIcon className="h-5 w-5 text-primary" /></div><div><CardTitle className="text-base">GitHub App</CardTitle><CardDescription>{localConfigured ? "Local GitHub App configured." : "Install a GitHub App for PR drafts and branch management."}</CardDescription></div></div><Badge variant={localConfigured ? "success" : "secondary"}>{localConfigured ? "Configured" : "Not configured"}</Badge></div></CardHeader>
+    <Card><CardHeader><div className="flex items-center justify-between"><div className="flex items-center gap-3"><div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10"><GithubIcon className="h-5 w-5 text-primary" /></div><div><CardTitle className="text-base">GitHub App</CardTitle><CardDescription>{status?.githubStatusDescription ?? "Install a GitHub App for PR drafts and branch management."}</CardDescription></div></div><Badge variant={status?.githubStatusVariant ?? "secondary"}>{status?.githubStatusLabel ?? "Not configured"}</Badge></div></CardHeader>
       <CardContent className="space-y-4">
         {!localConfigured && <><Separator /><div className="space-y-3"><Row label="Mode" value={status?.mode} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">Local drafts stay on your machine. Configure a GitHub App to push PRs to GitHub.</p></div><Separator /><div className="space-y-3"><p className="text-sm font-medium">Configure manually</p><Input placeholder="GitHub App ID" value={appId} onChange={e => setAppId(e.target.value)} className="max-w-xs" /><Input placeholder="Private key value" value={privateKey} onChange={e => setPrivateKey(e.target.value)} className="max-w-sm" /><Input placeholder="Private key file path" value={privateKeyPath} onChange={e => setPrivateKeyPath(e.target.value)} className="max-w-sm" /><Button size="sm" onClick={saveConfig} disabled={saving || (!appId && !privateKey && !privateKeyPath)}>{saving ? "Saving..." : "Save configuration"}</Button></div></>}
         {localConfigured && <><Separator /><div className="space-y-3 text-sm"><Row label="Mode" value={status?.mode} /><Row label="GitHub PR creation"><Badge variant={status?.createsRemotePr ? "success" : "secondary"}>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</Badge></Row><p className="text-xs text-muted-foreground mt-1">{status?.createsRemotePr ? "GitHub App publishing is enabled for PR drafts." : "Saved configuration exists, but PR publishing still needs valid GitHub App credentials."}</p></div></>}
         {syncError && <p className="text-xs text-destructive">{syncError}</p>}
-        {(installUrl || showSyncInstalledRepositories) && <><Separator /><div className="flex flex-wrap gap-2">
-          {installUrl && <Button variant="outline" size="sm" asChild><a href={installUrl} target="_blank" rel="noopener noreferrer"><Globe className="h-4 w-4 mr-2" />Install GitHub App</a></Button>}
-          {showSyncInstalledRepositories && <Button variant="outline" size="sm" onClick={syncGithubApp} disabled={syncing || !canSyncInstalledRepositories} title={canSyncInstalledRepositories ? undefined : syncUnavailableReason}><RefreshCw className={`h-4 w-4 mr-2 ${syncing ? "animate-spin" : ""}`} />{syncing ? "Syncing..." : "Sync / relink installed repositories"}</Button>}
-        </div></>}
-        {showSyncInstalledRepositories && !canSyncInstalledRepositories && syncUnavailableReason && <p className="text-xs text-muted-foreground">{syncUnavailableReason}</p>}
+        {actions.length > 0 && <><Separator /><GitHubActionButtons actions={actions} syncing={syncing} onSync={syncGithubApp} /></>}
+        {status?.syncInstalledRepositoriesUnavailableReason && <p className="text-xs text-muted-foreground">{status.syncInstalledRepositoriesUnavailableReason}</p>}
       </CardContent></Card>
   </div>;
 }

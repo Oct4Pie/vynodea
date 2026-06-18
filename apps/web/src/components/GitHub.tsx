@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState, useCallback } from "react";
-import { RefreshCw, Plus, Trash2, ExternalLink, Globe, Settings, Check, X } from "lucide-react";
+import { RefreshCw, Plus, Trash2, Globe, Settings, Check, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { GithubIcon } from "@/components/icons";
+import { GitHubActionButtons } from "@/components/GitHubActionButtons";
 import { api, apiJson } from "@/lib/api";
 import type { GitHubStatus, GitHubRepo } from "@/lib/api";
 
@@ -73,10 +74,7 @@ export function GitHub() {
     r.fullName.toLowerCase().includes(search.toLowerCase())
   );
 
-  const installUrl = status?.installUrl;
-  const showSyncInstalledRepositories = status?.enabled === true;
-  const canSyncInstalledRepositories = status?.canSyncInstalledRepositories === true;
-  const syncUnavailableReason = status?.syncInstalledRepositoriesUnavailableReason;
+  const actions = status?.githubActions ?? [];
 
   if (loading) {
     return (
@@ -110,17 +108,15 @@ export function GitHub() {
               <div>
                 <CardTitle className="text-base">GitHub App</CardTitle>
                 <CardDescription>
-                  {status?.appConfigured
-                    ? `Connected — mode: ${status.mode}`
-                    : "Install a GitHub App to create pull requests and sync branches from this runtime."}
+                  {status?.githubStatusDescription ?? "Install a GitHub App to create pull requests and sync branches from this runtime."}
                 </CardDescription>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <Badge variant={status?.appConfigured ? "success" : "secondary"}>
-                {status?.appConfigured ? "Configured" : "Not configured"}
+              <Badge variant={status?.githubStatusVariant ?? "secondary"}>
+                {status?.githubStatusLabel ?? "Not configured"}
               </Badge>
-              {status?.appConfigured && (
+              {(status?.appConfigured || status?.githubAppProvider === "vynodea_remote") && (
                 <Badge variant="outline">{status?.mode ?? ""}</Badge>
               )}
             </div>
@@ -139,7 +135,7 @@ export function GitHub() {
               <span>{status?.createsRemotePr ? "Can create PRs on GitHub" : "Local drafts only"}</span>
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              {!status?.createsRemotePr ? "Configure a GitHub App to push PRs to GitHub.com." : "PRs will be created directly on GitHub."}
+              {status?.githubPrDescription ?? "Configure a GitHub App to push PRs to GitHub.com."}
             </p>
             <div className="flex items-center gap-1.5">
               <span className="text-muted-foreground">Repo sources:</span>
@@ -148,33 +144,14 @@ export function GitHub() {
           </div>
           {syncError && <p className="mt-4 text-xs text-destructive">{syncError}</p>}
           <div className="flex flex-wrap gap-2 mt-4">
-            {installUrl && (
-              <Button variant="default" size="sm" asChild>
-                <a href={installUrl} target="_blank" rel="noopener noreferrer">
-                  <ExternalLink className="h-4 w-4 mr-2" />
-                  Install GitHub App
-                </a>
-              </Button>
-            )}
-            {showSyncInstalledRepositories && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={syncGithubApp}
-                disabled={syncing || !canSyncInstalledRepositories}
-                title={canSyncInstalledRepositories ? undefined : syncUnavailableReason}
-              >
-                <RefreshCw className={`h-4 w-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
-                {syncing ? "Syncing..." : "Sync / relink installed repositories"}
-              </Button>
-            )}
+            <GitHubActionButtons actions={actions} syncing={syncing} onSync={syncGithubApp} />
             <Button variant="outline" size="sm" onClick={() => window.location.hash = "settings/github"}>
               <Settings className="h-4 w-4 mr-2" />
               Configure
             </Button>
           </div>
-          {showSyncInstalledRepositories && !canSyncInstalledRepositories && syncUnavailableReason && (
-            <p className="mt-2 text-xs text-muted-foreground">{syncUnavailableReason}</p>
+          {status?.syncInstalledRepositoriesUnavailableReason && (
+            <p className="mt-2 text-xs text-muted-foreground">{status.syncInstalledRepositoriesUnavailableReason}</p>
           )}
         </CardContent>
       </Card>
