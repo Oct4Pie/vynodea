@@ -3,7 +3,7 @@ import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod/v4";
 import type { AuthRepository, GitHubConnectionRepository } from "./repository.js";
 import { badRequest, HttpError, notFound } from "./controlPlane.js";
-import type { ControlPlaneRuntimeConfig, GitHubAppConnection, GitHubAppRepository, GitHubAppStatus } from "./types.js";
+import type { ConnectorGitHubStatus, ControlPlaneRuntimeConfig, GitHubAppConnection, GitHubAppRepository, GitHubAppStatus } from "./types.js";
 
 const GITHUB_APP_INSTALL_STATE_PROVIDER = "github_app_install";
 const GITHUB_APP_LINK_STATE_PROVIDER = "github_app_link";
@@ -14,7 +14,7 @@ interface GitHubInstallState {
 }
 
 interface GitHubLinkState extends GitHubInstallState {
-  installationId: string;
+  installationId?: string;
 }
 
 interface GitHubInstallationResponse {
@@ -56,6 +56,7 @@ interface GitHubOAuthTokenResponse {
 
 interface GitHubUserInstallationResponse {
   id?: number | string;
+  app_slug?: string;
 }
 
 interface GitHubInstallationTokenRequestBody {
@@ -75,7 +76,7 @@ const gitHubInstallStateSchema: z.ZodType<GitHubInstallState> = z.object({
 const gitHubLinkStateSchema: z.ZodType<GitHubLinkState> = z.object({
   userId: z.string(),
   returnTo: z.string(),
-  installationId: z.string()
+  installationId: z.string().optional()
 });
 
 const gitHubInstallationResponseSchema: z.ZodType<GitHubInstallationResponse> = z.object({
@@ -116,7 +117,8 @@ const gitHubOAuthTokenResponseSchema: z.ZodType<GitHubOAuthTokenResponse> = z.ob
 });
 
 const gitHubUserInstallationResponseSchema: z.ZodType<GitHubUserInstallationResponse> = z.object({
-  id: z.union([z.number(), z.string()]).optional()
+  id: z.union([z.number(), z.string()]).optional(),
+  app_slug: z.string().optional()
 });
 
 const gitHubUserInstallationsResponseSchema = z.object({
@@ -198,7 +200,7 @@ export class ControlPlaneGitHubAppService {
   }
 
   async startLinkExisting(userId: string, input: { installationId?: string; returnTo?: string }): Promise<Response> {
-    const installationId = normalizeInstallationId(input.installationId);
+    const installationId = input.installationId ? normalizeInstallationId(input.installationId) : undefined;
     const app = this.requireGitHubUserVerification();
     const state = id("ghlink");
     const now = new Date();
@@ -231,11 +233,16 @@ export class ControlPlaneGitHubAppService {
     if (state.userId !== userId) throw new HttpError(403, "GitHub App link state belongs to a different Vynodea account.");
     const app = this.requireGitHubUserVerification();
     const accessToken = await this.exchangeGitHubUserCode(app, code);
-    await this.verifyUserCanAccessInstallation(accessToken, state.installationId);
-    await this.syncInstallation(userId, state.installationId);
+    const installationIds = state.installationId
+      ? await this.verifyUserCanAccessInstallation(accessToken, state.installationId)
+      : await this.listLinkableUserInstallations(accessToken);
+    if (installationIds.length === 0) throw notFound("No Vynodea GitHub App installations are available to link for this GitHub user.");
+    for (const installationId of installationIds) {
+      await this.syncInstallation(userId, installationId);
+    }
     const destination = new URL(safeReturnTo(state.returnTo) ?? "/", this.config.publicBaseUrl);
     destination.searchParams.set("github", "connected");
-    destination.searchParams.set("installation", state.installationId);
+    destination.searchParams.set("installation", installationIds[0]);
     return Response.redirect(destination.href, 302);
   }
 
@@ -281,6 +288,71 @@ export class ControlPlaneGitHubAppService {
 
   async connectorRepositories(userId: string): Promise<{ repositories: GitHubAppRepository[] }> {
     return { repositories: await this.repository.listGithubAppRepositoriesForUser(userId) };
+  }
+
+  async connectorStatus(userId: string): Promise<ConnectorGitHubStatus> {
+    const connections = (await this.repository.listGithubAppConnectionsForUser(userId)).filter((connection) => connection.status === "active");
+    const repositories = await this.repository.listGithubAppRepositoriesForUser(userId);
+    const centralConfigured = this.centralConfigured();
+    const installUrl = centralConfigured ? `${this.config.publicBaseUrl}/api/github/install/start?returnTo=%2F` : undefined;
+    const linkExistingUrl = centralConfigured && this.githubUserVerificationConfigured()
+      ? `${this.config.publicBaseUrl}/api/github/link/start?returnTo=%2F`
+      : undefined;
+    const appUrl = centralConfigured ? `${this.config.githubApp.webBaseUrl}/apps/${this.config.githubApp.centralAppSlug}/installations/new` : undefined;
+    if (!centralConfigured) {
+      return {
+        provider: "vynodea_remote",
+        configured: false,
+        state: "not_configured",
+        installationCount: 0,
+        repositoryCount: 0,
+        canSyncRepositories: false,
+        canCreatePullRequests: false,
+        message: "The Vynodea Remote GitHub App is not configured.",
+        secondaryActions: []
+      };
+    }
+    if (connections.length === 0) {
+      const primaryAction = linkExistingUrl
+        ? { kind: "link_existing" as const, label: "Link existing GitHub App installation", href: linkExistingUrl }
+        : installUrl
+          ? { kind: "install" as const, label: "Install Vynodea Remote GitHub App", href: installUrl }
+          : undefined;
+      const secondaryActions = primaryAction?.kind === "link_existing" && installUrl
+        ? [{ kind: "install" as const, label: "Install Vynodea Remote GitHub App", href: installUrl }]
+        : [];
+      return {
+        provider: "vynodea_remote",
+        configured: true,
+        state: "not_linked",
+        installationCount: 0,
+        repositoryCount: 0,
+        canSyncRepositories: false,
+        canCreatePullRequests: false,
+        message: "Vynodea Remote is connected, but no GitHub App installation is linked to this Remote account.",
+        installUrl,
+        linkExistingUrl,
+        appUrl,
+        primaryAction,
+        secondaryActions
+      };
+    }
+    return {
+      provider: "vynodea_remote",
+      configured: true,
+      state: "linked",
+      installationCount: connections.length,
+      repositoryCount: repositories.length,
+      canSyncRepositories: true,
+      canCreatePullRequests: repositories.length > 0,
+      message: repositories.length > 0
+        ? "Vynodea Remote GitHub App is linked to this Remote account."
+        : "Vynodea Remote GitHub App is linked, but no repositories are available from the installation.",
+      installUrl,
+      linkExistingUrl,
+      appUrl,
+      secondaryActions: []
+    };
   }
 
   async connectorInstallationToken(
@@ -409,7 +481,18 @@ export class ControlPlaneGitHubAppService {
     return parsed.access_token;
   }
 
-  private async verifyUserCanAccessInstallation(accessToken: string, installationId: string): Promise<void> {
+  private async verifyUserCanAccessInstallation(accessToken: string, installationId: string): Promise<string[]> {
+    const installationIds = await this.listUserInstallationIds(accessToken, { includeSlugless: true });
+    if (installationIds.includes(installationId)) return [installationId];
+    throw new HttpError(403, "The authorized GitHub user cannot access that GitHub App installation.");
+  }
+
+  private async listLinkableUserInstallations(accessToken: string): Promise<string[]> {
+    return this.listUserInstallationIds(accessToken, { includeSlugless: false });
+  }
+
+  private async listUserInstallationIds(accessToken: string, input: { includeSlugless: boolean }): Promise<string[]> {
+    const installationIds: string[] = [];
     let page = 1;
     while (true) {
       const response = await githubJson(
@@ -422,11 +505,17 @@ export class ControlPlaneGitHubAppService {
         }
       );
       const installations = response.installations ?? [];
-      if (installations.some((installation) => String(installation.id ?? "") === installationId)) return;
+      for (const installation of installations) {
+        const installationId = String(installation.id ?? "");
+        if (!installationId) continue;
+        if (installation.app_slug === this.config.githubApp.centralAppSlug || (input.includeSlugless && !installation.app_slug)) {
+          installationIds.push(installationId);
+        }
+      }
       if (installations.length < 100) break;
       page++;
     }
-    throw new HttpError(403, "The authorized GitHub user cannot access that GitHub App installation.");
+    return installationIds;
   }
 
   private centralConfigured(): boolean {

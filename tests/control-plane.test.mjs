@@ -611,6 +611,13 @@ test("central GitHub App install syncs repositories and serves connector-scoped 
       headers: { authorization: `Bearer ${bundle.connectorToken}` }
     }).then((response) => response.json());
     assert.equal(connectorRepos.repositories.length, 2);
+    const connectorStatus = await fetch(`${handle.url}/api/connectors/${runtime.slug}/github/status`, {
+      headers: { authorization: `Bearer ${bundle.connectorToken}` }
+    }).then((response) => response.json());
+    assert.equal(connectorStatus.state, "linked");
+    assert.equal(connectorStatus.installationCount, 1);
+    assert.equal(connectorStatus.repositoryCount, 2);
+    assert.equal(connectorStatus.canSyncRepositories, true);
 
     const token = await fetch(`${handle.url}/api/connectors/${runtime.slug}/github/installations/123/access-token`, {
       method: "POST",
@@ -677,10 +684,7 @@ test("central GitHub App links an existing installation through verified GitHub 
     });
     assert.equal(unlinkedSync.status, 404);
 
-    const start = await fetch(
-      `${handle.url}/api/github/link/start?installationId=${encodeURIComponent("https://github.com/settings/installations/123")}&returnTo=${encodeURIComponent("/#/github")}`,
-      { headers: { cookie }, redirect: "manual" }
-    );
+    const start = await fetch(`${handle.url}/api/github/link/start?returnTo=${encodeURIComponent("/#/github")}`, { headers: { cookie }, redirect: "manual" });
     assert.equal(start.status, 302);
     const authorizeLocation = new URL(start.headers.get("location"));
     assert.equal(authorizeLocation.origin + authorizeLocation.pathname, `${github.url}/login/oauth/authorize`);
@@ -1067,7 +1071,7 @@ function startFakeGithubApi() {
         sendJson(res, 401, { message: "bad credentials" });
         return;
       }
-      sendJson(res, 200, { installations: [{ id: 123 }] });
+      sendJson(res, 200, { installations: [{ id: 123, app_slug: "vynodea" }] });
       return;
     }
     if (req.method === "GET" && url.pathname === "/app/installations/123") {

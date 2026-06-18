@@ -308,6 +308,12 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const user = await requireUser(c, deps);
       return c.json(await deps.github.resyncInstallation(user.id, c.req.param("installationId")));
     })
+    .get("/api/connectors/:slug/github/status", async (c) => {
+      if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
+      const token = bearerToken(c);
+      const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: token });
+      return c.json(await deps.github.connectorStatus(runtime.userId));
+    })
     .get("/api/connectors/:slug/github/repositories", async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
       const token = bearerToken(c);

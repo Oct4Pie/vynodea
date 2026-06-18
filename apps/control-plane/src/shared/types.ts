@@ -152,6 +152,28 @@ export interface GitHubAppStatus {
   repositories: GitHubAppRepository[];
 }
 
+export interface GitHubAppRemoteAction {
+  kind: "install" | "link_existing";
+  label: string;
+  href: string;
+}
+
+export interface ConnectorGitHubStatus {
+  provider: "vynodea_remote";
+  configured: boolean;
+  state: "not_configured" | "not_linked" | "linked";
+  installationCount: number;
+  repositoryCount: number;
+  canSyncRepositories: boolean;
+  canCreatePullRequests: boolean;
+  message: string;
+  installUrl?: string;
+  linkExistingUrl?: string;
+  appUrl?: string;
+  primaryAction?: GitHubAppRemoteAction;
+  secondaryActions: GitHubAppRemoteAction[];
+}
+
 export interface AuthStatus {
   authenticated: boolean;
   authMode: ControlPlaneRuntimeConfig["auth"]["mode"];
