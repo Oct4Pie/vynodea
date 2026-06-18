@@ -415,7 +415,7 @@ function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuth
 <body>
   <main>
     <section class="panel">
-      <p class="eyebrow">Vynodea Cloud</p>
+      <p class="eyebrow">Vynodea Remote</p>
       <h1>Authorize ${escapeHtml(authorization.client.clientName)}</h1>
       <p>${escapeHtml(authorization.client.clientName)} is asking to connect to your Vynodea MCP runtime.</p>
       <dl>

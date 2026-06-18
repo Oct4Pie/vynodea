@@ -126,8 +126,8 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
             />
             <FeatureCard
               icon={<Globe className="h-5 w-5" />}
-              title="Cloud tunnels"
-              description="Expose local runtimes to the internet via Cloudflare tunnels. One command to go live."
+              title="Remote access"
+              description="Expose local runtimes through a stable hosted URL. Use your own tunnel provider when you want full control."
             />
             <FeatureCard
               icon={<GithubIcon className="h-5 w-5" />}
@@ -151,7 +151,7 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
           <StepCard
             step="1"
             title="Create a runtime"
-            description="Reserve a slug and get a public URL. Connect your local machine or use Vynodea Cloud."
+            description="Reserve a slug and get a public URL. Connect your local machine or use Vynodea Remote."
           />
           <StepCard
             step="2"

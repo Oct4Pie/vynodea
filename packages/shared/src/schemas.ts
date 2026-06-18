@@ -100,6 +100,7 @@ export const controlPlaneConfigSchema = z.object({
   publicBaseUrl: httpUrlSchema.default("http://127.0.0.1:3977"),
   runtimeLocalService: z.string().default("http://127.0.0.1:3939"),
   maxRuntimesPerUser: z.number().int().min(1).default(3),
+  maxRemoteRuntimes: z.number().int().min(0).default(1000),
   authMode: z.enum(["disabled", "password", "github"]).default("disabled"),
   cloudflareApiToken: z.string().optional(),
   cloudflareAccountId: z.string().optional(),

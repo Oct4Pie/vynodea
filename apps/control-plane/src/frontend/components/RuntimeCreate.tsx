@@ -21,7 +21,10 @@ export function RuntimeCreate({ summary, suggestedSlug, isCreating, onCreate }: 
 
   const runtimeCount = summary?.runtimes.length ?? 0;
   const runtimeLimit = summary?.maxRuntimesPerUser ?? 5;
-  const atLimit = runtimeCount >= runtimeLimit;
+  const userAtLimit = runtimeCount >= runtimeLimit;
+  const remoteCapacity = summary?.remoteCapacity;
+  const remoteAtLimit = remoteCapacity?.available === false;
+  const atLimit = userAtLimit || remoteAtLimit;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -49,9 +52,11 @@ export function RuntimeCreate({ summary, suggestedSlug, isCreating, onCreate }: 
       {atLimit ? (
         <Card className="border-destructive/30">
           <CardContent className="p-6 text-center">
-            <p className="font-medium">Runtime limit reached</p>
+            <p className="font-medium">{remoteAtLimit ? "Remote capacity reached" : "Runtime limit reached"}</p>
             <p className="text-sm text-muted-foreground mt-1">
-              You have used all {runtimeLimit} runtimes. Revoke one to create a new one.
+              {remoteAtLimit
+                ? remoteCapacity?.message ?? "Vynodea Remote is at capacity. Use your own tunnel provider for now."
+                : `You have used all ${runtimeLimit} runtimes. Revoke one to create a new one.`}
             </p>
             <Button variant="outline" className="mt-4" onClick={() => navigate({ page: "runtimes" })}>
               View runtimes

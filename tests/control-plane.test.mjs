@@ -146,7 +146,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
     assert.equal(bundle.env.VYNODEA_OAUTH_MODE, "central");
     assert.equal(bundle.env.VYNODEA_OAUTH_ISSUER, config.mcpOAuth.issuer);
     assert.equal(bundle.env.VYNODEA_MCP_RESOURCE, "https://user-2738-rt.vynodea.dev/mcp");
-    assert.deepEqual(bundle.vynodeaCommand, ["vynodea", "start", "--cloud"]);
+    assert.deepEqual(bundle.vynodeaCommand, ["vynodea", "remote", "connect"]);
 
     const rejected = await fetch(`${handle.url}/api/connectors/${created.slug}/target`, {
       method: "POST",
@@ -746,6 +746,49 @@ test("control plane reserves multiple hosted slugs without allocating per-runtim
   }
 });
 
+test("control plane reports and enforces hosted remote capacity before connector setup", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-capacity-"));
+  const port = await freePort();
+  const config = { ...configFor(dataDir, port), maxRemoteRuntimes: 1 };
+  const handle = await startControlPlaneServer({ config });
+  try {
+    const initial = await fetch(`${handle.url}/api/remote/capacity`).then((response) => response.json());
+    assert.equal(initial.available, true);
+    assert.equal(initial.active, 0);
+    assert.equal(initial.max, 1);
+
+    const first = await fetch(`${handle.url}/api/runtimes`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ slug: "first-runtime", localService: "http://127.0.0.1:3939" })
+    });
+    assert.equal(first.status, 201);
+
+    const full = await fetch(`${handle.url}/api/remote/capacity`).then((response) => response.json());
+    assert.equal(full.available, false);
+    assert.equal(full.active, 1);
+    assert.equal(full.reason, "global_limit");
+    assert.match(full.message, /Vynodea Remote is at capacity/);
+
+    const reserved = await fetch(`${handle.url}/api/remote/capacity?slug=first-runtime`).then((response) => response.json());
+    assert.equal(reserved.available, true);
+    assert.equal(reserved.reason, "reserved");
+
+    const second = await fetch(`${handle.url}/api/runtimes`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ slug: "second-runtime", localService: "http://127.0.0.1:3939" })
+    });
+    assert.equal(second.status, 429);
+    const body = await second.json();
+    assert.match(body.error, /Vynodea Remote is at capacity/);
+    assert.match(body.error, /vynodea tunnel cloudflare --quick/);
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("BYO Cloudflare tunnel provider creates remote tunnel config and DNS CNAME", async () => {
   const api = await startFakeCloudflareApi();
   try {
@@ -924,6 +967,7 @@ function configFor(dataDir, port) {
     rootDomain: "vynodea.dev",
     runtimeLocalService: "http://127.0.0.1:3939",
     maxRuntimesPerUser: 3,
+    maxRemoteRuntimes: 1000,
     mcpOAuth: {
       issuer: `http://127.0.0.1:${port}`,
       accessTokenTtlSeconds: 3600,

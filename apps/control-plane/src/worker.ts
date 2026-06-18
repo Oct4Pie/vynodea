@@ -16,6 +16,7 @@ interface Env {
   ROOT_DOMAIN: string;
   RUNTIME_SUBDOMAIN?: string;
   RUNTIME_LOCAL_SERVICE: string;
+  VYNODEA_MAX_REMOTE_RUNTIMES?: string;
   CONTROL_PLANE_AUTH_MODE?: string;
   GITHUB_OAUTH_CLIENT_ID?: string;
   GITHUB_OAUTH_CLIENT_SECRET?: string;
@@ -102,6 +103,7 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     runtimeLocalService: runtimeLocalService(env),
     defaultUserId: "cloud-user",
     maxRuntimesPerUser: 3,
+    maxRemoteRuntimes: parsePositiveInteger(env.VYNODEA_MAX_REMOTE_RUNTIMES, 1000),
     mcpOAuth: {
       issuer: (env.CENTRAL_OAUTH_ISSUER ?? publicBaseUrl).replace(/\/$/, ""),
       privateJwk: env.CENTRAL_OAUTH_PRIVATE_JWK,
@@ -132,6 +134,12 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     },
     skipConnectorHandshake: env.SKIP_CONNECTOR_HANDSHAKE === "true"
   };
+}
+
+function parsePositiveInteger(input: string | undefined, fallback: number): number {
+  if (!input) return fallback;
+  const value = Number(input);
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
 }
 
 interface RuntimeHostInfo {

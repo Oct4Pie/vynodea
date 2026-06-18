@@ -25,6 +25,7 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
     runtimeSubdomain,
     runtimeLocalService: process.env.VYNODEA_CONTROL_PLANE_RUNTIME_SERVICE ?? "http://127.0.0.1:3939",
     maxRuntimesPerUser: Number(process.env.VYNODEA_MAX_RUNTIMES_PER_USER ?? 3),
+    maxRemoteRuntimes: parsePositiveInteger(process.env.VYNODEA_MAX_REMOTE_RUNTIMES, 1000),
     mcpOAuth: {
       issuer: (process.env.VYNODEA_CENTRAL_OAUTH_ISSUER ?? process.env.CENTRAL_OAUTH_ISSUER ?? (process.env.VYNODEA_CONTROL_PLANE_PUBLIC_URL ?? `http://${host}:${port}`)).replace(/\/$/, ""),
       privateJwk: process.env.VYNODEA_CENTRAL_OAUTH_PRIVATE_JWK ?? process.env.CENTRAL_OAUTH_PRIVATE_JWK,
@@ -57,6 +58,12 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
       centralAppPrivateKey: normalizePrivateKey(process.env.VYNODEA_GITHUB_APP_PRIVATE_KEY)
     }
   };
+}
+
+function parsePositiveInteger(input: string | undefined, fallback: number): number {
+  if (!input) return fallback;
+  const value = Number(input);
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
 }
 
 function parseAuthMode(input: string): ControlPlaneAuthMode {

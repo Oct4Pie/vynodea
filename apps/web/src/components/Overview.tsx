@@ -79,7 +79,7 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
             </>
           )}
 
-          {/* Cloud profile info */}
+          {/* Remote profile info */}
           {summary?.cloud && (
             <>
               <Separator />

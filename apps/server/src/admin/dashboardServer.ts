@@ -347,7 +347,7 @@ async function cloudGithubConfig(config: RuntimeConfig): Promise<DashboardCloudG
     if (!profile) {
       return {
         configured: false,
-        error: "This machine is not connected to Vynodea Cloud yet."
+        error: "This machine is not connected to Vynodea Remote yet."
       };
     }
     return {
@@ -382,7 +382,7 @@ async function listCloudGithubRepositories(config: RuntimeConfig): Promise<
   const profile = await loadSavedCloudProfile(config);
   if (!profile) return undefined;
   const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
-  if (!slug) throw new Error(`Could not infer the runtime slug from ${profile.publicUrl}. Run \`vynodea login --cloud\` again.`);
+  if (!slug) throw new Error(`Could not infer the runtime slug from ${profile.publicUrl}. Run \`vynodea remote login\` again.`);
   const url = new URL(`/api/connectors/${encodeURIComponent(slug)}/github/repositories`, profile.controlUrl);
   const response = await fetch(url, {
     headers: { authorization: `Bearer ${profile.connectorToken}` },
@@ -404,7 +404,7 @@ async function cloudGithubTokenForRepo(config: RuntimeConfig, repoSource: GitHub
   const profile = await loadSavedCloudProfile(config);
   if (!profile) return undefined;
   const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
-  if (!slug) throw new Error(`Could not infer the runtime slug from ${profile.publicUrl}. Run \`vynodea login --cloud\` again.`);
+  if (!slug) throw new Error(`Could not infer the runtime slug from ${profile.publicUrl}. Run \`vynodea remote login\` again.`);
   const url = new URL(`/api/connectors/${encodeURIComponent(slug)}/github/installations/${encodeURIComponent(repoSource.installationId)}/access-token`, profile.controlUrl);
   const response = await fetch(url, {
     method: "POST",
@@ -508,7 +508,7 @@ async function responseJson<T extends CloudApiErrorBody>(response: Response, sch
 
 function cloudApiError(response: Response, body: CloudApiErrorBody, fallback: string): string {
   const detail = typeof body.error === "string" && body.error ? body.error : `HTTP ${response.status}`;
-  const recovery = [401, 403, 404].includes(response.status) ? " Reconnect Vynodea Cloud from the GitHub screen." : "";
+  const recovery = [401, 403, 404].includes(response.status) ? " Reconnect Vynodea Remote from the GitHub screen." : "";
   const normalizedDetail = detail.endsWith(".") ? detail : `${detail}.`;
   return `${fallback} ${normalizedDetail}${recovery}`;
 }

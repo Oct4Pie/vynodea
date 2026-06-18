@@ -28,6 +28,7 @@ export interface ControlPlaneRuntimeConfig {
   runtimeLocalService: string;
   defaultUserId?: string;
   maxRuntimesPerUser: number;
+  maxRemoteRuntimes: number;
   mcpOAuth: {
     issuer: string;
     privateJwk?: string;
@@ -110,6 +111,8 @@ export interface ControlPlaneSummary {
   publicBaseUrl: string;
   runtimeLocalService: string;
   maxRuntimesPerUser: number;
+  maxRemoteRuntimes: number;
+  remoteCapacity: RemoteCapacity;
   routing: {
     defaultMode: "worker-dispatch";
     runtimeWildcard: string;
@@ -118,6 +121,15 @@ export interface ControlPlaneSummary {
     byoCloudflareMode: "optional";
   };
   runtimes: RuntimeRegistration[];
+}
+
+export interface RemoteCapacity {
+  available: boolean;
+  active: number;
+  max: number;
+  reason: "available" | "reserved" | "global_limit";
+  message: string;
+  fallbackCommand: string;
 }
 
 export interface GitHubAppStatus {

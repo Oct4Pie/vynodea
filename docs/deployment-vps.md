@@ -21,7 +21,7 @@ VYNODEA_OAUTH_COOKIE_KEY="$(openssl rand -hex 32)" \
 node apps/cli/dist/index.js serve --http --oauth --auth local --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com
 ```
 
-If the VPS runtime is registered in Vynodea Cloud, it can instead validate central OAuth tokens:
+If the VPS runtime is registered in Vynodea Remote, it can instead validate central OAuth tokens:
 
 ```bash
 VYNODEA_HOME=/var/lib/vynodea \

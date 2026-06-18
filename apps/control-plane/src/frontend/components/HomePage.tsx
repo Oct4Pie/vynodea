@@ -66,7 +66,7 @@ export function HomePage({
           <CardContent className="flex items-center justify-between p-4">
             <div>
               <p className="font-medium">Configure local CLI</p>
-              <p className="text-sm text-muted-foreground">Connect your local machine to Vynodea Cloud.</p>
+              <p className="text-sm text-muted-foreground">Connect your local machine to Vynodea Remote.</p>
             </div>
             <Button size="sm" onClick={() => onConfigureRuntime(runtimes[0].id)} disabled={isActionPending(`runtime:${runtimes[0].id}:configure`)}>
               {isActionPending(`runtime:${runtimes[0].id}:configure`) ? "Configuring..." : "Configure"}

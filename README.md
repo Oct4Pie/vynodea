@@ -9,7 +9,7 @@ Vynodea is a safe workspace runtime for AI-assisted development. It gives MCP cl
 
 Vynodea is fully open source under the [Apache-2.0 license](LICENSE), and **everything runs on your own machines**. The runtime, CLI, dashboards, and control plane in this repository are all you need to self-host the complete product — see [Cloudflare deployment](docs/deployment-cloudflare.md) or [VPS deployment](docs/deployment-vps.md) to run your own control plane.
 
-**Vynodea Cloud is optional.** It is a free, hosted convenience that gives you a stable public runtime URL and a one-command setup so you can skip running your own control plane and tunnel. It is not required, and no feature is locked behind it. If you prefer, run entirely locally or host the control plane yourself — the flows below show both paths.
+**Vynodea Remote is optional.** It is a free, hosted convenience that gives you a stable public runtime URL and a one-command setup so you can skip running your own control plane and tunnel. It is not required, and no feature is locked behind it. If you prefer, run entirely locally or host the control plane yourself — the flows below show both paths.
 
 ## Quick Start
 
@@ -28,18 +28,18 @@ Run the full runtime and dashboard on loopback, with no external dependencies:
 node apps/cli/dist/index.js start --open-dashboard
 ```
 
-### Option B — Vynodea Cloud (optional, fastest setup)
+### Option B — Vynodea Remote (optional, fastest setup)
 
 Use the free hosted connector for a stable public URL without running your own tunnel:
 
 ```bash
-node apps/cli/dist/index.js login --cloud
-node apps/cli/dist/index.js start --cloud
+node apps/cli/dist/index.js remote login
+node apps/cli/dist/index.js remote connect
 ```
 
-`login --cloud` opens Vynodea Cloud in the browser and configures this machine. `start --cloud` starts the local runtime, connects the stable public runtime URL, and starts the local dashboard.
+`remote login` opens Vynodea Remote in the browser and configures this machine. `remote connect` starts the local runtime, connects the stable public runtime URL, and starts the local dashboard.
 
-This hosted flow does not create a named Cloudflare Tunnel or DNS record in the Vynodea Cloud account. It reserves a stable `*-rt.vynodea.dev` Worker-dispatched URL and registers the current local Quick Tunnel target when you start the connector, so Cloudflare's named-tunnel account quota does not block `login --cloud`.
+This hosted flow does not create a named Cloudflare Tunnel or DNS record in the Vynodea Remote account. It reserves a stable `*-rt.vynodea.dev` Worker-dispatched URL and registers the current local Quick Tunnel target when you start the connector, so Cloudflare's named-tunnel account quota is not the limiting factor. Vynodea Remote still enforces its own hosted capacity; revoking unused Remote runtimes frees slots, and the CLI checks capacity before setup and tells users to use `vynodea tunnel cloudflare` when hosted slots are full.
 
 The dashboard shows client-specific setup cards for Claude, ChatGPT, Cursor, Gemini CLI, and stdio clients, so the normal flow is copy-from-UI rather than assemble-from-docs.
 
@@ -53,7 +53,7 @@ Check the machine:
 
 ```bash
 node apps/cli/dist/index.js doctor
-node apps/cli/dist/index.js doctor --cloud
+node apps/cli/dist/index.js remote doctor
 ```
 
 ## Local-Only Mode
@@ -71,18 +71,16 @@ The dashboard runs on loopback by default and is the preferred place to create w
 For a durable custom domain, use your own Cloudflare account and let Vynodea create a project-local named tunnel:
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
+node apps/cli/dist/index.js tunnel cloudflare \
   --hostname runtime.example.com \
-  --project-local \
   --bootstrap-secret change-me
 ```
 
 Named tunnels count against the Cloudflare account that owns them. If that account is full, `cloudflared tunnel login` can still refresh the local origin certificate, then you can retry with opt-in cleanup for old inactive Vynodea-created tunnels:
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
+node apps/cli/dist/index.js tunnel cloudflare \
   --hostname runtime.example.com \
-  --project-local \
   --bootstrap-secret change-me \
   --prune-stale
 ```
@@ -106,10 +104,11 @@ If GitHub shows Configure because the app is already installed, use Sync install
 The normal CLI surface is intentionally small:
 
 ```bash
-vynodea login --cloud
-vynodea start --cloud
-vynodea status --cloud
-vynodea doctor --cloud
+vynodea remote login
+vynodea remote connect
+vynodea remote status
+vynodea remote doctor
+vynodea tunnel cloudflare
 vynodea dashboard --open
 ```
 

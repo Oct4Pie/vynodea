@@ -20,7 +20,7 @@ export function Layout({ route, auth, runtimes, darkMode, onToggleDarkMode, onLo
         <div className="sidebar-brand">
           <span className="brand-mark" aria-hidden="true">V</span>
           <div className="sidebar-brand-text">
-            <div className="eyebrow">Vynodea Cloud</div>
+            <div className="eyebrow">Vynodea Remote</div>
             <span className="sidebar-title">Dashboard</span>
           </div>
         </div>

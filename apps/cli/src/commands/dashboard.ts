@@ -42,11 +42,12 @@ export function registerDashboardCommands(program: Command): void {
       printHeader("Advanced Commands");
       printTable([
         ["Runtime controls", "vynodea runtime ..."],
+        ["Vynodea Remote", "vynodea remote ..."],
         ["Workspaces", "vynodea workspace ..."],
         ["GitHub automation", "vynodea github ..."],
         ["Secrets", "vynodea secrets ..."],
         ["Templates", "vynodea template ..."],
-        ["User-owned Cloudflare", "vynodea expose cloudflare --project-local ..."],
+        ["User-owned Cloudflare", "vynodea tunnel cloudflare --project-local ..."],
         ["MCP stdio", "vynodea mcp --stdio"]
       ]);
       print("");

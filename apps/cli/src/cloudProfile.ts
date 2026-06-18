@@ -32,6 +32,22 @@ export interface CloudReadinessResult {
   checks: CloudDoctorCheck[];
 }
 
+export class RemoteCapacityExceededError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RemoteCapacityExceededError";
+  }
+}
+
+interface RemoteCapacityResponse {
+  available: boolean;
+  active: number;
+  max: number;
+  reason: string;
+  message: string;
+  fallbackCommand?: string;
+}
+
 interface CloudProfiles {
   current?: string;
   profiles: Record<string, CloudProfile>;
@@ -45,6 +61,7 @@ export async function startCloudLogin(input: {
   runtimeSlug?: string;
 } = {}): Promise<CloudProfile> {
   const controlUrl = normalizeOrigin(input.controlUrl ?? "https://vynodea.dev");
+  if (!input.runtimeSlug) await checkRemoteCapacity({ controlUrl });
   const profileName = input.profileName ?? "default";
   const callbackPort = input.callbackPort ?? (await findAvailableLoopbackPort(3950));
   const nonce = base64Url(randomBytes(24));
@@ -87,6 +104,7 @@ export async function startCloudProfile(input: {
   noAutoupdate?: boolean;
 } = {}): Promise<CloudflareExposeHandle> {
   const profile = await loadCloudProfile(input.profileName);
+  await checkRemoteCapacity({ controlUrl: profile.controlUrl, publicUrl: profile.publicUrl });
   return startCloudflareExposure({
     quick: true,
     authMode: "central",
@@ -112,16 +130,28 @@ export async function doctorCloudProfile(input: {
   let profile: CloudProfile;
   try {
     profile = await loadCloudProfile(input.profileName);
-    checks.push({ level: "ok", label: "Cloud profile", detail: `${profile.name} -> ${profile.mcpUrl}` });
+    checks.push({ level: "ok", label: "Remote profile", detail: `${profile.name} -> ${profile.mcpUrl}` });
   } catch (error) {
     return [
       {
         level: "fail",
-        label: "Cloud profile",
+        label: "Remote profile",
         detail: error instanceof Error ? error.message : String(error),
-        fix: "Run `vynodea login --cloud`."
+        fix: "Run `vynodea remote login`."
       }
     ];
+  }
+
+  try {
+    await checkRemoteCapacity({ controlUrl: profile.controlUrl, publicUrl: profile.publicUrl });
+    checks.push({ level: "ok", label: "Remote capacity", detail: "this runtime can reconnect" });
+  } catch (error) {
+    checks.push({
+      level: "fail",
+      label: "Remote capacity",
+      detail: error instanceof Error ? error.message : String(error),
+      fix: "Use `vynodea tunnel cloudflare --quick --bootstrap-secret <secret>` for a temporary URL, or `vynodea tunnel cloudflare --hostname <hostname> --bootstrap-secret <secret>` with your own Cloudflare account."
+    });
   }
 
   const localHost = input.localHost ?? "127.0.0.1";
@@ -130,7 +160,7 @@ export async function doctorCloudProfile(input: {
   checks.push(await fetchJsonCheck(`${profile.controlUrl}/api/auth/me`, "Control-plane auth", (body) => authMethodsDetail(body)));
   checks.push(
     await fetchJsonCheck(`http://${localHost}:${localPort}/health`, "Local runtime", (body) => (booleanField(body, "ok") === true ? `healthy at ${localHost}:${localPort}` : "unexpected response"), {
-      failFix: "Run `vynodea start --cloud` and leave it running."
+      failFix: "Run `vynodea remote connect` and leave it running."
     })
   );
   checks.push(
@@ -138,7 +168,7 @@ export async function doctorCloudProfile(input: {
       const authServers = stringArrayField(body, "authorization_servers").join(", ") || "unknown issuer";
       return `reachable, auth: ${authServers}`;
     }, {
-      failFix: "Run `vynodea start --cloud` so this machine registers its current tunnel."
+      failFix: "Run `vynodea remote connect` so this machine registers its current tunnel."
     })
   );
   checks.push(await mcpChallengeCheck(profile.mcpUrl));
@@ -172,10 +202,30 @@ export async function waitForCloudProfileReady(input: {
 export async function loadCloudProfile(name?: string): Promise<CloudProfile> {
   const store = await loadCloudProfiles();
   const profileName = name ?? store.current;
-  if (!profileName) throw new Error("No Vynodea cloud profile found. Run `vynodea login --cloud` first.");
+  if (!profileName) throw new Error("No Vynodea Remote profile found. Run `vynodea remote login` first.");
   const profile = store.profiles[profileName];
-  if (!profile) throw new Error(`Vynodea cloud profile not found: ${profileName}`);
+  if (!profile) throw new Error(`Vynodea remote profile not found: ${profileName}`);
   return profile;
+}
+
+export async function checkRemoteCapacity(input: { controlUrl: string; publicUrl?: string }): Promise<void> {
+  const url = new URL("/api/remote/capacity", input.controlUrl);
+  const slug = input.publicUrl ? runtimeSlugFromPublicUrl(input.publicUrl) : undefined;
+  if (slug) url.searchParams.set("slug", slug);
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+  } catch {
+    return;
+  }
+  if (response.status === 404) return;
+  const text = await response.text();
+  const body = parseJson(text);
+  const capacity = parseRemoteCapacityResponse(body);
+  if (response.ok && capacity?.available !== false) return;
+  const message = capacity?.message || jsonError(body) || summarizeHttpBody(response.status, text) || `Remote capacity check failed with HTTP ${response.status}.`;
+  const fallback = capacity?.fallbackCommand ?? "vynodea tunnel cloudflare --quick --bootstrap-secret <secret>";
+  throw new RemoteCapacityExceededError(`${message}\nFallback: ${fallback}`);
 }
 
 async function fetchJsonCheck(
@@ -249,14 +299,14 @@ async function mcpChallengeCheck(mcpUrl: string): Promise<CloudDoctorCheck> {
       level: "fail",
       label: "MCP auth challenge",
       detail: `HTTP ${response.status}${challenge ? ` ${challenge}` : ""}`,
-      fix: "Run `vynodea start --cloud`, then retry `vynodea doctor --cloud`."
+      fix: "Run `vynodea remote connect`, then retry `vynodea remote doctor`."
     };
   } catch (error) {
     return {
       level: "fail",
       label: "MCP auth challenge",
       detail: error instanceof Error ? error.message : String(error),
-      fix: "Run `vynodea start --cloud`, then retry `vynodea doctor --cloud`."
+      fix: "Run `vynodea remote connect`, then retry `vynodea remote doctor`."
     };
   }
 }
@@ -274,10 +324,34 @@ function jsonError(body: unknown): string | undefined {
   return isJsonObject(body) && typeof body.error === "string" ? body.error : undefined;
 }
 
+function parseRemoteCapacityResponse(body: unknown): RemoteCapacityResponse | undefined {
+  if (!isJsonObject(body)) return undefined;
+  const available = booleanField(body, "available");
+  const active = numberField(body, "active");
+  const max = numberField(body, "max");
+  const reason = stringField(body, "reason");
+  const message = stringField(body, "message");
+  if (available === undefined || active === undefined || max === undefined || !reason || !message) return undefined;
+  return {
+    available,
+    active,
+    max,
+    reason,
+    message,
+    fallbackCommand: stringField(body, "fallbackCommand")
+  };
+}
+
 function booleanField(body: unknown, key: string): boolean | undefined {
   if (!isJsonObject(body)) return undefined;
   const value = body[key];
   return typeof value === "boolean" ? value : undefined;
+}
+
+function numberField(body: unknown, key: string): number | undefined {
+  if (!isJsonObject(body)) return undefined;
+  const value = body[key];
+  return typeof value === "number" ? value : undefined;
 }
 
 function stringArrayField(body: unknown, key: string): string[] {
@@ -294,6 +368,17 @@ function stringField(body: unknown, key: string): string | undefined {
 
 function isJsonObject(value: unknown): value is { [key: string]: unknown } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function runtimeSlugFromPublicUrl(publicUrl: string): string | undefined {
+  try {
+    const host = new URL(publicUrl).hostname;
+    const [label] = host.split(".");
+    const match = label.match(/^(.+)-rt$/u);
+    return match?.[1] ?? label;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseCloudProfiles(input: unknown): CloudProfiles {

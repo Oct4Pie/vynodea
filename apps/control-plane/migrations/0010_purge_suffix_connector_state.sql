@@ -14,7 +14,7 @@ SET
 	`target_url` = NULL,
 	`target_updated_at` = NULL,
 	`status` = 'reserved',
-	`last_error` = 'Runtime URL changed to <slug>-rt.vynodea.dev. Run vynodea cloud start again.',
+	`last_error` = 'Runtime URL changed to <slug>-rt.vynodea.dev. Run vynodea remote connect again.',
 	`updated_at` = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 WHERE
 	`status` != 'revoked'

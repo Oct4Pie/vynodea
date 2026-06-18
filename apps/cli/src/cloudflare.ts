@@ -392,7 +392,19 @@ export async function registerConnectorTarget(input: ResolvedCloudflareExposeOpt
         [
           "Vynodea rejected the saved connector token.",
           detail ? `Details: ${detail}` : undefined,
-          "Run `vynodea login --cloud` again, or open the dashboard and use configure this machine to refresh this profile."
+          "Run `vynodea remote login` again, or open the dashboard and use configure this machine to refresh this profile."
+        ]
+          .filter(Boolean)
+          .join("\n")
+      );
+    }
+    if (response.status === 429) {
+      throw new Error(
+        [
+          "Vynodea Remote is not accepting another hosted connector right now.",
+          detail ? `Details: ${detail}` : undefined,
+          "Use `vynodea tunnel cloudflare --quick --bootstrap-secret <secret>` for a short-lived Cloudflare URL.",
+          "For a durable custom domain, use `vynodea tunnel cloudflare --hostname <hostname> --bootstrap-secret <secret>` with your own Cloudflare account."
         ]
           .filter(Boolean)
           .join("\n")
@@ -925,12 +937,12 @@ function normalizePublicUrl(value?: string): string {
       [
         "Tell Vynodea which public URL to use.",
         "",
-        "Hosted Vynodea Cloud setup:",
-        "  vynodea login --cloud",
-        "  vynodea start --cloud",
+        "Hosted Vynodea Remote setup:",
+        "  vynodea remote login",
+        "  vynodea remote connect",
         "",
         "Manual Cloudflare setup:",
-        "  vynodea expose cloudflare --hostname runtime.example.com --public-url https://runtime.example.com"
+        "  vynodea tunnel cloudflare --hostname runtime.example.com --public-url https://runtime.example.com"
       ].join("\n")
     );
   }

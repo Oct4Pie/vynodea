@@ -22,7 +22,7 @@ User-owned mode:
 
 The hosted path does not create per-runtime DNS records and does not allocate one named Cloudflare Tunnel per runtime in Vynodea's account. It still needs the normal Cloudflare prerequisite for Worker routes: proxied DNS records for the hostnames that should invoke the Worker.
 
-Cloudflare's named-tunnel account quota applies to registered `cloudflared` tunnel objects, not to Vynodea's hosted runtime URL reservations. `vynodea login --cloud` and `vynodea start --cloud` therefore remain available even if a Cloudflare account has exhausted its named-tunnel quota. The hosted connector uses the stable Worker-dispatched `https://<slug>-rt.vynodea.dev` URL plus the current local Quick Tunnel target.
+Cloudflare's named-tunnel account quota applies to registered `cloudflared` tunnel objects, not to Vynodea's hosted runtime URL reservations. Vynodea Remote has its own hosted capacity limit, tracked by the Worker in the control plane. Revoking unused Remote runtimes frees slots. `vynodea remote login` and `vynodea remote connect` preflight that capacity and fail early with a `vynodea tunnel cloudflare` fallback when hosted slots are full. The hosted connector uses the stable Worker-dispatched `https://<slug>-rt.vynodea.dev` URL plus the current local Quick Tunnel target.
 
 Create these once in the `vynodea.dev` zone:
 
@@ -38,11 +38,11 @@ After those records exist, `vynodea.dev/*` and every `*-rt.vynodea.dev/*` reques
 The normal user path is browser-assisted and does not require manual connector-token copying:
 
 ```bash
-node apps/cli/dist/index.js login --cloud
-node apps/cli/dist/index.js start --cloud
+node apps/cli/dist/index.js remote login
+node apps/cli/dist/index.js remote connect
 ```
 
-`login --cloud` starts a local loopback setup server and opens `https://vynodea.dev`. After the user signs up or signs in, the dashboard reserves a runtime URL and calls back to the local CLI with the connector profile. `start --cloud` uses the saved profile to:
+`remote login` starts a local loopback setup server and opens `https://vynodea.dev`. After the user signs up or signs in, the dashboard reserves a runtime URL and calls back to the local CLI with the connector profile. `remote connect` uses the saved profile to:
 
 - binds the MCP runtime to `127.0.0.1:3939`
 - enables OAuth in central mode
@@ -56,15 +56,15 @@ node apps/cli/dist/index.js start --cloud
 If Cloudflare WARP is running on the same machine, `vynodea` automatically starts `cloudflared` with `--protocol http2`. This avoids the common WARP/QUIC conflict while keeping WARP enabled. To override the behavior:
 
 ```bash
-node apps/cli/dist/index.js start --cloud --tunnel-protocol auto
-node apps/cli/dist/index.js start --cloud --tunnel-protocol quic
+node apps/cli/dist/index.js remote connect --tunnel-protocol auto
+node apps/cli/dist/index.js remote connect --tunnel-protocol quic
 ```
 
 You can also set `VYNODEA_CLOUDFLARED_PROTOCOL=http2` when wrapping the CLI in a script.
 
 For centrally managed WARP deployments, the durable network fix is to exclude Cloudflare Tunnel destinations such as `region1.v2.argotunnel.com` and `region2.v2.argotunnel.com` from WARP Split Tunnels.
 
-The saved cloud profile lives in `~/.vynodea/cloud.json` with owner-only permissions and contains the connector token. Treat it as local sensitive state.
+The saved remote profile lives in `~/.vynodea/cloud.json` with owner-only permissions and contains the connector token. Treat it as local sensitive state.
 
 Public endpoints then live at:
 
@@ -85,10 +85,10 @@ https://vynodea.dev/oauth/jwks
 
 The Worker only forwards MCP/OAuth/well-known/health paths, rejects upgrade requests, and enforces a small request-size ceiling. Hosted quick tunnels are for MCP runtime traffic, not arbitrary public web hosting.
 
-For debugging or automation, generating a setup command issues an additional connector token without invalidating existing machines. The low-level tunnel command is advanced-only; the normal user flow is `vynodea login --cloud` followed by `vynodea start --cloud`.
+For debugging or automation, generating a setup command issues an additional connector token without invalidating existing machines. The low-level tunnel command is advanced-only; the normal user flow is `vynodea remote login` followed by `vynodea remote connect`.
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
+node apps/cli/dist/index.js tunnel cloudflare \
   --quick \
   --auth central \
   --public-url https://alice-rt.vynodea.dev \
@@ -101,9 +101,8 @@ node apps/cli/dist/index.js expose cloudflare \
 If the user wants to own the Cloudflare tunnel in their own account, use project-local bootstrap mode and let `vynodea` create `.cloudflared/` in the current repo, generate the local config, provision the tunnel, and start both the MCP runtime and the `cloudflared` replica.
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
+node apps/cli/dist/index.js tunnel cloudflare \
   --hostname runtime.example.com \
-  --project-local \
   --bootstrap-secret change-me
 ```
 
@@ -121,12 +120,13 @@ This mode consumes one named Cloudflare Tunnel slot in the user's Cloudflare acc
 If the account is at the named-tunnel quota, the browser login/origin-certificate step can still complete. Retry with `--prune-stale` to delete inactive Vynodea-created tunnels whose names start with `vynodea-` before creating the new project tunnel:
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
+node apps/cli/dist/index.js tunnel cloudflare \
   --hostname runtime.example.com \
-  --project-local \
   --bootstrap-secret change-me \
   --prune-stale
 ```
+
+When `--hostname` is provided without `--quick`, `--token`, `--config-path`, `--credentials-file`, or `--tunnel`, Vynodea defaults to this project-local bootstrap shape. Pass `--project-local` when you want to be explicit in scripts.
 
 By default pruning only removes inactive Vynodea tunnels older than 30 days. Use `--prune-stale-days <days>` for a different cutoff. Vynodea does not prune arbitrary Cloudflare tunnels; delete those manually with `cloudflared tunnel list` and `cloudflared tunnel delete <NAME or UUID>` or in the Cloudflare dashboard.
 
@@ -147,7 +147,7 @@ Hosted default mode does not require `cloudflared tunnel login`. User-owned name
 For a short-lived trial or demo that does not use the hosted `vynodea.dev` dispatch layer, use a random Cloudflare Quick Tunnel URL with local OAuth:
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
+node apps/cli/dist/index.js tunnel cloudflare \
   --quick \
   --bootstrap-secret change-me
 ```
@@ -166,7 +166,7 @@ Notes:
 If you prefer locally-managed tunnel config instead of project-local bootstrap:
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
+node apps/cli/dist/index.js tunnel cloudflare \
   --hostname runtime.example.com \
   --tunnel my-tunnel \
   --credentials-file ~/.cloudflared/<uuid>.json \
@@ -180,7 +180,7 @@ node apps/cli/dist/index.js expose cloudflare \
 If the user already manages `cloudflared` directly and wants to keep a custom config file and credentials layout, use that file as-is:
 
 ```bash
-node apps/cli/dist/index.js expose cloudflare \
+node apps/cli/dist/index.js tunnel cloudflare \
   --hostname runtime.example.com \
   --tunnel my-tunnel \
   --config-path ~/.cloudflared/config-runtime.yml \
@@ -231,8 +231,8 @@ pnpm smoke
 ## Notes
 
 - Hosted default URLs are stable at `https://<slug>-rt.vynodea.dev`.
-- Hosted connector targets are ephemeral and refreshed by `vynodea start --cloud`.
-- Hosted Cloud login does not allocate named tunnels; user-owned project-local mode does.
+- Hosted connector targets are ephemeral and refreshed by `vynodea remote connect`.
+- Hosted Remote login does not allocate named tunnels; user-owned project-local mode does.
 - Connector tokens remain valid until explicit rotation; viewing setup commands should not break an existing machine.
 - Keep the runtime itself bound to loopback. Let Cloudflare handle public ingress.
 - Treat connector tokens, tunnel tokens, and local OAuth bootstrap secrets as sensitive.

@@ -199,6 +199,9 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const summary = await deps.service.summary(user.id);
       return c.json({ ...summary, runtimes: redactedRuntimes(summary.runtimes) });
     })
+    .get("/api/remote/capacity", async (c) => {
+      return c.json(await deps.service.remoteCapacity({ slug: c.req.query("slug") }));
+    })
     .get("/api/runtimes", async (c) => {
       const user = await requireUser(c, deps);
       const runtimes = redactedRuntimes(await deps.service.listRuntimes(user.id));

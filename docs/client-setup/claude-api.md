@@ -6,17 +6,17 @@ Server requirements:
 
 - Public HTTPS URL.
 - Streamable HTTP endpoint, for example `https://alice-rt.vynodea.dev/mcp`.
-- OAuth metadata and authorization flow if the server requires auth. Hosted Vynodea Cloud uses central OAuth at `https://vynodea.dev`; self-hosted runtime mode can host local OAuth itself.
+- OAuth metadata and authorization flow if the server requires auth. Hosted Vynodea Remote uses central OAuth at `https://vynodea.dev`; self-hosted runtime mode can host local OAuth itself.
 
-Hosted Vynodea Cloud setup:
+Hosted Vynodea Remote setup:
 
 ```bash
 pnpm install && pnpm build
-node apps/cli/dist/index.js login --cloud
-node apps/cli/dist/index.js start --cloud
+node apps/cli/dist/index.js remote login
+node apps/cli/dist/index.js remote connect
 ```
 
-`login --cloud` signs you in through `https://vynodea.dev`, reserves a hosted runtime URL, and saves the local connector profile. `start --cloud` starts the runtime, local operator dashboard, and prints the public MCP URL.
+`remote login` signs you in through `https://vynodea.dev`, reserves a hosted runtime URL, and saves the local connector profile. `remote connect` starts the runtime, local operator dashboard, and prints the public MCP URL.
 
 Self-hosted local OAuth is an advanced path for teams running their own HTTPS runtime. Keep hosted setup as the default unless you need to own the public ingress.
 

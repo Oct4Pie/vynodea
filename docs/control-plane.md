@@ -249,7 +249,7 @@ Default user flow:
 2. User runs:
 
 ```bash
-vynodea login --cloud
+vynodea remote login
 ```
 
 3. CLI starts a loopback setup callback on the first free port starting at `3950`, generates a nonce, and opens `https://vynodea.dev?localSetup=...`.
@@ -262,7 +262,7 @@ vynodea login --cloud
 10. User runs:
 
 ```bash
-vynodea start --cloud
+vynodea remote connect
 ```
 
 The CLI starts the local HTTP MCP runtime on loopback, starts the local operator dashboard, starts a Cloudflare Quick Tunnel, extracts the random `https://...trycloudflare.com` URL, and registers it with:
@@ -277,7 +277,7 @@ After registration, requests to `https://alice-rt.vynodea.dev/mcp` are proxied b
 The lower-level connection-bundle flow remains available for advanced debugging and automation:
 
 ```bash
-vynodea expose cloudflare \
+vynodea tunnel cloudflare \
   --quick \
   --auth central \
   --public-url https://alice-rt.vynodea.dev \
@@ -298,6 +298,7 @@ POST /api/auth/login
 POST /api/auth/logout
 
 GET  /api/summary
+GET  /api/remote/capacity
 GET  /api/runtimes
 POST /api/runtimes
 GET  /api/runtimes/:id

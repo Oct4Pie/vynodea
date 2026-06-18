@@ -112,8 +112,8 @@ function connectorDetail(runtime) {
   if (!runtime) return "Create a runtime URL first.";
   const state = runtimeConnectionState(runtime);
   if (state === "connected") return `Connected ${relativeTime(runtime.targetUpdatedAt)}.`;
-  if (state === "stale") return `Last registration was ${relativeTime(runtime.targetUpdatedAt)}. Run vynodea start --cloud.`;
-  return "Run vynodea start --cloud and keep it running.";
+  if (state === "stale") return `Last registration was ${relativeTime(runtime.targetUpdatedAt)}. Run vynodea remote connect.`;
+  return "Run vynodea remote connect and keep it running.";
 }
 
 // Breadcrumbs logic from Layout.tsx
@@ -226,7 +226,7 @@ test("Preservation: connectorDetail() for not-connected runtime returns unchange
     publicUrl: "https://rt.example.com",
   };
   const result = connectorDetail(notConnectedRuntime);
-  assert.equal(result, "Run vynodea start --cloud and keep it running.");
+  assert.equal(result, "Run vynodea remote connect and keep it running.");
 });
 
 test("Preservation: connectorDetail() for undefined runtime returns 'Create a runtime URL first.'", () => {

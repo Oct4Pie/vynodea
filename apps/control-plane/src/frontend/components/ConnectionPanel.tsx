@@ -38,10 +38,10 @@ export function ConnectionPanel({
             <div className="copy-wrapper">
               <input
                 readOnly
-                value={localSetup ? "vynodea start --cloud" : selectedBundle.vynodeaCommand.map(shellQuote).join(" ")}
+                value={localSetup ? "vynodea remote connect" : selectedBundle.vynodeaCommand.map(shellQuote).join(" ")}
               />
               <CopyButton
-                text={localSetup ? "vynodea start --cloud" : selectedBundle.vynodeaCommand.map(shellQuote).join(" ")}
+                text={localSetup ? "vynodea remote connect" : selectedBundle.vynodeaCommand.map(shellQuote).join(" ")}
                 label="Command copied!"
               />
             </div>

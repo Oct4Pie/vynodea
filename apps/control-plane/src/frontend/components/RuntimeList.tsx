@@ -41,7 +41,7 @@ export function RuntimeList({
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Runtimes</h2>
           <p className="text-sm text-muted-foreground">
-            Manage your cloud runtime instances.
+            Manage your remote runtime URLs.
           </p>
         </div>
         <Button onClick={() => navigate({ page: "runtime-create" })}>

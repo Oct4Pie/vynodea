@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ConnectionBundle, ConnectorTargetUpdate, ControlPlaneRuntimeConfig, ControlPlaneSummary, RuntimeRegistration } from "./types.js";
+import type { ConnectionBundle, ConnectorTargetUpdate, ControlPlaneRuntimeConfig, ControlPlaneSummary, RemoteCapacity, RuntimeRegistration } from "./types.js";
 import type { RuntimeRepository } from "./repository.js";
 import { isReservedSlug as isReservedRuntimeSlug, SLUG_REGEX, generateId as id } from "@vynodea/shared";
 import { z } from "zod/v4";
@@ -26,6 +26,8 @@ export class ControlPlaneService {
       publicBaseUrl: this.config.publicBaseUrl,
       runtimeLocalService: this.config.runtimeLocalService,
       maxRuntimesPerUser: this.config.maxRuntimesPerUser,
+      maxRemoteRuntimes: this.config.maxRemoteRuntimes,
+      remoteCapacity: await this.remoteCapacity(),
       routing: {
         defaultMode: "worker-dispatch",
         runtimeWildcard: runtimeSuffix ? `*-${runtimeSuffix}.${runtimeBaseDomain}` : `*.${runtimeBaseDomain}`,
@@ -41,6 +43,28 @@ export class ControlPlaneService {
     return this.repository.listRuntimesForUser(userId);
   }
 
+  async remoteCapacity(input: { slug?: string } = {}): Promise<RemoteCapacity> {
+    const active = await this.repository.countActiveRuntimes();
+    const max = normalizeCapacityLimit(this.config.maxRemoteRuntimes);
+    const reserved = input.slug ? await this.findActiveRuntimeBySlugForCapacity(input.slug) : undefined;
+    const available = Boolean(reserved) || active < max;
+    const reason: RemoteCapacity["reason"] = reserved ? "reserved" : available ? "available" : "global_limit";
+    const fallbackCommand = "vynodea tunnel cloudflare --quick --bootstrap-secret <secret>";
+    const message = available
+      ? reserved
+        ? "This remote runtime is already reserved and can reconnect."
+        : `Vynodea Remote has capacity (${active}/${max} remote slots in use).`
+      : `Vynodea Remote is at capacity (${active}/${max} remote slots in use). Revoke unused Remote runtimes to free slots, or use your own Cloudflare account or a temporary Cloudflare quick tunnel instead.`;
+    return {
+      available,
+      active,
+      max,
+      reason,
+      message,
+      fallbackCommand
+    };
+  }
+
   async getRuntime(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration> {
     const runtime = await this.repository.findRuntimeForUser(userId, runtimeIdOrSlug);
     if (!runtime) throw notFound("Runtime not found.");
@@ -51,6 +75,10 @@ export class ControlPlaneService {
     const slug = normalizeSlug(input.slug);
     const existing = await this.repository.findActiveRuntimeBySlug(slug);
     if (existing) throw conflict(`Slug is already reserved: ${slug}`);
+    const capacity = await this.remoteCapacity();
+    if (!capacity.available) {
+      throw new HttpError(429, `${capacity.message} Try \`${capacity.fallbackCommand}\` for a short-lived URL, or \`vynodea tunnel cloudflare --hostname <hostname> --bootstrap-secret <secret>\` for a durable custom domain.`);
+    }
     const activeForUser = (await this.repository.listRuntimesForUser(input.userId)).filter((runtime) => runtime.status !== "revoked").length;
     if (activeForUser >= this.config.maxRuntimesPerUser) {
       throw new HttpError(429, `Runtime limit reached (${activeForUser}/${this.config.maxRuntimesPerUser}). Delete or revoke an unused runtime before creating another.`);
@@ -139,7 +167,7 @@ export class ControlPlaneService {
       mcpUrl: `${runtime.publicUrl}/mcp`,
       connectorToken: token,
       connectorRegistrationEndpoint,
-      vynodeaCommand: ["vynodea", "start", "--cloud"],
+      vynodeaCommand: ["vynodea", "remote", "connect"],
       env: {
         VYNODEA_PUBLIC_URL: runtime.publicUrl,
         VYNODEA_OAUTH_ENABLED: "true",
@@ -196,6 +224,14 @@ export class ControlPlaneService {
       });
     }
     return runtime;
+  }
+
+  private async findActiveRuntimeBySlugForCapacity(slug: string): Promise<RuntimeRegistration | undefined> {
+    try {
+      return this.repository.findActiveRuntimeBySlug(normalizeSlug(slug));
+    } catch {
+      return undefined;
+    }
   }
 }
 
@@ -340,4 +376,9 @@ export class HttpError extends Error {
   ) {
     super(message);
   }
+}
+
+function normalizeCapacityLimit(value: number): number {
+  if (!Number.isFinite(value)) return Number.MAX_SAFE_INTEGER;
+  return Math.max(0, Math.floor(value));
 }

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { doctorCloudProfile, loadCloudProfile, startCloudLogin, waitForCloudProfileReady } from "../apps/cli/dist/cloudProfile.js";
+import { checkRemoteCapacity, doctorCloudProfile, loadCloudProfile, startCloudLogin, waitForCloudProfileReady } from "../apps/cli/dist/cloudProfile.js";
 import {
   buildCloudflaredCommand,
   buildCloudflaredQuickCommand,
@@ -85,6 +86,50 @@ test("Cloudflare commands can force HTTP/2 transport for WARP compatibility", ()
   assert.deepEqual(buildCloudflaredCommand(named).args, ["--config", "/tmp/cloudflare.yml", "tunnel", "--protocol", "http2", "--no-autoupdate", "run", "my-tunnel"]);
 });
 
+test("CLI help separates Vynodea Remote from user-owned Cloudflare tunnels", () => {
+  const cli = path.resolve("apps/cli/dist/index.js");
+  const rootHelp = execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
+  assert.match(rootHelp, /remote\s+Manage Vynodea Remote hosted access/u);
+  assert.match(rootHelp, /tunnel\s+Expose the local runtime through a user-owned tunnel/u);
+  assert.doesNotMatch(rootHelp, /cloud\s+Manage/u);
+  assert.doesNotMatch(rootHelp, /login --cloud|start --cloud|doctor --cloud/u);
+
+  const remoteHelp = execFileSync(process.execPath, [cli, "remote", "--help"], { encoding: "utf8" });
+  assert.match(remoteHelp, /connect \[options\]\s+Start the local runtime and connect it/u);
+  assert.match(remoteHelp, /not a Cloudflare account\s+login/u);
+
+  const cloudHelp = execFileSync(process.execPath, [cli, "cloud", "--help"], { encoding: "utf8" });
+  assert.match(cloudHelp, /Compatibility alias for `vynodea remote`/u);
+
+  const tunnelHelp = execFileSync(process.execPath, [cli, "tunnel", "cloudflare", "--help"], { encoding: "utf8" });
+  assert.match(tunnelHelp, /user-owned Cloudflare Tunnel/u);
+  assert.doesNotMatch(tunnelHelp, /connector-token|--register|--quick/u);
+});
+
+test("remote capacity preflight fails before starting a hosted connector", async () => {
+  const control = await startHttpServer((req, res) => {
+    if (req.url?.startsWith("/api/remote/capacity")) {
+      return sendJson(res, 200, {
+        available: false,
+        active: 1000,
+        max: 1000,
+        reason: "global_limit",
+        message: "Vynodea Remote is at capacity (1000/1000 remote slots in use).",
+        fallbackCommand: "vynodea tunnel cloudflare --quick --bootstrap-secret <secret>"
+      });
+    }
+    return sendJson(res, 404, { error: "not_found" });
+  });
+  try {
+    await assert.rejects(
+      () => checkRemoteCapacity({ controlUrl: control.url }),
+      /Vynodea Remote is at capacity[\s\S]*vynodea tunnel cloudflare --quick/u
+    );
+  } finally {
+    await control.close();
+  }
+});
+
 test("Cloudflare expose rejects unsupported tunnel protocols", async () => {
   await assert.rejects(
     () =>
@@ -118,7 +163,7 @@ test("Cloudflare quick registration reports invalid connector tokens without mas
           cloudflaredBin,
           localPort
         }),
-      /Vynodea rejected the saved connector token[\s\S]*vynodea login --cloud/
+      /Vynodea rejected the saved connector token[\s\S]*vynodea remote login/
     );
   } finally {
     await register.close();
@@ -126,7 +171,7 @@ test("Cloudflare quick registration reports invalid connector tokens without mas
   }
 });
 
-test("cloud login callback saves a local hosted connector profile", async () => {
+test("remote login callback saves a local hosted connector profile", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-login-"));
   const previousHome = process.env.VYNODEA_HOME;
   const previousLog = console.log;
@@ -170,7 +215,7 @@ test("cloud login callback saves a local hosted connector profile", async () => 
   }
 });
 
-test("cloud login falls back when the default callback port is busy", async () => {
+test("remote login falls back when the default callback port is busy", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-login-port-"));
   const occupied = await listenOnPort(3950);
   const previousHome = process.env.VYNODEA_HOME;
@@ -213,7 +258,7 @@ test("cloud login falls back when the default callback port is busy", async () =
   }
 });
 
-test("cloud doctor checks profile, local runtime, hosted route, and MCP challenge", async () => {
+test("remote doctor checks profile, local runtime, hosted route, and MCP challenge", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-doctor-"));
   const previousHome = process.env.VYNODEA_HOME;
   process.env.VYNODEA_HOME = home;
@@ -263,7 +308,8 @@ test("cloud doctor checks profile, local runtime, hosted route, and MCP challeng
     );
     const checks = await doctorCloudProfile({ localPort: local.port });
     assert.deepEqual(checks.map((check) => `${check.level}:${check.label}`), [
-      "ok:Cloud profile",
+      "ok:Remote profile",
+      "ok:Remote capacity",
       "ok:Control plane",
       "ok:Control-plane auth",
       "ok:Local runtime",
@@ -278,7 +324,7 @@ test("cloud doctor checks profile, local runtime, hosted route, and MCP challeng
   }
 });
 
-test("cloud start readiness waits for the hosted route before declaring ready", async () => {
+test("remote connect readiness waits for the hosted route before declaring ready", async () => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-ready-"));
   const previousHome = process.env.VYNODEA_HOME;
   process.env.VYNODEA_HOME = home;

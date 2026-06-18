@@ -1,6 +1,6 @@
 # @vynodea/cli
 
-Vynodea command-line interface. Manage the local MCP runtime, workspaces, dashboards, and Cloud connector.
+Vynodea command-line interface. Manage the local MCP runtime, workspaces, dashboards, Vynodea Remote connector, and user-owned tunnels.
 
 ```bash
 npm install -g @vynodea/cli

@@ -51,7 +51,7 @@ Vynodea has two OAuth modes:
 
 ```txt
 central:
-  Default for hosted Vynodea Cloud runtimes.
+  Default for hosted Vynodea Remote runtimes.
   vynodea.dev handles DCR, user consent, PKCE, refresh tokens, and JWT signing.
   The runtime validates central JWTs against the central JWKS endpoint.
 

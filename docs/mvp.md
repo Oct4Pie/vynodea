@@ -119,7 +119,7 @@ The regular runtime commands start the dashboard automatically:
 
 ```bash
 node apps/cli/dist/index.js start
-node apps/cli/dist/index.js start --cloud
+node apps/cli/dist/index.js remote connect
 ```
 
 ## Post-MVP
