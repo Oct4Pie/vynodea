@@ -544,8 +544,11 @@ function startFakeRemoteGithubConnector(options = {}) {
   const requests = { status: 0, repositories: 0, tokens: 0 };
   const repositories = linked ? [
     {
+      owner: "acme",
+      repo: "remote-repo",
       fullName: "acme/remote-repo",
       cloneUrl: "https://github.com/acme/remote-repo.git",
+      htmlUrl: "https://github.com/acme/remote-repo",
       defaultBranch: "main",
       installationId: "987",
       private: true

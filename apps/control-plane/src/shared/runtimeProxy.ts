@@ -153,7 +153,7 @@ export async function sanitizeRuntimeResponse(
 
   if (contentType === "text/event-stream") {
     if (!upstream.body) return new Response(null, { status: upstream.status, headers });
-    return new Response(upstream.body.pipeThrough(sseValidator(options.onViolation)), { status: upstream.status, headers });
+    return new Response(upstream.body.pipeThrough(sseValidator((reason) => options.onViolation?.(reason))), { status: upstream.status, headers });
   }
 
   // Short plain-text error bodies (e.g. "Unauthorized") are passed through; anything else must be empty.

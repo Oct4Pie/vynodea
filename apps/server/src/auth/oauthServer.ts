@@ -31,8 +31,7 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
   return createLocalOAuthRuntime(config);
 }
 
-// Set by `vynodea remote connect`. When present, tokens minted for any other runtime (for example a
-// previous owner of a reused slug) are rejected even though issuer and audience match.
+// Set by `vynodea remote connect`; rejects tokens minted for another runtime that reused this slug.
 function expectedCentralRuntimeId(): string | undefined {
   return process.env.VYNODEA_CENTRAL_RUNTIME_ID?.trim() || undefined;
 }

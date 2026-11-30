@@ -70,7 +70,6 @@ test("Vynodea Remote end to end through the Worker proxy", { timeout: 180_000 },
   processes.push(runtimeProcess);
   await waitFor(async () => (await fetch(`http://127.0.0.1:${runtimePort}/health`)).ok, "runtime /health");
 
-  // Connector registration goes through the CLI code path and the challenge handshake.
   const connector = { publicUrl: bundle.publicUrl, registerUrl: controlUrl, connectorToken: bundle.connectorToken };
   await registerConnectorTarget(connector, `http://127.0.0.1:${runtimePort}`);
   const status = await callRoute(controlUrl, connectorRoutes.runtime, { params: { slug: "e2e" }, bearer: bundle.connectorToken });
@@ -99,14 +98,12 @@ test("Vynodea Remote end to end through the Worker proxy", { timeout: 180_000 },
   const replay = await tokenRequest(controlUrl, { grant_type: "refresh_token", client_id: tokens.clientId, refresh_token: tokens.refresh_token });
   assert.equal(replay.status, 400, "rotated refresh tokens cannot be reused");
 
-  // Revocation cuts the connector token, refresh tokens, and the public route.
   await jsonOk(await fetch(`${controlUrl}/api/runtimes/${runtime.id}/revoke`, post(alice, {})));
   const afterRevokeRefresh = await tokenRequest(controlUrl, { grant_type: "refresh_token", client_id: tokens.clientId, refresh_token: refreshedTokens.refresh_token });
   assert.equal(afterRevokeRefresh.status, 400);
   assert.equal((await mcpPost(runtimeOrigin("e2e"), initializeMessage(), tokens.access_token)).status, 404);
   await assert.rejects(registerConnectorTarget(connector, `http://127.0.0.1:${runtimePort}`), /rejected the saved connector token/);
 
-  // A released slug stays with its owner.
   const bob = await signup(controlUrl, "bob@example.com");
   const stolen = await fetch(`${controlUrl}/api/runtimes`, post(bob, { slug: "e2e" }));
   assert.equal(stolen.status, 409);
@@ -120,7 +117,6 @@ test("Vynodea Remote end to end through the Worker proxy", { timeout: 180_000 },
   const wrongRuntime = await mcpPost(runtimeOrigin("e2e"), initializeMessage(), newTokens.access_token);
   assert.equal(wrongRuntime.status, 401);
 
-  // A target that answers the handshake but serves non-MCP content is blocked at the edge.
   const evil = await jsonOk(await fetch(`${controlUrl}/api/runtimes`, post(bob, { slug: "evil" })), 201);
   const evilBundle = await jsonOk(await fetch(`${controlUrl}/api/runtimes/${evil.id}/connection-bundle`, { headers: { cookie: bob } }));
   await registerConnectorTarget({ publicUrl: evilBundle.publicUrl, registerUrl: controlUrl, connectorToken: evilBundle.connectorToken }, fake.origin);
@@ -132,7 +128,6 @@ test("Vynodea Remote end to end through the Worker proxy", { timeout: 180_000 },
     assert.equal(response.headers.get("set-cookie"), null);
   }
 
-  // Auth endpoints are rate limited per client IP.
   let limited = false;
   for (let attempt = 0; attempt < 15 && !limited; attempt += 1) {
     const response = await fetch(`${controlUrl}/api/auth/login`, post("", { email: "nobody@example.com", password: "wrong-password-123" }));
@@ -308,7 +303,7 @@ async function waitFor(check, label, timeoutMs = 60_000) {
     try {
       if (await check()) return;
     } catch {
-      // not up yet
+      // retry until the deadline
     }
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}`);
     await new Promise((resolve) => setTimeout(resolve, 250));

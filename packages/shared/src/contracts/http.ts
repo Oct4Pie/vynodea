@@ -117,7 +117,7 @@ export function routeUrl<R extends ContractRoute>(baseUrl: string, route: R, inp
   if (input.query) {
     const query = route.query ? z.record(z.string(), z.unknown()).parse(route.query.parse(input.query)) : input.query;
     for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
+      if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") url.searchParams.set(key, String(value));
     }
   }
   return url;
@@ -126,7 +126,7 @@ export function routeUrl<R extends ContractRoute>(baseUrl: string, route: R, inp
 export async function callRoute<R extends ContractRoute>(baseUrl: string, route: R, input: CallRouteInput<R>): Promise<z.output<R["response"]>> {
   const label = `${route.method} ${route.path}`;
   const url = routeUrl(baseUrl, route, {
-    params: input.params as PathParams<R["path"]> | undefined,
+    params: input.params,
     query: input.query as Record<string, unknown> | undefined
   });
   const headers = new Headers({ accept: "application/json" });

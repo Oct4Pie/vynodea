@@ -52,8 +52,7 @@ const runtimePatchSchema = z.object({ localService: z.string().min(1) });
 
 export const CLIENT_IP_HEADER = "x-vynodea-client-ip";
 
-// cf-connecting-ip is set by Cloudflare; the Node server overwrites CLIENT_IP_HEADER with the socket address.
-// x-forwarded-for is client-controlled on Cloudflare, so it is never used for rate limiting.
+// x-forwarded-for is client-controlled behind Cloudflare; only cf-connecting-ip or the Node socket address is trusted.
 function clientIp(c: Context): string {
   return c.req.header("cf-connecting-ip") ?? c.req.header(CLIENT_IP_HEADER) ?? "unknown";
 }
