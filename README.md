@@ -118,32 +118,32 @@ Advanced automation commands still exist for scripts and local development:
 node apps/cli/dist/index.js advanced
 ```
 
-Local runtime controls are available from the CLI when you want Docker-like operations without opening the dashboard:
+Local runtime controls are available from the CLI when you want Docker-like operations without opening the dashboard. Most commands take a workspace id, name, or slug (`demo` below):
 
 ```bash
 vynodea runtime ps
-vynodea runtime status
-vynodea runtime restart
-vynodea runtime services
-vynodea runtime logs dev --tail 100
-vynodea runtime exec -- pnpm test
-vynodea runtime shell
+vynodea runtime status demo
+vynodea runtime restart demo
+vynodea runtime services demo
+vynodea runtime logs dev --workspace demo --tail 100
+vynodea runtime exec --workspace demo -- pnpm test
+vynodea runtime shell demo
 ```
 
 Runtime profiles can be managed from the dashboard or CLI. The profile controls the container image, network policy, environment variables, package presets, additional apt packages, and setup secrets:
 
 ```bash
-vynodea runtime profile show
+vynodea runtime profile show demo
 vynodea runtime profile images
-vynodea runtime profile set --image node:22-bookworm --network dev --preset git python --package ripgrep jq
+vynodea runtime profile set demo --image node:22-bookworm --network dev --preset git python --package ripgrep jq
 vynodea runtime setup presets
 vynodea runtime setup templates
-vynodea runtime setup run
+vynodea runtime setup run demo
 vynodea runtime setup cache-list
 vynodea runtime setup cache-prune
-vynodea runtime setup doctor
-vynodea runtime maintenance set --script "pnpm --version >/workspace/repo/.runtime/maintenance-pnpm.txt" --enabled
-vynodea runtime maintenance run
+vynodea runtime setup doctor demo
+vynodea runtime maintenance set demo --script "pnpm --version >/workspace/repo/.runtime/maintenance-pnpm.txt" --enabled
+vynodea runtime maintenance run demo
 vynodea runtime cleanup --orphans
 vynodea runtime cleanup --prune-orphans
 ```
@@ -153,17 +153,19 @@ User setup scripts run as the workspace user. Runtime image presets, package pre
 GitHub workspace recovery and draft review are also available without opening the dashboard:
 
 ```bash
-vynodea github source-status
-vynodea github refresh --local-changes stash
-vynodea github pr-draft list
+vynodea github source-status --workspace demo
+vynodea github refresh --workspace demo --local-changes stash
+vynodea github pr-draft list --workspace demo
 vynodea github pr-draft show prdraft_...
 vynodea github pr-draft update prdraft_...
 vynodea github pr-draft delete prdraft_...
-vynodea git stash list
-vynodea git stash push --message "before refresh" --include-untracked
-vynodea git stash show stash@{0}
-vynodea git stash pop stash@{0}
+vynodea git stash list --workspace demo
+vynodea git stash push --workspace demo --message "before refresh" --include-untracked
+vynodea git stash show stash@{0} --workspace demo
+vynodea git stash pop stash@{0} --workspace demo
 ```
+
+`vynodea github` is a hidden command group; `vynodea github --help` lists all of it.
 
 ## MCP Runtime
 

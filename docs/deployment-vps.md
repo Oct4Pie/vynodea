@@ -12,21 +12,19 @@ pnpm build
 pnpm run doctor
 ```
 
-Start the runtime with local OAuth:
+Start the runtime with local OAuth. OAuth is configured through environment variables; `start` binds the runtime to loopback on port 3939:
 
 ```bash
 VYNODEA_HOME=/var/lib/vynodea \
+VYNODEA_OAUTH_ENABLED=true \
+VYNODEA_OAUTH_MODE=local \
+VYNODEA_PUBLIC_URL=https://runtime.example.com \
 VYNODEA_OAUTH_BOOTSTRAP_SECRET=change-me \
 VYNODEA_OAUTH_COOKIE_KEY="$(openssl rand -hex 32)" \
-node apps/cli/dist/index.js serve --http --oauth --auth local --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com
+node apps/cli/dist/index.js start --no-dashboard
 ```
 
-If the VPS runtime is registered in Vynodea Remote, it can instead validate central OAuth tokens:
-
-```bash
-VYNODEA_HOME=/var/lib/vynodea \
-node apps/cli/dist/index.js serve --http --oauth --auth central --host 127.0.0.1 --port 3939 --public-url https://runtime.example.com --issuer https://vynodea.dev
-```
+Vynodea Remote (central OAuth) only accepts runtimes connected with `vynodea remote connect`. A VPS behind your own domain uses local OAuth.
 
 Verify locally:
 

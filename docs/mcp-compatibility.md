@@ -16,7 +16,7 @@ Use this mode for local MCP clients.
 Start a local HTTP endpoint:
 
 ```bash
-node apps/cli/dist/index.js serve --http --port 3939
+node apps/cli/dist/index.js start --no-dashboard
 ```
 
 MCP endpoint:
@@ -28,7 +28,7 @@ http://127.0.0.1:3939/mcp
 For token-protected local HTTP:
 
 ```bash
-VYNODEA_HTTP_TOKEN=change-me node apps/cli/dist/index.js serve --http --port 3939
+VYNODEA_HTTP_TOKEN=change-me node apps/cli/dist/index.js start --no-dashboard
 ```
 
 Clients must send:
@@ -73,20 +73,20 @@ Both modes support:
 Start local OAuth:
 
 ```bash
-node apps/cli/dist/index.js serve --http --oauth --auth local --port 3939 --public-url http://127.0.0.1:3939 --bootstrap-secret change-me
+VYNODEA_OAUTH_ENABLED=true \
+VYNODEA_OAUTH_MODE=local \
+VYNODEA_PUBLIC_URL=http://127.0.0.1:3939 \
+VYNODEA_OAUTH_BOOTSTRAP_SECRET=change-me \
+node apps/cli/dist/index.js start --no-dashboard
 ```
 
-Start central OAuth validation:
-
-```bash
-node apps/cli/dist/index.js serve --http --oauth --auth central --port 3939 --public-url https://runtime.example.com --issuer https://vynodea.dev
-```
+Central OAuth is used by `vynodea remote connect`. It starts the runtime with the issuer, JWKS URL, MCP resource, and runtime id from the saved Remote profile. The runtime rejects tokens whose `runtime_id` claim belongs to a different registration, even when issuer and audience match.
 
 Central runtime endpoints:
 
 ```txt
-https://runtime.example.com/mcp
-https://runtime.example.com/.well-known/oauth-protected-resource
+https://<slug>-rt.vynodea.dev/mcp
+https://<slug>-rt.vynodea.dev/.well-known/oauth-protected-resource
 ```
 
 The protected-resource metadata points clients to:

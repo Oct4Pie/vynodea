@@ -81,7 +81,12 @@ It declares:
 ASSETS     Workers static assets for the React frontend
 DB         Cloudflare D1 database for users, sessions, OAuth state, MCP OAuth state, and runtime registrations
 ARTIFACTS  Cloudflare R2 bucket for redacted runtime connector receipts
+AUTH_RATE_LIMITER, OAUTH_REGISTER_RATE_LIMITER, OAUTH_TOKEN_RATE_LIMITER,
+CONNECTOR_RATE_LIMITER, RUNTIME_MCP_RATE_LIMITER
+           Workers rate limiting bindings (per client IP, per slug, per runtime)
 ```
+
+If a rate limiting binding is missing, the Worker logs a warning and falls back to per-isolate counters.
 
 Routes:
 
@@ -206,7 +211,7 @@ To offer both email/password and GitHub without stranding existing users, set:
 }
 ```
 
-The hosted Worker scopes the session cookie to `.vynodea.dev` and strips cookies before dispatching runtime traffic to a connector target, so dashboard sessions survive subdomain redirects without leaking to local runtimes.
+The hosted Worker uses a host-only `__Host-vynodea_session` cookie, so runtime subdomains never receive or overwrite it. Cookies are also stripped from runtime requests and `Set-Cookie` is stripped from runtime responses. `SESSION_COOKIE_DOMAIN` and `SESSION_COOKIE_NAME` override the defaults.
 
 ## GitHub App Connections
 
@@ -304,6 +309,8 @@ POST /api/runtimes
 GET  /api/runtimes/:id
 GET  /api/runtimes/:id/connection-bundle
 POST /api/runtimes/:id/rotate-connector-token
+POST /api/runtimes/:id/revoke
+GET  /api/connectors/:slug
 POST /api/connectors/:slug/target
 
 GET  /api/github/status
@@ -312,6 +319,7 @@ GET  /api/github/install/callback
 GET  /api/github/link/start
 GET  /api/github/link/callback
 POST /api/github/installations/:installationId/sync
+GET  /api/connectors/:slug/github/status
 GET  /api/connectors/:slug/github/repositories
 POST /api/connectors/:slug/github/installations/:installationId/access-token
 
@@ -326,4 +334,25 @@ POST /oauth/revoke
 
 The connector target endpoint accepts only HTTPS Cloudflare Quick Tunnel origins ending in `.trycloudflare.com` in hosted mode. BYO/custom-domain tunnel support remains in the CLI, but it is not the default hosted control-plane path.
 
-Hosted runtime proxying is intentionally narrow. The wildcard runtime Worker route accepts only `/mcp`, `/.well-known/oauth-protected-resource`, and `/health`; rejects large requests and upgrade requests; and does not forward arbitrary web traffic. This keeps `*-rt.vynodea.dev` from becoming an abuse-prone generic tunnel relay.
+The `/api/connectors/*` and `/api/remote/capacity` request and response shapes are defined once in `packages/shared/src/contracts/remote.ts`. The Worker validates both directions against those schemas, and the CLI and runtime call them through `callRoute`, which rejects responses that do not match.
+
+Hosted runtime proxying is intentionally narrow:
+
+- Only `/mcp`, `/.well-known/oauth-protected-resource`, and `/health` are served on `*-rt` hosts. Upgrades are rejected.
+- `POST /mcp` bodies are capped at 2 MB while streaming, must be a single JSON-RPC message (no batches), and requests and notifications must use a known MCP client method.
+- Only allowlisted request headers are forwarded. Cookies are never forwarded.
+- Runtime responses must be MCP JSON-RPC (`application/json`), an SSE stream whose events are MCP messages, a short `text/plain` error, or empty. Redirects, HTML, and other content return 502. SSE streams end at the first non-MCP event.
+- Responses carry `nosniff`, `frame-ancestors 'none'`, a sandbox CSP, and `no-store`. `Set-Cookie` and other non-allowlisted headers are dropped.
+- `POST /mcp` is rate limited per runtime.
+
+Connector and token lifecycle:
+
+- A connector target must answer `GET /health` with the challenge sent by the Worker before it is accepted.
+- The CLI re-registers the target every 30 seconds. A runtime with no registration for 90 seconds is reported as `error` and the proxy returns 503 until it reconnects.
+- Revoking a runtime revokes its connector tokens and all MCP OAuth refresh tokens for it.
+- Authorization-code and refresh exchanges check that the runtime still exists, belongs to the token's user, and is not revoked.
+- Access tokens carry a `runtime_id` claim. Runtimes started by `vynodea remote connect` reject tokens for any other runtime id.
+- A revoked slug can be reserved again only by its previous owner for 90 days.
+- `/oauth/register` accepts at most 10 redirect URIs, each `https` or loopback `http`, without fragments or credentials.
+
+`VYNODEA_TEST_MODE=true` enables `VYNODEA_TEST_CONNECTOR_TARGETS` (extra allowed target origins) and `SKIP_CONNECTOR_HANDSHAKE`. The Worker refuses to start test mode when `ROOT_DOMAIN` is `vynodea.dev`. `tests/remote-e2e.test.mjs` uses it to run the Worker under `wrangler dev` against a real local runtime.
