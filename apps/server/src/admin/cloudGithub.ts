@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { z } from "zod";
-import type { GitHubRepoSource, PullRequestDraft } from "@vynodea/shared";
+import {
+  callRoute,
+  cloudProfileSlug,
+  cloudProfileStoreSchema,
+  connectorRoutes,
+  ContractHttpError,
+  controlPlaneBrowserUrl,
+  type CloudProfile,
+  type CloudProfileStore,
+  type ConnectorGithubRepository,
+  type ConnectorGithubStatus,
+  type GitHubRepoSource,
+  type GithubTokenPurpose,
+  type PullRequestDraft
+} from "@vynodea/shared";
 import type { RuntimeConfig } from "../config.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 
-export type CloudGithubTokenPurpose = "clone" | "pull_request";
-
-export interface DashboardCloudProfile {
-  name: string;
-  controlUrl: string;
-  publicUrl: string;
-  mcpUrl: string;
-  registerUrl: string;
-  connectorToken: string;
-  createdAt: string;
-  updatedAt: string;
-}
+export type CloudGithubTokenPurpose = GithubTokenPurpose;
+export type DashboardCloudProfile = CloudProfile;
 
 export interface DashboardCloudGithubConfig {
   configured: boolean;
@@ -64,83 +67,13 @@ export type DashboardGithubAction =
 export type DashboardGithubProvider = "local" | "vynodea_remote" | "none";
 export type DashboardGithubState = "local_ready" | "local_incomplete" | "remote_ready" | "remote_not_linked" | "remote_unavailable" | "not_configured";
 
-export interface CloudGithubRepository {
-  fullName: string;
-  cloneUrl?: string;
-  defaultBranch?: string;
-  installationId: string;
-  private?: boolean;
-  htmlUrl?: string;
-}
+export type CloudGithubRepository = ConnectorGithubRepository;
 
-interface CloudApiErrorBody {
-  error?: string;
-}
-
-const dashboardCloudProfileSchema = z.object({
-  name: z.string(),
-  controlUrl: z.string(),
-  publicUrl: z.string(),
-  mcpUrl: z.string(),
-  registerUrl: z.string(),
-  connectorToken: z.string(),
-  createdAt: z.string(),
-  updatedAt: z.string()
-});
-
-const dashboardCloudStoreSchema = z.object({
-  current: z.string().optional(),
-  profiles: z.record(dashboardCloudProfileSchema).default({})
-});
-
-const cloudApiErrorBodySchema = z.object({
-  error: z.string().optional()
-});
-
-const cloudGithubRepositorySchema = z.object({
-  fullName: z.string(),
-  cloneUrl: z.string().optional(),
-  defaultBranch: z.string().optional(),
-  installationId: z.string(),
-  private: z.boolean().optional(),
-  htmlUrl: z.string().optional()
-});
-
-const cloudGithubRepositoriesResponseSchema = cloudApiErrorBodySchema.extend({
-  repositories: z.array(cloudGithubRepositorySchema).optional()
-});
-
-const cloudGithubTokenResponseSchema = cloudApiErrorBodySchema.extend({
-  token: z.string().optional()
-});
-
-const cloudGithubActionSchema = z.object({
-  kind: z.enum(["install", "link_existing"]),
-  label: z.string(),
-  href: z.string()
-});
-
-const cloudGithubStatusResponseSchema = cloudApiErrorBodySchema.extend({
-  provider: z.literal("vynodea_remote").optional(),
-  configured: z.boolean().optional(),
-  state: z.enum(["not_configured", "not_linked", "linked"]).optional(),
-  installationCount: z.number().int().nonnegative().optional(),
-  repositoryCount: z.number().int().nonnegative().optional(),
-  canSyncRepositories: z.boolean().optional(),
-  canCreatePullRequests: z.boolean().optional(),
-  message: z.string().optional(),
-  installUrl: z.string().optional(),
-  linkExistingUrl: z.string().optional(),
-  appUrl: z.string().optional(),
-  primaryAction: cloudGithubActionSchema.optional(),
-  secondaryActions: z.array(cloudGithubActionSchema).optional()
-});
-
-type DashboardCloudStore = z.infer<typeof dashboardCloudStoreSchema>;
+type DashboardCloudStore = CloudProfileStore;
 
 export async function loadSavedCloudProfile(config: RuntimeConfig): Promise<DashboardCloudProfile | undefined> {
   try {
-    const store = dashboardCloudStoreSchema.parse(JSON.parse(await fs.readFile(path.join(config.dataDir, "cloud.json"), "utf8")));
+    const store = cloudProfileStoreSchema.parse(JSON.parse(await fs.readFile(path.join(config.dataDir, "cloud.json"), "utf8")));
     const current = store.current && store.profiles[store.current] ? store.current : Object.keys(store.profiles)[0];
     return current ? store.profiles[current] : undefined;
   } catch (error) {
@@ -153,7 +86,7 @@ export async function saveCloudProfile(config: RuntimeConfig, profile: Dashboard
   const target = path.join(config.dataDir, "cloud.json");
   let store: DashboardCloudStore = { profiles: {} };
   try {
-    store = dashboardCloudStoreSchema.parse(JSON.parse(await fs.readFile(target, "utf8")));
+    store = cloudProfileStoreSchema.parse(JSON.parse(await fs.readFile(target, "utf8")));
   } catch (error) {
     if (!hasErrorCode(error, "ENOENT")) throw error;
   }
@@ -404,56 +337,27 @@ function isDashboardGithubAction(action: DashboardGithubAction | undefined): act
   return Boolean(action);
 }
 
-export async function cloudGithubStatus(profile: DashboardCloudProfile): Promise<{
-  state: "not_configured" | "not_linked" | "linked";
-  installationCount: number;
-  repositoryCount: number;
-  canSyncRepositories: boolean;
-  canCreatePullRequests: boolean;
-  message?: string;
-  installUrl?: string;
-  linkExistingUrl?: string;
-  appUrl?: string;
-  primaryAction?: DashboardRemoteGithubAction;
-  secondaryActions: DashboardRemoteGithubAction[];
-}> {
-  const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
-  if (!slug) throw new Error(`Could not infer the runtime slug from ${profile.publicUrl}. Run \`vynodea remote login\` again.`);
-  const url = new URL(`/api/connectors/${encodeURIComponent(slug)}/github/status`, profile.controlUrl);
-  const response = await fetch(url, {
-    headers: { authorization: `Bearer ${profile.connectorToken}` },
-    signal: AbortSignal.timeout(10_000)
-  });
-  const body = await responseJson(response, cloudGithubStatusResponseSchema, {});
-  if (!response.ok) throw new Error(cloudApiError(response, body, "Could not check GitHub status from Vynodea Remote."));
-  return {
-    state: body.state ?? "not_configured",
-    installationCount: body.installationCount ?? 0,
-    repositoryCount: body.repositoryCount ?? 0,
-    canSyncRepositories: body.canSyncRepositories === true,
-    canCreatePullRequests: body.canCreatePullRequests === true,
-    message: body.message,
-    installUrl: body.installUrl,
-    linkExistingUrl: body.linkExistingUrl,
-    appUrl: body.appUrl,
-    primaryAction: body.primaryAction,
-    secondaryActions: body.secondaryActions ?? []
-  };
+export async function cloudGithubStatus(profile: DashboardCloudProfile): Promise<ConnectorGithubStatus> {
+  return connectorCall("Could not check GitHub status from Vynodea Remote.", () =>
+    callRoute(profile.registerUrl, connectorRoutes.githubStatus, {
+      params: { slug: cloudProfileSlug(profile) },
+      bearer: profile.connectorToken,
+      signal: AbortSignal.timeout(10_000)
+    })
+  );
 }
 
 export async function listCloudGithubRepositories(config: RuntimeConfig): Promise<Array<CloudGithubRepository & { source: "vynodea-remote" }> | undefined> {
   const profile = await loadSavedCloudProfile(config);
   if (!profile) return undefined;
-  const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
-  if (!slug) throw new Error(`Could not infer the runtime slug from ${profile.publicUrl}. Run \`vynodea remote login\` again.`);
-  const url = new URL(`/api/connectors/${encodeURIComponent(slug)}/github/repositories`, profile.controlUrl);
-  const response = await fetch(url, {
-    headers: { authorization: `Bearer ${profile.connectorToken}` },
-    signal: AbortSignal.timeout(10_000)
-  });
-  const body = await responseJson(response, cloudGithubRepositoriesResponseSchema, {});
-  if (!response.ok) throw new Error(cloudApiError(response, body, "Could not check repositories from the Vynodea GitHub App."));
-  return (body.repositories ?? []).map(cloudGithubRepoFromCloud);
+  const body = await connectorCall("Could not check repositories from the Vynodea GitHub App.", () =>
+    callRoute(profile.registerUrl, connectorRoutes.githubRepositories, {
+      params: { slug: cloudProfileSlug(profile) },
+      bearer: profile.connectorToken,
+      signal: AbortSignal.timeout(10_000)
+    })
+  );
+  return body.repositories.map((repo) => ({ ...repo, source: "vynodea-remote" as const }));
 }
 
 export async function cloudGithubTokenForPrDraft(config: RuntimeConfig, controller: RuntimeController, draftId: string): Promise<string | undefined> {
@@ -471,22 +375,19 @@ export async function cloudGithubTokenForRepo(config: RuntimeConfig, repoSource:
   if (!repoSource.installationId) return undefined;
   const profile = await loadSavedCloudProfile(config);
   if (!profile) return undefined;
-  const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
-  if (!slug) throw new Error(`Could not infer the runtime slug from ${profile.publicUrl}. Run \`vynodea remote login\` again.`);
-  const url = new URL(`/api/connectors/${encodeURIComponent(slug)}/github/installations/${encodeURIComponent(repoSource.installationId)}/access-token`, profile.controlUrl);
-  const response = await fetch(url, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${profile.connectorToken}`,
-      "content-type": "application/json"
-    },
-    body: JSON.stringify({ fullName: repoSource.fullName, purpose }),
-    signal: AbortSignal.timeout(10_000)
-  });
-  const body = await responseJson(response, cloudGithubTokenResponseSchema, {});
-  if (response.status === 403 || response.status === 404) return undefined;
-  if (!response.ok || typeof body.token !== "string") throw new Error(cloudApiError(response, body, `Could not create a GitHub token for ${repoSource.fullName}.`));
-  return body.token;
+  const installationId = repoSource.installationId;
+  try {
+    const body = await callRoute(profile.registerUrl, connectorRoutes.githubToken, {
+      params: { slug: cloudProfileSlug(profile), installationId },
+      body: { fullName: repoSource.fullName, purpose },
+      bearer: profile.connectorToken,
+      signal: AbortSignal.timeout(10_000)
+    });
+    return body.token;
+  } catch (error) {
+    if (error instanceof ContractHttpError && error.apiError && (error.status === 403 || error.status === 404)) return undefined;
+    throw connectorError(`Could not create a GitHub token for ${repoSource.fullName}.`, error);
+  }
 }
 
 export async function findGithubRepoSource(controller: RuntimeController, repoSourceId: string): Promise<GitHubRepoSource> {
@@ -507,18 +408,6 @@ export async function findGithubRepoSourceByFullName(controller: RuntimeControll
   return (await controller.listGithubRepositories()).find((item) => item.fullName.toLowerCase() === normalized);
 }
 
-function cloudGithubRepoFromCloud(input: CloudGithubRepository): CloudGithubRepository & { source: "vynodea-remote" } {
-  return {
-    fullName: input.fullName,
-    cloneUrl: input.cloneUrl ?? `https://github.com/${input.fullName}.git`,
-    defaultBranch: input.defaultBranch ?? "main",
-    installationId: input.installationId,
-    private: input.private === true,
-    htmlUrl: input.htmlUrl,
-    source: "vynodea-remote"
-  };
-}
-
 async function findGithubRepoSourceForDraft(controller: RuntimeController, draft: PullRequestDraft): Promise<GitHubRepoSource | undefined> {
   const repos = await controller.listGithubRepositories();
   if (draft.sourceRepo) {
@@ -530,44 +419,28 @@ async function findGithubRepoSourceForDraft(controller: RuntimeController, draft
   return repoSourceId ? repos.find((item) => item.id === repoSourceId) : undefined;
 }
 
-async function responseJson<T extends CloudApiErrorBody>(response: Response, schema: z.ZodType<T>, fallback: T): Promise<T> {
-  const text = await response.text();
-  if (!text) return fallback;
+async function connectorCall<T>(context: string, call: () => Promise<T>): Promise<T> {
   try {
-    const parsed = schema.safeParse(JSON.parse(text));
-    return parsed.success ? parsed.data : fallback;
-  } catch {
-    return schema.parse({ ...fallback, error: text.slice(0, 300) });
+    return await call();
+  } catch (error) {
+    throw connectorError(context, error);
   }
 }
 
-function cloudApiError(response: Response, body: CloudApiErrorBody, fallback: string): string {
-  const detail = typeof body.error === "string" && body.error ? body.error : `HTTP ${response.status}`;
-  const recovery = [401, 403, 404].includes(response.status) ? " Reconnect Vynodea Remote from the GitHub screen." : "";
-  const normalizedDetail = detail.endsWith(".") ? detail : `${detail}.`;
-  return `${fallback} ${normalizedDetail}${recovery}`;
+function connectorError(context: string, error: unknown): Error {
+  const detail = error instanceof Error ? error.message : String(error);
+  const recovery = error instanceof ContractHttpError && [401, 403, 404].includes(error.status) ? " Reconnect Vynodea Remote from the GitHub screen." : "";
+  return new Error(`${context} ${detail.endsWith(".") ? detail : `${detail}.`}${recovery}`);
 }
 
 function cloudGithubInstallUrl(profile: DashboardCloudProfile): string {
-  const url = new URL("/api/github/install/start", profile.controlUrl);
-  url.searchParams.set("returnTo", "/");
-  return url.href;
+  return controlPlaneBrowserUrl(profile.controlUrl, "githubInstallStart");
 }
 
 export function normalizeCloudControlUrl(value: string): string {
   const url = new URL(value);
   if (url.protocol !== "https:" && !isLoopbackHost(url.hostname)) throw new Error("Remote control URL must use HTTPS.");
   return url.origin;
-}
-
-function runtimeSlugFromPublicUrl(publicUrl: string): string | undefined {
-  try {
-    const [label] = new URL(publicUrl).hostname.split(".");
-    const slug = label?.endsWith("-rt") ? label.slice(0, -"rt".length - 1) : label?.startsWith("rt-") ? label.slice("rt-".length) : label;
-    return slug || undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {

@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
 import { loadConfig, runHttpMcpServer } from "@vynodea/server";
+import { callRoute, CONNECTOR_HEARTBEAT_INTERVAL_MS, connectorRoutes, ContractHttpError, oauthPaths, runtimeSlugFromPublicUrl } from "@vynodea/shared";
 
 export type CloudflaredProtocol = "auto" | "http2" | "quic";
 
@@ -17,6 +18,7 @@ export interface CloudflareExposeOptions {
   authMode?: "central" | "local";
   centralIssuer?: string;
   centralJwksUri?: string;
+  centralRuntimeId?: string;
   registerUrl?: string;
   connectorToken?: string;
   cloudflaredBin?: string;
@@ -41,6 +43,7 @@ export interface ResolvedCloudflareExposeOptions {
   authMode: "central" | "local";
   centralIssuer?: string;
   centralJwksUri?: string;
+  centralRuntimeId?: string;
   registerUrl?: string;
   connectorToken?: string;
   cloudflaredBin: string;
@@ -171,6 +174,7 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
       authMode,
       centralIssuer: input.centralIssuer,
       centralJwksUri: input.centralJwksUri,
+      centralRuntimeId: input.centralRuntimeId,
       registerUrl,
       connectorToken,
       cloudflaredBin: input.cloudflaredBin ?? "cloudflared",
@@ -375,42 +379,36 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
 
 export async function registerConnectorTarget(input: ResolvedCloudflareExposeOptions, targetUrl: string): Promise<void> {
   if (!input.registerUrl || !input.connectorToken) return;
-  const slug = runtimeSlugFromPublicUrl(input.publicUrl);
-  const response = await fetch(`${input.registerUrl}/api/connectors/${encodeURIComponent(slug)}/target`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${input.connectorToken}`,
-      "content-type": "application/json"
-    },
-    body: JSON.stringify({ targetUrl })
-  });
-  if (!response.ok) {
-    const body = await response.text();
-    const detail = parseConnectorRegistrationError(body) ?? body;
-    if (response.status === 401) {
+  const slug = hostedRuntimeSlug(input.publicUrl);
+  try {
+    await callRoute(input.registerUrl, connectorRoutes.target, {
+      params: { slug },
+      body: { targetUrl },
+      bearer: input.connectorToken,
+      signal: AbortSignal.timeout(20_000)
+    });
+  } catch (error) {
+    if (!(error instanceof ContractHttpError)) throw error;
+    if (error.status === 401 || error.status === 404) {
       throw new ConnectorTokenRejectedError(
         [
           "Vynodea rejected the saved connector token.",
-          detail ? `Details: ${detail}` : undefined,
+          `Details: ${error.message}`,
           "Run `vynodea remote login` again, or open the dashboard and use configure this machine to refresh this profile."
-        ]
-          .filter(Boolean)
-          .join("\n")
+        ].join("\n")
       );
     }
-    if (response.status === 429) {
+    if (error.status === 429) {
       throw new Error(
         [
           "Vynodea Remote is not accepting another hosted connector right now.",
-          detail ? `Details: ${detail}` : undefined,
+          `Details: ${error.message}`,
           "Use `vynodea tunnel cloudflare --quick --bootstrap-secret <secret>` for a short-lived Cloudflare URL.",
           "For a durable custom domain, use `vynodea tunnel cloudflare --hostname <hostname> --bootstrap-secret <secret>` with your own Cloudflare account."
-        ]
-          .filter(Boolean)
-          .join("\n")
+        ].join("\n")
       );
     }
-    throw new Error(`Failed to register connector target with Vynodea (${response.status}): ${detail}`);
+    throw new Error(`Failed to register connector target with Vynodea (${error.status}): ${error.message}`);
   }
 }
 
@@ -420,7 +418,7 @@ function startConnectorHeartbeat(input: ResolvedCloudflareExposeOptions, targetU
     void registerConnectorTarget(input, targetUrl).catch((error) => {
       process.stderr.write(`Vynodea connector heartbeat failed: ${error instanceof Error ? error.message : String(error)}\n`);
     });
-  }, 30_000);
+  }, CONNECTOR_HEARTBEAT_INTERVAL_MS);
   timer.unref?.();
   return {
     close() {
@@ -714,11 +712,13 @@ async function startRuntimeForCloudflare(input: ResolvedCloudflareExposeOptions)
   if (input.authMode === "central") {
     const issuer = (input.centralIssuer ?? process.env.VYNODEA_CENTRAL_OAUTH_ISSUER ?? "https://vynodea.dev").replace(/\/$/, "");
     process.env.VYNODEA_OAUTH_ISSUER = issuer;
-    process.env.VYNODEA_OAUTH_JWKS_URI = input.centralJwksUri ?? `${issuer}/oauth/jwks`;
+    process.env.VYNODEA_OAUTH_JWKS_URI = input.centralJwksUri ?? `${issuer}${oauthPaths.jwks}`;
+    if (input.centralRuntimeId) process.env.VYNODEA_CENTRAL_RUNTIME_ID = input.centralRuntimeId;
+    else delete process.env.VYNODEA_CENTRAL_RUNTIME_ID;
     delete process.env.VYNODEA_OAUTH_BOOTSTRAP_SECRET;
   } else if (input.bootstrapSecret) {
     process.env.VYNODEA_OAUTH_ISSUER = input.publicUrl;
-    process.env.VYNODEA_OAUTH_JWKS_URI = `${input.publicUrl}/oauth/jwks`;
+    process.env.VYNODEA_OAUTH_JWKS_URI = `${input.publicUrl}${oauthPaths.jwks}`;
     process.env.VYNODEA_OAUTH_BOOTSTRAP_SECRET = input.bootstrapSecret;
   }
   return runHttpMcpServer();
@@ -835,14 +835,6 @@ async function stopChild(child: { exitCode: number | null; kill: (signal?: NodeJ
     await child.catch(() => undefined);
   } finally {
     clearTimeout(forceKill);
-  }
-}
-
-function parseConnectorRegistrationError(body: string): string | undefined {
-  try {
-    return stringField(parseJson(body), "error");
-  } catch {
-    return body.trim() || undefined;
   }
 }
 
@@ -970,12 +962,8 @@ function normalizeOrigin(value: string): string {
   return url.href.replace(/\/$/, "");
 }
 
-function runtimeSlugFromPublicUrl(publicUrl: string): string {
-  const hostname = new URL(publicUrl).hostname;
-  const [label, ...rest] = hostname.split(".");
-  const slug = label?.endsWith("-rt") ? label.slice(0, -"rt".length - 1) : label?.startsWith("rt-") ? label.slice("rt-".length) : label;
-  if (!slug || rest.length < 2 || !/^[a-z0-9-]+$/iu.test(slug)) {
-    throw new Error("Public URL must use the hosted runtime shape https://<slug>-rt.<domain> for connector registration.");
-  }
-  return slug.toLowerCase();
+function hostedRuntimeSlug(publicUrl: string): string {
+  const slug = runtimeSlugFromPublicUrl(publicUrl);
+  if (!slug) throw new Error("Public URL must use the hosted runtime shape https://<slug>-rt.<domain> for connector registration.");
+  return slug;
 }

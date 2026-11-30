@@ -6,6 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
 import { loadConfig } from "@vynodea/server";
+import { oauthPaths } from "@vynodea/shared";
 import { printCode, printInfo, printNote } from "./terminal.js";
 
 export interface ConnectionProfile {
@@ -72,7 +73,7 @@ export async function connectRemote(input: {
   }
 
   const callbackPort = input.callbackPort ?? (await findAvailableLoopbackPort(3940));
-  const redirectUri = `http://127.0.0.1:${callbackPort}/oauth/callback`;
+  const redirectUri = `http://127.0.0.1:${callbackPort}${oauthPaths.loopbackCallback}`;
   const client = await registerClient(authMetadata, redirectUri);
   const verifier = base64Url(randomBytes(32));
   const challenge = base64Url(createHash("sha256").update(verifier).digest());
@@ -286,8 +287,8 @@ async function refreshAccessToken(profile: ConnectionProfile): Promise<OAuthToke
 async function discoverProtectedResource(remoteUrl: string): Promise<OAuthProtectedResourceMetadata> {
   const url = new URL(remoteUrl);
   const candidates = [
-    new URL("/.well-known/oauth-protected-resource", url),
-    new URL(`/.well-known/oauth-protected-resource${url.pathname === "/" ? "" : url.pathname}`, url)
+    new URL(oauthPaths.protectedResourceMetadata, url),
+    new URL(`${oauthPaths.protectedResourceMetadata}${url.pathname === "/" ? "" : url.pathname}`, url)
   ];
   for (const candidate of candidates) {
     const response = await fetch(candidate);
@@ -299,8 +300,8 @@ async function discoverProtectedResource(remoteUrl: string): Promise<OAuthProtec
 async function discoverAuthorizationServer(issuer: string): Promise<AuthorizationServerMetadata> {
   const issuerUrl = new URL(issuer);
   const candidates = [
-    new URL("/.well-known/oauth-authorization-server", issuerUrl),
-    new URL("/.well-known/openid-configuration", issuerUrl)
+    new URL(oauthPaths.authorizationServerMetadata, issuerUrl),
+    new URL(oauthPaths.openidConfiguration, issuerUrl)
   ];
   for (const candidate of candidates) {
     const response = await fetch(candidate);
@@ -359,7 +360,7 @@ async function waitForAuthorizationCode(input: { port: number; expectedState: st
     const server = http.createServer((req, res) => {
       try {
         const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `127.0.0.1:${input.port}`}`);
-        if (url.pathname !== "/oauth/callback") {
+        if (url.pathname !== oauthPaths.loopbackCallback) {
           sendText(res, 404, "Not found");
           return;
         }

@@ -194,6 +194,9 @@ test("remote login callback saves a local hosted connector profile", async () =>
       headers: { "content-type": "application/json", origin: "http://127.0.0.1:8787" },
       body: JSON.stringify({
         nonce,
+        profileName: "default",
+        runtimeId: "rt_alice",
+        slug: "alice",
         controlUrl: "http://127.0.0.1:8787",
         publicUrl: "https://alice-rt.vynodea.dev",
         mcpUrl: "https://alice-rt.vynodea.dev/mcp",
@@ -206,6 +209,7 @@ test("remote login callback saves a local hosted connector profile", async () =>
     const profile = await loginPromise;
     assert.equal(profile.mcpUrl, "https://alice-rt.vynodea.dev/mcp");
     assert.equal(profile.connectorToken, "vyn_rt_alice_secret");
+    assert.equal(profile.runtimeId, "rt_alice");
     assert.equal((await loadCloudProfile()).publicUrl, "https://alice-rt.vynodea.dev");
   } finally {
     console.log = previousLog;
@@ -240,6 +244,9 @@ test("remote login falls back when the default callback port is busy", async () 
       headers: { "content-type": "application/json", origin: "http://127.0.0.1:8787" },
       body: JSON.stringify({
         nonce,
+        profileName: "default",
+        runtimeId: "rt_fallback",
+        slug: "fallback",
         controlUrl: "http://127.0.0.1:8787",
         publicUrl: "https://fallback-rt.vynodea.dev",
         mcpUrl: "https://fallback-rt.vynodea.dev/mcp",
@@ -264,7 +271,7 @@ test("remote doctor checks profile, local runtime, hosted route, and MCP challen
   process.env.VYNODEA_HOME = home;
   const control = await startHttpServer((req, res) => {
     if (req.url === "/health") return sendJson(res, 200, { ok: true });
-    if (req.url === "/api/auth/me") return sendJson(res, 200, { authenticated: false, authMethods: { password: true, github: false, mock: false } });
+    if (req.url === "/api/connectors/127") return sendJson(res, 200, { runtimeId: "rt_1", slug: "127", publicUrl: remote.url, mcpUrl: `${remote.url}/mcp`, status: "connected" });
     sendJson(res, 404, { error: "not_found" });
   });
   const remote = await startHttpServer((req, res) => {
@@ -310,8 +317,8 @@ test("remote doctor checks profile, local runtime, hosted route, and MCP challen
     assert.deepEqual(checks.map((check) => `${check.level}:${check.label}`), [
       "ok:Remote profile",
       "ok:Remote capacity",
+      "ok:Connector token",
       "ok:Control plane",
-      "ok:Control-plane auth",
       "ok:Local runtime",
       "ok:Remote runtime route",
       "ok:MCP auth challenge"
@@ -331,7 +338,7 @@ test("remote connect readiness waits for the hosted route before declaring ready
   let remoteHealthAttempts = 0;
   const control = await startHttpServer((req, res) => {
     if (req.url === "/health") return sendJson(res, 200, { ok: true });
-    if (req.url === "/api/auth/me") return sendJson(res, 200, { authenticated: false, authMethods: { password: true, github: false, mock: false } });
+    if (req.url === "/api/connectors/127") return sendJson(res, 200, { runtimeId: "rt_1", slug: "127", publicUrl: remote.url, mcpUrl: `${remote.url}/mcp`, status: "connected" });
     sendJson(res, 404, { error: "not_found" });
   });
   const remote = await startHttpServer((req, res) => {

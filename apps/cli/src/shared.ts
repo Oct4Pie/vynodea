@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
 import { createRuntimeController, loadConfig, runDashboardServer } from "@vynodea/server";
-import { formatBytes, type JsonObject } from "@vynodea/shared";
+import { callRoute, cloudProfileSlug, connectorRoutes, formatBytes, type CloudProfile, type ConnectorGithubRepository, type GithubTokenPurpose, type JsonObject } from "@vynodea/shared";
 import { doctorCloudProfile, loadCloudProfile, startCloudLogin, type CloudDoctorCheck } from "./cloudProfile.js";
 import { loadConnectionProfile } from "./proxy.js";
 import {
@@ -64,14 +64,8 @@ export type CliWorkspace = Awaited<ReturnType<ReturnType<typeof createRuntimeCon
 export type CliService = Awaited<ReturnType<ReturnType<typeof createRuntimeController>["listServices"]>>[number];
 export type RuntimeController = ReturnType<typeof createRuntimeController>;
 export type GithubRepoSource = Awaited<ReturnType<RuntimeController["listGithubRepositories"]>>[number];
-export type CloudGithubTokenPurpose = "clone" | "pull_request";
-export interface CloudGithubRepository {
-  fullName: string;
-  cloneUrl?: string;
-  defaultBranch?: string;
-  installationId?: string;
-  private: boolean;
-}
+export type CloudGithubTokenPurpose = GithubTokenPurpose;
+export type CloudGithubRepository = ConnectorGithubRepository;
 
 export function hiddenOption(flags: string, description: string, defaultValue?: string): Option {
   const option = new Option(flags, description).hideHelp();
@@ -557,18 +551,6 @@ function stringArrayField(input: unknown, key: string): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-function parseCloudGithubRepository(input: unknown): CloudGithubRepository | undefined {
-  const fullName = stringField(input, "fullName");
-  if (!fullName) return undefined;
-  return {
-    fullName,
-    cloneUrl: stringField(input, "cloneUrl"),
-    defaultBranch: stringField(input, "defaultBranch"),
-    installationId: stringField(input, "installationId"),
-    private: booleanField(input, "private") ?? false
-  };
-}
-
 export async function checkWritable(dir: string, label: string): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
   try {
     await fs.mkdir(dir, { recursive: true });
@@ -722,46 +704,28 @@ export async function resolveGithubSource(controller: RuntimeController, repo: s
   });
 }
 
-export async function fetchCloudGithubRepositories(profile: Awaited<ReturnType<typeof loadCloudProfile>>): Promise<CloudGithubRepository[]> {
-  const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
-  if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea remote login again.`);
-  const response = await fetch(`${profile.controlUrl}/api/connectors/${encodeURIComponent(slug)}/github/repositories`, {
-    headers: { authorization: `Bearer ${profile.connectorToken}` }
+export async function fetchCloudGithubRepositories(profile: CloudProfile): Promise<CloudGithubRepository[]> {
+  const body = await callRoute(profile.registerUrl, connectorRoutes.githubRepositories, {
+    params: { slug: cloudProfileSlug(profile) },
+    bearer: profile.connectorToken,
+    signal: AbortSignal.timeout(15_000)
   });
-  const body: unknown = await response.json().catch(() => undefined);
-  if (!response.ok) throw new Error(stringField(body, "error") ?? `GitHub repository sync failed with HTTP ${response.status}`);
-  const repositories = objectField(body, "repositories");
-  return Array.isArray(repositories) ? repositories.map(parseCloudGithubRepository).filter((repo) => repo !== undefined) : [];
+  return body.repositories;
 }
 
 export async function cloudGithubInstallationToken(profileName: string | undefined, source: GithubRepoSource, purpose: CloudGithubTokenPurpose): Promise<string> {
   if (!source.installationId) throw new Error(`${source.fullName} does not have a GitHub App installation id. Open the dashboard GitHub screen and reconnect the repository.`);
   const profile = await loadCloudProfile(profileName);
-  const slug = runtimeSlugFromPublicUrl(profile.publicUrl);
-  if (!slug) throw new Error(`Could not infer runtime slug from ${profile.publicUrl}. Run vynodea remote login again.`);
-  const response = await fetch(`${profile.controlUrl}/api/connectors/${encodeURIComponent(slug)}/github/installations/${encodeURIComponent(source.installationId)}/access-token`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${profile.connectorToken}`,
-      "content-type": "application/json"
-    },
-    body: JSON.stringify({ fullName: source.fullName, purpose })
+  const body = await callRoute(profile.registerUrl, connectorRoutes.githubToken, {
+    params: { slug: cloudProfileSlug(profile), installationId: source.installationId },
+    body: { fullName: source.fullName, purpose },
+    bearer: profile.connectorToken,
+    signal: AbortSignal.timeout(15_000)
   });
-  const body: unknown = await response.json().catch(() => undefined);
-  const token = stringField(body, "token");
-  if (!response.ok || !token) throw new Error(stringField(body, "error") ?? `Could not mint GitHub token: HTTP ${response.status}`);
-  return token;
+  return body.token;
 }
 
-export function runtimeSlugFromPublicUrl(publicUrl: string): string | undefined {
-  try {
-    const [label] = new URL(publicUrl).hostname.split(".");
-    const slug = label?.endsWith("-rt") ? label.slice(0, -"rt".length - 1) : label?.startsWith("rt-") ? label.slice("rt-".length) : label;
-    return slug || undefined;
-  } catch {
-    return undefined;
-  }
-}
+export { runtimeSlugFromPublicUrl } from "@vynodea/shared";
 
 export async function refreshOutdatedRuntimeProfileIfNeeded(profileName: string | undefined): Promise<void> {
   const profile = await loadCloudProfile(profileName);

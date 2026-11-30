@@ -31,8 +31,15 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
   return createLocalOAuthRuntime(config);
 }
 
+// Set by `vynodea remote connect`. When present, tokens minted for any other runtime (for example a
+// previous owner of a reused slug) are rejected even though issuer and audience match.
+function expectedCentralRuntimeId(): string | undefined {
+  return process.env.VYNODEA_CENTRAL_RUNTIME_ID?.trim() || undefined;
+}
+
 async function createCentralOAuthRuntime(config: RuntimeConfig): Promise<OAuthRuntime> {
   const jwks = createRemoteJWKSet(new URL(config.oauthJwksUri));
+  const runtimeId = expectedCentralRuntimeId();
   return {
     async handle(req, res) {
       const url = new URL(req.url ?? "/", config.publicUrl);
@@ -69,6 +76,7 @@ async function createCentralOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
         issuer: config.oauthIssuer,
         audience: config.mcpResource
       });
+      if (runtimeId && payload.runtime_id !== runtimeId) throw new Error("Access token was issued for a different runtime.");
       const scope = typeof payload.scope === "string" ? payload.scope : "";
       return {
         clientId: typeof payload.client_id === "string" ? payload.client_id : undefined,

@@ -5,8 +5,7 @@ import {
   loadCloudProfile,
   startCloudLogin,
   startCloudProfile,
-  waitForCloudProfileReady,
-  type CloudDoctorCheck
+  waitForCloudProfileReady
 } from "../cloudProfile.js";
 import {
   bootstrapProjectCloudflare,
@@ -26,13 +25,10 @@ import {
   type CloudStartCliOptions,
   type LoginCliOptions,
   refreshOutdatedRuntimeProfileIfNeeded,
-  runtimeSlugFromPublicUrl,
-  type CliWorkspace,
-  type CliService
+  runtimeSlugFromPublicUrl
 } from "../shared.js";
 import {
   brightCyan,
-  brightGreen,
   brightRed,
   brightWhite,
   brightYellow,

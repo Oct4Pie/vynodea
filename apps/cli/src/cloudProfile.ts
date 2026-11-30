@@ -6,19 +6,27 @@ import net from "node:net";
 import path from "node:path";
 import { execa } from "execa";
 import { loadConfig } from "@vynodea/server";
-import { startCloudflareExposure, type CloudflareExposeHandle, type CloudflaredProtocol } from "./cloudflare.js";
-import { print, printCode, printInfo, printNote, printSuccess } from "./terminal.js";
+import {
+  callRoute,
+  cloudProfileSlug,
+  cloudProfileStoreSchema,
+  connectorRoutes,
+  ContractHttpError,
+  ContractResponseError,
+  localSetupBodySchema,
+  localSetupRoutes,
+  remoteRoutes,
+  runtimePaths,
+  runtimeSlugFromPublicUrl,
+  type CloudProfile,
+  type CloudProfileStore,
+  type ConnectorRuntime,
+  type RemoteCapacityResponse
+} from "@vynodea/shared";
+import { ConnectorTokenRejectedError, startCloudflareExposure, type CloudflareExposeHandle, type CloudflaredProtocol } from "./cloudflare.js";
+import { printCode, printInfo, printNote } from "./terminal.js";
 
-export interface CloudProfile {
-  name: string;
-  controlUrl: string;
-  publicUrl: string;
-  mcpUrl: string;
-  registerUrl: string;
-  connectorToken: string;
-  createdAt: string;
-  updatedAt: string;
-}
+export type { CloudProfile } from "@vynodea/shared";
 
 export interface CloudDoctorCheck {
   level: "ok" | "warn" | "fail";
@@ -39,20 +47,6 @@ export class RemoteCapacityExceededError extends Error {
   }
 }
 
-interface RemoteCapacityResponse {
-  available: boolean;
-  active: number;
-  max: number;
-  reason: string;
-  message: string;
-  fallbackCommand?: string;
-}
-
-interface CloudProfiles {
-  current?: string;
-  profiles: Record<string, CloudProfile>;
-}
-
 export async function startCloudLogin(input: {
   controlUrl?: string;
   profileName?: string;
@@ -65,7 +59,7 @@ export async function startCloudLogin(input: {
   const profileName = input.profileName ?? "default";
   const callbackPort = input.callbackPort ?? (await findAvailableLoopbackPort(3950));
   const nonce = base64Url(randomBytes(24));
-  const setupUrl = `http://127.0.0.1:${callbackPort}/configure`;
+  const setupUrl = `http://127.0.0.1:${callbackPort}${localSetupRoutes.configure.path}`;
 
   const profilePromise = waitForLocalConfigure({
     port: callbackPort,
@@ -103,8 +97,20 @@ export async function startCloudProfile(input: {
   logLevel?: string;
   noAutoupdate?: boolean;
 } = {}): Promise<CloudflareExposeHandle> {
-  const profile = await loadCloudProfile(input.profileName);
+  let profile = await loadCloudProfile(input.profileName);
   await checkRemoteCapacity({ controlUrl: profile.controlUrl, publicUrl: profile.publicUrl });
+  const runtime = await fetchConnectorRuntime(profile);
+  if (runtime) {
+    if (runtime.publicUrl !== profile.publicUrl) {
+      throw new ConnectorTokenRejectedError(`The saved profile points at ${profile.publicUrl}, but Vynodea Remote reports ${runtime.publicUrl}. Run \`vynodea remote login\` again.`);
+    }
+    if (profile.runtimeId !== runtime.runtimeId || profile.slug !== runtime.slug) {
+      profile = { ...profile, runtimeId: runtime.runtimeId, slug: runtime.slug, updatedAt: new Date().toISOString() };
+      await saveCloudProfile(profile);
+    }
+  } else {
+    printNote("This Vynodea Remote control plane does not report runtime ids yet; tokens are checked by audience only.");
+  }
   return startCloudflareExposure({
     quick: true,
     authMode: "central",
@@ -112,6 +118,7 @@ export async function startCloudProfile(input: {
     registerUrl: profile.registerUrl,
     connectorToken: profile.connectorToken,
     centralIssuer: profile.controlUrl,
+    centralRuntimeId: runtime?.runtimeId,
     localHost: input.localHost,
     localPort: input.localPort,
     cloudflaredBin: input.cloudflaredBin,
@@ -119,6 +126,24 @@ export async function startCloudProfile(input: {
     logLevel: input.logLevel,
     noAutoupdate: input.noAutoupdate
   });
+}
+
+// Returns undefined when the control plane predates the connector runtime route.
+export async function fetchConnectorRuntime(profile: CloudProfile): Promise<ConnectorRuntime | undefined> {
+  try {
+    return await callRoute(profile.registerUrl, connectorRoutes.runtime, {
+      params: { slug: cloudProfileSlug(profile) },
+      bearer: profile.connectorToken,
+      signal: AbortSignal.timeout(10_000)
+    });
+  } catch (error) {
+    if (!(error instanceof ContractHttpError)) throw error;
+    if (error.status === 404 && !error.apiError) return undefined;
+    if (error.status === 401 || error.status === 404) {
+      throw new ConnectorTokenRejectedError(`Vynodea rejected the saved connector token: ${error.message}\nRun \`vynodea remote login\` again.`);
+    }
+    throw error;
+  }
 }
 
 export async function doctorCloudProfile(input: {
@@ -154,17 +179,18 @@ export async function doctorCloudProfile(input: {
     });
   }
 
+  checks.push(await connectorCheck(profile));
+
   const localHost = input.localHost ?? "127.0.0.1";
   const localPort = input.localPort ?? 3939;
-  checks.push(await fetchJsonCheck(`${profile.controlUrl}/health`, "Control plane", (body) => (booleanField(body, "ok") === true ? "healthy" : "unexpected response")));
-  checks.push(await fetchJsonCheck(`${profile.controlUrl}/api/auth/me`, "Control-plane auth", (body) => authMethodsDetail(body)));
+  checks.push(await fetchJsonCheck(new URL(runtimePaths.health, profile.controlUrl), "Control plane", (body) => (booleanField(body, "ok") === true ? "healthy" : "unexpected response")));
   checks.push(
-    await fetchJsonCheck(`http://${localHost}:${localPort}/health`, "Local runtime", (body) => (booleanField(body, "ok") === true ? `healthy at ${localHost}:${localPort}` : "unexpected response"), {
+    await fetchJsonCheck(new URL(runtimePaths.health, `http://${localHost}:${localPort}`), "Local runtime", (body) => (booleanField(body, "ok") === true ? `healthy at ${localHost}:${localPort}` : "unexpected response"), {
       failFix: "Run `vynodea remote connect` and leave it running."
     })
   );
   checks.push(
-    await fetchJsonCheck(`${profile.publicUrl}/.well-known/oauth-protected-resource`, "Remote runtime route", (body) => {
+    await fetchJsonCheck(new URL(runtimePaths.protectedResourceMetadata, profile.publicUrl), "Remote runtime route", (body) => {
       const authServers = stringArrayField(body, "authorization_servers").join(", ") || "unknown issuer";
       return `reachable, auth: ${authServers}`;
     }, {
@@ -173,6 +199,22 @@ export async function doctorCloudProfile(input: {
   );
   checks.push(await mcpChallengeCheck(profile.mcpUrl));
   return checks;
+}
+
+async function connectorCheck(profile: CloudProfile): Promise<CloudDoctorCheck> {
+  try {
+    const runtime = await fetchConnectorRuntime(profile);
+    if (!runtime) return { level: "warn", label: "Connector token", detail: "control plane does not report connector status" };
+    if (runtime.status === "connected") return { level: "ok", label: "Connector token", detail: `accepted, connector connected (${runtime.runtimeId})` };
+    return {
+      level: "fail",
+      label: "Connector token",
+      detail: `accepted, connector ${runtime.status}${runtime.lastError ? `: ${runtime.lastError}` : ""}`,
+      fix: "Run `vynodea remote connect` and leave it running."
+    };
+  } catch (error) {
+    return { level: "fail", label: "Connector token", detail: error instanceof Error ? error.message : String(error), fix: "Run `vynodea remote login`." };
+  }
 }
 
 export async function waitForCloudProfileReady(input: {
@@ -192,7 +234,7 @@ export async function waitForCloudProfileReady(input: {
       localHost: input.localHost,
       localPort: input.localPort
     });
-    if (checks.every((check) => check.level === "ok")) return { ready: true, checks };
+    if (checks.every((check) => check.level !== "fail")) return { ready: true, checks };
     if (Date.now() >= deadline) break;
     await sleep(Math.min(intervalMs, Math.max(0, deadline - Date.now())));
   } while (Date.now() < deadline);
@@ -209,27 +251,27 @@ export async function loadCloudProfile(name?: string): Promise<CloudProfile> {
 }
 
 export async function checkRemoteCapacity(input: { controlUrl: string; publicUrl?: string }): Promise<void> {
-  const url = new URL("/api/remote/capacity", input.controlUrl);
   const slug = input.publicUrl ? runtimeSlugFromPublicUrl(input.publicUrl) : undefined;
-  if (slug) url.searchParams.set("slug", slug);
-  let response: Response;
+  let capacity: RemoteCapacityResponse;
   try {
-    response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
-  } catch {
+    capacity = await callRoute(input.controlUrl, remoteRoutes.capacity, {
+      query: slug ? { slug } : {},
+      signal: AbortSignal.timeout(8_000)
+    });
+  } catch (error) {
+    if (error instanceof ContractHttpError) {
+      if (error.status === 404) return;
+      throw new RemoteCapacityExceededError(`Remote capacity check failed (${error.status}): ${error.message}\nFallback: vynodea tunnel cloudflare --quick --bootstrap-secret <secret>`);
+    }
+    if (error instanceof ContractResponseError) throw error;
     return;
   }
-  if (response.status === 404) return;
-  const text = await response.text();
-  const body = parseJson(text);
-  const capacity = parseRemoteCapacityResponse(body);
-  if (response.ok && capacity?.available !== false) return;
-  const message = capacity?.message || jsonError(body) || summarizeHttpBody(response.status, text) || `Remote capacity check failed with HTTP ${response.status}.`;
-  const fallback = capacity?.fallbackCommand ?? "vynodea tunnel cloudflare --quick --bootstrap-secret <secret>";
-  throw new RemoteCapacityExceededError(`${message}\nFallback: ${fallback}`);
+  if (capacity.available) return;
+  throw new RemoteCapacityExceededError(`${capacity.message}\nFallback: ${capacity.fallbackCommand}`);
 }
 
 async function fetchJsonCheck(
-  url: string,
+  url: URL,
   label: string,
   detail: (body: unknown) => string,
   options: { failFix?: string } = {}
@@ -283,63 +325,33 @@ function summarizeHttpBody(status: number, text: string): string {
   return summarizeText(text);
 }
 
+// The hosted proxy only forwards real MCP messages, so the probe is an initialize request without a token.
 async function mcpChallengeCheck(mcpUrl: string): Promise<CloudDoctorCheck> {
+  const fix = "Run `vynodea remote connect`, then retry `vynodea remote doctor`.";
   try {
     const response = await fetch(mcpUrl, {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: "{}",
+      headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "vynodea-doctor", version: "1" } }
+      }),
       signal: AbortSignal.timeout(8_000)
     });
     const challenge = response.headers.get("www-authenticate") ?? "";
     if (response.status === 401 && /Bearer/iu.test(challenge)) {
       return { level: "ok", label: "MCP auth challenge", detail: "remote endpoint asks clients to authorize" };
     }
-    return {
-      level: "fail",
-      label: "MCP auth challenge",
-      detail: `HTTP ${response.status}${challenge ? ` ${challenge}` : ""}`,
-      fix: "Run `vynodea remote connect`, then retry `vynodea remote doctor`."
-    };
+    return { level: "fail", label: "MCP auth challenge", detail: `HTTP ${response.status}${challenge ? ` ${challenge}` : ""}`, fix };
   } catch (error) {
-    return {
-      level: "fail",
-      label: "MCP auth challenge",
-      detail: error instanceof Error ? error.message : String(error),
-      fix: "Run `vynodea remote connect`, then retry `vynodea remote doctor`."
-    };
+    return { level: "fail", label: "MCP auth challenge", detail: error instanceof Error ? error.message : String(error), fix };
   }
-}
-
-function authMethodsDetail(body: unknown): string {
-  if (!isJsonObject(body) || !isJsonObject(body.authMethods)) return "reachable";
-  const methods = body.authMethods;
-  const enabled = Object.entries(methods)
-    .filter(([, value]) => value)
-    .map(([key]) => key);
-  return enabled.length ? `enabled sign-in: ${enabled.join(", ")}` : "reachable";
 }
 
 function jsonError(body: unknown): string | undefined {
   return isJsonObject(body) && typeof body.error === "string" ? body.error : undefined;
-}
-
-function parseRemoteCapacityResponse(body: unknown): RemoteCapacityResponse | undefined {
-  if (!isJsonObject(body)) return undefined;
-  const available = booleanField(body, "available");
-  const active = numberField(body, "active");
-  const max = numberField(body, "max");
-  const reason = stringField(body, "reason");
-  const message = stringField(body, "message");
-  if (available === undefined || active === undefined || max === undefined || !reason || !message) return undefined;
-  return {
-    available,
-    active,
-    max,
-    reason,
-    message,
-    fallbackCommand: stringField(body, "fallbackCommand")
-  };
 }
 
 function booleanField(body: unknown, key: string): boolean | undefined {
@@ -348,62 +360,14 @@ function booleanField(body: unknown, key: string): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
-function numberField(body: unknown, key: string): number | undefined {
-  if (!isJsonObject(body)) return undefined;
-  const value = body[key];
-  return typeof value === "number" ? value : undefined;
-}
-
 function stringArrayField(body: unknown, key: string): string[] {
   if (!isJsonObject(body)) return [];
   const value = body[key];
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-function stringField(body: unknown, key: string): string | undefined {
-  if (!isJsonObject(body)) return undefined;
-  const value = body[key];
-  return typeof value === "string" ? value : undefined;
-}
-
 function isJsonObject(value: unknown): value is { [key: string]: unknown } {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function runtimeSlugFromPublicUrl(publicUrl: string): string | undefined {
-  try {
-    const host = new URL(publicUrl).hostname;
-    const [label] = host.split(".");
-    const match = label.match(/^(.+)-rt$/u);
-    return match?.[1] ?? label;
-  } catch {
-    return undefined;
-  }
-}
-
-function parseCloudProfiles(input: unknown): CloudProfiles {
-  if (!isJsonObject(input)) return { profiles: {} };
-  const current = stringField(input, "current");
-  const rawProfiles = isJsonObject(input.profiles) ? input.profiles : {};
-  const profiles: Record<string, CloudProfile> = {};
-  for (const [name, rawProfile] of Object.entries(rawProfiles)) {
-    const profile = parseCloudProfile(rawProfile);
-    if (profile) profiles[name] = profile;
-  }
-  return { current, profiles };
-}
-
-function parseCloudProfile(input: unknown): CloudProfile | undefined {
-  const name = stringField(input, "name");
-  const controlUrl = stringField(input, "controlUrl");
-  const publicUrl = stringField(input, "publicUrl");
-  const mcpUrl = stringField(input, "mcpUrl");
-  const registerUrl = stringField(input, "registerUrl");
-  const connectorToken = stringField(input, "connectorToken");
-  const createdAt = stringField(input, "createdAt");
-  const updatedAt = stringField(input, "updatedAt");
-  if (!name || !controlUrl || !publicUrl || !mcpUrl || !registerUrl || !connectorToken || !createdAt || !updatedAt) return undefined;
-  return { name, controlUrl, publicUrl, mcpUrl, registerUrl, connectorToken, createdAt, updatedAt };
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {
@@ -433,11 +397,11 @@ async function waitForLocalConfigure(input: {
           return;
         }
         const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `127.0.0.1:${input.port}`}`);
-        if (url.pathname === "/health") {
+        if (url.pathname === runtimePaths.health) {
           sendJson(res, 200, { ok: true });
           return;
         }
-        if (url.pathname !== "/configure" || req.method !== "POST") {
+        if (url.pathname !== localSetupRoutes.configure.path || req.method !== localSetupRoutes.configure.method) {
           sendText(res, 404, "Not found");
           return;
         }
@@ -446,26 +410,28 @@ async function waitForLocalConfigure(input: {
           sendText(res, 403, "Origin not allowed");
           return;
         }
-        const body = await readJson(req, 100_000);
-        if (stringField(body, "nonce") !== input.expectedNonce) throw new Error("Local setup nonce mismatch.");
-        const controlUrl = normalizeOrigin(stringField(body, "controlUrl") ?? input.allowedOrigin);
+        const parsed = localSetupBodySchema.safeParse(await readJson(req, 100_000));
+        if (!parsed.success) throw new Error("Local setup payload is invalid.");
+        const body = parsed.data;
+        if (body.nonce !== input.expectedNonce) throw new Error("Local setup nonce mismatch.");
+        const controlUrl = normalizeOrigin(body.controlUrl);
         if (controlUrl !== input.allowedOrigin) throw new Error("Control plane origin mismatch.");
-        const publicUrl = normalizeHttpsOrigin(required(stringField(body, "publicUrl"), "publicUrl"));
-        const mcpUrl = normalizeMcpUrl(required(stringField(body, "mcpUrl"), "mcpUrl"));
-        const registerUrl = normalizeOrigin(stringField(body, "registerUrl") ?? controlUrl);
-        const connectorToken = required(stringField(body, "connectorToken"), "connectorToken");
+        const registerUrl = normalizeOrigin(body.registerUrl);
+        if (registerUrl !== controlUrl) throw new Error("Connector registration must use the control plane origin.");
         const now = new Date().toISOString();
         const profile: CloudProfile = {
-          name: stringField(body, "profileName")?.trim() || input.profileName,
+          name: body.profileName.trim() || input.profileName,
           controlUrl,
-          publicUrl,
-          mcpUrl,
+          publicUrl: normalizeHttpsOrigin(body.publicUrl),
+          mcpUrl: normalizeMcpUrl(body.mcpUrl),
           registerUrl,
-          connectorToken,
+          connectorToken: body.connectorToken,
+          slug: body.slug,
+          runtimeId: body.runtimeId,
           createdAt: now,
           updatedAt: now
         };
-        sendJson(res, 200, { ok: true, profile: redactCloudProfile(profile) });
+        sendJson(res, 200, { ok: true });
         server.close();
         resolve(profile);
       } catch (error) {
@@ -479,23 +445,20 @@ async function waitForLocalConfigure(input: {
   });
 }
 
-function redactCloudProfile(profile: CloudProfile): CloudProfile {
-  return {
-    ...profile,
-    connectorToken: "<redacted>"
-  };
-}
-
-async function loadCloudProfiles(): Promise<CloudProfiles> {
+async function loadCloudProfiles(): Promise<CloudProfileStore> {
+  let raw: string;
   try {
-    return parseCloudProfiles(JSON.parse(await fs.readFile(cloudProfilesPath(), "utf8")));
+    raw = await fs.readFile(cloudProfilesPath(), "utf8");
   } catch (error) {
     if (!hasErrorCode(error, "ENOENT")) throw error;
     return { profiles: {} };
   }
+  const parsed = cloudProfileStoreSchema.safeParse(JSON.parse(raw));
+  if (!parsed.success) throw new Error(`${cloudProfilesPath()} is not a valid Vynodea Remote profile file. Run \`vynodea remote login\` to recreate it.`);
+  return parsed.data;
 }
 
-async function writeCloudProfiles(profiles: CloudProfiles): Promise<void> {
+async function writeCloudProfiles(profiles: CloudProfileStore): Promise<void> {
   const target = cloudProfilesPath();
   await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   await fs.writeFile(target, `${JSON.stringify(profiles, null, 2)}\n`, { mode: 0o600 });
@@ -544,31 +507,20 @@ async function openUrl(url: string): Promise<void> {
 function normalizeOrigin(value: string): string {
   const url = new URL(value);
   if (!["http:", "https:"].includes(url.protocol)) throw new Error("Control plane URL must be http or https.");
-  url.pathname = "";
-  url.search = "";
-  url.hash = "";
-  return url.href.replace(/\/$/, "");
+  return url.origin;
 }
 
 function normalizeHttpsOrigin(value: string): string {
   const url = new URL(value);
   if (url.protocol !== "https:") throw new Error("Public runtime URL must use https.");
-  url.pathname = "";
-  url.search = "";
-  url.hash = "";
-  return url.href.replace(/\/$/, "");
+  return url.origin;
 }
 
 function normalizeMcpUrl(value: string): string {
   const url = new URL(value);
   if (url.protocol !== "https:") throw new Error("MCP URL must use https.");
-  if (url.pathname !== "/mcp") throw new Error("MCP URL must end with /mcp.");
+  if (url.pathname !== runtimePaths.mcp) throw new Error("MCP URL must end with /mcp.");
   return url.href;
-}
-
-function required(value: string | undefined, name: string): string {
-  if (!value) throw new Error(`Local setup payload missing ${name}.`);
-  return value;
 }
 
 function base64Url(buffer: Buffer): string {
