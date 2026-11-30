@@ -241,6 +241,11 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     return (await this.store.read()).runtimes.find((runtime) => runtime.slug === slug && runtime.status !== "revoked");
   }
 
+  async findLatestRuntimeBySlug(slug: string): Promise<RuntimeRegistration | undefined> {
+    const matches = (await this.store.read()).runtimes.filter((runtime) => runtime.slug === slug);
+    return matches.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  }
+
   async findRuntimeByPublicHostname(hostname: string): Promise<RuntimeRegistration | undefined> {
     const normalized = hostname.toLowerCase();
     return (await this.store.read()).runtimes.find((runtime) => runtime.hostname.toLowerCase() === normalized && runtime.status !== "revoked");
@@ -282,6 +287,14 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     const state = await this.store.read();
     const token = state.runtimeConnectorTokens.find((item) => item.tokenHash === tokenHash);
     if (token) token.lastUsedAt = now;
+    await this.store.write(state);
+  }
+
+  async revokeMcpOAuthRefreshTokensForRuntime(runtimeId: string, now: string): Promise<void> {
+    const state = await this.store.read();
+    for (const token of state.mcpOAuthRefreshTokens) {
+      if (token.runtimeId === runtimeId && !token.revokedAt) token.revokedAt = now;
+    }
     await this.store.write(state);
   }
 
@@ -405,17 +418,11 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     return state.mcpOAuthClients.filter(c => clientIds.includes(c.clientId));
   }
 
-  async revokeMcpOAuthRefreshTokensForClient(clientId: string, now: string): Promise<void> {
+  async revokeMcpOAuthRefreshTokensForClient(clientId: string, userId: string, now: string): Promise<void> {
     const state = await this.store.read();
     for (const token of state.mcpOAuthRefreshTokens) {
-      if (token.clientId === clientId && !token.revokedAt) token.revokedAt = now;
+      if (token.clientId === clientId && token.userId === userId && !token.revokedAt) token.revokedAt = now;
     }
-    await this.store.write(state);
-  }
-
-  async deleteMcpOAuthClient(clientId: string): Promise<void> {
-    const state = await this.store.read();
-    state.mcpOAuthClients = state.mcpOAuthClients.filter(c => c.clientId !== clientId);
     await this.store.write(state);
   }
 

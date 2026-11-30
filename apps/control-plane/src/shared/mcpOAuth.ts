@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
-import { DEFAULT_AI_SCOPES } from "@vynodea/shared";
+import { controlPlaneBrowserPaths, DEFAULT_AI_SCOPES } from "@vynodea/shared";
 import { z } from "zod/v4";
 import { supportsGitHubAuth, supportsPasswordAuth } from "./auth.js";
 import { HttpError, badRequest } from "./controlPlane.js";
@@ -27,8 +27,8 @@ interface ValidatedAuthorizationRequest {
 }
 
 const dynamicClientRegistrationSchema = z.object({
-  redirect_uris: z.array(z.string()).optional(),
-  client_name: z.string().optional()
+  redirect_uris: z.array(z.string().max(2048)).min(1).max(10),
+  client_name: z.string().max(200).optional()
 });
 
 const redirectUrisJsonSchema = z.array(z.string());
@@ -89,8 +89,7 @@ export class ControlPlaneMcpOAuthService {
 
   async register(request: Request): Promise<Response> {
     const body = await jsonBody(request, dynamicClientRegistrationSchema, "Dynamic client registration requires a JSON body.");
-    const redirectUris = body.redirect_uris ?? [];
-    if (!redirectUris.length) throw badRequest("redirect_uris is required.");
+    const redirectUris = body.redirect_uris;
     for (const uri of redirectUris) validateRedirectUri(uri);
     const now = Math.floor(Date.now() / 1000);
     const clientId = randomId("client");
@@ -177,8 +176,9 @@ export class ControlPlaneMcpOAuthService {
 
   async revokeClientForUser(userId: string, clientId: string): Promise<void> {
     const now = new Date().toISOString();
-    await this.repository.revokeMcpOAuthRefreshTokensForClient(clientId, now);
-    await this.repository.deleteMcpOAuthClient(clientId);
+    const clients = await this.repository.listMcpOAuthClientsForUser(userId, now);
+    if (!clients.some((client) => client.clientId === clientId)) throw new HttpError(404, "OAuth client not found.");
+    await this.repository.revokeMcpOAuthRefreshTokensForClient(clientId, userId, now);
   }
 
   private async exchangeAuthorizationCode(form: FormData): Promise<Response> {
@@ -189,6 +189,7 @@ export class ControlPlaneMcpOAuthService {
     const authCode = await this.repository.consumeMcpOAuthAuthorizationCode(await sha256(code), new Date().toISOString());
     if (!authCode || authCode.clientId !== clientId || authCode.redirectUri !== redirectUri) throw badRequest("Authorization code is invalid or expired.");
     if ((await pkceChallenge(verifier)) !== authCode.codeChallenge) throw badRequest("PKCE verification failed.");
+    await this.assertGrantRuntime(authCode);
     return this.issueTokenResponse(authCode);
   }
 
@@ -198,7 +199,15 @@ export class ControlPlaneMcpOAuthService {
     const token = await this.repository.findMcpOAuthRefreshToken(await sha256(refreshToken), new Date().toISOString());
     if (!token || token.clientId !== clientId) throw badRequest("Refresh token is invalid or expired.");
     await this.repository.revokeMcpOAuthRefreshToken(token.tokenHash, new Date().toISOString());
+    await this.assertGrantRuntime(token);
     return this.issueTokenResponse(token);
+  }
+
+  private async assertGrantRuntime(grant: Pick<McpOAuthRefreshToken, "userId" | "runtimeId" | "resource">): Promise<void> {
+    const runtime = await this.repository.findRuntimeForUser(grant.userId, grant.runtimeId);
+    if (!runtime || runtime.id !== grant.runtimeId || runtime.status === "revoked" || `${runtime.publicUrl}/mcp` !== grant.resource) {
+      throw badRequest("The runtime for this grant is no longer available.");
+    }
   }
 
   private async issueTokenResponse(input: Pick<McpOAuthAuthorizationCode | McpOAuthRefreshToken, "clientId" | "userId" | "runtimeId" | "resource" | "scope">): Promise<Response> {
@@ -280,7 +289,7 @@ export class ControlPlaneMcpOAuthService {
     if (session) return session.user;
     const returnTo = new URL(request.url).pathname + new URL(request.url).search;
     if (supportsGitHubAuth(this.config.auth.mode) && Boolean(this.config.auth.githubClientId) && !supportsPasswordAuth(this.config.auth.mode)) {
-      throw new RedirectError(`/api/auth/github/start?returnTo=${encodeURIComponent(returnTo)}`);
+      throw new RedirectError(`${controlPlaneBrowserPaths.githubLoginStart}?returnTo=${encodeURIComponent(returnTo)}`);
     }
     throw new RedirectError(`/?returnTo=${encodeURIComponent(returnTo)}`);
   }
@@ -343,8 +352,17 @@ function normalizeScope(input: string | null): string {
 }
 
 function validateRedirectUri(input: string): void {
-  const url = new URL(input);
-  if (!["http:", "https:"].includes(url.protocol)) throw badRequest("redirect_uris must be http or https URLs.");
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    throw badRequest("redirect_uris must be absolute URLs.");
+  }
+  if (url.hash || url.username || url.password) throw badRequest("redirect_uris must not contain fragments or credentials.");
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if (url.protocol === "https:") return;
+  if (url.protocol === "http:" && loopback) return;
+  throw badRequest("redirect_uris must use https, or http on a loopback host.");
 }
 
 function authorizationParamsFromForm(form: FormData): URLSearchParams {
@@ -510,7 +528,14 @@ function json(body: unknown, status = 200): Response {
 function html(body: string, status = 200): Response {
   return new Response(body, {
     status,
-    headers: { "content-type": "text/html; charset=utf-8" }
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+      "x-frame-options": "DENY",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer"
+    }
   });
 }
 

@@ -3,7 +3,8 @@ import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createControlPlaneApi } from "../shared/api.js";
+import { CLIENT_IP_HEADER, createControlPlaneApi } from "../shared/api.js";
+import { memoryRateLimiters, type ControlPlaneRateLimiters } from "../shared/rateLimit.js";
 import { ControlPlaneAuthService } from "../shared/auth.js";
 import { ControlPlaneGitHubAppService } from "../shared/githubApp.js";
 import { ControlPlaneMcpOAuthService } from "../shared/mcpOAuth.js";
@@ -17,14 +18,21 @@ export interface ControlPlaneServerHandle {
   close(): Promise<void>;
 }
 
-export async function startControlPlaneServer(input: { config?: ControlPlaneConfig; service?: ControlPlaneService } = {}): Promise<ControlPlaneServerHandle> {
+export async function startControlPlaneServer(input: { config?: ControlPlaneConfig; service?: ControlPlaneService; rateLimiters?: ControlPlaneRateLimiters } = {}): Promise<ControlPlaneServerHandle> {
   const config = input.config ?? loadControlPlaneConfig();
   const repository = new JsonRuntimeRepository(config.statePath);
   const service = input.service ?? new ControlPlaneService(config, repository);
   const auth = config.auth.mode === "disabled" ? undefined : new ControlPlaneAuthService(config, repository);
   const mcpOAuth = auth ? new ControlPlaneMcpOAuthService(config, auth, repository) : undefined;
   const github = new ControlPlaneGitHubAppService(config, repository);
-  const api = createControlPlaneApi({ service, auth, github, mcpOAuth, anonymousUserId: config.defaultUserId ?? "local-dev-user" });
+  const api = createControlPlaneApi({
+    service,
+    auth,
+    github,
+    mcpOAuth,
+    rateLimiters: input.rateLimiters ?? memoryRateLimiters(),
+    anonymousUserId: config.defaultUserId ?? "local-dev-user"
+  });
   const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client");
 
   const server = http.createServer(async (req, res) => {
@@ -85,9 +93,12 @@ async function serveStatic(input: { res: ServerResponse; url: URL; staticRoot: s
 
 async function nodeRequest(req: IncomingMessage, url: URL): Promise<Request> {
   const body = req.method && !["GET", "HEAD"].includes(req.method) ? await readRawBody(req) : undefined;
+  const headers = requestHeaders(req);
+  headers.delete("cf-connecting-ip");
+  headers.set(CLIENT_IP_HEADER, req.socket.remoteAddress ?? "unknown");
   return new Request(url, {
     method: req.method,
-    headers: requestHeaders(req),
+    headers,
     body: body ? new Uint8Array(body) : undefined
   });
 }

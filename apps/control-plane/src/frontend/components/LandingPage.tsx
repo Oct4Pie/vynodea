@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from "react";
-import { ArrowRight, Shield, Terminal, Globe, Lock, Zap, Server } from "lucide-react";
+import { ArrowRight, Shield, Terminal, Globe, Lock, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";

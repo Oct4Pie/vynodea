@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { hc } from "hono/client";
-import type { ControlPlaneApi } from "../shared/api";
+import { localSetupBodySchema, localSetupRoutes, type LocalSetupBody } from "@vynodea/shared";
+import { api } from "./components/shared/api";
 
 import { LandingPage } from "./components/LandingPage";
 import { DashboardLayout, type Page } from "./components/DashboardLayout";
@@ -19,7 +19,6 @@ import type {
   GitHubStatus,
   LocalSetupRequest,
   OAuthClientInfo,
-  RuntimeRegistration,
   SessionInfo,
   Summary,
 } from "./components/shared";
@@ -33,11 +32,10 @@ import {
   pickLocalSetupRuntime,
   readResponse,
   redirectToReturnTo,
+  safeReturnTo,
   safeRuntimeSlug,
 } from "./components/shared";
-import { useRouter } from "./components/shared/hooks";
-
-const api = hc<ControlPlaneApi>("/");
+import { useActionTracker, useRouter } from "./components/shared/hooks";
 
 // ─── Error Boundary ─────────────────────────────────────────────────────────
 
@@ -80,6 +78,7 @@ export function App() {
 function AppInner() {
   const route = useRouter();
   const darkMode = useDarkMode();
+  const { isActionPending, runAction: runPending } = useActionTracker();
 
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -125,36 +124,50 @@ function AppInner() {
   }, []);
 
   const loadBundle = useCallback(async (runtimeId: string) => {
-    try {
-      const bundle = await readResponse(
-        await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } })
-      );
-      setSelectedBundle(bundle);
-      return bundle;
-    } catch { return undefined; }
-  }, []);
+    return runPending(`bundle:load:${runtimeId}`, async () => {
+      try {
+        const bundle = await readResponse(
+          await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } })
+        );
+        setSelectedBundle(bundle);
+        return bundle;
+      } catch (e) {
+        setSummaryError(friendlyErrorMessage(e, "connection bundle"));
+        return undefined;
+      }
+    });
+  }, [runPending]);
 
   const configureRuntime = useCallback(async (runtimeId: string) => {
-    const bundle = await loadBundle(runtimeId);
-    if (!bundle || !localSetup) return;
-    try {
-      const response = await fetch(localSetup.setupUrl, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
+    if (!localSetup) return;
+    await runPending(`runtime:${runtimeId}:configure`, async () => {
+      setSummaryError(null);
+      try {
+        const bundle = await loadBundle(runtimeId);
+        if (!bundle) throw new Error("Could not load the connection bundle for this runtime.");
+        const payload: LocalSetupBody = {
           nonce: localSetup.nonce,
           profileName: localSetup.profileName,
           controlUrl: window.location.origin,
+          registerUrl: window.location.origin,
+          runtimeId: bundle.runtimeId,
+          slug: bundle.slug,
           publicUrl: bundle.publicUrl,
           mcpUrl: bundle.mcpUrl,
-          registerUrl: window.location.origin,
           connectorToken: bundle.connectorToken,
-        }),
-      });
-      if (!response.ok) throw new Error(`Configure failed: ${await response.text()}`);
-      setLocalConfigured(true);
-    } catch {}
-  }, [loadBundle, localSetup]);
+        };
+        const response = await fetch(localSetup.setupUrl, {
+          method: localSetupRoutes.configure.method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(localSetupBodySchema.parse(payload)),
+        });
+        if (!response.ok) throw new Error(`Configure failed: ${await response.text()}`);
+        setLocalConfigured(true);
+      } catch (e) {
+        setSummaryError(friendlyErrorMessage(e, "local setup"));
+      }
+    });
+  }, [loadBundle, localSetup, runPending]);
 
   const loadSummary = useCallback(async () => {
     setSummaryLoading(true);
@@ -279,44 +292,52 @@ function AppInner() {
   // ─── Runtime actions ───────────────────────────────────────────────────
 
   async function createRuntime(slug: string, localService: string) {
-    setSummaryError(null);
-    try {
-      const runtime = await readResponse(
-        await api.api.runtimes.$post({ json: { slug, localService: localService || undefined } })
-      );
-      if (localSetup) {
-        localSetupAttempted.current = true;
+    await runPending("runtime:create", async () => {
+      setSummaryError(null);
+      try {
+        const runtime = await readResponse(
+          await api.api.runtimes.$post({ json: { slug, localService: localService || undefined } })
+        );
+        if (localSetup) {
+          localSetupAttempted.current = true;
+          await loadSummary();
+          await configureRuntime(runtime.id);
+          return;
+        }
         await loadSummary();
-        await configureRuntime(runtime.id);
-        return;
+        const bundle = await loadBundle(runtime.id);
+        if (bundle) navigate({ page: "runtime-detail", id: runtime.id });
+      } catch (e) {
+        setSummaryError(friendlyErrorMessage(e, "runtime creation"));
+        throw e;
       }
-      await loadSummary();
-      const bundle = await loadBundle(runtime.id);
-      if (bundle) navigate({ page: "runtime-detail", id: runtime.id });
-    } catch (e) {
-      setSummaryError(friendlyErrorMessage(e, "runtime creation"));
-      throw e;
-    }
+    });
   }
 
   async function rotateConnectorToken(runtimeId: string) {
-    const bundle = await readResponse(
-      await api.api.runtimes[":id"]["rotate-connector-token"].$post({ param: { id: runtimeId } })
-    );
-    setSelectedBundle(bundle);
-    await refreshAll();
+    await runPending(`runtime:${runtimeId}:rotate`, async () => {
+      const bundle = await readResponse(
+        await api.api.runtimes[":id"]["rotate-connector-token"].$post({ param: { id: runtimeId } })
+      );
+      setSelectedBundle(bundle);
+      await refreshAll();
+    });
   }
 
   async function revokeRuntime(runtimeId: string) {
-    await readResponse(await api.api.runtimes[":id"].revoke.$post({ param: { id: runtimeId } }));
-    if (selectedBundle?.runtimeId === runtimeId) setSelectedBundle(null);
-    await refreshAll();
-    navigate({ page: "runtimes" });
+    await runPending(`runtime:${runtimeId}:revoke`, async () => {
+      await readResponse(await api.api.runtimes[":id"].revoke.$post({ param: { id: runtimeId } }));
+      if (selectedBundle?.runtimeId === runtimeId) setSelectedBundle(null);
+      await refreshAll();
+      navigate({ page: "runtimes" });
+    });
   }
 
   async function syncGitHub(installationId: string) {
-    await readResponse(await api.api.github.installations[":installationId"].sync.$post({ param: { installationId } }));
-    await loadGitHub();
+    await runPending(`github:sync:${installationId}`, async () => {
+      await readResponse(await api.api.github.installations[":installationId"].sync.$post({ param: { installationId } }));
+      await loadGitHub();
+    });
   }
 
   async function revokeSession(id: string) {
@@ -365,7 +386,7 @@ function AppInner() {
       <LandingPage
         onLogin={handleLogin}
         onSignup={handleSignup}
-        onGithubLogin={authMethods.github ? () => { window.location.href = "/auth/github"; } : undefined}
+        onGithubLogin={authMethods.github ? startGithubLogin : undefined}
         githubEnabled={authMethods.github}
         passwordEnabled={authMethods.password}
         error={authError}
@@ -400,7 +421,7 @@ function AppInner() {
             localSetup={localSetup}
             localConfigured={localConfigured}
             pendingOAuth={pendingOAuth}
-            isActionPending={() => false}
+            isActionPending={isActionPending}
             onLoadSummary={loadSummary}
             onConfigureRuntime={configureRuntime}
           />
@@ -413,7 +434,7 @@ function AppInner() {
             loading={summaryLoading}
             localSetup={localSetup}
             localConfigured={localConfigured}
-            isActionPending={() => false}
+            isActionPending={isActionPending}
             onLoadBundle={loadBundle}
             onConfigureRuntime={configureRuntime}
             onRotateToken={rotateConnectorToken}
@@ -429,7 +450,7 @@ function AppInner() {
             selectedBundle={selectedBundle}
             localSetup={localSetup}
             localConfigured={localConfigured}
-            isActionPending={() => false}
+            isActionPending={isActionPending}
             onLoadBundle={loadBundle}
             onConfigureRuntime={configureRuntime}
             onRotateToken={rotateConnectorToken}
@@ -441,7 +462,7 @@ function AppInner() {
           <RuntimeCreate
             summary={summary}
             suggestedSlug={suggestedSlug}
-            isCreating={false}
+            isCreating={isActionPending("runtime:create")}
             onCreate={createRuntime}
           />
         );
@@ -453,7 +474,7 @@ function AppInner() {
             error={githubError}
             onRetry={loadGitHub}
             onSync={syncGitHub}
-            isSyncing={() => false}
+            isSyncing={(id) => isActionPending(`github:sync:${id}`)}
           />
         );
       case "account":
@@ -501,6 +522,12 @@ function SettingsPage({ darkMode, onToggleDarkMode }: { darkMode: boolean; onTog
       </div>
     </div>
   );
+}
+
+function startGithubLogin() {
+  const target = new URL(api.api.auth.github.start.$path(), window.location.origin);
+  target.searchParams.set("returnTo", safeReturnTo() ?? `${window.location.pathname}${window.location.search}`);
+  window.location.assign(target.href);
 }
 
 // ─── Dark mode hook ─────────────────────────────────────────────────────────

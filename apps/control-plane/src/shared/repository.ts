@@ -29,6 +29,7 @@ export interface RuntimeRepository {
   findRuntimeForUser(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration | undefined>;
   findRuntimeByResourceForUser(userId: string, resource: string): Promise<RuntimeRegistration | undefined>;
   findActiveRuntimeBySlug(slug: string): Promise<RuntimeRegistration | undefined>;
+  findLatestRuntimeBySlug(slug: string): Promise<RuntimeRegistration | undefined>;
   findRuntimeByPublicHostname(hostname: string): Promise<RuntimeRegistration | undefined>;
   createRuntime(runtime: RuntimeRegistration): Promise<void>;
   updateRuntime(runtime: RuntimeRegistration): Promise<void>;
@@ -36,6 +37,7 @@ export interface RuntimeRepository {
   findRuntimeConnectorToken(runtimeId: string, tokenHash: string): Promise<RuntimeConnectorToken | undefined>;
   revokeRuntimeConnectorTokens(runtimeId: string, now: string): Promise<void>;
   markRuntimeConnectorTokenUsed(tokenHash: string, now: string): Promise<void>;
+  revokeMcpOAuthRefreshTokensForRuntime(runtimeId: string, now: string): Promise<void>;
 }
 
 export interface AuthRepository {
@@ -57,8 +59,7 @@ export interface McpOAuthRepository {
   createMcpOAuthClient(input: McpOAuthClient): Promise<void>;
   findMcpOAuthClient(clientId: string): Promise<McpOAuthClient | undefined>;
   listMcpOAuthClientsForUser(userId: string, now: string): Promise<McpOAuthClient[]>;
-  revokeMcpOAuthRefreshTokensForClient(clientId: string, now: string): Promise<void>;
-  deleteMcpOAuthClient(clientId: string): Promise<void>;
+  revokeMcpOAuthRefreshTokensForClient(clientId: string, userId: string, now: string): Promise<void>;
   createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void>;
   consumeMcpOAuthAuthorizationCode(codeHash: string, now: string): Promise<McpOAuthAuthorizationCode | undefined>;
   createMcpOAuthRefreshToken(input: McpOAuthRefreshToken): Promise<void>;

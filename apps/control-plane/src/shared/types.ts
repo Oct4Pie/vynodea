@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { ConnectorGithubStatus, RemoteCapacityResponse } from "@vynodea/shared";
 import type {
   GitHubAppConnectionRecord,
   GitHubAppRepositoryRecord,
@@ -51,6 +52,8 @@ export interface ControlPlaneRuntimeConfig {
     zoneId?: string;
   };
   skipConnectorHandshake?: boolean;
+  // Test-only origins accepted as connector targets in place of *.trycloudflare.com.
+  testConnectorTargetOrigins?: string[];
   githubApp: {
     centralAppId?: string;
     centralAppSlug?: string;
@@ -123,14 +126,7 @@ export interface ControlPlaneSummary {
   runtimes: RuntimeRegistration[];
 }
 
-export interface RemoteCapacity {
-  available: boolean;
-  active: number;
-  max: number;
-  reason: "available" | "reserved" | "global_limit";
-  message: string;
-  fallbackCommand: string;
-}
+export type RemoteCapacity = RemoteCapacityResponse;
 
 export interface GitHubAppStatus {
   mode: "disabled" | "vynodea" | "vynodea+custom" | "custom";
@@ -152,27 +148,8 @@ export interface GitHubAppStatus {
   repositories: GitHubAppRepository[];
 }
 
-export interface GitHubAppRemoteAction {
-  kind: "install" | "link_existing";
-  label: string;
-  href: string;
-}
-
-export interface ConnectorGitHubStatus {
-  provider: "vynodea_remote";
-  configured: boolean;
-  state: "not_configured" | "not_linked" | "linked";
-  installationCount: number;
-  repositoryCount: number;
-  canSyncRepositories: boolean;
-  canCreatePullRequests: boolean;
-  message: string;
-  installUrl?: string;
-  linkExistingUrl?: string;
-  appUrl?: string;
-  primaryAction?: GitHubAppRemoteAction;
-  secondaryActions: GitHubAppRemoteAction[];
-}
+export type ConnectorGitHubStatus = ConnectorGithubStatus;
+export type GitHubAppRemoteAction = NonNullable<ConnectorGithubStatus["primaryAction"]>;
 
 export interface AuthStatus {
   authenticated: boolean;
@@ -195,23 +172,4 @@ export interface ConnectionBundle {
 export interface ConnectorTargetUpdate {
   runtime: RuntimeRegistration;
   targetUrl: string;
-}
-
-export interface TunnelProvisionInput {
-  slug: string;
-  hostname: string;
-  localService: string;
-}
-
-export interface TunnelProvisionResult {
-  tunnelId: string;
-  tunnelName: string;
-  tunnelTarget: string;
-  tunnelToken: string;
-  dnsRecordId?: string;
-}
-
-export interface TunnelProvider {
-  provision(input: TunnelProvisionInput): Promise<TunnelProvisionResult>;
-  rotateToken(input: { tunnelId: string; tunnelName: string }): Promise<string>;
 }

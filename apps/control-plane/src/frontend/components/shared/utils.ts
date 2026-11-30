@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AuthStatus, ConnectionState, GitHubStatus, LocalSetupRequest, PendingOAuthRequest, RuntimeListItem, Route } from "./types";
 import { errorMessage, friendlyErrorMessage, relativeTime } from "@vynodea/shared";
+import { api } from "./api";
 export { errorMessage, friendlyErrorMessage, relativeTime };
 
 // ─── API helpers ─────────────────────────────────────────────────────────────
@@ -178,7 +179,7 @@ export function pendingOAuthFromReturnTo(): PendingOAuthRequest | null {
 
 function isOAuthAuthorizeReturnTo(returnTo: string): boolean {
   try {
-    return new URL(returnTo, window.location.origin).pathname === "/oauth/authorize";
+    return new URL(returnTo, window.location.origin).pathname === api.oauth.authorize.$path();
   } catch {
     return false;
   }

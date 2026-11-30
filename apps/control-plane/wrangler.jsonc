@@ -41,6 +41,13 @@
       "bucket_name": "vynodea-control-plane-artifacts"
     }
   ],
+  "ratelimits": [
+    { "name": "AUTH_RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "OAUTH_REGISTER_RATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+    { "name": "OAUTH_TOKEN_RATE_LIMITER", "namespace_id": "1003", "simple": { "limit": 30, "period": 60 } },
+    { "name": "CONNECTOR_RATE_LIMITER", "namespace_id": "1004", "simple": { "limit": 10, "period": 60 } },
+    { "name": "RUNTIME_MCP_RATE_LIMITER", "namespace_id": "1005", "simple": { "limit": 120, "period": 60 } }
+  ],
   "observability": {
     "enabled": true
   }

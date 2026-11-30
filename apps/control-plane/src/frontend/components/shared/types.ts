@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { InferResponseType } from "hono/client";
-import type { ControlPlaneApi } from "../../../shared/api";
-import { hc } from "hono/client";
-
-const api = hc<ControlPlaneApi>("/");
+import type { api } from "./api";
 
 export type AuthStatus = InferResponseType<typeof api.api.auth.me.$get>;
 export type Summary = InferResponseType<typeof api.api.summary.$get>;
 export type RuntimeRegistration = InferResponseType<typeof api.api.runtimes.$post>;
 export type ConnectionBundle = InferResponseType<(typeof api.api.runtimes)[":id"]["connection-bundle"]["$get"]>;
 export type GitHubStatus = InferResponseType<typeof api.api.github.status.$get>;
-export type SessionInfo = { id: string; createdAt: string; expiresAt: string; lastSeenAt: string; current: boolean };
-export type OAuthClientInfo = { clientId: string; clientName: string; createdAt: string };
+export type SessionInfo = InferResponseType<typeof api.api.auth.sessions.$get>[number];
+export type OAuthClientInfo = InferResponseType<typeof api.api.oauth.clients.$get>[number];
 
 export interface ToastMessage {
   id: number;

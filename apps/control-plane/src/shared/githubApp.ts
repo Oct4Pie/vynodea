@@ -3,6 +3,7 @@ import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod/v4";
 import type { AuthRepository, GitHubConnectionRepository } from "./repository.js";
 import { badRequest, HttpError, notFound } from "./controlPlane.js";
+import { controlPlaneBrowserUrl, type ConnectorGithubRepository, type GithubTokenPurpose } from "@vynodea/shared";
 import type { ConnectorGitHubStatus, ControlPlaneRuntimeConfig, GitHubAppConnection, GitHubAppRepository, GitHubAppStatus } from "./types.js";
 
 const GITHUB_APP_INSTALL_STATE_PROVIDER = "github_app_install";
@@ -146,8 +147,8 @@ export class ControlPlaneGitHubAppService {
       central: {
         configured: centralConfigured,
         appSlug: this.config.githubApp.centralAppSlug,
-        installUrl: centralConfigured ? `${this.config.publicBaseUrl}/api/github/install/start` : undefined,
-        linkExistingUrl: centralConfigured && this.githubUserVerificationConfigured() ? `${this.config.publicBaseUrl}/api/github/link/start` : undefined,
+        installUrl: centralConfigured ? controlPlaneBrowserUrl(this.config.publicBaseUrl, "githubInstallStart") : undefined,
+        linkExistingUrl: centralConfigured && this.githubUserVerificationConfigured() ? controlPlaneBrowserUrl(this.config.publicBaseUrl, "githubLinkStart") : undefined,
         appUrl: centralConfigured ? `${this.config.githubApp.webBaseUrl}/apps/${this.config.githubApp.centralAppSlug}/installations/new` : undefined,
         setupCallbackUrl: `${this.config.publicBaseUrl}/api/github/install/callback`,
         userVerificationConfigured: this.githubUserVerificationConfigured()
@@ -286,17 +287,29 @@ export class ControlPlaneGitHubAppService {
     return { connection, repositories };
   }
 
-  async connectorRepositories(userId: string): Promise<{ repositories: GitHubAppRepository[] }> {
-    return { repositories: await this.repository.listGithubAppRepositoriesForUser(userId) };
+  async connectorRepositories(userId: string): Promise<{ repositories: ConnectorGithubRepository[] }> {
+    const repositories = await this.repository.listGithubAppRepositoriesForUser(userId);
+    return {
+      repositories: repositories.map((repo) => ({
+        installationId: repo.installationId,
+        owner: repo.owner,
+        repo: repo.repo,
+        fullName: repo.fullName,
+        cloneUrl: repo.cloneUrl,
+        htmlUrl: repo.htmlUrl,
+        defaultBranch: repo.defaultBranch,
+        private: repo.private
+      }))
+    };
   }
 
   async connectorStatus(userId: string): Promise<ConnectorGitHubStatus> {
     const connections = (await this.repository.listGithubAppConnectionsForUser(userId)).filter((connection) => connection.status === "active");
     const repositories = await this.repository.listGithubAppRepositoriesForUser(userId);
     const centralConfigured = this.centralConfigured();
-    const installUrl = centralConfigured ? `${this.config.publicBaseUrl}/api/github/install/start?returnTo=%2F` : undefined;
+    const installUrl = centralConfigured ? controlPlaneBrowserUrl(this.config.publicBaseUrl, "githubInstallStart") : undefined;
     const linkExistingUrl = centralConfigured && this.githubUserVerificationConfigured()
-      ? `${this.config.publicBaseUrl}/api/github/link/start?returnTo=%2F`
+      ? controlPlaneBrowserUrl(this.config.publicBaseUrl, "githubLinkStart")
       : undefined;
     const appUrl = centralConfigured ? `${this.config.githubApp.webBaseUrl}/apps/${this.config.githubApp.centralAppSlug}/installations/new` : undefined;
     if (!centralConfigured) {
@@ -357,25 +370,24 @@ export class ControlPlaneGitHubAppService {
 
   async connectorInstallationToken(
     userId: string,
-    input: { installationId?: string; fullName?: string; purpose?: "clone" | "pull_request" }
+    input: { installationId: string; fullName: string; purpose: GithubTokenPurpose }
   ): Promise<{ token: string; expiresAt?: string }> {
     const installationId = normalizeInstallationId(input.installationId);
     const app = this.requireCentralApp();
     const connection = await this.repository.findGithubAppConnectionForUser(userId, "vynodea", installationId);
     if (!connection || connection.status !== "active") throw notFound("GitHub App installation not found for this account.");
     const repositories = await this.repository.listGithubAppRepositoriesForConnection(connection.id);
-    const fullName = input.fullName ? normalizeFullName(input.fullName) : undefined;
-    const repository = fullName ? repositories.find((repo) => repo.fullName.toLowerCase() === fullName.toLowerCase()) : undefined;
-    if (fullName && !repository) throw new HttpError(403, "Requested repository is not available through this GitHub App installation.");
+    const fullName = normalizeFullName(input.fullName);
+    const repository = repositories.find((repo) => repo.fullName.toLowerCase() === fullName.toLowerCase());
+    if (!repository) throw new HttpError(403, "Requested repository is not available through this GitHub App installation.");
     const jwt = await createGithubAppJwt(app.appId, app.privateKey);
-    const purpose = input.purpose ?? "clone";
     const response = await githubJson(app.apiBaseUrl, `/app/installations/${installationId}/access_tokens`, gitHubTokenResponseSchema, {
       method: "POST",
       token: jwt,
       body: {
-        repositories: repository ? [repository.repo] : undefined,
+        repositories: [repository.repo],
         permissions:
-          purpose === "pull_request"
+          input.purpose === "pull_request"
             ? { contents: "write", pull_requests: "write", metadata: "read" }
             : { contents: "read", metadata: "read" }
       }

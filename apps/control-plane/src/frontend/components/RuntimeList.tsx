@@ -10,7 +10,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import type { ConnectionBundle, LocalSetupRequest, Summary, RuntimeListItem } from "./shared";
+import type { LocalSetupRequest, Summary, RuntimeListItem } from "./shared";
 import { navigate } from "./shared";
 
 interface RuntimeListProps {
@@ -126,11 +126,11 @@ export function RuntimeList({
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={() => onRotateToken(runtime.id)}>
+                      <DropdownMenuItem onClick={() => onRotateToken(runtime.id)} disabled={isActionPending(`runtime:${runtime.id}:rotate`)}>
                         <Key className="h-4 w-4" />
                         Rotate token
                       </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => onRevokeRuntime(runtime.id)} className="text-destructive">
+                      <DropdownMenuItem onClick={() => onRevokeRuntime(runtime.id)} disabled={isActionPending(`runtime:${runtime.id}:revoke`)} className="text-destructive">
                         <Trash2 className="h-4 w-4" />
                         Revoke runtime
                       </DropdownMenuItem>

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { and, desc, eq, gt, ne, or } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, ne, or } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { AuthRepository, GitHubConnectionRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
 import {
@@ -80,6 +80,16 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
     return row ? runtimeFromRecord(row) : undefined;
   }
 
+  async findLatestRuntimeBySlug(slug: string): Promise<RuntimeRegistration | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(runtimeRegistrations)
+      .where(eq(runtimeRegistrations.slug, slug))
+      .orderBy(desc(runtimeRegistrations.updatedAt))
+      .limit(1);
+    return row ? runtimeFromRecord(row) : undefined;
+  }
+
   async findRuntimeByPublicHostname(hostname: string): Promise<RuntimeRegistration | undefined> {
     const [row] = await this.db
       .select()
@@ -120,6 +130,13 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
 
   async markRuntimeConnectorTokenUsed(tokenHash: string, now: string): Promise<void> {
     await this.db.update(runtimeConnectorTokens).set({ lastUsedAt: now }).where(eq(runtimeConnectorTokens.tokenHash, tokenHash));
+  }
+
+  async revokeMcpOAuthRefreshTokensForRuntime(runtimeId: string, now: string): Promise<void> {
+    await this.db
+      .update(mcpOAuthRefreshTokens)
+      .set({ revokedAt: now })
+      .where(and(eq(mcpOAuthRefreshTokens.runtimeId, runtimeId), isNull(mcpOAuthRefreshTokens.revokedAt)));
   }
 
   async upsertOAuthUser(input: OAuthUserInput): Promise<ControlPlaneUser> {
@@ -245,12 +262,11 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
     return clients;
   }
 
-  async revokeMcpOAuthRefreshTokensForClient(clientId: string, now: string): Promise<void> {
-    await this.db.update(mcpOAuthRefreshTokens).set({ revokedAt: now }).where(eq(mcpOAuthRefreshTokens.clientId, clientId));
-  }
-
-  async deleteMcpOAuthClient(clientId: string): Promise<void> {
-    await this.db.delete(mcpOAuthClients).where(eq(mcpOAuthClients.clientId, clientId));
+  async revokeMcpOAuthRefreshTokensForClient(clientId: string, userId: string, now: string): Promise<void> {
+    await this.db
+      .update(mcpOAuthRefreshTokens)
+      .set({ revokedAt: now })
+      .where(and(eq(mcpOAuthRefreshTokens.clientId, clientId), eq(mcpOAuthRefreshTokens.userId, userId)));
   }
 
   async createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void> {

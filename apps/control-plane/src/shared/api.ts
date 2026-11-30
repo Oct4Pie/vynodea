@@ -3,35 +3,29 @@ import { Hono } from "hono";
 import { z } from "zod/v4";
 import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
+import {
+  connectorRoutes,
+  ContractRequestError,
+  controlPlaneBrowserPaths,
+  oauthPaths,
+  parseRouteBody,
+  parseRouteQuery,
+  remoteRoutes,
+  routeResponse,
+  type ContractRoute,
+  type RouteBody
+} from "@vynodea/shared";
 import type { ControlPlaneAuthService } from "./auth.js";
 import type { ControlPlaneGitHubAppService } from "./githubApp.js";
 import { RedirectError, type ControlPlaneMcpOAuthService } from "./mcpOAuth.js";
+import type { ControlPlaneRateLimiters, RateLimiter } from "./rateLimit.js";
 import { createRuntimeRequestSchema } from "./validation.js";
-import { HttpError, redactedRuntime, redactedRuntimes, type ControlPlaneService } from "./controlPlane.js";
+import { connectorRuntimeView, HttpError, redactedRuntime, redactedRuntimes, type ControlPlaneService } from "./controlPlane.js";
 import type { AuthenticatedUser, AuthStatus, RuntimeRegistration } from "./types.js";
-
-class RateLimiter {
-  private attempts = new Map<string, { count: number; resetAt: number }>();
-
-  check(key: string, maxAttempts = 5, windowMs = 15 * 60 * 1000): boolean {
-    const now = Date.now();
-    const entry = this.attempts.get(key);
-    if (!entry || now > entry.resetAt) {
-      this.attempts.set(key, { count: 1, resetAt: now + windowMs });
-      return true;
-    }
-    if (entry.count >= maxAttempts) return false;
-    entry.count++;
-    return true;
-  }
-
-  reset(key: string): void {
-    this.attempts.delete(key);
-  }
-}
 
 interface ControlPlaneApiDeps {
   service: ControlPlaneService;
+  rateLimiters: ControlPlaneRateLimiters;
   auth?: ControlPlaneAuthService;
   mcpOAuth?: ControlPlaneMcpOAuthService;
   github?: ControlPlaneGitHubAppService;
@@ -51,29 +45,46 @@ const jsonStatusSchema = z.union([
   z.literal(500)
 ]);
 
-const mockLoginSchema = z.object({ name: z.string().optional() });
-const signupSchema = z.object({ email: z.string().optional(), password: z.string().optional(), name: z.string().optional() });
-const loginSchema = z.object({ email: z.string().optional(), password: z.string().optional() });
-const runtimePatchSchema = z.object({ localService: z.string().optional() });
-const connectorTargetSchema = z.object({ targetUrl: z.string().optional() });
-const connectorGithubTokenSchema = z.object({
-  fullName: z.string().optional(),
-  purpose: z.enum(["clone", "pull_request"]).optional()
-});
+const mockLoginSchema = z.object({ name: z.string().max(120).optional() });
+const signupSchema = z.object({ email: z.string().min(3).max(320), password: z.string().min(1).max(1024), name: z.string().max(120).optional() });
+const loginSchema = z.object({ email: z.string().min(3).max(320), password: z.string().min(1).max(1024) });
+const runtimePatchSchema = z.object({ localService: z.string().min(1) });
 
-function getClientIp(c: Context): string {
-  const forwarded = c.req.header("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0].trim();
-  return c.req.header("x-real-ip") ?? "unknown";
+export const CLIENT_IP_HEADER = "x-vynodea-client-ip";
+
+// cf-connecting-ip is set by Cloudflare; the Node server overwrites CLIENT_IP_HEADER with the socket address.
+// x-forwarded-for is client-controlled on Cloudflare, so it is never used for rate limiting.
+function clientIp(c: Context): string {
+  return c.req.header("cf-connecting-ip") ?? c.req.header(CLIENT_IP_HEADER) ?? "unknown";
+}
+
+async function enforceRateLimit(limiter: RateLimiter, key: string): Promise<void> {
+  if (!(await limiter.limit(key))) throw new HttpError(429, "Too many requests. Try again later.");
+}
+
+function validJson<T extends z.ZodType>(schema: T) {
+  return zValidator("json", schema, (result) => {
+    if (!result.success) throw new HttpError(400, `Invalid request: ${z.prettifyError(result.error)}`);
+  });
+}
+
+async function contractBody<R extends ContractRoute>(c: Context, route: R): Promise<RouteBody<R>> {
+  let value: unknown;
+  try {
+    value = await c.req.json();
+  } catch {
+    throw new HttpError(400, "Request body must be JSON.");
+  }
+  return parseRouteBody(route, value);
 }
 
 export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
   const app = new Hono();
-  const authRateLimiter = new RateLimiter();
+  const limits = deps.rateLimiters;
 
   app.onError((error, c) => {
     if (error instanceof RedirectError) return c.redirect(error.location, 302);
-    const status = error instanceof HttpError ? error.status : error instanceof z.ZodError ? 400 : 500;
+    const status = error instanceof HttpError ? error.status : error instanceof z.ZodError || error instanceof ContractRequestError ? 400 : 500;
     const url = new URL(c.req.url);
     console.warn(
       "[control-plane] request_error",
@@ -84,41 +95,45 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
         message: privateErrorSummary(error)
       })
     );
+    if (status === 429) c.header("retry-after", "60");
     return c.json({ error: publicErrorMessage(error) }, jsonStatusSchema.catch(500).parse(status));
   });
 
   const routes = app
     .get("/health", (c) => c.json({ ok: true }))
-    .get("/.well-known/oauth-authorization-server", (c) => {
+    .get(oauthPaths.authorizationServerMetadata, (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
       return c.json(deps.mcpOAuth.authorizationServerMetadata());
     })
-    .get("/.well-known/openid-configuration", (c) => {
+    .get(oauthPaths.openidConfiguration, (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
       return c.json(deps.mcpOAuth.authorizationServerMetadata());
     })
-    .get("/oauth/jwks", async (c) => {
+    .get(oauthPaths.jwks, async (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
       return c.json(await deps.mcpOAuth.jwks());
     })
-    .post("/oauth/register", async (c) => {
+    .post(oauthPaths.register, async (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      await enforceRateLimit(limits.oauthRegister, clientIp(c));
       return deps.mcpOAuth.register(c.req.raw);
     })
-    .get("/oauth/authorize", async (c) => {
+    .get(oauthPaths.authorize, async (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
       return deps.mcpOAuth.authorize(c.req.raw);
     })
-    .post("/oauth/authorize", async (c) => {
+    .post(oauthPaths.authorize, async (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
       return deps.mcpOAuth.approve(c.req.raw);
     })
-    .post("/oauth/token", async (c) => {
+    .post(oauthPaths.token, async (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      await enforceRateLimit(limits.oauthToken, clientIp(c));
       return deps.mcpOAuth.token(c.req.raw);
     })
-    .post("/oauth/revoke", async (c) => {
+    .post(oauthPaths.revoke, async (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
+      await enforceRateLimit(limits.oauthToken, clientIp(c));
       return deps.mcpOAuth.revoke(c.req.raw);
     })
     .get("/api/auth/me", async (c) => {
@@ -133,7 +148,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       }
       return c.json(await deps.auth.status(c.req.raw));
     })
-    .get("/api/auth/github/start", async (c) => {
+    .get(controlPlaneBrowserPaths.githubLoginStart, async (c) => {
       if (!deps.auth) throw new HttpError(404, "GitHub login is not enabled.");
       return deps.auth.startGitHubLogin(new URL(c.req.url).origin, c.req.query("returnTo") ?? "/");
     })
@@ -144,29 +159,21 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       if (!code || !state) throw new HttpError(400, "OAuth callback requires code and state.");
       return deps.auth.completeGitHubLogin(new URL(c.req.url).origin, code, state);
     })
-    .post("/api/auth/mock-login", zValidator("json", mockLoginSchema), async (c) => {
+    .post("/api/auth/mock-login", validJson(mockLoginSchema), async (c) => {
       if (!deps.auth) throw new HttpError(404, "Mock login is not enabled.");
       const body = c.req.valid("json");
       return deps.auth.mockLogin(body.name ?? "Mock User");
     })
-    .post("/api/auth/signup", zValidator("json", signupSchema), async (c) => {
+    .post("/api/auth/signup", validJson(signupSchema), async (c) => {
       if (!deps.auth) throw new HttpError(404, "Password signup is not enabled.");
-      const ip = getClientIp(c);
-      if (!authRateLimiter.check(ip)) {
-        throw new HttpError(429, "Too many attempts. Try again later.");
-      }
+      await enforceRateLimit(limits.auth, clientIp(c));
       const body = c.req.valid("json");
-      if (!body.email || !body.password) throw new HttpError(400, "Signup requires email and password.");
       return deps.auth.passwordSignup({ email: body.email, password: body.password, name: body.name });
     })
-    .post("/api/auth/login", zValidator("json", loginSchema), async (c) => {
+    .post("/api/auth/login", validJson(loginSchema), async (c) => {
       if (!deps.auth) throw new HttpError(404, "Password login is not enabled.");
-      const ip = getClientIp(c);
-      if (!authRateLimiter.check(ip)) {
-        throw new HttpError(429, "Too many attempts. Try again later.");
-      }
+      await enforceRateLimit(limits.auth, clientIp(c));
       const body = c.req.valid("json");
-      if (!body.email || !body.password) throw new HttpError(400, "Login requires email and password.");
       return deps.auth.passwordLogin({ email: body.email, password: body.password });
     })
     .post("/api/auth/logout", async (c) => (deps.auth ? deps.auth.logout(c.req.raw) : c.json({ ok: true })))
@@ -199,8 +206,9 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const summary = await deps.service.summary(user.id);
       return c.json({ ...summary, runtimes: redactedRuntimes(summary.runtimes) });
     })
-    .get("/api/remote/capacity", async (c) => {
-      return c.json(await deps.service.remoteCapacity({ slug: c.req.query("slug") }));
+    .get(remoteRoutes.capacity.path, async (c) => {
+      const query = parseRouteQuery(remoteRoutes.capacity, { slug: c.req.query("slug") });
+      return c.json(routeResponse(remoteRoutes.capacity, await deps.service.remoteCapacity(query)));
     })
     .get("/api/runtimes", async (c) => {
       const user = await requireUser(c, deps);
@@ -214,15 +222,15 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       }
       return c.json(runtimes);
     })
-    .post("/api/runtimes", zValidator("json", createRuntimeRequestSchema), async (c) => {
+    .post("/api/runtimes", validJson(createRuntimeRequestSchema), async (c) => {
       const user = await requireUser(c, deps);
       const runtime = await deps.service.createRuntime({ ...c.req.valid("json"), userId: user.id });
       await deps.afterRuntimeReserved?.(runtime);
       return c.json(redactedRuntime(runtime), 201);
     })
     .get("/api/runtimes/check-slug/:slug", async (c) => {
-      const slug = c.req.param("slug");
-      const available = await deps.service.isSlugAvailable(slug);
+      const user = deps.auth ? (await deps.auth.authenticate(c.req.raw))?.user : anonymousUser(deps);
+      const available = await deps.service.isSlugAvailable(c.req.param("slug"), user?.id);
       return c.json({ available });
     })
     .get("/api/runtimes/:id", async (c) => {
@@ -247,33 +255,30 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const runtime = await deps.service.revokeRuntime(user.id, c.req.param("id"));
       return c.json(redactedRuntime(runtime));
     })
-    .patch("/api/runtimes/:id", zValidator("json", runtimePatchSchema), async (c) => {
+    .patch("/api/runtimes/:id", validJson(runtimePatchSchema), async (c) => {
       const user = await requireUser(c, deps);
-      const body = c.req.valid("json");
-      if (!body.localService) throw new HttpError(400, "PATCH requires localService field.");
-      const runtime = await deps.service.updateRuntimeLocalService(user.id, c.req.param("id"), body.localService);
+      const runtime = await deps.service.updateRuntimeLocalService(user.id, c.req.param("id"), c.req.valid("json").localService);
       return c.json(redactedRuntime(runtime));
     })
-    .post("/api/connectors/:slug/target", zValidator("json", connectorTargetSchema), async (c) => {
-      const auth = c.req.header("authorization") ?? "";
-      const token = auth.match(/^Bearer\s+(.+)$/iu)?.[1];
-      if (!token) throw new HttpError(401, "Connector target registration requires a Bearer connector token.");
-      const body = c.req.valid("json");
-      if (!body.targetUrl) throw new HttpError(400, "Connector target registration requires targetUrl.");
-      const update = await deps.service.updateConnectorTarget({
-        slug: c.req.param("slug"),
-        connectorToken: token,
-        targetUrl: body.targetUrl
-      });
+    .get(connectorRoutes.runtime.path, async (c) => {
+      const runtime = await deps.service.connectorRuntime({ slug: c.req.param("slug"), connectorToken: bearerToken(c) });
+      return c.json(routeResponse(connectorRoutes.runtime, runtime));
+    })
+    .post(connectorRoutes.target.path, async (c) => {
+      const slug = c.req.param("slug");
+      await enforceRateLimit(limits.connectorTarget, slug);
+      const token = bearerToken(c);
+      const body = await contractBody(c, connectorRoutes.target);
+      const update = await deps.service.updateConnectorTarget({ slug, connectorToken: token, targetUrl: body.targetUrl });
       await deps.afterConnectorTargetUpdated?.(update.runtime);
-      return c.json({ ok: true, runtime: redactedRuntime(update.runtime), targetUrl: update.targetUrl });
+      return c.json(routeResponse(connectorRoutes.target, { ok: true, targetUrl: update.targetUrl, runtime: connectorRuntimeView(update.runtime) }));
     })
     .get("/api/github/status", async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
       const user = await requireUser(c, deps);
       return c.json(await deps.github.status(user.id));
     })
-    .get("/api/github/install/start", async (c) => {
+    .get(controlPlaneBrowserPaths.githubInstallStart, async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
       const user = await requireUser(c, deps);
       return deps.github.startInstall(user.id, c.req.query("returnTo") ?? "/");
@@ -287,7 +292,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
         state: c.req.query("state")
       });
     })
-    .get("/api/github/link/start", async (c) => {
+    .get(controlPlaneBrowserPaths.githubLinkStart, async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
       const user = await requireUser(c, deps);
       return deps.github.startLinkExisting(user.id, {
@@ -308,30 +313,26 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const user = await requireUser(c, deps);
       return c.json(await deps.github.resyncInstallation(user.id, c.req.param("installationId")));
     })
-    .get("/api/connectors/:slug/github/status", async (c) => {
+    .get(connectorRoutes.githubStatus.path, async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
-      const token = bearerToken(c);
-      const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: token });
-      return c.json(await deps.github.connectorStatus(runtime.userId));
+      const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: bearerToken(c) });
+      return c.json(routeResponse(connectorRoutes.githubStatus, await deps.github.connectorStatus(runtime.userId)));
     })
-    .get("/api/connectors/:slug/github/repositories", async (c) => {
+    .get(connectorRoutes.githubRepositories.path, async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
-      const token = bearerToken(c);
-      const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: token });
-      return c.json(await deps.github.connectorRepositories(runtime.userId));
+      const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: bearerToken(c) });
+      return c.json(routeResponse(connectorRoutes.githubRepositories, await deps.github.connectorRepositories(runtime.userId)));
     })
-    .post("/api/connectors/:slug/github/installations/:installationId/access-token", zValidator("json", connectorGithubTokenSchema), async (c) => {
+    .post(connectorRoutes.githubToken.path, async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
-      const token = bearerToken(c);
-      const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: token });
-      const body = c.req.valid("json");
-      return c.json(
-        await deps.github.connectorInstallationToken(runtime.userId, {
-          installationId: c.req.param("installationId"),
-          fullName: body.fullName,
-          purpose: body.purpose
-        })
-      );
+      const runtime = await deps.service.authenticateConnector({ slug: c.req.param("slug"), connectorToken: bearerToken(c) });
+      const body = await contractBody(c, connectorRoutes.githubToken);
+      const token = await deps.github.connectorInstallationToken(runtime.userId, {
+        installationId: c.req.param("installationId"),
+        fullName: body.fullName,
+        purpose: body.purpose
+      });
+      return c.json(routeResponse(connectorRoutes.githubToken, token));
     });
 
   return routes;
@@ -360,12 +361,13 @@ function bearerToken(c: Context): string {
 
 function publicErrorMessage(error: unknown): string {
   if (error instanceof HttpError) return error.message;
+  if (error instanceof ContractRequestError) return `Invalid request: ${error.message}`;
   if (error instanceof z.ZodError) return "Invalid request.";
   return "Internal server error.";
 }
 
 function privateErrorSummary(error: unknown): string {
-  if (error instanceof HttpError || error instanceof z.ZodError) return publicErrorMessage(error);
+  if (error instanceof HttpError || error instanceof z.ZodError || error instanceof ContractRequestError) return publicErrorMessage(error);
   if (error instanceof Error) return `${error.name || "Error"}: ${redactInternalErrorMessage(error.message)}`;
   return redactInternalErrorMessage(String(error));
 }

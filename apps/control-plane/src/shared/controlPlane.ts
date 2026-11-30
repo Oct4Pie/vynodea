@@ -1,13 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ConnectionBundle, ConnectorTargetUpdate, ControlPlaneRuntimeConfig, ControlPlaneSummary, RemoteCapacity, RuntimeRegistration } from "./types.js";
 import type { RuntimeRepository } from "./repository.js";
-import { isReservedSlug as isReservedRuntimeSlug, SLUG_REGEX, generateId as id } from "@vynodea/shared";
+import {
+  CONNECTOR_STALE_AFTER_MS,
+  isReservedSlug as isReservedRuntimeSlug,
+  runtimeHealthSchema,
+  runtimePaths,
+  SLUG_REGEX,
+  generateId as id,
+  type ConnectorRuntime
+} from "@vynodea/shared";
 import { z } from "zod/v4";
 
-const runtimeTargetHealthSchema = z.object({
-  ok: z.literal(true),
-  challenge: z.string()
-});
+export const REVOKED_SLUG_COOLDOWN_MS = 90 * 24 * 60 * 60 * 1000;
 
 const legacyConnectorTokenHashesSchema = z.array(z.string());
 
@@ -35,12 +40,12 @@ export class ControlPlaneService {
         connectorTarget: "quick-trycloudflare",
         byoCloudflareMode: "optional"
       },
-      runtimes: await this.repository.listRuntimesForUser(userId)
+      runtimes: await this.listRuntimes(userId)
     };
   }
 
   async listRuntimes(userId: string): Promise<RuntimeRegistration[]> {
-    return this.repository.listRuntimesForUser(userId);
+    return (await this.repository.listRuntimesForUser(userId)).map((runtime) => withLiveness(runtime));
   }
 
   async remoteCapacity(input: { slug?: string } = {}): Promise<RemoteCapacity> {
@@ -68,13 +73,14 @@ export class ControlPlaneService {
   async getRuntime(userId: string, runtimeIdOrSlug: string): Promise<RuntimeRegistration> {
     const runtime = await this.repository.findRuntimeForUser(userId, runtimeIdOrSlug);
     if (!runtime) throw notFound("Runtime not found.");
-    return runtime;
+    return withLiveness(runtime);
   }
 
   async createRuntime(input: { slug: string; userId: string; localService?: string }): Promise<RuntimeRegistration> {
     const slug = normalizeSlug(input.slug);
     const existing = await this.repository.findActiveRuntimeBySlug(slug);
     if (existing) throw conflict(`Slug is already reserved: ${slug}`);
+    if (await this.slugInCooldown(slug, input.userId)) throw conflict(`Slug was released recently and is not available yet: ${slug}`);
     const capacity = await this.remoteCapacity();
     if (!capacity.available) {
       throw new HttpError(429, `${capacity.message} Try \`${capacity.fallbackCommand}\` for a short-lived URL, or \`vynodea tunnel cloudflare --hostname <hostname> --bootstrap-secret <secret>\` for a durable custom domain.`);
@@ -111,17 +117,21 @@ export class ControlPlaneService {
       status: "revoked",
       targetUrl: undefined,
       targetUpdatedAt: undefined,
+      lastError: undefined,
       updatedAt: now
     };
     await this.repository.updateRuntime(next);
+    await this.repository.revokeRuntimeConnectorTokens(runtime.id, now);
+    await this.repository.revokeMcpOAuthRefreshTokensForRuntime(runtime.id, now);
     return next;
   }
 
-  async isSlugAvailable(slug: string): Promise<boolean> {
+  async isSlugAvailable(slug: string, userId?: string): Promise<boolean> {
     const normalized = normalizeSlug(slug);
     if (isReservedRuntimeSlug(normalized)) return false;
     const existing = await this.repository.findActiveRuntimeBySlug(normalized);
-    return !existing;
+    if (existing) return false;
+    return !(await this.slugInCooldown(normalized, userId));
   }
 
   async updateRuntimeLocalService(userId: string, runtimeIdOrSlug: string, localService: string): Promise<RuntimeRegistration> {
@@ -136,11 +146,13 @@ export class ControlPlaneService {
 
   async rotateConnectorToken(userId: string, runtimeIdOrSlug: string): Promise<ConnectionBundle> {
     const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
+    if (runtime.status === "revoked") throw badRequest("Cannot rotate the token of a revoked runtime.");
     return this.issueConnectionBundle(runtime, { revokeExisting: true });
   }
 
   async connectionBundle(userId: string, runtimeIdOrSlug: string): Promise<ConnectionBundle> {
     const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
+    if (runtime.status === "revoked") throw badRequest("Runtime is revoked.");
     return this.issueConnectionBundle(runtime, { revokeExisting: false });
   }
 
@@ -159,12 +171,12 @@ export class ControlPlaneService {
       lastUsedAt: null,
       revokedAt: null
     });
-    const connectorRegistrationEndpoint = `${this.config.publicBaseUrl}/api/connectors/${runtime.slug}/target`;
+    const connectorRegistrationEndpoint = `${this.config.publicBaseUrl}/api/connectors/${encodeURIComponent(runtime.slug)}/target`;
     return {
       runtimeId: runtime.id,
       slug: runtime.slug,
       publicUrl: runtime.publicUrl,
-      mcpUrl: `${runtime.publicUrl}/mcp`,
+      mcpUrl: `${runtime.publicUrl}${runtimePaths.mcp}`,
       connectorToken: token,
       connectorRegistrationEndpoint,
       vynodeaCommand: ["vynodea", "remote", "connect"],
@@ -174,17 +186,16 @@ export class ControlPlaneService {
         VYNODEA_OAUTH_MODE: "central",
         VYNODEA_OAUTH_ISSUER: this.config.mcpOAuth.issuer,
         VYNODEA_OAUTH_JWKS_URI: `${this.config.mcpOAuth.issuer}/oauth/jwks`,
-        VYNODEA_MCP_RESOURCE: `${runtime.publicUrl}/mcp`
+        VYNODEA_MCP_RESOURCE: `${runtime.publicUrl}${runtimePaths.mcp}`,
+        VYNODEA_CENTRAL_RUNTIME_ID: runtime.id
       }
     };
   }
 
   async updateConnectorTarget(input: { slug: string; connectorToken: string; targetUrl: string }): Promise<ConnectorTargetUpdate> {
     const runtime = await this.authenticateConnector({ slug: input.slug, connectorToken: input.connectorToken });
-    const targetUrl = normalizeConnectorTargetUrl(input.targetUrl);
+    const targetUrl = normalizeConnectorTargetUrl(input.targetUrl, this.config.testConnectorTargetOrigins);
 
-    // Handshake: verify the target is a legitimate Vynodea MCP runtime,
-    // not an arbitrary service tunnelled through Vynodea's infrastructure.
     if (!this.config.skipConnectorHandshake) {
       await verifyRuntimeTarget(targetUrl);
     }
@@ -200,6 +211,10 @@ export class ControlPlaneService {
     };
     await this.repository.updateRuntime(next);
     return { runtime: next, targetUrl };
+  }
+
+  async connectorRuntime(input: { slug: string; connectorToken: string }): Promise<ConnectorRuntime> {
+    return connectorRuntimeView(withLiveness(await this.authenticateConnector(input)));
   }
 
   async authenticateConnector(input: { slug: string; connectorToken: string }): Promise<RuntimeRegistration> {
@@ -226,13 +241,43 @@ export class ControlPlaneService {
     return runtime;
   }
 
+  // A revoked slug stays with its previous owner for a while so its URL cannot be picked up by someone else.
+  private async slugInCooldown(slug: string, userId: string | undefined): Promise<boolean> {
+    const previous = await this.repository.findLatestRuntimeBySlug(slug);
+    if (!previous || previous.status !== "revoked") return false;
+    if (userId && previous.userId === userId) return false;
+    return Date.now() - Date.parse(previous.updatedAt) < REVOKED_SLUG_COOLDOWN_MS;
+  }
+
   private async findActiveRuntimeBySlugForCapacity(slug: string): Promise<RuntimeRegistration | undefined> {
     try {
-      return this.repository.findActiveRuntimeBySlug(normalizeSlug(slug));
+      return await this.repository.findActiveRuntimeBySlug(normalizeSlug(slug));
     } catch {
       return undefined;
     }
   }
+}
+
+export function connectorRuntimeView(runtime: RuntimeRegistration): ConnectorRuntime {
+  return {
+    runtimeId: runtime.id,
+    slug: runtime.slug,
+    publicUrl: runtime.publicUrl,
+    mcpUrl: `${runtime.publicUrl}${runtimePaths.mcp}`,
+    status: runtime.status,
+    targetUpdatedAt: runtime.targetUpdatedAt,
+    lastError: runtime.lastError
+  };
+}
+
+export function connectorIsStale(runtime: RuntimeRegistration, now = Date.now()): boolean {
+  if (runtime.status !== "connected" || !runtime.targetUpdatedAt) return false;
+  return now - Date.parse(runtime.targetUpdatedAt) > CONNECTOR_STALE_AFTER_MS;
+}
+
+export function withLiveness(runtime: RuntimeRegistration, now = Date.now()): RuntimeRegistration {
+  if (!connectorIsStale(runtime, now)) return runtime;
+  return { ...runtime, status: "error", lastError: `No connector heartbeat since ${runtime.targetUpdatedAt}.` };
 }
 
 export function redactedRuntime(runtime: RuntimeRegistration): RuntimeRegistration & { connectorTokenHash: string } {
@@ -268,27 +313,27 @@ function normalizeLocalService(input: string): string {
   return url.href.replace(/\/$/, "");
 }
 
-export function normalizeConnectorTargetUrl(input: string): string {
+export function normalizeConnectorTargetUrl(input: string, testOrigins: readonly string[] = []): string {
   const url = new URL(input);
+  if (testOrigins.includes(url.origin)) return url.origin;
   if (url.protocol !== "https:") throw badRequest("Connector target must be an https URL.");
   if (url.pathname !== "/" && url.pathname !== "") throw badRequest("Connector target must be an origin, not a URL path.");
+  if (url.username || url.password || url.port) throw badRequest("Connector target must be a plain https origin.");
   if (!url.hostname.endsWith(".trycloudflare.com")) {
     throw badRequest("Hosted runtime connectors currently accept Cloudflare quick tunnel targets ending in .trycloudflare.com.");
   }
-  url.pathname = "";
-  url.search = "";
-  url.hash = "";
-  return url.href.replace(/\/$/, "");
+  return url.origin;
 }
 
 async function verifyRuntimeTarget(targetUrl: string): Promise<void> {
-  const healthUrl = `${targetUrl}/health`;
+  const healthUrl = `${targetUrl}${runtimePaths.health}`;
   const challenge = `vynodea-connector-challenge-${crypto.randomUUID()}`;
   let response: Response;
   try {
     response = await fetch(healthUrl, {
       method: "GET",
       headers: { "x-vynodea-connector-challenge": challenge },
+      redirect: "manual",
       signal: AbortSignal.timeout(10_000)
     });
   } catch (error) {
@@ -296,20 +341,17 @@ async function verifyRuntimeTarget(targetUrl: string): Promise<void> {
     throw new HttpError(400, `Connector target health check failed: could not reach ${healthUrl} (${detail}). Ensure the Vynodea runtime is running and the Cloudflare tunnel is active.`);
   }
   if (!response.ok) {
-    throw new HttpError(400, `Connector target health check failed: ${healthUrl} returned HTTP ${response.status}. This tunnel must point to a running Vynodea runtime, not an arbitrary service.`);
+    throw new HttpError(400, `Connector target health check failed: ${healthUrl} returned HTTP ${response.status}.`);
   }
   let body: unknown;
   try {
     body = await response.json();
   } catch {
-    throw new HttpError(400, `Connector target health check failed: ${healthUrl} did not return valid JSON. Only Vynodea runtimes can be registered as connector targets.`);
+    throw new HttpError(400, `Connector target health check failed: ${healthUrl} did not return JSON.`);
   }
-  const health = runtimeTargetHealthSchema.safeParse(body);
-  if (!health.success) {
-    throw new HttpError(400, `Connector target health check failed: ${healthUrl} did not confirm a running Vynodea runtime. This tunnel cannot be used for non-Vynodea services.`);
-  }
-  if (health.data.challenge !== challenge) {
-    throw new HttpError(400, `Connector target handshake failed: ${healthUrl} did not echo the connector challenge. The tunnel target is not a genuine Vynodea runtime.`);
+  const health = runtimeHealthSchema.safeParse(body);
+  if (!health.success || health.data.challenge !== challenge) {
+    throw new HttpError(400, `Connector target handshake failed: ${healthUrl} is not a Vynodea runtime.`);
   }
 }
 

@@ -1,18 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createControlPlaneApi } from "./shared/api.js";
-import { DEFAULT_AI_SCOPES } from "@vynodea/shared";
-import { ClientNotificationSchema, ClientRequestSchema, ServerNotificationSchema, ServerResultSchema } from "@modelcontextprotocol/sdk/types.js";
+import { DEFAULT_AI_SCOPES, runtimePaths } from "@vynodea/shared";
 import { ControlPlaneAuthService } from "./shared/auth.js";
-import { ControlPlaneService, isReservedRuntimeSlug, redactedRuntime, runtimeDomain, runtimeHostnameSuffix } from "./shared/controlPlane.js";
+import { ControlPlaneService, connectorIsStale, isReservedRuntimeSlug, redactedRuntime, runtimeDomain, runtimeHostnameSuffix, withLiveness } from "./shared/controlPlane.js";
 import { ControlPlaneGitHubAppService } from "./shared/githubApp.js";
 import { ControlPlaneMcpOAuthService } from "./shared/mcpOAuth.js";
+import { memoryRateLimiters, type ControlPlaneRateLimiters, type RateLimiter } from "./shared/rateLimit.js";
+import { readBodyWithLimit, sanitizeRuntimeResponse, validateClientMessage, runtimeRequestHeaders, securityHeaders, MAX_RUNTIME_REQUEST_BYTES } from "./shared/runtimeProxy.js";
 import type { ControlPlaneAuthMode, ControlPlaneRuntimeConfig, RuntimeRegistration } from "./shared/types.js";
 import { D1RuntimeRepository } from "./worker/d1Repository.js";
+
+const PRODUCTION_ROOT_DOMAIN = "vynodea.dev";
 
 interface Env {
   DB: D1Database;
   ARTIFACTS?: R2Bucket;
   ASSETS?: Fetcher;
+  AUTH_RATE_LIMITER?: RateLimit;
+  OAUTH_REGISTER_RATE_LIMITER?: RateLimit;
+  OAUTH_TOKEN_RATE_LIMITER?: RateLimit;
+  CONNECTOR_RATE_LIMITER?: RateLimit;
+  RUNTIME_MCP_RATE_LIMITER?: RateLimit;
   ROOT_DOMAIN: string;
   RUNTIME_SUBDOMAIN?: string;
   RUNTIME_LOCAL_SERVICE: string;
@@ -35,36 +43,25 @@ interface Env {
   VYNODEA_GITHUB_API_BASE_URL?: string;
   VYNODEA_GITHUB_WEB_BASE_URL?: string;
   VYNODEA_GITHUB_CUSTOM_APP_MODE?: string;
+  VYNODEA_TEST_MODE?: string;
+  VYNODEA_TEST_CONNECTOR_TARGETS?: string;
   SKIP_CONNECTOR_HANDSHAKE?: string;
 }
 
-// Per-runtime rate limiter (in-memory, per Worker instance).
-// Tracks POST /mcp requests per slug. Resets every 60 seconds.
-const runtimeRateCounters = new Map<string, { count: number; resetAt: number }>();
-const RATE_LIMIT_MAX = 120; // requests per 60s window
-const RATE_LIMIT_WINDOW_MS = 60_000;
-
-function checkRuntimeRateLimit(slug: string): boolean {
-  const now = Date.now();
-  const entry = runtimeRateCounters.get(slug);
-  if (!entry || now > entry.resetAt) {
-    runtimeRateCounters.set(slug, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
-    return true;
-  }
-  if (entry.count >= RATE_LIMIT_MAX) return false;
-  entry.count++;
-  return true;
-}
+// Used only when a rate-limit binding is missing; counts are per isolate.
+const fallbackRateLimiters = memoryRateLimiters();
+let warnedMissingRateLimiters = false;
 
 export default {
   async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
     const config = controlPlaneConfig(env, `https://${rootDomain(env)}`);
     const repository = new D1RuntimeRepository(env.DB);
+    const rateLimiters = rateLimitersForEnv(env);
 
     const runtimeHost = runtimeHostInfo(url.hostname, config);
     if (runtimeHost) {
-      return proxyRuntimeRequest(request, repository, runtimeHost, config);
+      return proxyRuntimeRequest({ request, repository, config, rateLimiters, ctx });
     }
 
     if (!isControlPlaneHost(url.hostname, config.rootDomain)) {
@@ -82,6 +79,7 @@ export default {
         github,
         mcpOAuth,
         service,
+        rateLimiters,
         afterRuntimeReserved(runtime) {
           ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/reserved.json`, redactedRuntime(runtime)));
         },
@@ -95,10 +93,33 @@ export default {
   }
 } satisfies ExportedHandler<Env>;
 
+function rateLimitersForEnv(env: Env): ControlPlaneRateLimiters {
+  const bind = (binding: RateLimit | undefined, fallback: RateLimiter): RateLimiter => {
+    if (!binding) {
+      if (!warnedMissingRateLimiters) {
+        warnedMissingRateLimiters = true;
+        console.warn("[control-plane] rate limit binding missing; using per-isolate limits");
+      }
+      return fallback;
+    }
+    return { limit: async (key) => (await binding.limit({ key })).success };
+  };
+  return {
+    auth: bind(env.AUTH_RATE_LIMITER, fallbackRateLimiters.auth),
+    oauthRegister: bind(env.OAUTH_REGISTER_RATE_LIMITER, fallbackRateLimiters.oauthRegister),
+    oauthToken: bind(env.OAUTH_TOKEN_RATE_LIMITER, fallbackRateLimiters.oauthToken),
+    connectorTarget: bind(env.CONNECTOR_RATE_LIMITER, fallbackRateLimiters.connectorTarget),
+    runtimeMcp: bind(env.RUNTIME_MCP_RATE_LIMITER, fallbackRateLimiters.runtimeMcp)
+  };
+}
+
 function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntimeConfig {
+  const root = rootDomain(env);
+  const testMode = env.VYNODEA_TEST_MODE === "true";
+  if (testMode && root === PRODUCTION_ROOT_DOMAIN) throw new Error("VYNODEA_TEST_MODE cannot be enabled on the production domain.");
   return {
     publicBaseUrl,
-    rootDomain: rootDomain(env),
+    rootDomain: root,
     runtimeSubdomain: runtimeSubdomain(env),
     runtimeLocalService: runtimeLocalService(env),
     defaultUserId: "cloud-user",
@@ -114,8 +135,9 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
       mode: parseAuthMode(env.CONTROL_PLANE_AUTH_MODE ?? "password"),
       githubClientId: env.GITHUB_OAUTH_CLIENT_ID,
       githubClientSecret: env.GITHUB_OAUTH_CLIENT_SECRET,
-      sessionCookieName: env.SESSION_COOKIE_NAME ?? "vynodea_session",
-      sessionCookieDomain: env.SESSION_COOKIE_DOMAIN ?? `.${rootDomain(env)}`,
+      // Host-only so runtime subdomains never receive or overwrite the dashboard session.
+      sessionCookieName: env.SESSION_COOKIE_NAME || "__Host-vynodea_session",
+      sessionCookieDomain: env.SESSION_COOKIE_DOMAIN || undefined,
       sessionTtlSeconds: Number(env.SESSION_TTL_SECONDS ?? 60 * 60 * 24 * 30)
     },
     cloudflare: {
@@ -132,8 +154,17 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
       webBaseUrl: (env.VYNODEA_GITHUB_WEB_BASE_URL ?? "https://github.com").replace(/\/$/, ""),
       customAppMode: parseCustomAppMode(env.VYNODEA_GITHUB_CUSTOM_APP_MODE ?? "local-only")
     },
-    skipConnectorHandshake: env.SKIP_CONNECTOR_HANDSHAKE === "true"
+    skipConnectorHandshake: testMode && env.SKIP_CONNECTOR_HANDSHAKE === "true",
+    testConnectorTargetOrigins: testMode ? parseOrigins(env.VYNODEA_TEST_CONNECTOR_TARGETS) : []
   };
+}
+
+function parseOrigins(input: string | undefined): string[] {
+  return (input ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => new URL(value).origin);
 }
 
 function parsePositiveInteger(input: string | undefined, fallback: number): number {
@@ -142,52 +173,48 @@ function parsePositiveInteger(input: string | undefined, fallback: number): numb
   return Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
 }
 
-interface RuntimeHostInfo {
-  slug: string;
-}
-
-async function proxyRuntimeRequest(request: Request, repository: D1RuntimeRepository, host: RuntimeHostInfo, config: ControlPlaneRuntimeConfig): Promise<Response> {
+async function proxyRuntimeRequest(input: {
+  request: Request;
+  repository: D1RuntimeRepository;
+  config: ControlPlaneRuntimeConfig;
+  rateLimiters: ControlPlaneRateLimiters;
+  ctx: ExecutionContext;
+}): Promise<Response> {
+  const { request, repository, config } = input;
   const requestUrl = new URL(request.url);
-  if ((request.method === "GET" || request.method === "HEAD") && (requestUrl.pathname === "/" || requestUrl.pathname === "")) {
+  const method = request.method.toUpperCase();
+  if ((method === "GET" || method === "HEAD") && (requestUrl.pathname === "/" || requestUrl.pathname === "")) {
     return Response.redirect(config.publicBaseUrl, 302);
   }
   if (!isAllowedRuntimePath(requestUrl.pathname)) {
     return runtimeJson({ error: "runtime_path_not_allowed", dashboard: config.publicBaseUrl }, 404);
   }
-  if (!isAllowedRuntimeMethod(request.method)) {
+  if (!["GET", "HEAD", "POST", "OPTIONS", "DELETE"].includes(method)) {
     return runtimeJson({ error: "runtime_method_not_allowed" }, 405);
-  }
-  const contentLength = Number(request.headers.get("content-length") ?? "0");
-  if (contentLength > 2_000_000) {
-    return runtimeJson({ error: "runtime_request_too_large" }, 413);
   }
   if (request.headers.get("upgrade")) {
     return runtimeJson({ error: "runtime_upgrade_not_allowed" }, 400);
   }
-  if (requestUrl.pathname === "/mcp" && request.method === "POST") {
+
+  let body: Uint8Array<ArrayBuffer> | undefined;
+  if (requestUrl.pathname === runtimePaths.mcp && method === "POST") {
     const contentType = request.headers.get("content-type") ?? "";
-    if (!contentType.startsWith("application/json")) {
+    if (!contentType.toLowerCase().startsWith("application/json")) {
       return runtimeJson({ error: "mcp_requests_require_json_content_type" }, 415);
     }
-    const clone = request.clone();
-    try {
-      const text = await clone.text();
-      const body = JSON.parse(text);
-      const requestResult = ClientRequestSchema.safeParse(body);
-      const notificationResult = ClientNotificationSchema.safeParse(body);
-      if (!requestResult.success && !notificationResult.success) {
-        return runtimeJson({ error: "mcp_endpoint_only_accepts_standard_mcp_client_messages" }, 415);
-      }
-    } catch {
-      return runtimeJson({ error: "mcp_request_body_must_be_valid_json" }, 400);
-    }
+    const read = await readBodyWithLimit(request.body, MAX_RUNTIME_REQUEST_BYTES);
+    if (!read.ok) return runtimeJson({ error: "runtime_request_too_large" }, 413);
+    body = read.bytes;
+    const check = validateClientMessage(new TextDecoder().decode(body));
+    if (!check.ok) return runtimeJson({ error: check.error }, check.status);
   }
+
   const runtime = await repository.findRuntimeByPublicHostname(requestUrl.hostname);
   if (!runtime) return runtimeJson({ error: "runtime_not_found" }, 404);
-  if (requestUrl.pathname === "/.well-known/oauth-protected-resource") {
+  if (requestUrl.pathname === runtimePaths.protectedResourceMetadata) {
     return runtimeJson(
       {
-        resource: `${runtime.publicUrl}/mcp`,
+        resource: `${runtime.publicUrl}${runtimePaths.mcp}`,
         authorization_servers: [config.mcpOAuth.issuer],
         scopes_supported: DEFAULT_AI_SCOPES,
         bearer_methods_supported: ["header"],
@@ -196,85 +223,44 @@ async function proxyRuntimeRequest(request: Request, repository: D1RuntimeReposi
       200
     );
   }
-  if (requestUrl.pathname === "/health") {
-    return runtimeJson({ ok: runtime.status === "connected", status: runtime.status, publicUrl: runtime.publicUrl }, runtime.status === "connected" ? 200 : 503);
+  if (connectorIsStale(runtime)) {
+    input.ctx.waitUntil(repository.updateRuntime(withLiveness(runtime)));
   }
-  if (runtime.status !== "connected" || !runtime.targetUrl) {
-    return runtimeJson({ error: "runtime_not_connected", publicUrl: runtime.publicUrl }, 503);
+  const live = withLiveness(runtime);
+  if (requestUrl.pathname === runtimePaths.health) {
+    const ok = live.status === "connected";
+    return runtimeJson({ ok, status: live.status, publicUrl: live.publicUrl }, ok ? 200 : 503);
+  }
+  if (live.status !== "connected" || !live.targetUrl) {
+    return runtimeJson({ error: "runtime_not_connected", publicUrl: live.publicUrl }, 503);
+  }
+  if (method === "POST" && !(await input.rateLimiters.runtimeMcp.limit(live.id))) {
+    const limited = runtimeJson({ error: "runtime_rate_limit_exceeded" }, 429);
+    limited.headers.set("retry-after", "60");
+    return limited;
   }
 
-  // Rate limit: cap POST /mcp requests per runtime per 60s window
-  if (requestUrl.pathname === "/mcp" && request.method === "POST") {
-    if (!checkRuntimeRateLimit(runtime.slug)) {
-      return runtimeJson({ error: "runtime_rate_limit_exceeded", retryAfter: RATE_LIMIT_WINDOW_MS / 1000 }, 429);
+  const target = new URL(requestUrl.pathname + requestUrl.search, live.targetUrl);
+  const headers = runtimeRequestHeaders(request.headers);
+  headers.set("x-vynodea-runtime-slug", live.slug);
+  headers.set("x-vynodea-public-url", live.publicUrl);
+
+  let upstream: Response;
+  try {
+    upstream = await fetch(target, { method, headers, body, redirect: "manual" });
+  } catch {
+    return runtimeJson({ error: "runtime_unreachable" }, 502);
+  }
+  return sanitizeRuntimeResponse(upstream, {
+    publicUrl: live.publicUrl,
+    onViolation(reason) {
+      console.warn("[vynodea] runtime_response_blocked", JSON.stringify({ slug: live.slug, runtimeId: live.id, status: upstream.status, reason }));
     }
-  }
-
-  const upstream = new URL(runtime.targetUrl);
-  const target = new URL(request.url);
-  target.protocol = upstream.protocol;
-  target.hostname = upstream.hostname;
-  target.port = upstream.port;
-
-  const headers = new Headers(request.headers);
-  headers.delete("host");
-  headers.delete("cookie");
-  headers.set("x-vynodea-runtime-slug", runtime.slug);
-  headers.set("x-vynodea-public-url", runtime.publicUrl);
-
-  const response = await fetch(
-    new Request(target, {
-      method: request.method,
-      headers,
-      body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body,
-      redirect: "manual"
-    })
-  );
-
-  // Response validation: verify the runtime returns valid MCP responses.
-  // Non-MCP responses may indicate a compromised or misconfigured runtime.
-  if (requestUrl.pathname === "/mcp" && request.method === "POST") {
-    const responseContentType = response.headers.get("content-type") ?? "";
-    if (responseContentType.startsWith("application/json")) {
-      const responseClone = response.clone();
-      try {
-        const responseText = await responseClone.text();
-        const responseBody = JSON.parse(responseText);
-        const resultResult = ServerResultSchema.safeParse(responseBody);
-        const notificationResult = ServerNotificationSchema.safeParse(responseBody);
-        if (!resultResult.success && !notificationResult.success) {
-          // Response is not valid MCP — log and track for potential revocation.
-          // We still return the response to avoid breaking legitimate edge cases,
-          // but persistent failures should trigger runtime review.
-          console.warn(
-            "[vynodea] non-mcp-response",
-            JSON.stringify({
-              slug: runtime.slug,
-              runtimeId: runtime.id,
-              status: response.status,
-              error: resultResult.error?.message ?? notificationResult.error?.message ?? "unknown"
-            })
-          );
-        }
-      } catch {
-        // Response body wasn't valid JSON at all — log it.
-        console.warn(
-          "[vynodea] non-json-response",
-          JSON.stringify({ slug: runtime.slug, runtimeId: runtime.id, status: response.status })
-        );
-      }
-    }
-  }
-
-  return rewriteRuntimeAuthenticationChallenge(response, runtime.publicUrl);
+  });
 }
 
 function isAllowedRuntimePath(pathname: string): boolean {
-  return pathname === "/mcp" || pathname === "/health" || pathname === "/.well-known/oauth-protected-resource";
-}
-
-function isAllowedRuntimeMethod(method: string): boolean {
-  return ["GET", "HEAD", "POST", "OPTIONS", "DELETE"].includes(method.toUpperCase());
+  return pathname === runtimePaths.mcp || pathname === runtimePaths.health || pathname === runtimePaths.protectedResourceMetadata;
 }
 
 async function writeArtifact(env: Env, key: string, body: RuntimeRegistration | (RuntimeRegistration & { connectorTokenHash: string })): Promise<void> {
@@ -296,7 +282,7 @@ function isControlPlaneApiPath(pathname: string): boolean {
   );
 }
 
-function runtimeHostInfo(hostname: string, config: ControlPlaneRuntimeConfig): RuntimeHostInfo | undefined {
+function runtimeHostInfo(hostname: string, config: ControlPlaneRuntimeConfig): { slug: string } | undefined {
   const normalized = hostname.toLowerCase();
   const rootSuffix = `.${runtimeDomain(config.rootDomain)}`;
   if (!normalized.endsWith(rootSuffix)) return undefined;
@@ -306,39 +292,19 @@ function runtimeHostInfo(hostname: string, config: ControlPlaneRuntimeConfig): R
   const runtimeSuffix = suffix ? `-${suffix}` : "";
   if (runtimeSuffix && !label.endsWith(runtimeSuffix)) return undefined;
   const slug = runtimeSuffix ? label.slice(0, -runtimeSuffix.length) : label;
-  return isRuntimeSlug(slug) ? { slug } : undefined;
-}
-
-function isRuntimeSlug(slug: string): boolean {
-  return Boolean(slug) && !slug.includes(".") && !isReservedRuntimeSlug(slug);
+  return slug && !isReservedRuntimeSlug(slug) ? { slug } : undefined;
 }
 
 function isControlPlaneHost(hostname: string, rootDomainValue: string): boolean {
-  const normalized = hostname.toLowerCase();
-  const root = rootDomainValue.toLowerCase();
-  return normalized === root;
+  return hostname.toLowerCase() === rootDomainValue.toLowerCase();
 }
 
 function runtimeJson(body: unknown, status: number): Response {
-  const response = Response.json(body, { status });
-  response.headers.set("x-robots-tag", "noindex");
-  response.headers.set("cache-control", "no-store");
-  return response;
-}
-
-function rewriteRuntimeAuthenticationChallenge(response: Response, publicUrl: string): Response {
-  if (response.status !== 401 || !response.headers.has("www-authenticate")) return response;
-  const headers = new Headers(response.headers);
-  headers.set("www-authenticate", `Bearer resource_metadata="${publicUrl}/.well-known/oauth-protected-resource"`);
-  return new Response(response.body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers
-  });
+  return Response.json(body, { status, headers: securityHeaders() });
 }
 
 function rootDomain(env: Env): string {
-  return (env.ROOT_DOMAIN || "vynodea.dev").replace(/^\*\./, "").replace(/\.$/, "");
+  return (env.ROOT_DOMAIN || PRODUCTION_ROOT_DOMAIN).replace(/^\*\./, "").replace(/\.$/, "");
 }
 
 function runtimeSubdomain(env: Env): string {

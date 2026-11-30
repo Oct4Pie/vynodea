@@ -137,14 +137,16 @@ export function RuntimeDetail({
               <CopyField label="Connector token" value={bundle.connectorToken} secret />
               <Separator />
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => onConfigureRuntime(runtimeId)} disabled={isActionPending(`runtime:${runtimeId}:configure`)}>
-                  {isActionPending(`runtime:${runtimeId}:configure`) ? "Configuring..." : "Configure local CLI"}
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => onRotateToken(runtimeId)}>
+                {localSetup ? (
+                  <Button size="sm" onClick={() => onConfigureRuntime(runtimeId)} disabled={localConfigured || isActionPending(`runtime:${runtimeId}:configure`)}>
+                    {localConfigured ? "Local CLI configured" : isActionPending(`runtime:${runtimeId}:configure`) ? "Configuring..." : "Configure local CLI"}
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="outline" onClick={() => onRotateToken(runtimeId)} disabled={isActionPending(`runtime:${runtimeId}:rotate`)}>
                   <Key className="h-4 w-4" />
                   Rotate token
                 </Button>
-                <Button size="sm" variant="destructive" onClick={() => onRevokeRuntime(runtimeId)}>
+                <Button size="sm" variant="destructive" onClick={() => onRevokeRuntime(runtimeId)} disabled={isActionPending(`runtime:${runtimeId}:revoke`)}>
                   <Trash2 className="h-4 w-4" />
                   Revoke
                 </Button>
