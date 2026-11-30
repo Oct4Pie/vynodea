@@ -7,3 +7,4 @@ export * from "./setupPresets.js";
 export * from "./format.js";
 export * from "./validation.js";
 export * from "./id.js";
+export * from "./contracts/index.js";

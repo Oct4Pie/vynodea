@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+import { z } from "zod/v4";
+import { defineRoute } from "./http.js";
+
+export const runtimePaths = {
+  mcp: "/mcp",
+  health: "/health",
+  protectedResourceMetadata: "/.well-known/oauth-protected-resource"
+} as const;
+
+// RFC 8414 / RFC 9728 discovery paths and the OAuth endpoints both runtimes and the control plane serve.
+export const oauthPaths = {
+  protectedResourceMetadata: "/.well-known/oauth-protected-resource",
+  authorizationServerMetadata: "/.well-known/oauth-authorization-server",
+  openidConfiguration: "/.well-known/openid-configuration",
+  jwks: "/oauth/jwks",
+  authorize: "/oauth/authorize",
+  token: "/oauth/token",
+  register: "/oauth/register",
+  revoke: "/oauth/revoke",
+  loopbackCallback: "/oauth/callback"
+} as const;
+
+// Browser navigation targets on the control plane (redirect flows, not JSON routes).
+export const controlPlaneBrowserPaths = {
+  githubLoginStart: "/api/auth/github/start",
+  githubInstallStart: "/api/github/install/start",
+  githubLinkStart: "/api/github/link/start"
+} as const;
+
+export function controlPlaneBrowserUrl(controlUrl: string, path: keyof typeof controlPlaneBrowserPaths, returnTo = "/"): string {
+  const url = new URL(controlPlaneBrowserPaths[path], controlUrl);
+  url.searchParams.set("returnTo", returnTo);
+  return url.href;
+}
+
+export const CONNECTOR_HEARTBEAT_INTERVAL_MS = 30_000;
+export const CONNECTOR_STALE_AFTER_MS = CONNECTOR_HEARTBEAT_INTERVAL_MS * 3;
+
+export const runtimeStatusSchema = z.enum(["reserved", "connected", "error", "revoked"]);
+
+export const connectorRuntimeSchema = z.object({
+  runtimeId: z.string().min(1),
+  slug: z.string().min(1),
+  publicUrl: z.string().url(),
+  mcpUrl: z.string().url(),
+  status: runtimeStatusSchema,
+  targetUpdatedAt: z.string().optional(),
+  lastError: z.string().optional()
+});
+
+export const connectorTargetBodySchema = z.object({
+  targetUrl: z.string().url()
+});
+
+export const connectorTargetResponseSchema = z.object({
+  ok: z.literal(true),
+  targetUrl: z.string().url(),
+  runtime: connectorRuntimeSchema
+});
+
+export const githubRemoteActionSchema = z.object({
+  kind: z.enum(["install", "link_existing"]),
+  label: z.string(),
+  href: z.string().url()
+});
+
+export const connectorGithubStatusSchema = z.object({
+  provider: z.literal("vynodea_remote"),
+  configured: z.boolean(),
+  state: z.enum(["not_configured", "not_linked", "linked"]),
+  installationCount: z.number().int().nonnegative(),
+  repositoryCount: z.number().int().nonnegative(),
+  canSyncRepositories: z.boolean(),
+  canCreatePullRequests: z.boolean(),
+  message: z.string(),
+  installUrl: z.string().url().optional(),
+  linkExistingUrl: z.string().url().optional(),
+  appUrl: z.string().url().optional(),
+  primaryAction: githubRemoteActionSchema.optional(),
+  secondaryActions: z.array(githubRemoteActionSchema)
+});
+
+export const connectorGithubRepositorySchema = z.object({
+  installationId: z.string().min(1),
+  owner: z.string(),
+  repo: z.string(),
+  fullName: z.string().min(1),
+  cloneUrl: z.string().url(),
+  htmlUrl: z.string().url(),
+  defaultBranch: z.string().min(1),
+  private: z.boolean()
+});
+
+export const connectorGithubRepositoriesSchema = z.object({
+  repositories: z.array(connectorGithubRepositorySchema)
+});
+
+export const githubTokenPurposeSchema = z.enum(["clone", "pull_request"]);
+
+export const connectorGithubTokenBodySchema = z.object({
+  fullName: z.string().min(1),
+  purpose: githubTokenPurposeSchema
+});
+
+export const connectorGithubTokenSchema = z.object({
+  token: z.string().min(1),
+  expiresAt: z.string().optional()
+});
+
+export const remoteCapacityQuerySchema = z.object({
+  slug: z.string().min(1).optional()
+});
+
+export const remoteCapacitySchema = z.object({
+  available: z.boolean(),
+  active: z.number().int().nonnegative(),
+  max: z.number().int().nonnegative(),
+  reason: z.enum(["available", "reserved", "global_limit"]),
+  message: z.string(),
+  fallbackCommand: z.string()
+});
+
+export const connectorRoutes = {
+  runtime: defineRoute({ method: "GET", path: "/api/connectors/:slug", response: connectorRuntimeSchema }),
+  target: defineRoute({ method: "POST", path: "/api/connectors/:slug/target", body: connectorTargetBodySchema, response: connectorTargetResponseSchema }),
+  githubStatus: defineRoute({ method: "GET", path: "/api/connectors/:slug/github/status", response: connectorGithubStatusSchema }),
+  githubRepositories: defineRoute({ method: "GET", path: "/api/connectors/:slug/github/repositories", response: connectorGithubRepositoriesSchema }),
+  githubToken: defineRoute({
+    method: "POST",
+    path: "/api/connectors/:slug/github/installations/:installationId/access-token",
+    body: connectorGithubTokenBodySchema,
+    response: connectorGithubTokenSchema
+  })
+} as const;
+
+export const remoteRoutes = {
+  capacity: defineRoute({ method: "GET", path: "/api/remote/capacity", query: remoteCapacityQuerySchema, response: remoteCapacitySchema })
+} as const;
+
+// Sent by the hosted dashboard (browser) to the CLI's loopback setup server during `remote login`.
+export const localSetupBodySchema = z.object({
+  nonce: z.string().min(1),
+  profileName: z.string().min(1),
+  controlUrl: z.string().url(),
+  registerUrl: z.string().url(),
+  runtimeId: z.string().min(1),
+  slug: z.string().min(1),
+  publicUrl: z.string().url(),
+  mcpUrl: z.string().url(),
+  connectorToken: z.string().min(1)
+});
+
+export const localSetupRoutes = {
+  configure: defineRoute({ method: "POST", path: "/configure", body: localSetupBodySchema, response: z.object({ ok: z.literal(true) }) })
+} as const;
+
+// ~/.vynodea/cloud.json, written by the CLI and read by the local runtime.
+export const cloudProfileSchema = z.object({
+  name: z.string().min(1),
+  controlUrl: z.string().url(),
+  publicUrl: z.string().url(),
+  mcpUrl: z.string().url(),
+  registerUrl: z.string().url(),
+  connectorToken: z.string().min(1),
+  slug: z.string().min(1).optional(),
+  runtimeId: z.string().min(1).optional(),
+  createdAt: z.string(),
+  updatedAt: z.string()
+});
+
+export const cloudProfileStoreSchema = z.object({
+  current: z.string().optional(),
+  profiles: z.record(z.string(), cloudProfileSchema).default({})
+});
+
+export function runtimeSlugFromPublicUrl(publicUrl: string): string | undefined {
+  let hostname: string;
+  try {
+    hostname = new URL(publicUrl).hostname.toLowerCase();
+  } catch {
+    return undefined;
+  }
+  const [label] = hostname.split(".");
+  const slug = label?.endsWith("-rt") ? label.slice(0, -"-rt".length) : label?.startsWith("rt-") ? label.slice("rt-".length) : label;
+  return slug && /^[a-z0-9-]+$/u.test(slug) ? slug : undefined;
+}
+
+export function cloudProfileSlug(profile: { slug?: string; publicUrl: string }): string {
+  const slug = profile.slug ?? runtimeSlugFromPublicUrl(profile.publicUrl);
+  if (!slug) throw new Error(`Could not determine the runtime slug for ${profile.publicUrl}. Run \`vynodea remote login\` again.`);
+  return slug;
+}
+
+export const runtimeHealthSchema = z.object({
+  ok: z.literal(true),
+  challenge: z.string().optional()
+});
+
+export type ConnectorRuntime = z.infer<typeof connectorRuntimeSchema>;
+export type ConnectorGithubStatus = z.infer<typeof connectorGithubStatusSchema>;
+export type ConnectorGithubRepository = z.infer<typeof connectorGithubRepositorySchema>;
+export type GithubTokenPurpose = z.infer<typeof githubTokenPurposeSchema>;
+export type RemoteCapacityResponse = z.infer<typeof remoteCapacitySchema>;
+export type LocalSetupBody = z.infer<typeof localSetupBodySchema>;
+export type CloudProfile = z.infer<typeof cloudProfileSchema>;
+export type CloudProfileStore = z.infer<typeof cloudProfileStoreSchema>;
