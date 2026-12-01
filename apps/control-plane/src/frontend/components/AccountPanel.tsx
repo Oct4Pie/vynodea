@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Monitor, Trash2, RefreshCw, Shield } from "lucide-react";
+import { useState } from "react";
+import { Mail, Monitor, Trash2, RefreshCw, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { OAuthClientInfo, SessionInfo } from "./shared";
+import { friendlyErrorMessage, type OAuthClientInfo, type SessionInfo } from "./shared";
 
 interface AccountPanelProps {
   sessions: SessionInfo[];
@@ -17,6 +18,8 @@ interface AccountPanelProps {
   onRefreshClients: () => void;
   sessionsError: string | null;
   clientsError: string | null;
+  emailUnverified?: boolean;
+  onResendVerification?: () => Promise<void>;
 }
 
 export function AccountPanel({
@@ -30,6 +33,8 @@ export function AccountPanel({
   onRefreshClients,
   sessionsError,
   clientsError,
+  emailUnverified,
+  onResendVerification,
 }: AccountPanelProps) {
   return (
     <div className="space-y-6">
@@ -37,6 +42,8 @@ export function AccountPanel({
         <h2 className="text-2xl font-bold tracking-tight">Account</h2>
         <p className="text-sm text-muted-foreground">Manage your sessions and connected apps.</p>
       </div>
+
+      {emailUnverified && onResendVerification && <UnverifiedEmailBanner onResend={onResendVerification} />}
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Sessions */}
@@ -130,6 +137,41 @@ export function AccountPanel({
           </CardContent>
         </Card>
       </div>
+    </div>
+  );
+}
+
+function UnverifiedEmailBanner({ onResend }: { onResend: () => Promise<void> }) {
+  const [state, setState] = useState<{ status: "idle" | "sending" | "sent" | "error"; message?: string }>({ status: "idle" });
+
+  async function resend() {
+    setState({ status: "sending" });
+    try {
+      await onResend();
+      setState({ status: "sent" });
+    } catch (e) {
+      setState({ status: "error", message: friendlyErrorMessage(e, "verification email") });
+    }
+  }
+
+  return (
+    <div role="status" className="flex flex-col gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex items-start gap-3">
+        <Mail className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <div className="text-sm">
+          <p className="font-medium">Verify your email address</p>
+          <p className="text-muted-foreground">
+            {state.status === "sent"
+              ? "Sent. Check your inbox for the link."
+              : state.status === "error"
+                ? state.message
+                : "You need a verified email to create runtimes and connector tokens."}
+          </p>
+        </div>
+      </div>
+      <Button size="sm" variant="outline" onClick={() => void resend()} disabled={state.status === "sending"}>
+        {state.status === "sending" ? "Sending..." : "Resend link"}
+      </Button>
     </div>
   );
 }

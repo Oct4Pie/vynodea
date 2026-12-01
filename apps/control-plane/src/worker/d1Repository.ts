@@ -3,6 +3,7 @@ import { and, desc, eq, gt, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import type { AuthRepository, GitHubConnectionRepository, McpOAuthPruneResult, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
 import {
+  emailTokens,
   githubAppConnections,
   githubAppRepositories,
   mcpOAuthAuthorizationCodes,
@@ -20,6 +21,8 @@ import type {
   AuthenticatedSession,
   ControlPlaneSession,
   ControlPlaneUser,
+  EmailToken,
+  EmailTokenPurpose,
   GitHubAppConnection,
   GitHubAppConnectionMode,
   GitHubAppRepository,
@@ -239,6 +242,55 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
         lockedUntil: credential.lockedUntil ?? null
       })
       .where(eq(passwordCredentials.userId, credential.userId));
+  }
+
+  async findPasswordCredentialByUserId(userId: string): Promise<PasswordCredential | undefined> {
+    const [row] = await this.db.select().from(passwordCredentials).where(eq(passwordCredentials.userId, userId)).limit(1);
+    return row;
+  }
+
+  async deleteSessionsForUser(userId: string): Promise<void> {
+    await this.db.delete(sessions).where(eq(sessions.userId, userId));
+  }
+
+  async createEmailToken(input: EmailToken): Promise<void> {
+    await this.db.insert(emailTokens).values(input);
+  }
+
+  async findEmailToken(tokenHash: string): Promise<EmailToken | undefined> {
+    const [row] = await this.db.select().from(emailTokens).where(eq(emailTokens.tokenHash, tokenHash)).limit(1);
+    return row;
+  }
+
+  async findLatestEmailToken(userId: string, purpose: EmailTokenPurpose): Promise<EmailToken | undefined> {
+    const [row] = await this.db
+      .select()
+      .from(emailTokens)
+      .where(and(eq(emailTokens.userId, userId), eq(emailTokens.purpose, purpose)))
+      .orderBy(desc(emailTokens.createdAt))
+      .limit(1);
+    return row;
+  }
+
+  async consumeEmailToken(tokenHash: string, purpose: EmailTokenPurpose, now: string): Promise<EmailToken | undefined> {
+    const [row] = await this.db
+      .update(emailTokens)
+      .set({ usedAt: now })
+      .where(and(eq(emailTokens.tokenHash, tokenHash), eq(emailTokens.purpose, purpose), isNull(emailTokens.usedAt), gt(emailTokens.expiresAt, now)))
+      .returning();
+    return row;
+  }
+
+  async invalidateEmailTokens(userId: string, purpose: EmailTokenPurpose, now: string): Promise<void> {
+    await this.db
+      .update(emailTokens)
+      .set({ usedAt: now })
+      .where(and(eq(emailTokens.userId, userId), eq(emailTokens.purpose, purpose), isNull(emailTokens.usedAt)));
+  }
+
+  async pruneEmailTokens(now: string): Promise<number> {
+    const result = await this.db.delete(emailTokens).where(lte(emailTokens.expiresAt, now));
+    return result.meta.changes;
   }
 
   async createMcpOAuthClient(input: McpOAuthClient): Promise<void> {

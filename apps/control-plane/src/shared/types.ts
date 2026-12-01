@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ConnectorGithubStatus, RemoteCapacityResponse } from "@vynodea/shared";
 import type {
+  EmailTokenRecord,
   GitHubAppConnectionRecord,
   GitHubAppRepositoryRecord,
   McpOAuthAuthorizationCodeRecord,
@@ -81,6 +82,8 @@ export type ControlPlaneUser = Omit<UserRecord, "email" | "avatarUrl"> & {
 export type ControlPlaneSession = SessionRecord;
 export type OAuthState = OAuthStateRecord;
 export type PasswordCredential = PasswordCredentialRecord;
+export type EmailToken = EmailTokenRecord;
+export type EmailTokenPurpose = EmailTokenRecord["purpose"];
 export type McpOAuthClient = McpOAuthClientRecord;
 export type McpOAuthAuthorizationCode = McpOAuthAuthorizationCodeRecord;
 export type McpOAuthRefreshToken = McpOAuthRefreshTokenRecord;
@@ -155,7 +158,8 @@ export interface AuthStatus {
   authenticated: boolean;
   authMode: ControlPlaneRuntimeConfig["auth"]["mode"];
   authMethods: ControlPlaneAuthMethods;
-  user?: AuthenticatedUser;
+  emailEnabled: boolean;
+  user?: AuthenticatedUser & { emailVerified: boolean };
 }
 
 export interface ConnectionBundle {

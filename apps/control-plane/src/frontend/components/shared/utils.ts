@@ -1,14 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { AuthStatus, ConnectionState, GitHubStatus, LocalSetupRequest, PendingOAuthRequest, RuntimeListItem, Route } from "./types";
-import { errorMessage, friendlyErrorMessage, relativeTime } from "@vynodea/shared";
+import { accountPagePaths, apiErrorSchema, errorMessage, friendlyErrorMessage, relativeTime } from "@vynodea/shared";
 import { api } from "./api";
 export { errorMessage, friendlyErrorMessage, relativeTime };
 
 // ─── API helpers ─────────────────────────────────────────────────────────────
 
 export async function readResponse<T>(response: { ok: boolean; status: number; text(): Promise<string>; json(): Promise<T> }): Promise<T> {
-  if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+  if (!response.ok) {
+    const text = await response.text();
+    // 403s carry an actionable reason (e.g. unverified email); keep it instead of the generic permission text.
+    const reason = response.status === 403 ? apiErrorSchema.safeParse(parseJson(text)) : undefined;
+    if (reason?.success) throw new Error(reason.data.error);
+    throw new Error(`HTTP ${response.status}: ${text}`);
+  }
   return response.json();
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 
 export function shellQuote(value: string): string {
@@ -66,7 +80,10 @@ export function safeRuntimeSlug(value: string | null): string | undefined {
 // ─── Hash-based routing ──────────────────────────────────────────────────────
 
 export function parseRoute(hash: string): Route {
-  const path = hash.replace(/^#/, "") || "/";
+  const [path = "/", query = ""] = (hash.replace(/^#/, "") || "/").split("?");
+  const token = new URLSearchParams(query).get("token") ?? "";
+  if (path === accountPagePaths.resetPassword) return { page: "reset-password", token };
+  if (path === accountPagePaths.verifyEmail) return { page: "verify-email", token };
   if (path === "/" || path === "") return { page: "home" };
   if (path === "/runtimes") return { page: "runtimes" };
   if (path === "/runtimes/new") return { page: "runtime-create" };
@@ -89,6 +106,8 @@ export function routeToHash(route: Route): string {
     case "github": return "#/github";
     case "account": return "#/account";
     case "settings": return "#/settings";
+    case "reset-password": return `#${accountPagePaths.resetPassword}?${new URLSearchParams({ token: route.token }).toString()}`;
+    case "verify-email": return `#${accountPagePaths.verifyEmail}?${new URLSearchParams({ token: route.token }).toString()}`;
   }
 }
 

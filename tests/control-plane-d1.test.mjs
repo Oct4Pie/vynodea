@@ -105,13 +105,206 @@ test("scheduled maintenance prunes unused OAuth clients and expired grants", asy
   assert.equal((await refresh(env, live.clientId, live.refresh_token)).status, 200, "clients with live grants keep working");
 });
 
+const PASSWORD = "correct-horse-battery-staple-42";
+
+test("password signups must verify their email before reserving runtimes or minting connector tokens", async () => {
+  const { env, db, email } = await emailEnv();
+  const cookie = await signup(env, "new@example.com");
+
+  assert.equal(email.sent.length, 1);
+  const [message] = email.sent;
+  assert.equal(message.to, "new@example.com");
+  assert.deepEqual(message.from, { email: "noreply@vynodea.dev", name: "Vynodea" });
+  assert.match(message.subject, /Verify/);
+  assert.ok(message.html.includes("href="));
+  const token = tokenFromEmail(message, "/verify-email");
+  const stored = db.prepare("select token_hash, purpose, expires_at, created_at from email_tokens").all();
+  assert.equal(stored.length, 1);
+  assert.equal(stored[0].token_hash, sha256Hex(token), "only the hash is stored");
+  assert.equal(stored[0].purpose, "email_verification");
+  assert.equal(Date.parse(stored[0].expires_at) - Date.parse(stored[0].created_at), 24 * 60 * 60 * 1000);
+
+  const status = await me(env, cookie);
+  assert.equal(status.emailEnabled, true);
+  assert.equal(status.user.emailVerified, false);
+
+  const blocked = await call(env, "/api/runtimes", postJson(cookie, { slug: "unverified" }));
+  assert.equal(blocked.status, 403);
+  assert.match((await blocked.json()).error, /Verify your email/);
+
+  db.prepare("update password_credentials set email_verified_at = created_at").run();
+  const runtime = await createRuntime(env, cookie, "half-verified");
+  db.prepare("update password_credentials set email_verified_at = null").run();
+  assert.equal((await call(env, `/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } })).status, 403);
+  assert.equal((await call(env, `/api/runtimes/${runtime.id}/rotate-connector-token`, postJson(cookie))).status, 403);
+
+  assert.equal((await call(env, "/api/auth/email/resend", postJson(cookie))).status, 429, "resend has a cooldown");
+  db.prepare("update email_tokens set created_at = ?").run(new Date(Date.now() - 2 * 60_000).toISOString());
+  assert.equal((await call(env, "/api/auth/email/resend", postJson(cookie))).status, 200);
+  assert.equal(email.sent.length, 2);
+  const resentToken = tokenFromEmail(email.sent[1], "/verify-email");
+
+  assert.equal((await call(env, "/api/auth/email/verify", postJson("", { token: "x".repeat(43) }))).status, 400);
+  assert.equal((await call(env, "/api/auth/email/verify", postJson("", { token: resentToken }))).status, 200);
+  assert.equal((await me(env, cookie)).user.emailVerified, true);
+  assert.equal((await call(env, "/api/auth/email/verify", postJson("", { token: resentToken }))).status, 400, "verification tokens are single use");
+  assert.equal((await call(env, "/api/auth/email/verify", postJson("", { token }))).status, 400, "older tokens are invalidated");
+  assert.equal((await call(env, `/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } })).status, 200);
+  assert.equal((await call(env, "/api/auth/email/resend", postJson(cookie))).status, 400);
+});
+
+test("verification tokens expire after 24 hours", async () => {
+  const { env, db, email } = await emailEnv();
+  await signup(env, "late@example.com");
+  const token = tokenFromEmail(email.sent[0], "/verify-email");
+  db.prepare("update email_tokens set expires_at = ?").run(new Date(Date.now() - 1000).toISOString());
+  assert.equal((await call(env, "/api/auth/email/verify", postJson("", { token }))).status, 400);
+});
+
+test("non-password users are not gated by email verification", async () => {
+  const email = fakeEmail();
+  const { env } = await createEnv({ EMAIL: email, EMAIL_FROM: "noreply@vynodea.dev" });
+  const cookie = await mockLogin(env, "Oauth Person");
+  assert.equal((await me(env, cookie)).user.emailVerified, true);
+  await createRuntime(env, cookie, "oauth-person");
+  assert.equal(email.sent.length, 0);
+});
+
+test("password reset is uniform, single use, expiring, and revokes sessions", async () => {
+  const { env, db, email } = await emailEnv();
+  const cookie = await signup(env, "reset@example.com");
+  const otherCookie = (await login(env, "reset@example.com", PASSWORD)).headers.get("set-cookie").split(";")[0];
+  email.sent.length = 0;
+
+  const unknown = await call(env, "/api/auth/password-reset/request", postJson("", { email: "nobody@example.com" }));
+  const known = await call(env, "/api/auth/password-reset/request", postJson("", { email: "Reset@Example.com" }));
+  assert.equal(unknown.status, 200);
+  assert.equal(known.status, 200);
+  assert.deepEqual(await unknown.json(), await known.json());
+  assert.equal(email.sent.length, 1);
+  assert.equal(email.sent[0].to, "reset@example.com");
+  const token = tokenFromEmail(email.sent[0], "/reset-password");
+  const row = db.prepare("select token_hash, created_at, expires_at from email_tokens where purpose = 'password_reset'").get();
+  assert.equal(row.token_hash, sha256Hex(token));
+  assert.equal(Date.parse(row.expires_at) - Date.parse(row.created_at), 30 * 60_000);
+
+  await call(env, "/api/auth/password-reset/request", postJson("", { email: "reset@example.com" }));
+  assert.equal(email.sent.length, 1, "repeat requests inside the cooldown do not send more mail");
+
+  const weak = await call(env, "/api/auth/password-reset/complete", postJson("", { token, password: "short" }));
+  assert.equal(weak.status, 400);
+  const newPassword = "a-different-long-passphrase-77";
+  const done = await call(env, "/api/auth/password-reset/complete", postJson("", { token, password: newPassword }));
+  assert.equal(done.status, 200, await done.clone().text());
+  assert.match(done.headers.get("set-cookie"), /Max-Age=0/);
+  assert.equal((await me(env, cookie)).authenticated, false, "existing sessions are revoked");
+  assert.equal((await me(env, otherCookie)).authenticated, false);
+  assert.equal(db.prepare("select count(*) as n from sessions").get().n, 0);
+
+  const reuse = await call(env, "/api/auth/password-reset/complete", postJson("", { token, password: "yet-another-long-passphrase-88" }));
+  assert.equal(reuse.status, 400, "reset tokens are single use");
+  assert.equal((await login(env, "reset@example.com", PASSWORD)).status, 400);
+  assert.equal((await login(env, "reset@example.com", newPassword)).status, 200);
+
+  env.TEST_CLIENT_IP = `${env.TEST_CLIENT_IP}-b`;
+  db.prepare("update email_tokens set created_at = ?").run(new Date(Date.now() - 2 * 60_000).toISOString());
+  await call(env, "/api/auth/password-reset/request", postJson("", { email: "reset@example.com" }));
+  assert.equal(email.sent.length, 2);
+  const expiring = tokenFromEmail(email.sent[1], "/reset-password");
+  db.prepare("update email_tokens set expires_at = ? where token_hash = ?").run(new Date(Date.now() - 1000).toISOString(), sha256Hex(expiring));
+  const expired = await call(env, "/api/auth/password-reset/complete", postJson("", { token: expiring, password: "expired-token-passphrase-99" }));
+  assert.equal(expired.status, 400);
+  assert.equal((await login(env, "reset@example.com", newPassword)).status, 200);
+});
+
+test("password reset requests are rate limited", async () => {
+  const { env } = await emailEnv();
+  const statuses = [];
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    statuses.push((await call(env, "/api/auth/password-reset/request", postJson("", { email: `r${attempt}@example.com` }))).status);
+  }
+  assert.ok(statuses.slice(0, 10).every((status) => status === 200));
+  assert.equal(statuses.at(-1), 429);
+});
+
+test("without an email binding reset and verification return 503 and are not enforced", async () => {
+  const { env } = await createEnv({ CONTROL_PLANE_AUTH_MODE: "password" });
+  const cookie = await signup(env, "nomail@example.com");
+  assert.equal((await me(env, cookie)).emailEnabled, false);
+  await createRuntime(env, cookie, "nomail");
+  for (const [route, body] of [
+    ["/api/auth/password-reset/request", { email: "nomail@example.com" }],
+    ["/api/auth/password-reset/complete", { token: "x".repeat(43), password: PASSWORD }],
+    ["/api/auth/email/verify", { token: "x".repeat(43) }],
+    ["/api/auth/email/resend", {}]
+  ]) {
+    const response = await call(env, route, postJson(cookie, body));
+    assert.equal(response.status, 503, route);
+    assert.equal((await response.json()).error, "Email is not configured on this server.");
+  }
+});
+
+test("email verification migration grandfathers existing password accounts", async () => {
+  const db = new DatabaseSync(":memory:");
+  const migrations = await migrationFiles();
+  const index = migrations.findIndex((migration) => migration.sql.includes("email_verified_at"));
+  assert.ok(index > 0);
+  for (const migration of migrations.slice(0, index)) db.exec(migration.sql);
+  db.prepare(
+    "insert into password_credentials (user_id, email, password_hash, failed_attempts, password_changed_at, created_at, updated_at) values ('u1', 'old@example.com', 'h', '0', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')"
+  ).run();
+  for (const migration of migrations.slice(index)) db.exec(migration.sql);
+  assert.equal(db.prepare("select email_verified_at from password_credentials where user_id = 'u1'").get().email_verified_at, "2026-01-01T00:00:00.000Z");
+});
+
+function fakeEmail() {
+  return {
+    sent: [],
+    async send(message) {
+      this.sent.push(message);
+      return { messageId: `msg-${this.sent.length}` };
+    }
+  };
+}
+
+async function emailEnv() {
+  const email = fakeEmail();
+  const created = await createEnv({ CONTROL_PLANE_AUTH_MODE: "password", EMAIL: email, EMAIL_FROM: "noreply@vynodea.dev" });
+  return { ...created, email };
+}
+
+async function signup(env, address, password = PASSWORD) {
+  const response = await call(env, "/api/auth/signup", postJson("", { email: address, password }));
+  assert.equal(response.status, 200, await response.clone().text());
+  return response.headers.get("set-cookie").split(";")[0];
+}
+
+function login(env, address, password) {
+  return call(env, "/api/auth/login", postJson("", { email: address, password }));
+}
+
+async function me(env, cookie) {
+  return (await call(env, "/api/auth/me", { headers: { cookie } })).json();
+}
+
+function tokenFromEmail(message, page) {
+  const match = message.text.match(/https:\/\/vynodea\.dev\/#(\/[a-z-]+)\?token=([\w-]+)/);
+  assert.ok(match, `no link in ${message.text}`);
+  assert.equal(match[1], page);
+  return match[2];
+}
+
+async function migrationFiles() {
+  const migrationDir = path.resolve("apps/control-plane/migrations");
+  const names = (await fs.readdir(migrationDir)).filter((name) => name.endsWith(".sql")).sort();
+  return Promise.all(names.map(async (name) => ({ name, sql: await fs.readFile(path.join(migrationDir, name), "utf8") })));
+}
+
 async function createEnv(extra = {}) {
   const db = new DatabaseSync(":memory:");
-  const migrationDir = path.resolve("apps/control-plane/migrations");
-  for (const file of (await fs.readdir(migrationDir)).filter((name) => name.endsWith(".sql")).sort()) {
-    db.exec(await fs.readFile(path.join(migrationDir, file), "utf8"));
-  }
+  for (const migration of await migrationFiles()) db.exec(migration.sql);
   const env = {
+    TEST_CLIENT_IP: `198.51.100.${randomBytes(2).readUInt16BE() % 250}-${randomBytes(4).toString("hex")}`,
     ROOT_DOMAIN: "vynodea.dev",
     RUNTIME_LOCAL_SERVICE: "http://127.0.0.1:3939",
     CONTROL_PLANE_AUTH_MODE: "mock",
@@ -139,7 +332,9 @@ function workerConfig() {
 
 function call(env, url, init = {}) {
   const ctx = { promises: [], waitUntil(promise) { this.promises.push(promise); }, passThroughOnException() {} };
-  return worker.fetch(new Request(new URL(url, "https://vynodea.dev"), init), env, ctx).then(async (response) => {
+  const request = new Request(new URL(url, "https://vynodea.dev"), init);
+  request.headers.set("cf-connecting-ip", env.TEST_CLIENT_IP);
+  return worker.fetch(request, env, ctx).then(async (response) => {
     await Promise.all(ctx.promises);
     return response;
   });

@@ -5,6 +5,7 @@ import { index, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { z } from "zod/v4";
 
 export const runtimeStatusSchema = z.enum(["reserved", "connected", "error", "revoked"]);
+export const emailTokenPurposeSchema = z.enum(["password_reset", "email_verification"]);
 export const runtimeRegistrationActiveSlugIndexName = "runtime_registrations_slug_active_idx";
 export const runtimeConnectorTokensRuntimeIndexName = "runtime_connector_tokens_runtime_idx";
 export const usersProviderIndexName = "users_provider_user_idx";
@@ -14,6 +15,7 @@ export const mcpOAuthClientsClientIndexName = "mcp_oauth_clients_client_idx";
 export const mcpOAuthCodesClientIndexName = "mcp_oauth_codes_client_idx";
 export const mcpOAuthRefreshTokensClientIndexName = "mcp_oauth_refresh_tokens_client_idx";
 export const mcpOAuthRefreshTokensFamilyIndexName = "mcp_oauth_refresh_tokens_family_idx";
+export const emailTokensUserIndexName = "email_tokens_user_idx";
 export const githubAppConnectionsUserIndexName = "github_app_connections_user_idx";
 export const githubAppConnectionsInstallationIndexName = "github_app_connections_installation_idx";
 export const githubAppRepositoriesUserIndexName = "github_app_repositories_user_idx";
@@ -90,9 +92,24 @@ export const passwordCredentials = sqliteTable(
     lockedUntil: text("locked_until"),
     passwordChangedAt: text("password_changed_at").notNull(),
     createdAt: text("created_at").notNull(),
-    updatedAt: text("updated_at").notNull()
+    updatedAt: text("updated_at").notNull(),
+    emailVerifiedAt: text("email_verified_at")
   },
   (table) => [uniqueIndex(passwordCredentialsEmailIndexName).on(table.email)]
+);
+
+export const emailTokens = sqliteTable(
+  "email_tokens",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: text("user_id").notNull(),
+    purpose: text("purpose").$type<z.infer<typeof emailTokenPurposeSchema>>().notNull(),
+    email: text("email").notNull(),
+    createdAt: text("created_at").notNull(),
+    expiresAt: text("expires_at").notNull(),
+    usedAt: text("used_at")
+  },
+  (table) => [index(emailTokensUserIndexName).on(table.userId, table.purpose)]
 );
 
 export const oauthStates = sqliteTable("oauth_states", {
@@ -227,6 +244,7 @@ export type OAuthStateRecord = typeof oauthStates.$inferSelect;
 export type NewOAuthStateRecord = typeof oauthStates.$inferInsert;
 export type PasswordCredentialRecord = typeof passwordCredentials.$inferSelect;
 export type NewPasswordCredentialRecord = typeof passwordCredentials.$inferInsert;
+export type EmailTokenRecord = typeof emailTokens.$inferSelect;
 export type McpOAuthClientRecord = typeof mcpOAuthClients.$inferSelect;
 export type NewMcpOAuthClientRecord = typeof mcpOAuthClients.$inferInsert;
 export type McpOAuthAuthorizationCodeRecord = typeof mcpOAuthAuthorizationCodes.$inferSelect;

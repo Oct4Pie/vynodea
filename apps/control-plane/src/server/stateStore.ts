@@ -8,6 +8,8 @@ import type {
   AuthenticatedSession,
   ControlPlaneSession,
   ControlPlaneUser,
+  EmailToken,
+  EmailTokenPurpose,
   GitHubAppConnection,
   GitHubAppConnectionMode,
   GitHubAppRepository,
@@ -77,7 +79,18 @@ const passwordCredentialSchema: z.ZodType<PasswordCredential> = z.object({
   lockedUntil: z.string().nullable(),
   passwordChangedAt: z.string(),
   createdAt: z.string(),
-  updatedAt: z.string()
+  updatedAt: z.string(),
+  emailVerifiedAt: z.string().nullable().optional()
+}).transform((credential) => ({ ...credential, emailVerifiedAt: credential.emailVerifiedAt === undefined ? credential.createdAt : credential.emailVerifiedAt }));
+
+const emailTokenSchema: z.ZodType<EmailToken> = z.object({
+  tokenHash: z.string(),
+  userId: z.string(),
+  purpose: z.enum(["password_reset", "email_verification"]),
+  email: z.string(),
+  createdAt: z.string(),
+  expiresAt: z.string(),
+  usedAt: z.string().nullable()
 });
 
 const oauthStateSchema: z.ZodType<OAuthState> = z.object({
@@ -167,6 +180,7 @@ const controlPlaneStateSchema: z.ZodType<ControlPlaneState> = z.object({
   sessions: z.array(controlPlaneSessionSchema).default([]),
   oauthStates: z.array(oauthStateSchema).default([]),
   passwordCredentials: z.array(passwordCredentialSchema).default([]),
+  emailTokens: z.array(emailTokenSchema).default([]),
   mcpOAuthClients: z.array(mcpOAuthClientSchema).default([]),
   mcpOAuthAuthorizationCodes: z.array(mcpOAuthAuthorizationCodeSchema).default([]),
   mcpOAuthRefreshTokens: z.array(mcpOAuthRefreshTokenSchema).default([]),
@@ -182,6 +196,7 @@ function freshEmptyState(): ControlPlaneState {
     sessions: [],
     oauthStates: [],
     passwordCredentials: [],
+    emailTokens: [],
     mcpOAuthClients: [],
     mcpOAuthAuthorizationCodes: [],
     mcpOAuthRefreshTokens: [],
@@ -400,6 +415,57 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     if (index === -1) state.passwordCredentials.push(credential);
     else state.passwordCredentials[index] = credential;
     await this.store.write(state);
+  }
+
+  async findPasswordCredentialByUserId(userId: string): Promise<PasswordCredential | undefined> {
+    return (await this.store.read()).passwordCredentials.find((credential) => credential.userId === userId);
+  }
+
+  async deleteSessionsForUser(userId: string): Promise<void> {
+    const state = await this.store.read();
+    state.sessions = state.sessions.filter((session) => session.userId !== userId);
+    await this.store.write(state);
+  }
+
+  async createEmailToken(input: EmailToken): Promise<void> {
+    const state = await this.store.read();
+    state.emailTokens.push(input);
+    await this.store.write(state);
+  }
+
+  async findEmailToken(tokenHash: string): Promise<EmailToken | undefined> {
+    return (await this.store.read()).emailTokens.find((token) => token.tokenHash === tokenHash);
+  }
+
+  async findLatestEmailToken(userId: string, purpose: EmailTokenPurpose): Promise<EmailToken | undefined> {
+    return (await this.store.read()).emailTokens
+      .filter((token) => token.userId === userId && token.purpose === purpose)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  }
+
+  async consumeEmailToken(tokenHash: string, purpose: EmailTokenPurpose, now: string): Promise<EmailToken | undefined> {
+    const state = await this.store.read();
+    const token = state.emailTokens.find((item) => item.tokenHash === tokenHash && item.purpose === purpose && !item.usedAt && item.expiresAt > now);
+    if (!token) return undefined;
+    token.usedAt = now;
+    await this.store.write(state);
+    return token;
+  }
+
+  async invalidateEmailTokens(userId: string, purpose: EmailTokenPurpose, now: string): Promise<void> {
+    const state = await this.store.read();
+    for (const token of state.emailTokens) {
+      if (token.userId === userId && token.purpose === purpose && !token.usedAt) token.usedAt = now;
+    }
+    await this.store.write(state);
+  }
+
+  async pruneEmailTokens(now: string): Promise<number> {
+    const state = await this.store.read();
+    const before = state.emailTokens.length;
+    state.emailTokens = state.emailTokens.filter((token) => token.expiresAt > now);
+    if (state.emailTokens.length !== before) await this.store.write(state);
+    return before - state.emailTokens.length;
   }
 
   async createMcpOAuthClient(input: McpOAuthClient): Promise<void> {

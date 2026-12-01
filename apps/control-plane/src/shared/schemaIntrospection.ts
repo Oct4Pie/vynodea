@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getTableColumns, getTableName } from "drizzle-orm";
 import {
+  emailTokens,
   githubAppConnections,
   githubAppRepositories,
   mcpOAuthAuthorizationCodes,
@@ -20,6 +21,7 @@ type Table =
   | typeof users
   | typeof sessions
   | typeof passwordCredentials
+  | typeof emailTokens
   | typeof oauthStates
   | typeof mcpOAuthClients
   | typeof mcpOAuthAuthorizationCodes
@@ -39,6 +41,7 @@ export function controlPlaneMigrationSignatures(): Record<string, Array<{ name: 
       users,
       sessions,
       passwordCredentials,
+      emailTokens,
       oauthStates,
       mcpOAuthClients,
       mcpOAuthAuthorizationCodes,

@@ -3,6 +3,7 @@ import { createControlPlaneApi } from "./shared/api.js";
 import { DEFAULT_AI_SCOPES, runtimePaths } from "@vynodea/shared";
 import { ControlPlaneAuthService } from "./shared/auth.js";
 import { ControlPlaneService, connectorIsStale, isReservedRuntimeSlug, redactedRuntime, runtimeDomain, runtimeHostnameSuffix, withLiveness } from "./shared/controlPlane.js";
+import type { Mailer } from "./shared/email.js";
 import { ControlPlaneGitHubAppService } from "./shared/githubApp.js";
 import { pruneExpiredState } from "./shared/maintenance.js";
 import { ControlPlaneMcpOAuthService } from "./shared/mcpOAuth.js";
@@ -47,6 +48,8 @@ interface Env {
   VYNODEA_TEST_MODE?: string;
   VYNODEA_TEST_CONNECTOR_TARGETS?: string;
   SKIP_CONNECTOR_HANDSHAKE?: string;
+  EMAIL?: SendEmail;
+  EMAIL_FROM?: string;
 }
 
 // Used only when a rate-limit binding is missing; counts are per isolate.
@@ -72,7 +75,10 @@ export default {
 
     if (isControlPlaneApiPath(url.pathname)) {
       const service = new ControlPlaneService(config, repository);
-      const auth = new ControlPlaneAuthService(config, repository);
+      const auth = new ControlPlaneAuthService(config, repository, {
+        mailer: mailerForEnv(env),
+        defer: (task) => ctx.waitUntil(task)
+      });
       const mcpOAuth = new ControlPlaneMcpOAuthService(config, auth, repository);
       const github = new ControlPlaneGitHubAppService(config, repository);
       const api = createControlPlaneApi({
@@ -101,6 +107,17 @@ export default {
     );
   }
 } satisfies ExportedHandler<Env>;
+
+function mailerForEnv(env: Env): Mailer | undefined {
+  const binding = env.EMAIL;
+  const from = env.EMAIL_FROM;
+  if (!binding || !from) return undefined;
+  return {
+    async send(message) {
+      await binding.send({ from: { email: from, name: "Vynodea" }, to: message.to, subject: message.subject, text: message.text, html: message.html });
+    }
+  };
+}
 
 function rateLimitersForEnv(env: Env): ControlPlaneRateLimiters {
   const bind = (binding: RateLimit | undefined, fallback: RateLimiter): RateLimiter => {

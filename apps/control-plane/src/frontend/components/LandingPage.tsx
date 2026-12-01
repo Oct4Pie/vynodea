@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { ForgotPasswordForm } from "./AccountEmailPages";
 
 function GithubIcon({ className }: { className?: string }) {
   return (
@@ -21,11 +22,12 @@ interface LandingPageProps {
   onGithubLogin?: () => void;
   githubEnabled?: boolean;
   passwordEnabled?: boolean;
+  passwordResetEnabled?: boolean;
   error?: string | null;
 }
 
-export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, passwordEnabled, error }: LandingPageProps) {
-  const [mode, setMode] = useState<"login" | "signup">("login");
+export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, passwordEnabled, passwordResetEnabled, error }: LandingPageProps) {
+  const [mode, setMode] = useState<"login" | "signup" | "forgot">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -171,20 +173,26 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
         <div className="mx-auto max-w-5xl px-4 py-16">
           <div className="mx-auto max-w-md">
             <h2 className="text-center text-2xl font-bold tracking-tight">
-              {mode === "login" ? "Welcome back" : "Create your account"}
+              {mode === "login" ? "Welcome back" : mode === "forgot" ? "Reset your password" : "Create your account"}
             </h2>
             <p className="mt-1 text-center text-sm text-muted-foreground">
-              {mode === "login" ? "Sign in to manage your runtimes." : "Get started with Vynodea in seconds."}
+              {mode === "login" ? "Sign in to manage your runtimes." : mode === "forgot" ? "We will email you a reset link." : "Get started with Vynodea in seconds."}
             </p>
 
-            {githubEnabled && (
+            {mode === "forgot" && (
+              <div className="mt-6">
+                <ForgotPasswordForm onBack={() => setMode("login")} />
+              </div>
+            )}
+
+            {mode !== "forgot" && githubEnabled && (
               <Button className="mt-6 w-full" variant="outline" size="lg" onClick={onGithubLogin}>
                 <GithubIcon className="h-4 w-4" />
                 Continue with GitHub
               </Button>
             )}
 
-            {githubEnabled && passwordEnabled && (
+            {mode !== "forgot" && githubEnabled && passwordEnabled && (
               <div className="relative my-6">
                 <Separator />
                 <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-muted/30 px-2 text-xs text-muted-foreground">
@@ -193,7 +201,7 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
               </div>
             )}
 
-            {passwordEnabled && (
+            {mode !== "forgot" && passwordEnabled && (
               <form onSubmit={handleSubmit} className="space-y-3">
                 {mode === "signup" && (
                   <Input
@@ -223,9 +231,17 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
                 <Button type="submit" className="w-full" size="lg" disabled={submitting}>
                   {submitting ? "Please wait..." : mode === "login" ? "Sign in" : "Create account"}
                 </Button>
+                {mode === "login" && passwordResetEnabled && (
+                  <p className="text-center text-sm">
+                    <button type="button" className="text-muted-foreground underline-offset-4 hover:underline" onClick={() => setMode("forgot")}>
+                      Forgot password?
+                    </button>
+                  </p>
+                )}
               </form>
             )}
 
+            {mode !== "forgot" && (
             <p className="mt-4 text-center text-sm text-muted-foreground">
               {mode === "login" ? (
                 <>
@@ -243,6 +259,7 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
                 </>
               )}
             </p>
+            )}
           </div>
         </div>
       </section>

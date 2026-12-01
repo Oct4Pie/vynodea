@@ -35,7 +35,9 @@ export type Route =
   | { page: "runtime-create" }
   | { page: "github" }
   | { page: "account" }
-  | { page: "settings" };
+  | { page: "settings" }
+  | { page: "reset-password"; token: string }
+  | { page: "verify-email"; token: string };
 
 export interface PendingOAuthRequest {
   returnTo: string;

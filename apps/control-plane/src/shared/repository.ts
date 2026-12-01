@@ -3,6 +3,8 @@ import type {
   AuthenticatedSession,
   ControlPlaneSession,
   ControlPlaneUser,
+  EmailToken,
+  EmailTokenPurpose,
   GitHubAppConnection,
   GitHubAppConnectionMode,
   GitHubAppRepository,
@@ -59,6 +61,15 @@ export interface AuthRepository {
   findPasswordCredentialByEmail(email: string): Promise<PasswordCredential | undefined>;
   createPasswordCredential(user: ControlPlaneUser, credential: PasswordCredential): Promise<void>;
   updatePasswordCredential(credential: PasswordCredential): Promise<void>;
+  findPasswordCredentialByUserId(userId: string): Promise<PasswordCredential | undefined>;
+  deleteSessionsForUser(userId: string): Promise<void>;
+  createEmailToken(input: EmailToken): Promise<void>;
+  findEmailToken(tokenHash: string): Promise<EmailToken | undefined>;
+  findLatestEmailToken(userId: string, purpose: EmailTokenPurpose): Promise<EmailToken | undefined>;
+  // Marks the token used only if it is unused and unexpired; returns undefined otherwise.
+  consumeEmailToken(tokenHash: string, purpose: EmailTokenPurpose, now: string): Promise<EmailToken | undefined>;
+  invalidateEmailTokens(userId: string, purpose: EmailTokenPurpose, now: string): Promise<void>;
+  pruneEmailTokens(now: string): Promise<number>;
 }
 
 export interface McpOAuthRepository {

@@ -1,8 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
+import { accountPageUrl } from "@vynodea/shared";
 import { z } from "zod/v4";
 import { HttpError, badRequest } from "./controlPlane.js";
+import { passwordResetEmail, verificationEmail, type Mailer, type OutgoingEmail } from "./email.js";
 import type { AuthRepository } from "./repository.js";
-import type { AuthenticatedSession, AuthenticatedUser, ControlPlaneAuthMethods, ControlPlaneAuthMode, ControlPlaneRuntimeConfig, ControlPlaneSession, ControlPlaneUser, OAuthState, PasswordCredential } from "./types.js";
+import type {
+  AuthenticatedSession,
+  AuthenticatedUser,
+  AuthStatus,
+  ControlPlaneAuthMethods,
+  ControlPlaneAuthMode,
+  ControlPlaneRuntimeConfig,
+  ControlPlaneSession,
+  ControlPlaneUser,
+  EmailTokenPurpose,
+  OAuthState,
+  PasswordCredential
+} from "./types.js";
+
+export interface AuthServiceOptions {
+  mailer?: Mailer;
+  // Runs work after the response is sent (ctx.waitUntil on Workers). Awaited inline when absent.
+  defer?(task: Promise<unknown>): void;
+}
+
+const PASSWORD_RESET_TTL_MS = 30 * 60_000;
+const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60_000;
+const EMAIL_COOLDOWN_MS = 60_000;
 
 interface GitHubTokenResponse {
   access_token?: string;
@@ -49,17 +73,127 @@ const gitHubEmailsResponseSchema = z.array(gitHubEmailResponseSchema);
 export class ControlPlaneAuthService {
   constructor(
     private readonly config: ControlPlaneRuntimeConfig,
-    private readonly repository: AuthRepository
+    private readonly repository: AuthRepository,
+    private readonly options: AuthServiceOptions = {}
   ) {}
 
-  async status(request: Request): Promise<{ authenticated: boolean; authMode: ControlPlaneRuntimeConfig["auth"]["mode"]; authMethods: ControlPlaneAuthMethods; user?: AuthenticatedUser }> {
+  async status(request: Request): Promise<AuthStatus> {
     const session = await this.authenticate(request);
+    const credential = session ? await this.repository.findPasswordCredentialByUserId(session.user.id) : undefined;
     return {
       authenticated: Boolean(session),
       authMode: this.config.auth.mode,
       authMethods: authMethodsForConfig(this.config),
-      user: session?.user
+      emailEnabled: Boolean(this.options.mailer),
+      user: session ? { ...session.user, emailVerified: !credential || Boolean(credential.emailVerifiedAt) } : undefined
     };
+  }
+
+  // Unverified password accounts can sign in but not reserve runtimes or mint connector tokens.
+  async requireVerifiedUser(request: Request): Promise<AuthenticatedUser> {
+    const user = await this.requireUser(request);
+    if (!this.options.mailer) return user;
+    const credential = await this.repository.findPasswordCredentialByUserId(user.id);
+    if (credential && !credential.emailVerifiedAt) throw new HttpError(403, "Verify your email address first. You can resend the link from Account.");
+    return user;
+  }
+
+  async requestPasswordReset(input: { email: string }): Promise<void> {
+    const mailer = this.requireMailer();
+    if (!supportsPasswordAuth(this.config.auth.mode)) throw new HttpError(404, "Password login is not enabled.");
+    const email = normalizeEmail(input.email);
+    await this.runDeferred(async () => {
+      const credential = await this.repository.findPasswordCredentialByEmail(email);
+      if (!credential || (await this.inCooldown(credential.userId, "password_reset"))) return;
+      const token = await this.createEmailToken(credential, "password_reset", PASSWORD_RESET_TTL_MS);
+      await sendEmail(mailer, passwordResetEmail(credential.email, accountPageUrl(this.config.publicBaseUrl, "resetPassword", token)));
+    });
+  }
+
+  async completePasswordReset(input: { token: string; password: string }): Promise<void> {
+    this.requireMailer();
+    const invalid = () => badRequest("This reset link is invalid or has expired.");
+    const now = new Date().toISOString();
+    const tokenHash = await sha256(input.token);
+    const pending = await this.repository.findEmailToken(tokenHash);
+    if (!pending || pending.purpose !== "password_reset" || pending.usedAt || pending.expiresAt <= now) throw invalid();
+    const credential = await this.repository.findPasswordCredentialByUserId(pending.userId);
+    if (!credential || credential.email !== pending.email) throw invalid();
+    const passwordCheck = validatePassword({ password: input.password, email: credential.email, serviceName: "vynodea" });
+    if (!passwordCheck.ok) throw badRequest(passwordCheck.reason);
+    const passwordHash = await hashPassword(input.password);
+    if (!(await this.repository.consumeEmailToken(tokenHash, "password_reset", now))) throw invalid();
+    await this.repository.updatePasswordCredential({
+      ...credential,
+      passwordHash,
+      failedAttempts: "0",
+      lockedUntil: null,
+      passwordChangedAt: now,
+      emailVerifiedAt: credential.emailVerifiedAt ?? now,
+      updatedAt: now
+    });
+    await this.repository.invalidateEmailTokens(credential.userId, "password_reset", now);
+    await this.repository.deleteSessionsForUser(credential.userId);
+  }
+
+  async verifyEmail(input: { token: string }): Promise<void> {
+    this.requireMailer();
+    const now = new Date().toISOString();
+    const token = await this.repository.consumeEmailToken(await sha256(input.token), "email_verification", now);
+    const credential = token ? await this.repository.findPasswordCredentialByUserId(token.userId) : undefined;
+    if (!token || !credential || credential.email !== token.email) throw badRequest("This verification link is invalid or has expired.");
+    if (!credential.emailVerifiedAt) await this.repository.updatePasswordCredential({ ...credential, emailVerifiedAt: now, updatedAt: now });
+    await this.repository.invalidateEmailTokens(credential.userId, "email_verification", now);
+  }
+
+  async resendVerification(userId: string): Promise<void> {
+    const mailer = this.requireMailer();
+    const credential = await this.repository.findPasswordCredentialByUserId(userId);
+    if (!credential || credential.emailVerifiedAt) throw badRequest("Your email address is already verified.");
+    if (await this.inCooldown(userId, "email_verification")) throw new HttpError(429, "Wait a minute before requesting another email.");
+    await this.sendVerification(mailer, credential);
+  }
+
+  expiredSessionCookie(): string {
+    return expiredCookie(this.config.auth.sessionCookieName, this.config.auth.sessionCookieDomain);
+  }
+
+  private requireMailer(): Mailer {
+    if (!this.options.mailer) throw new HttpError(503, "Email is not configured on this server.");
+    return this.options.mailer;
+  }
+
+  private async runDeferred(task: () => Promise<void>): Promise<void> {
+    const work = task().catch((error: unknown) => {
+      console.warn("[control-plane] email_task_failed", error instanceof Error ? error.message : String(error));
+    });
+    if (this.options.defer) this.options.defer(work);
+    else await work;
+  }
+
+  private async inCooldown(userId: string, purpose: EmailTokenPurpose): Promise<boolean> {
+    const latest = await this.repository.findLatestEmailToken(userId, purpose);
+    return Boolean(latest && Date.now() - Date.parse(latest.createdAt) < EMAIL_COOLDOWN_MS);
+  }
+
+  private async createEmailToken(credential: PasswordCredential, purpose: EmailTokenPurpose, ttlMs: number): Promise<string> {
+    const token = randomToken();
+    const now = new Date();
+    await this.repository.createEmailToken({
+      tokenHash: await sha256(token),
+      userId: credential.userId,
+      purpose,
+      email: credential.email,
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + ttlMs).toISOString(),
+      usedAt: null
+    });
+    return token;
+  }
+
+  private async sendVerification(mailer: Mailer, credential: PasswordCredential): Promise<void> {
+    const token = await this.createEmailToken(credential, "email_verification", EMAIL_VERIFICATION_TTL_MS);
+    await sendEmail(mailer, verificationEmail(credential.email, accountPageUrl(this.config.publicBaseUrl, "verifyEmail", token)));
   }
 
   async passwordSignup(input: { email: string; password: string; name?: string }): Promise<Response> {
@@ -79,7 +213,7 @@ export class ControlPlaneAuthService {
       createdAt: now,
       updatedAt: now
     };
-    await this.repository.createPasswordCredential(user, {
+    const credential: PasswordCredential = {
       userId: user.id,
       email,
       passwordHash: await hashPassword(input.password),
@@ -87,8 +221,12 @@ export class ControlPlaneAuthService {
       lockedUntil: null,
       passwordChangedAt: now,
       createdAt: now,
-      updatedAt: now
-    });
+      updatedAt: now,
+      emailVerifiedAt: null
+    };
+    await this.repository.createPasswordCredential(user, credential);
+    const mailer = this.options.mailer;
+    if (mailer) await this.runDeferred(() => this.sendVerification(mailer, credential));
     return new Response(JSON.stringify({ user: publicUser(user) }), {
       headers: {
         "content-type": "application/json",
@@ -292,6 +430,16 @@ export class ControlPlaneAuthService {
 
   private sessionTokenFromRequest(request: Request): string | undefined {
     return parseCookie(request.headers.get("cookie") ?? "")[this.config.auth.sessionCookieName];
+  }
+}
+
+async function sendEmail(mailer: Mailer, message: OutgoingEmail): Promise<void> {
+  try {
+    await mailer.send(message);
+  } catch (error) {
+    const code = typeof error === "object" && error && "code" in error ? String(error.code) : undefined;
+    console.warn("[control-plane] email_send_failed", JSON.stringify({ code, message: error instanceof Error ? error.message : String(error) }));
+    throw new HttpError(502, "Could not send email. Try again later.");
   }
 }
 

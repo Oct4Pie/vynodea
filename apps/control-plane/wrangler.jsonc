@@ -26,8 +26,15 @@
     "CONTROL_PLANE_AUTH_MODE": "password",
     "CENTRAL_OAUTH_ISSUER": "https://vynodea.dev",
     "VYNODEA_GITHUB_APP_ID": "3708990",
-    "VYNODEA_GITHUB_APP_SLUG": "vynodea"
+    "VYNODEA_GITHUB_APP_SLUG": "vynodea",
+    "EMAIL_FROM": "noreply@vynodea.dev"
   },
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "allowed_sender_addresses": ["noreply@vynodea.dev"]
+    }
+  ],
   "d1_databases": [
     {
       "binding": "DB",

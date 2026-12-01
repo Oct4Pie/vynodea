@@ -4,6 +4,7 @@ import { z } from "zod/v4";
 import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
 import {
+  accountRoutes,
   connectorRoutes,
   ContractRequestError,
   controlPlaneBrowserPaths,
@@ -43,7 +44,9 @@ const jsonStatusSchema = z.union([
   z.literal(409),
   z.literal(413),
   z.literal(429),
-  z.literal(500)
+  z.literal(500),
+  z.literal(502),
+  z.literal(503)
 ]);
 
 const mockLoginSchema = z.object({ name: z.string().max(120).optional() });
@@ -145,7 +148,8 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
           authenticated: true,
           authMode,
           authMethods: { password: false, github: false, mock: false },
-          user: anonymousUser(deps)
+          emailEnabled: false,
+          user: { ...anonymousUser(deps), emailVerified: true }
         });
       }
       return c.json(await deps.auth.status(c.req.raw));
@@ -177,6 +181,32 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       await enforceRateLimit(limits.auth, clientIp(c));
       const body = c.req.valid("json");
       return deps.auth.passwordLogin({ email: body.email, password: body.password });
+    })
+    .post(accountRoutes.passwordResetRequest.path, async (c) => {
+      if (!deps.auth) throw new HttpError(404, "Password login is not enabled.");
+      await enforceRateLimit(limits.auth, clientIp(c));
+      await deps.auth.requestPasswordReset(await contractBody(c, accountRoutes.passwordResetRequest));
+      return c.json(routeResponse(accountRoutes.passwordResetRequest, { ok: true }));
+    })
+    .post(accountRoutes.passwordResetComplete.path, async (c) => {
+      if (!deps.auth) throw new HttpError(404, "Password login is not enabled.");
+      await enforceRateLimit(limits.auth, clientIp(c));
+      await deps.auth.completePasswordReset(await contractBody(c, accountRoutes.passwordResetComplete));
+      c.header("set-cookie", deps.auth.expiredSessionCookie());
+      return c.json(routeResponse(accountRoutes.passwordResetComplete, { ok: true }));
+    })
+    .post(accountRoutes.verifyEmail.path, async (c) => {
+      if (!deps.auth) throw new HttpError(404, "Password login is not enabled.");
+      await enforceRateLimit(limits.auth, clientIp(c));
+      await deps.auth.verifyEmail(await contractBody(c, accountRoutes.verifyEmail));
+      return c.json(routeResponse(accountRoutes.verifyEmail, { ok: true }));
+    })
+    .post(accountRoutes.resendVerification.path, async (c) => {
+      if (!deps.auth) throw new HttpError(404, "Password login is not enabled.");
+      await enforceRateLimit(limits.auth, clientIp(c));
+      const user = await deps.auth.requireUser(c.req.raw);
+      await deps.auth.resendVerification(user.id);
+      return c.json(routeResponse(accountRoutes.resendVerification, { ok: true }));
     })
     .post("/api/auth/logout", async (c) => (deps.auth ? deps.auth.logout(c.req.raw) : c.json({ ok: true })))
     .get("/api/auth/sessions", async (c) => {
@@ -225,7 +255,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       return c.json(runtimes);
     })
     .post("/api/runtimes", validJson(createRuntimeRequestSchema), async (c) => {
-      const user = await requireUser(c, deps);
+      const user = await requireVerifiedUser(c, deps);
       const runtime = await deps.service.createRuntime({ ...c.req.valid("json"), userId: user.id });
       await deps.afterRuntimeReserved?.(runtime);
       return c.json(redactedRuntime(runtime), 201);
@@ -240,11 +270,11 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       return c.json(redactedRuntime(await deps.service.getRuntime(user.id, c.req.param("id"))));
     })
     .get("/api/runtimes/:id/connection-bundle", async (c) => {
-      const user = await requireUser(c, deps);
+      const user = await requireVerifiedUser(c, deps);
       return c.json(await deps.service.connectionBundle(user.id, c.req.param("id")));
     })
     .post("/api/runtimes/:id/rotate-connector-token", async (c) => {
-      const user = await requireUser(c, deps);
+      const user = await requireVerifiedUser(c, deps);
       return c.json(await deps.service.rotateConnectorToken(user.id, c.req.param("id")));
     })
     .post("/api/runtimes/:id/revoke", async (c) => {
@@ -345,6 +375,11 @@ export type ControlPlaneApi = ReturnType<typeof createControlPlaneApi>;
 async function requireUser(c: Context, deps: ControlPlaneApiDeps): Promise<AuthenticatedUser> {
   if (!deps.auth) return anonymousUser(deps);
   return deps.auth.requireUser(c.req.raw);
+}
+
+async function requireVerifiedUser(c: Context, deps: ControlPlaneApiDeps): Promise<AuthenticatedUser> {
+  if (!deps.auth) return anonymousUser(deps);
+  return deps.auth.requireVerifiedUser(c.req.raw);
 }
 
 function anonymousUser(deps: ControlPlaneApiDeps): AuthenticatedUser {

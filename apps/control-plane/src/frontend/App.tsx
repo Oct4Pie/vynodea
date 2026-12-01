@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { localSetupBodySchema, localSetupRoutes, type LocalSetupBody } from "@vynodea/shared";
+import { accountRoutes, callRoute, localSetupBodySchema, localSetupRoutes, type LocalSetupBody } from "@vynodea/shared";
 import { api } from "./components/shared/api";
 
 import { LandingPage } from "./components/LandingPage";
@@ -11,6 +11,7 @@ import { RuntimeDetail } from "./components/RuntimeDetail";
 import { RuntimeCreate } from "./components/RuntimeCreate";
 import { GitHubPanel } from "./components/GitHubPanel";
 import { AccountPanel } from "./components/AccountPanel";
+import { ResetPasswordPage, VerifyEmailPage } from "./components/AccountEmailPages";
 import { Skeleton } from "@/components/ui/skeleton";
 
 import type {
@@ -345,6 +346,10 @@ function AppInner() {
     await loadSessions();
   }
 
+  async function resendVerification() {
+    await callRoute(window.location.origin, accountRoutes.resendVerification, {});
+  }
+
   async function revokeOAuthClient(clientId: string) {
     await readResponse(await api.api.oauth.clients[":clientId"].revoke.$post({ param: { clientId } }));
     await loadOAuthClients();
@@ -370,6 +375,9 @@ function AppInner() {
 
   // ─── Render ────────────────────────────────────────────────────────────
 
+  if (route.page === "reset-password") return <ResetPasswordPage token={route.token} />;
+  if (route.page === "verify-email") return <VerifyEmailPage token={route.token} />;
+
   if (initLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -389,6 +397,7 @@ function AppInner() {
         onGithubLogin={authMethods.github ? startGithubLogin : undefined}
         githubEnabled={authMethods.github}
         passwordEnabled={authMethods.password}
+        passwordResetEnabled={authMethods.password && auth?.emailEnabled}
         error={authError}
       />
     );
@@ -490,6 +499,8 @@ function AppInner() {
             onRefreshClients={loadOAuthClients}
             sessionsError={sessionsError}
             clientsError={clientsError}
+            emailUnverified={auth!.emailEnabled && auth!.user?.emailVerified === false}
+            onResendVerification={resendVerification}
           />
         );
       case "settings":
