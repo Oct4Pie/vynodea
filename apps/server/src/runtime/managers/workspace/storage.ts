@@ -23,7 +23,7 @@ import {
   snapshotRepoPath,
   snapshotTemplateMetadataPath
 } from "../../snapshots.js";
-import { parseTemplateMetadata, type TemplateMetadata } from "../../templateMetadata.js";
+import { readWorkspaceTemplateMetadata, templateMetadataPath } from "../../templateMetadata.js";
 
 export class WorkspaceStorageManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -49,14 +49,7 @@ export class WorkspaceStorageManager {
     await fs.mkdir(snapshotDir, { recursive: true });
     await fs.cp(workspace.repoPath, snapshotRepoPath(workspace, snapshotId), { recursive: true });
 
-    let templateMetadata: TemplateMetadata | undefined;
-    try {
-      const raw = await fs.readFile(path.join(workspace.repoPath, ".runtime", "template.json"), "utf8");
-      templateMetadata = parseTemplateMetadata(raw);
-    } catch {
-      // Ignored
-    }
-
+    const templateMetadata = await readWorkspaceTemplateMetadata(workspace).catch(() => undefined);
     if (templateMetadata) {
       await fs.writeFile(snapshotTemplateMetadataPath(workspace, snapshotId), JSON.stringify(templateMetadata, null, 2), "utf8");
     }
@@ -117,8 +110,9 @@ export class WorkspaceStorageManager {
     await fs.cp(snapshotRepoPath(workspace, snapshot.id), workspace.repoPath, { recursive: true });
     await this.assertWorkspaceQuota(workspace);
 
-    const templateMetadataTarget = path.join(workspace.rootPath, ".runtime", "template.json");
+    const templateMetadataTarget = templateMetadataPath(workspace.rootPath);
     try {
+      await fs.mkdir(path.dirname(templateMetadataTarget), { recursive: true });
       await fs.copyFile(snapshotTemplateMetadataPath(workspace, snapshot.id), templateMetadataTarget);
     } catch (error) {
       if (hasErrorCode(error, "ENOENT")) {

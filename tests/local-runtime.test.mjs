@@ -454,14 +454,18 @@ test("workspace snapshots capture and restore repo state", async () => {
       assert.equal(snapshot.label, "before-change");
       assert.equal((await controller.snapshots({ workspaceId: workspace.id })).length, 1);
 
+      const metadataPath = path.join(workspace.rootPath, ".runtime", "template.json");
+      const metadata = await fs.readFile(metadataPath, "utf8");
+      await fs.rm(metadataPath);
       await controller.writeFile({ workspaceId: workspace.id, path: "notes.txt", content: "after\n" });
-      await assert.rejects(() => controller.restoreSnapshot({ workspaceId: workspace.id,}), /Approval required/);
+      await assert.rejects(() => controller.restoreSnapshot({ workspaceId: workspace.id }), /Approval required/);
 
       const [approval] = await controller.listApprovals();
       await approve(controller, approval.id);
       const restored = await controller.restoreSnapshot({ workspaceId: workspace.id, approvalId: approval.id });
       assert.equal(restored.snapshot.id, snapshot.id);
       assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "notes.txt", maxBytes: 1000 }), "before\n");
+      assert.deepEqual(JSON.parse(await fs.readFile(metadataPath, "utf8")), JSON.parse(metadata));
     },
     { actor: "agent", approvals: true }
   );

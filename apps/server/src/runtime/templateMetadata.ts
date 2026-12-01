@@ -78,7 +78,7 @@ export function serviceContainerName(workspace: Workspace, serviceName: string):
   return serviceName === "dev" ? workspace.containerName ?? `vynodea_${workspace.id}_dev` : `vynodea_${workspace.id}_${serviceName}`;
 }
 
-function templateMetadataPath(rootPath: string): string {
+export function templateMetadataPath(rootPath: string): string {
   return path.join(rootPath, ".runtime", "template.json");
 }
 
