@@ -145,6 +145,7 @@ const browserClickSchema = z.object({ selector: z.string().optional(), text: z.s
 const browserTypeSchema = z.object({ selector: z.string().min(1), text: z.string().min(1), workspaceId: z.string().optional() });
 const browserCloseSchema = z.object({ workspaceId: z.string().optional() });
 const workspaceIdQuerySchema = z.object({ workspaceId: z.string().optional() });
+const processListQuerySchema = z.object({ workspaceId: z.string().optional(), all: z.enum(["true", "false"]).optional() });
 const workspaceFileQuerySchema = z.object({ path: z.string().optional() });
 const githubWorkspaceSchema = z.object({
   workspaceName: z.string().optional(),
@@ -576,36 +577,36 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await readWorkspaceFiles(controller, c.req.param("id"), c.req.param("*") || ""));
   })
 
-    .get("/processes", async (c) => {
-    const all = c.req.query("all") !== "false";
-    return c.json(await controller.listProcesses({ all }));
+    .get("/processes", zValidator("query", processListQuerySchema), async (c) => {
+    const query = c.req.valid("query");
+    return c.json(await controller.listProcesses(query.workspaceId ? { workspaceId: query.workspaceId } : { all: query.all !== "false" }));
   })
     .post("/processes/cleanup", zValidator("json", processCleanupSchema), async (c) => {
     const body = c.req.valid("json");
     const wsId = body.workspaceId || c.req.query("workspaceId") || "";
     return c.json(await controller.cleanupProcesses({ workspaceId: wsId }));
   })
-    .get("/processes/:id/logs", async (c) => {
-    return c.text(await controller.processLogs({ workspaceId: c.req.query("workspaceId") ?? "", processId: c.req.param("id") }));
+    .get("/processes/:id/logs", zValidator("query", workspaceIdQuerySchema), async (c) => {
+    return c.text(await controller.processLogs({ workspaceId: c.req.valid("query").workspaceId ?? "", processId: c.req.param("id") }));
   })
-    .post("/processes/:id/stop", async (c) => {
-    return c.json(await controller.stopProcess({ workspaceId: c.req.query("workspaceId") ?? "", processId: c.req.param("id") }));
+    .post("/processes/:id/stop", zValidator("query", workspaceIdQuerySchema), async (c) => {
+    return c.json(await controller.stopProcess({ workspaceId: c.req.valid("query").workspaceId ?? "", processId: c.req.param("id") }));
   })
 
-    .get("/services", async (c) => {
-    return c.json(await controller.listServices({ workspaceId: c.req.query("workspaceId") ?? "" }));
+    .get("/services", zValidator("query", workspaceIdQuerySchema), async (c) => {
+    return c.json(await controller.listServices({ workspaceId: c.req.valid("query").workspaceId ?? "" }));
   })
-    .post("/services/:service/start", async (c) => {
-    return c.json(await controller.startService({ workspaceId: c.req.query("workspaceId") ?? "", service: c.req.param("service") }));
+    .post("/services/:service/start", zValidator("query", workspaceIdQuerySchema), async (c) => {
+    return c.json(await controller.startService({ workspaceId: c.req.valid("query").workspaceId ?? "", service: c.req.param("service") }));
   })
-    .post("/services/:service/stop", async (c) => {
-    return c.json(await controller.stopService({ workspaceId: c.req.query("workspaceId") ?? "", service: c.req.param("service") }));
+    .post("/services/:service/stop", zValidator("query", workspaceIdQuerySchema), async (c) => {
+    return c.json(await controller.stopService({ workspaceId: c.req.valid("query").workspaceId ?? "", service: c.req.param("service") }));
   })
-    .post("/services/:service/restart", async (c) => {
-    return c.json(await controller.restartService({ workspaceId: c.req.query("workspaceId") ?? "", service: c.req.param("service") }));
+    .post("/services/:service/restart", zValidator("query", workspaceIdQuerySchema), async (c) => {
+    return c.json(await controller.restartService({ workspaceId: c.req.valid("query").workspaceId ?? "", service: c.req.param("service") }));
   })
-    .get("/services/:service/logs", async (c) => {
-    return c.text(await controller.serviceLogs({ workspaceId: c.req.query("workspaceId") ?? "", service: c.req.param("service") }));
+    .get("/services/:service/logs", zValidator("query", workspaceIdQuerySchema), async (c) => {
+    return c.text(await controller.serviceLogs({ workspaceId: c.req.valid("query").workspaceId ?? "", service: c.req.param("service") }));
   })
 
     .get("/previews", zValidator("query", workspaceIdQuerySchema), async (c) => {

@@ -38,6 +38,11 @@ export type GitBranchResponse = InferResponseType<WorkspaceRoutes["git-branch"][
 export type WorkspaceLogResponse = InferResponseType<WorkspaceRoutes["setup"]["log"]["$get"]>;
 export type DependencyDetection = InferResponseType<WorkspaceRoutes["dependencies"]["$get"]>;
 export type GitHubBranchesResponse = InferResponseType<GithubRepoRoutes["branches"]["$get"]>;
+export type WorkspaceSecret = InferResponseType<WorkspaceRoutes["secrets"]["$get"]>[number];
+export type SetupDoctor = InferResponseType<WorkspaceRoutes["setup"]["doctor"]["$get"]>;
+export type SourceStatus = InferResponseType<WorkspaceRoutes["source-status"]["$get"]>;
+export type GitStash = InferResponseType<WorkspaceRoutes["git-stashes"]["$get"]>[number];
+export type PrDraftDetail = InferResponseType<DashboardRoutes["pr-drafts"][":id"]["$get"]>;
 
 type SuccessBody<R> = R extends ClientResponse<infer T, infer S, infer _F> ? (S extends SuccessStatusCode ? T : never) : never;
 
@@ -47,26 +52,28 @@ export class ApiError extends Error {
   }
 }
 
+async function apiErrorFrom(res: { json: () => Promise<unknown>; status: number }): Promise<ApiError> {
+  let message = `HTTP ${res.status}`;
+  try {
+    const body = await res.json();
+    if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") message = body.error;
+  } catch {
+    // non-JSON error body
+  }
+  if (res.status === 401) window.dispatchEvent(new Event("vynodea:unauthorized"));
+  return new ApiError(message, res.status);
+}
+
 export async function apiJson<R extends ClientResponse<unknown>>(promise: Promise<R>): Promise<SuccessBody<R>> {
   const res = await promise;
-  if (!res.ok) {
-    let message = `HTTP ${res.status}`;
-    try {
-      const body: unknown = await res.json();
-      if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") message = body.error;
-    } catch {
-      // non-JSON error body
-    }
-    if (res.status === 401) window.dispatchEvent(new Event("vynodea:unauthorized"));
-    throw new ApiError(message, res.status);
-  }
+  if (!res.ok) throw await apiErrorFrom(res);
   return res.json() as Promise<SuccessBody<R>>;
 }
 
 export async function apiText(
-  promise: Promise<{ text: () => Promise<string>; ok: boolean; status: number }>
+  promise: Promise<{ text: () => Promise<string>; json: () => Promise<unknown>; ok: boolean; status: number }>
 ): Promise<string> {
   const res = await promise;
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw await apiErrorFrom(res);
   return res.text();
 }

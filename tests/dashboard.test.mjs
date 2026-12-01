@@ -78,14 +78,27 @@ class FakeProvider {
   async startProcess() {
     throw new Error("not used");
   }
+  serviceStatus = "running";
+  serviceCalls = [];
   async listServices() {
-    return [{ name: "dev", image: "fake", role: "dev", status: "running", ports: [] }];
+    return [{ name: "dev", image: "fake", role: "dev", status: this.serviceStatus, ports: [] }];
   }
-  async getServiceLogs() {
-    return "";
+  async getServiceLogs({ service }) {
+    return `${service} log line\n`;
   }
   async applyNetworkPolicy() {}
-  async restartService() {}
+  async startService({ service }) {
+    this.serviceCalls.push(`start:${service}`);
+    this.serviceStatus = "running";
+  }
+  async stopService({ service }) {
+    this.serviceCalls.push(`stop:${service}`);
+    this.serviceStatus = "stopped";
+  }
+  async restartService({ service }) {
+    this.serviceCalls.push(`restart:${service}`);
+    this.serviceStatus = "running";
+  }
   async exposePort() {
     return { host: "127.0.0.1", hostPort: 39000, url: "http://127.0.0.1:39000" };
   }
@@ -279,6 +292,54 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(deletedWorkspace.deletedWorkspaceId, workspace.id);
     const summaryAfterDelete = await dfetch(`${handle.url}/api/summary`).then((response) => response.json());
     assert.equal(summaryAfterDelete.workspaces.length, 0);
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("dashboard service and process controls are scoped to the workspace", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-services-test-"));
+  const port = await freePort();
+  const config = configFor(dataDir, port);
+  const provider = new FakeProvider();
+  const controller = new RuntimeController(config, provider);
+  const workspace = await controller.createWorkspace({ name: "services-test" });
+  const other = await controller.createWorkspace({ name: "services-other" });
+  const logPath = path.join(dataDir, "proc.log");
+  await fs.writeFile(logPath, "process output\n");
+  const state = await controller.store.read();
+  for (const [id, workspaceId] of [["proc_a", workspace.id], ["proc_b", other.id]]) {
+    state.processes.push({ id, workspaceId, cmd: "pnpm dev", cwd: "/workspace/repo", status: "exited", risk: "safe", startedAt: new Date().toISOString(), exitCode: 0, logPath });
+  }
+  await controller.store.write(state);
+
+  const handle = await startSignedDashboard(controller, config, { port });
+  const post = (url) => dfetch(`${handle.url}${url}`, { method: "POST" });
+  try {
+    const query = `workspaceId=${workspace.id}`;
+    const stopped = await post(`/api/services/dev/stop?${query}`).then((response) => response.json());
+    assert.equal(stopped[0].status, "stopped");
+    const started = await post(`/api/services/dev/start?${query}`).then((response) => response.json());
+    assert.equal(started[0].status, "running");
+    const restarted = await post(`/api/services/dev/restart?${query}`).then((response) => response.json());
+    assert.equal(restarted[0].status, "running");
+    assert.deepEqual(provider.serviceCalls, ["stop:dev", "start:dev", "restart:dev"]);
+    const serviceLogs = await dfetch(`${handle.url}/api/services/dev/logs?${query}`).then((response) => response.text());
+    assert.match(serviceLogs, /dev log line/);
+
+    const processes = await dfetch(`${handle.url}/api/processes?${query}`).then((response) => response.json());
+    assert.deepEqual(processes.map((item) => item.id), ["proc_a"]);
+    const allProcesses = await dfetch(`${handle.url}/api/processes`).then((response) => response.json());
+    assert.equal(allProcesses.length, 2);
+    const processLogs = await dfetch(`${handle.url}/api/processes/proc_a/logs?${query}`).then((response) => response.text());
+    assert.match(processLogs, /process output/);
+    const foreignLogs = await dfetch(`${handle.url}/api/processes/proc_b/logs?${query}`);
+    assert.equal(foreignLogs.status, 404);
+    const stoppedProcess = await post(`/api/processes/proc_a/stop?${query}`).then((response) => response.json());
+    assert.equal(stoppedProcess.status, "stopped");
+    const foreignStop = await post(`/api/processes/proc_b/stop?${query}`);
+    assert.equal(foreignStop.status, 404);
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
