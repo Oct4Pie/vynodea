@@ -48,14 +48,27 @@ class FakeProvider {
   async startProcess() {
     throw new Error("not used");
   }
+  serviceStatus = "running";
+  serviceCalls = [];
   async listServices() {
-    return [{ name: "dev", image: "fake", role: "dev", status: "running", ports: [] }];
+    return [{ name: "dev", image: "fake", role: "dev", status: this.serviceStatus, ports: [] }];
   }
-  async getServiceLogs() {
-    return "";
+  async getServiceLogs({ service }) {
+    return `${service} log line\n`;
   }
   async applyNetworkPolicy() {}
-  async restartService() {}
+  async startService({ service }) {
+    this.serviceCalls.push(`start:${service}`);
+    this.serviceStatus = "running";
+  }
+  async stopService({ service }) {
+    this.serviceCalls.push(`stop:${service}`);
+    this.serviceStatus = "stopped";
+  }
+  async restartService({ service }) {
+    this.serviceCalls.push(`restart:${service}`);
+    this.serviceStatus = "running";
+  }
   async exposePort() {
     return { host: "127.0.0.1", hostPort: 39000, url: "http://127.0.0.1:39000" };
   }
@@ -66,7 +79,8 @@ test("dashboard playwright smoke test", async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-smoke-"));
   const port = await freePort();
   const config = configFor(dataDir, port);
-  const controller = new RuntimeController(config, new FakeProvider());
+  const provider = new FakeProvider();
+  const controller = new RuntimeController(config, provider);
 
   // Start the server
   const handle = await startDashboardServer(controller, config, { port });
@@ -142,6 +156,32 @@ test("dashboard playwright smoke test", async (t) => {
     const syncButton = page.getByRole("button", { name: "Sync installed repositories" });
     assert.equal(await syncButton.isDisabled(), true);
     await page.waitForSelector("text=This machine is not connected to Vynodea Remote yet.", { timeout: 10000 });
+
+    // Secrets: set, list by name only, delete through the confirm dialog.
+    await page.goto(`${handle.url}/#workspace-detail/${workspace.id}`);
+    await page.getByRole("button", { name: "Secrets" }).click();
+    await page.getByLabel("Secret name").fill("API_TOKEN");
+    await page.getByLabel("Secret value").fill("smoke-secret-value");
+    await page.getByRole("button", { name: "Save secret" }).click();
+    const deleteSecret = page.getByRole("button", { name: "Delete API_TOKEN" });
+    await deleteSecret.waitFor({ timeout: 10000 });
+    assert.equal(await page.getByLabel("Secret value").inputValue(), "");
+    assert.doesNotMatch(await page.content(), /smoke-secret-value/);
+    await deleteSecret.click();
+    await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+    await page.getByText("No secrets.").waitFor({ timeout: 10000 });
+
+    // Service controls and logs.
+    await page.getByRole("button", { name: "Services", exact: true }).click();
+    const devService = page.getByTestId("service-dev");
+    await devService.getByRole("button", { name: "Restart" }).click();
+    await page.getByText("Restarted dev").waitFor({ timeout: 10000 });
+    await devService.getByRole("button", { name: "Logs" }).click();
+    await devService.getByText("dev log line").waitFor({ timeout: 10000 });
+    await devService.getByRole("button", { name: "Stop" }).click();
+    await page.getByText("Stopped dev").waitFor({ timeout: 10000 });
+    await devService.getByRole("button", { name: "Start", exact: true }).waitFor({ timeout: 10000 });
+    assert.deepEqual(provider.serviceCalls, ["restart:dev", "stop:dev"]);
 
     // Assert no browser console/runtime errors occurred
     if (consoleErrors.length > 0) {
