@@ -7,11 +7,14 @@ import { CLIENT_IP_HEADER, createControlPlaneApi } from "../shared/api.js";
 import { memoryRateLimiters, type ControlPlaneRateLimiters } from "../shared/rateLimit.js";
 import { ControlPlaneAuthService } from "../shared/auth.js";
 import { ControlPlaneGitHubAppService } from "../shared/githubApp.js";
+import { pruneExpiredState, throttled } from "../shared/maintenance.js";
 import { ControlPlaneMcpOAuthService } from "../shared/mcpOAuth.js";
 import { ControlPlaneService, HttpError } from "./controlPlane.js";
 import { loadControlPlaneConfig } from "./config.js";
 import { JsonRuntimeRepository } from "./stateStore.js";
 import type { ControlPlaneConfig } from "./types.js";
+
+const PRUNE_INTERVAL_MS = 60 * 60 * 1000;
 
 export interface ControlPlaneServerHandle {
   url: string;
@@ -31,7 +34,8 @@ export async function startControlPlaneServer(input: { config?: ControlPlaneConf
     github,
     mcpOAuth,
     rateLimiters: input.rateLimiters ?? memoryRateLimiters(),
-    anonymousUserId: config.defaultUserId ?? "local-dev-user"
+    anonymousUserId: config.defaultUserId ?? "local-dev-user",
+    afterOAuthClientRegistered: throttled(PRUNE_INTERVAL_MS, () => pruneExpiredState(repository))
   });
   const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../client");
 

@@ -32,6 +32,7 @@ interface ControlPlaneApiDeps {
   anonymousUserId?: string;
   afterRuntimeReserved?(runtime: RuntimeRegistration): void | Promise<void>;
   afterConnectorTargetUpdated?(runtime: RuntimeRegistration): void | Promise<void>;
+  afterOAuthClientRegistered?(): void | Promise<void>;
 }
 
 const jsonStatusSchema = z.union([
@@ -115,7 +116,9 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     .post(oauthPaths.register, async (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");
       await enforceRateLimit(limits.oauthRegister, clientIp(c));
-      return deps.mcpOAuth.register(c.req.raw);
+      const response = await deps.mcpOAuth.register(c.req.raw);
+      await deps.afterOAuthClientRegistered?.();
+      return response;
     })
     .get(oauthPaths.authorize, async (c) => {
       if (!deps.mcpOAuth) throw new HttpError(404, "Central MCP OAuth is not enabled.");

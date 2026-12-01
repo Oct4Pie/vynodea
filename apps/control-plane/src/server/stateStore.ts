@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod/v4";
 import { publicUser } from "../shared/auth.js";
-import type { AuthRepository, GitHubConnectionRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
+import type { AuthRepository, GitHubConnectionRepository, McpOAuthPruneResult, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
 import type {
   AuthenticatedSession,
   ControlPlaneSession,
@@ -467,6 +467,26 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
       if (token.familyId === familyId && !token.revokedAt) token.revokedAt = now;
     }
     await this.store.write(state);
+  }
+
+  async pruneMcpOAuthState(input: { now: string; unusedClientCreatedBefore: string }): Promise<McpOAuthPruneResult> {
+    const state = await this.store.read();
+    const before = {
+      clients: state.mcpOAuthClients.length,
+      codes: state.mcpOAuthAuthorizationCodes.length,
+      refreshTokens: state.mcpOAuthRefreshTokens.length
+    };
+    state.mcpOAuthAuthorizationCodes = state.mcpOAuthAuthorizationCodes.filter((code) => code.expiresAt > input.now);
+    state.mcpOAuthRefreshTokens = state.mcpOAuthRefreshTokens.filter((token) => token.expiresAt > input.now);
+    const inUse = new Set([...state.mcpOAuthAuthorizationCodes, ...state.mcpOAuthRefreshTokens].map((item) => item.clientId));
+    state.mcpOAuthClients = state.mcpOAuthClients.filter((client) => inUse.has(client.clientId) || client.createdAt >= input.unusedClientCreatedBefore);
+    const result = {
+      clients: before.clients - state.mcpOAuthClients.length,
+      codes: before.codes - state.mcpOAuthAuthorizationCodes.length,
+      refreshTokens: before.refreshTokens - state.mcpOAuthRefreshTokens.length
+    };
+    if (result.clients || result.codes || result.refreshTokens) await this.store.write(state);
+    return result;
   }
 
   async listGithubAppConnectionsForUser(userId: string): Promise<GitHubAppConnection[]> {

@@ -70,6 +70,41 @@ test("a refresh token that loses a rotation race revokes its family", async () =
   assert.ok(rows.every((row) => row.revoked_at));
 });
 
+test("scheduled maintenance prunes unused OAuth clients and expired grants", async () => {
+  const { env, db } = await createEnv();
+  const cookie = await mockLogin(env, "Prune User");
+  const runtime = await createRuntime(env, cookie, "prune");
+  const live = await authorize(env, cookie, `${runtime.publicUrl}/mcp`);
+
+  const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+  const past = new Date(Date.now() - 60_000).toISOString();
+  const future = new Date(Date.now() + 60 * 60_000).toISOString();
+  const insertClient = db.prepare("insert into mcp_oauth_clients (id, client_id, client_name, redirect_uris_json, created_at) values (?, ?, 'x', '[]', ?)");
+  insertClient.run("c1", "client_unused_old", old);
+  insertClient.run("c2", "client_unused_new", new Date().toISOString());
+  insertClient.run("c3", "client_pending_code", old);
+  insertClient.run("c4", "client_expired_only", old);
+  const insertCode = db.prepare(
+    "insert into mcp_oauth_authorization_codes (code_hash, client_id, user_id, runtime_id, resource, redirect_uri, scope, code_challenge, code_challenge_method, created_at, expires_at) values (?, ?, 'u', 'r', 'res', 'uri', 's', 'c', 'S256', ?, ?)"
+  );
+  insertCode.run("code_live", "client_pending_code", old, future);
+  insertCode.run("code_expired", "client_expired_only", old, past);
+  db.prepare(
+    "insert into mcp_oauth_refresh_tokens (token_hash, client_id, user_id, runtime_id, resource, scope, created_at, expires_at, revoked_at, family_id) values ('rt_expired', 'client_expired_only', 'u', 'r', 'res', 's', ?, ?, ?, 'f')"
+  ).run(old, past, past);
+  db.prepare("update mcp_oauth_clients set created_at = ? where client_id = ?").run(old, live.clientId);
+
+  const ctx = { promises: [], waitUntil(promise) { this.promises.push(promise); } };
+  await worker.scheduled({ cron: "17 * * * *", scheduledTime: Date.now() }, env, ctx);
+  await Promise.all(ctx.promises);
+
+  const clients = db.prepare("select client_id from mcp_oauth_clients").all().map((row) => row.client_id).sort();
+  assert.deepEqual(clients, [live.clientId, "client_pending_code", "client_unused_new"].sort());
+  assert.deepEqual(db.prepare("select code_hash from mcp_oauth_authorization_codes").all().map((row) => row.code_hash), ["code_live"]);
+  assert.equal(db.prepare("select count(*) as n from mcp_oauth_refresh_tokens where token_hash = 'rt_expired'").get().n, 0);
+  assert.equal((await refresh(env, live.clientId, live.refresh_token)).status, 200, "clients with live grants keep working");
+});
+
 async function createEnv(extra = {}) {
   const db = new DatabaseSync(":memory:");
   const migrationDir = path.resolve("apps/control-plane/migrations");

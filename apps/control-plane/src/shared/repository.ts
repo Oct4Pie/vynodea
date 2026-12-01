@@ -23,6 +23,12 @@ export interface OAuthUserInput {
   avatarUrl?: string;
 }
 
+export interface McpOAuthPruneResult {
+  clients: number;
+  codes: number;
+  refreshTokens: number;
+}
+
 export interface RuntimeRepository {
   listRuntimesForUser(userId: string): Promise<RuntimeRegistration[]>;
   countActiveRuntimes(): Promise<number>;
@@ -67,6 +73,7 @@ export interface McpOAuthRepository {
   // Returns false when the token was already revoked, so a racing reuse is detected.
   rotateMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<boolean>;
   revokeMcpOAuthRefreshTokenFamily(familyId: string, now: string): Promise<void>;
+  pruneMcpOAuthState(input: { now: string; unusedClientCreatedBefore: string }): Promise<McpOAuthPruneResult>;
 }
 
 export interface GitHubConnectionRepository {

@@ -4,6 +4,7 @@ import { DEFAULT_AI_SCOPES, runtimePaths } from "@vynodea/shared";
 import { ControlPlaneAuthService } from "./shared/auth.js";
 import { ControlPlaneService, connectorIsStale, isReservedRuntimeSlug, redactedRuntime, runtimeDomain, runtimeHostnameSuffix, withLiveness } from "./shared/controlPlane.js";
 import { ControlPlaneGitHubAppService } from "./shared/githubApp.js";
+import { pruneExpiredState } from "./shared/maintenance.js";
 import { ControlPlaneMcpOAuthService } from "./shared/mcpOAuth.js";
 import { memoryRateLimiters, type ControlPlaneRateLimiters, type RateLimiter } from "./shared/rateLimit.js";
 import { readBodyWithLimit, sanitizeRuntimeResponse, validateClientMessage, runtimeRequestHeaders, securityHeaders, MAX_RUNTIME_REQUEST_BYTES } from "./shared/runtimeProxy.js";
@@ -90,6 +91,14 @@ export default {
       return api.fetch(request);
     }
     return env.ASSETS?.fetch(request) ?? new Response("Vynodea control plane assets are not configured.", { status: 404 });
+  },
+
+  async scheduled(_controller, env, ctx): Promise<void> {
+    ctx.waitUntil(
+      pruneExpiredState(new D1RuntimeRepository(env.DB)).then((result) => {
+        console.log("[control-plane] pruned", JSON.stringify(result));
+      })
+    );
   }
 } satisfies ExportedHandler<Env>;
 

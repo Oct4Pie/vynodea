@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { and, desc, eq, gt, isNull, ne, or } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import type { AuthRepository, GitHubConnectionRepository, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
+import type { AuthRepository, GitHubConnectionRepository, McpOAuthPruneResult, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
 import {
   githubAppConnections,
   githubAppRepositories,
@@ -302,6 +302,21 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
       .update(mcpOAuthRefreshTokens)
       .set({ revokedAt: now })
       .where(and(eq(mcpOAuthRefreshTokens.familyId, familyId), isNull(mcpOAuthRefreshTokens.revokedAt)));
+  }
+
+  async pruneMcpOAuthState(input: { now: string; unusedClientCreatedBefore: string }): Promise<McpOAuthPruneResult> {
+    const codes = await this.db.delete(mcpOAuthAuthorizationCodes).where(lte(mcpOAuthAuthorizationCodes.expiresAt, input.now));
+    const refreshTokens = await this.db.delete(mcpOAuthRefreshTokens).where(lte(mcpOAuthRefreshTokens.expiresAt, input.now));
+    const clients = await this.db
+      .delete(mcpOAuthClients)
+      .where(
+        and(
+          lt(mcpOAuthClients.createdAt, input.unusedClientCreatedBefore),
+          sql`not exists (select 1 from ${mcpOAuthAuthorizationCodes} where ${mcpOAuthAuthorizationCodes}."client_id" = ${mcpOAuthClients}."client_id")`,
+          sql`not exists (select 1 from ${mcpOAuthRefreshTokens} where ${mcpOAuthRefreshTokens}."client_id" = ${mcpOAuthClients}."client_id")`
+        )
+      );
+    return { clients: clients.meta.changes, codes: codes.meta.changes, refreshTokens: refreshTokens.meta.changes };
   }
 
   async listGithubAppConnectionsForUser(userId: string): Promise<GitHubAppConnection[]> {

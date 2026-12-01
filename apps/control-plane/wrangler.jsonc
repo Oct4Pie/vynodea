@@ -48,6 +48,9 @@
     { "name": "CONNECTOR_RATE_LIMITER", "namespace_id": "1004", "simple": { "limit": 10, "period": 60 } },
     { "name": "RUNTIME_MCP_RATE_LIMITER", "namespace_id": "1005", "simple": { "limit": 120, "period": 60 } }
   ],
+  "triggers": {
+    "crons": ["17 * * * *"]
+  },
   "observability": {
     "enabled": true
   }

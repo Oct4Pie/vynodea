@@ -357,6 +357,44 @@ test("central MCP OAuth supports DCR, PKCE authorization code exchange, refresh,
   }
 });
 
+test("local control plane prunes unused OAuth clients when a new client registers", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-prune-"));
+  const port = await freePort();
+  const config = { ...configFor(dataDir, port), auth: { ...configFor(dataDir, port).auth, mode: "mock" } };
+  const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+  const repository = new JsonRuntimeRepository(config.statePath);
+  await repository.createMcpOAuthClient({ id: "c1", clientId: "client_stale", clientName: "stale", redirectUrisJson: "[]", createdAt: old });
+  await repository.createMcpOAuthClient({ id: "c2", clientId: "client_in_use", clientName: "in use", redirectUrisJson: "[]", createdAt: old });
+  await repository.createMcpOAuthRefreshToken({
+    tokenHash: "rt_live",
+    clientId: "client_in_use",
+    userId: "u",
+    runtimeId: "r",
+    resource: "res",
+    scope: "s",
+    createdAt: old,
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    revokedAt: null,
+    familyId: "f"
+  });
+  const handle = await startControlPlaneServer({ config });
+  try {
+    const registered = await fetch(`${handle.url}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "new", redirect_uris: ["http://127.0.0.1/callback"] })
+    });
+    assert.equal(registered.status, 201);
+    const { client_id: clientId } = await registered.json();
+    assert.equal(await repository.findMcpOAuthClient("client_stale"), undefined);
+    assert.ok(await repository.findMcpOAuthClient("client_in_use"));
+    assert.ok(await repository.findMcpOAuthClient(clientId));
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("central MCP OAuth uses stable key ids for production JWK secrets", async () => {
   const { privateKey } = await generateKeyPair("RS256", { extractable: true });
   const privateJwk = await exportJWK(privateKey);
