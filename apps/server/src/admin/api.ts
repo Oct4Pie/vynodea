@@ -81,7 +81,7 @@ const updateProfileSchema = z.object({
   deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
   runtimeImage: z.string().optional(),
   networkPolicy: z.enum(["dev", "open", "deps", "offline"]).optional(),
-  runtimeEnv: z.record(z.string()).optional(),
+  runtimeEnv: z.record(z.string(), z.string()).optional(),
   packagePresets: z.array(z.string()).optional(),
   setupPackagePresets: z.array(z.string()).optional(),
   setupPackages: z.array(z.string()).optional(),
@@ -194,7 +194,7 @@ const savedCloudProfileSchema = z.object({
 
 const savedCloudConfigSchema = z.object({
   current: z.string().optional(),
-  profiles: z.record(savedCloudProfileSchema).optional()
+  profiles: z.record(z.string(), savedCloudProfileSchema).optional()
 });
 
 async function loadCloudProfile(config: RuntimeConfig): Promise<AdminCloudProfile | null> {

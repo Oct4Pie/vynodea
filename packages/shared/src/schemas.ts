@@ -51,7 +51,7 @@ export const workspaceProfileUpdateInputSchema = z.object({
   runtimeProvider: runtimeProviderNameSchema.optional(),
   deviceAccessMode: deviceAccessModeSchema.optional(),
   runtimeImage: z.string().optional(),
-  runtimeEnv: z.record(z.string()).optional(),
+  runtimeEnv: z.record(z.string(), z.string()).optional(),
   networkPolicy: workspaceNetworkPolicySchema.optional(),
   setupPackagePresets: z.array(z.string()).optional(),
   setupPackages: z.array(z.string()).optional(),

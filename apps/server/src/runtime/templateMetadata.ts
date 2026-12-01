@@ -32,7 +32,7 @@ const templateServiceMetadataSchema = z.object({
   role: z.enum(["dev", "database", "cache", "worker", "preview"]),
   image: z.string().optional(),
   containerPort: z.number().optional(),
-  env: z.record(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   volumePath: z.string().optional(),
   volumeName: z.string().optional(),
   command: z.array(z.string()).optional(),

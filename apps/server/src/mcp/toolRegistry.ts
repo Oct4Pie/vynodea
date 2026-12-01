@@ -114,9 +114,9 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
   const authorized = requiredScope ? hasScope(authContext.scopes, requiredScope) : false;
   const outputSchema = outputSchemaForTool(name);
   const publicName = publicToolName(name);
-  const toolInputSchema = z.object(inputSchema);
+  const toolInputSchema: z.ZodObject<TSchema> = z.object(inputSchema);
 
-  const registeredTool = server.registerTool(
+  const registeredTool = server.registerTool<z.ZodObject<z.ZodRawShape>, z.ZodObject<TSchema>>(
     publicName,
     {
       title: titleForTool(name),
@@ -129,7 +129,7 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
       const computedRisk = risk(args);
       logger?.info("MCP tool call", { tool: name, risk: computedRisk });
       logger?.verbose("MCP tool args", { tool: name, args });
-      const workspaceId = controller ? mcpSessionWorkspaceId(session, typeof args?.workspaceId === "string" ? args.workspaceId : undefined) : undefined;
+      const workspaceId = controller ? mcpSessionWorkspaceId(session, explicitWorkspaceId(args)) : undefined;
       try {
         const result = await handler(args);
         const normalized = "toolResult" in result ? result : { toolResult: result, auditResult: "success" as const };
@@ -296,9 +296,14 @@ function annotationsForTool(name: string): ToolAnnotations {
   return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
 }
 
+function explicitWorkspaceId(args: unknown): string | undefined {
+  const value: unknown = typeof args === "object" && args !== null ? Reflect.get(args, "workspaceId") : undefined;
+  return typeof value === "string" ? value : undefined;
+}
+
 function outputSchemaForTool(name: string): z.ZodObject<z.ZodRawShape> | undefined {
   const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
-    z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(jsonValueSchema)])
+    z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)])
   );
   const outputObject = <TShape extends z.ZodRawShape>(shape: TShape) => z.object(shape).catchall(jsonValueSchema);
   const commandOutput = outputObject({

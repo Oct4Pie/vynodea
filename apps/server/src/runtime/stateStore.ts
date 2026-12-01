@@ -82,7 +82,7 @@ const workspaceSchema = z.object({
   networkPolicy: workspaceNetworkPolicySchema,
   deviceAccessMode: deviceAccessModeSchema.optional(),
   runtimeImage: z.string().optional(),
-  runtimeEnv: z.record(z.string()).optional(),
+  runtimeEnv: z.record(z.string(), z.string()).optional(),
   containerName: z.string().optional(),
   networkName: z.string().optional(),
   setupScript: z.string().optional(),

@@ -44,9 +44,9 @@
     "node": ">=22"
   },
   "dependencies": {
-    "@vynodea/shared": "workspace:*",
     "@vynodea/server": "workspace:*",
-    "commander": "^14.0.3",
+    "@vynodea/shared": "workspace:*",
+    "commander": "^15.1.0",
     "execa": "^9.6.1"
   }
 }
