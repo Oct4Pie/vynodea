@@ -45,8 +45,8 @@ test("control plane D1 migration is generated from the Drizzle schema shape", as
   for (const [tableName, expectedSignature] of Object.entries(signatures).filter(([tableName]) => tableName !== "runtime_registrations")) {
     const tableMatch = migrationSql.match(new RegExp(`CREATE TABLE [\`"]${tableName}[\`"]\\s*\\(([\\s\\S]*?)\\);`, "i"));
     assert.ok(tableMatch, `${tableName} migration table is missing`);
-    const migratedColumns = tableMatch[1]
-      .split("\n")
+    const addedColumns = [...migrationSql.matchAll(new RegExp(`ALTER TABLE [\`"]${tableName}[\`"] ADD (.+);`, "gi"))].map((match) => match[1]);
+    const migratedColumns = [...tableMatch[1].split("\n"), ...addedColumns]
       .map((line) => line.trim().replace(/,$/, ""))
       .filter(Boolean)
       .map((line) => {
@@ -341,6 +341,16 @@ test("central MCP OAuth supports DCR, PKCE authorization code exchange, refresh,
     });
     assert.ok(refreshed.access_token);
     assert.notEqual(refreshed.refresh_token, token.refresh_token);
+
+    const refresh = (refreshToken) =>
+      fetch(`${handle.url}/oauth/token`, {
+        method: "POST",
+        body: new URLSearchParams({ grant_type: "refresh_token", client_id: registered.client_id, refresh_token: refreshToken })
+      });
+    const next = await refresh(refreshed.refresh_token).then((response) => response.json());
+    assert.ok(next.refresh_token);
+    assert.equal((await refresh(token.refresh_token)).status, 400, "replaying a rotated refresh token fails");
+    assert.equal((await refresh(next.refresh_token)).status, 400, "reuse revokes the newest token in the family");
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });

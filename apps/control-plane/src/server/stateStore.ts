@@ -119,8 +119,9 @@ const mcpOAuthRefreshTokenSchema: z.ZodType<McpOAuthRefreshToken> = z.object({
   scope: z.string(),
   createdAt: z.string(),
   expiresAt: z.string(),
-  revokedAt: z.string().nullable()
-});
+  revokedAt: z.string().nullable(),
+  familyId: z.string().optional()
+}).transform((token) => ({ ...token, familyId: token.familyId ?? token.tokenHash }));
 
 const githubAppConnectionSchema: z.ZodType<GitHubAppConnection> = z.object({
   id: z.string(),
@@ -447,14 +448,24 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     await this.store.write(state);
   }
 
-  async findMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<McpOAuthRefreshToken | undefined> {
-    return (await this.store.read()).mcpOAuthRefreshTokens.find((token) => token.tokenHash === tokenHash && !token.revokedAt && token.expiresAt > now);
+  async findMcpOAuthRefreshTokenByHash(tokenHash: string): Promise<McpOAuthRefreshToken | undefined> {
+    return (await this.store.read()).mcpOAuthRefreshTokens.find((token) => token.tokenHash === tokenHash);
   }
 
-  async revokeMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<void> {
+  async rotateMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<boolean> {
     const state = await this.store.read();
     const token = state.mcpOAuthRefreshTokens.find((item) => item.tokenHash === tokenHash);
-    if (token) token.revokedAt = now;
+    if (!token || token.revokedAt) return false;
+    token.revokedAt = now;
+    await this.store.write(state);
+    return true;
+  }
+
+  async revokeMcpOAuthRefreshTokenFamily(familyId: string, now: string): Promise<void> {
+    const state = await this.store.read();
+    for (const token of state.mcpOAuthRefreshTokens) {
+      if (token.familyId === familyId && !token.revokedAt) token.revokedAt = now;
+    }
     await this.store.write(state);
   }
 

@@ -283,17 +283,25 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
     await this.db.insert(mcpOAuthRefreshTokens).values(input);
   }
 
-  async findMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<McpOAuthRefreshToken | undefined> {
-    const [row] = await this.db
-      .select()
-      .from(mcpOAuthRefreshTokens)
-      .where(and(eq(mcpOAuthRefreshTokens.tokenHash, tokenHash), gt(mcpOAuthRefreshTokens.expiresAt, now)))
-      .limit(1);
-    return row && !row.revokedAt ? row : undefined;
+  async findMcpOAuthRefreshTokenByHash(tokenHash: string): Promise<McpOAuthRefreshToken | undefined> {
+    const [row] = await this.db.select().from(mcpOAuthRefreshTokens).where(eq(mcpOAuthRefreshTokens.tokenHash, tokenHash)).limit(1);
+    return row;
   }
 
-  async revokeMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<void> {
-    await this.db.update(mcpOAuthRefreshTokens).set({ revokedAt: now }).where(eq(mcpOAuthRefreshTokens.tokenHash, tokenHash));
+  async rotateMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<boolean> {
+    const rows = await this.db
+      .update(mcpOAuthRefreshTokens)
+      .set({ revokedAt: now })
+      .where(and(eq(mcpOAuthRefreshTokens.tokenHash, tokenHash), isNull(mcpOAuthRefreshTokens.revokedAt)))
+      .returning({ tokenHash: mcpOAuthRefreshTokens.tokenHash });
+    return rows.length > 0;
+  }
+
+  async revokeMcpOAuthRefreshTokenFamily(familyId: string, now: string): Promise<void> {
+    await this.db
+      .update(mcpOAuthRefreshTokens)
+      .set({ revokedAt: now })
+      .where(and(eq(mcpOAuthRefreshTokens.familyId, familyId), isNull(mcpOAuthRefreshTokens.revokedAt)));
   }
 
   async listGithubAppConnectionsForUser(userId: string): Promise<GitHubAppConnection[]> {

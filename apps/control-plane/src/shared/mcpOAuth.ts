@@ -26,6 +26,8 @@ interface ValidatedAuthorizationRequest {
   state?: string;
 }
 
+type TokenGrant = Pick<McpOAuthAuthorizationCode | McpOAuthRefreshToken, "clientId" | "userId" | "runtimeId" | "resource" | "scope">;
+
 const dynamicClientRegistrationSchema = z.object({
   redirect_uris: z.array(z.string().max(2048)).min(1).max(10),
   client_name: z.string().max(200).optional()
@@ -164,7 +166,10 @@ export class ControlPlaneMcpOAuthService {
   async revoke(request: Request): Promise<Response> {
     const form = await request.formData();
     const token = stringForm(form, "token");
-    if (token) await this.repository.revokeMcpOAuthRefreshToken(await sha256(token), new Date().toISOString());
+    if (token) {
+      const record = await this.repository.findMcpOAuthRefreshTokenByHash(await sha256(token));
+      if (record) await this.repository.revokeMcpOAuthRefreshTokenFamily(record.familyId, new Date().toISOString());
+    }
     return json({ ok: true });
   }
 
@@ -190,17 +195,29 @@ export class ControlPlaneMcpOAuthService {
     if (!authCode || authCode.clientId !== clientId || authCode.redirectUri !== redirectUri) throw badRequest("Authorization code is invalid or expired.");
     if ((await pkceChallenge(verifier)) !== authCode.codeChallenge) throw badRequest("PKCE verification failed.");
     await this.assertGrantRuntime(authCode);
-    return this.issueTokenResponse(authCode);
+    const refreshToken = await this.createRefreshToken(authCode, randomId("rtf"));
+    return this.tokenResponse(authCode, refreshToken);
   }
 
   private async exchangeRefreshToken(form: FormData): Promise<Response> {
     const clientId = requiredForm(form, "client_id");
-    const refreshToken = requiredForm(form, "refresh_token");
-    const token = await this.repository.findMcpOAuthRefreshToken(await sha256(refreshToken), new Date().toISOString());
-    if (!token || token.clientId !== clientId) throw badRequest("Refresh token is invalid or expired.");
-    await this.repository.revokeMcpOAuthRefreshToken(token.tokenHash, new Date().toISOString());
+    const presented = requiredForm(form, "refresh_token");
+    const now = new Date().toISOString();
+    const token = await this.repository.findMcpOAuthRefreshTokenByHash(await sha256(presented));
+    if (!token || token.clientId !== clientId) throw invalidRefreshToken();
+    if (token.revokedAt) {
+      await this.repository.revokeMcpOAuthRefreshTokenFamily(token.familyId, now);
+      throw invalidRefreshToken();
+    }
+    if (token.expiresAt <= now) throw invalidRefreshToken();
     await this.assertGrantRuntime(token);
-    return this.issueTokenResponse(token);
+    // The new token is stored before the old one is retired, so a concurrent replay revokes it with the rest of the family.
+    const refreshToken = await this.createRefreshToken(token, token.familyId);
+    if (!(await this.repository.rotateMcpOAuthRefreshToken(token.tokenHash, now))) {
+      await this.repository.revokeMcpOAuthRefreshTokenFamily(token.familyId, now);
+      throw invalidRefreshToken();
+    }
+    return this.tokenResponse(token, refreshToken);
   }
 
   private async assertGrantRuntime(grant: Pick<McpOAuthRefreshToken, "userId" | "runtimeId" | "resource">): Promise<void> {
@@ -210,31 +227,35 @@ export class ControlPlaneMcpOAuthService {
     }
   }
 
-  private async issueTokenResponse(input: Pick<McpOAuthAuthorizationCode | McpOAuthRefreshToken, "clientId" | "userId" | "runtimeId" | "resource" | "scope">): Promise<Response> {
+  private async createRefreshToken(grant: TokenGrant, familyId: string): Promise<string> {
     const refreshToken = randomToken();
     const now = new Date();
-    const refreshRecord: McpOAuthRefreshToken = {
+    await this.repository.createMcpOAuthRefreshToken({
       tokenHash: await sha256(refreshToken),
-      clientId: input.clientId,
-      userId: input.userId,
-      runtimeId: input.runtimeId,
-      resource: input.resource,
-      scope: input.scope,
+      clientId: grant.clientId,
+      userId: grant.userId,
+      runtimeId: grant.runtimeId,
+      resource: grant.resource,
+      scope: grant.scope,
       createdAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + this.config.mcpOAuth.refreshTokenTtlSeconds * 1000).toISOString(),
-      revokedAt: null
-    };
-    await this.repository.createMcpOAuthRefreshToken(refreshRecord);
+      revokedAt: null,
+      familyId
+    });
+    return refreshToken;
+  }
+
+  private async tokenResponse(grant: TokenGrant, refreshToken: string): Promise<Response> {
     return json({
-      access_token: await this.signAccessToken(input),
+      access_token: await this.signAccessToken(grant),
       token_type: "Bearer",
       expires_in: this.config.mcpOAuth.accessTokenTtlSeconds,
       refresh_token: refreshToken,
-      scope: input.scope
+      scope: grant.scope
     });
   }
 
-  private async signAccessToken(input: Pick<McpOAuthAuthorizationCode | McpOAuthRefreshToken, "clientId" | "userId" | "runtimeId" | "resource" | "scope">): Promise<string> {
+  private async signAccessToken(input: TokenGrant): Promise<string> {
     const material = await this.signing();
     return new SignJWT({
       client_id: input.clientId,
@@ -473,6 +494,10 @@ async function jsonBody<T>(request: Request, schema: z.ZodType<T>, emptyBodyMess
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw badRequest(parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join(", "));
   return parsed.data;
+}
+
+function invalidRefreshToken(): HttpError {
+  return badRequest("Refresh token is invalid or expired.");
 }
 
 function requiredParam(params: URLSearchParams, name: string): string {

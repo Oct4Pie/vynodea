@@ -13,6 +13,7 @@ export const passwordCredentialsEmailIndexName = "password_credentials_email_idx
 export const mcpOAuthClientsClientIndexName = "mcp_oauth_clients_client_idx";
 export const mcpOAuthCodesClientIndexName = "mcp_oauth_codes_client_idx";
 export const mcpOAuthRefreshTokensClientIndexName = "mcp_oauth_refresh_tokens_client_idx";
+export const mcpOAuthRefreshTokensFamilyIndexName = "mcp_oauth_refresh_tokens_family_idx";
 export const githubAppConnectionsUserIndexName = "github_app_connections_user_idx";
 export const githubAppConnectionsInstallationIndexName = "github_app_connections_installation_idx";
 export const githubAppRepositoriesUserIndexName = "github_app_repositories_user_idx";
@@ -143,9 +144,13 @@ export const mcpOAuthRefreshTokens = sqliteTable(
     scope: text("scope").notNull(),
     createdAt: text("created_at").notNull(),
     expiresAt: text("expires_at").notNull(),
-    revokedAt: text("revoked_at")
+    revokedAt: text("revoked_at"),
+    familyId: text("family_id").notNull()
   },
-  (table) => [uniqueIndex(mcpOAuthRefreshTokensClientIndexName).on(table.clientId, table.tokenHash)]
+  (table) => [
+    uniqueIndex(mcpOAuthRefreshTokensClientIndexName).on(table.clientId, table.tokenHash),
+    index(mcpOAuthRefreshTokensFamilyIndexName).on(table.familyId)
+  ]
 );
 
 export const githubAppConnections = sqliteTable(

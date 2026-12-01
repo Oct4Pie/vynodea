@@ -98,9 +98,12 @@ test("Vynodea Remote end to end through the Worker proxy", { timeout: 180_000 },
   const refreshedTokens = await refreshed.json();
   const replay = await tokenRequest(controlUrl, { grant_type: "refresh_token", client_id: tokens.clientId, refresh_token: tokens.refresh_token });
   assert.equal(replay.status, 400, "rotated refresh tokens cannot be reused");
+  const afterReplay = await tokenRequest(controlUrl, { grant_type: "refresh_token", client_id: tokens.clientId, refresh_token: refreshedTokens.refresh_token });
+  assert.equal(afterReplay.status, 400, "reuse revokes the rest of the token family");
 
+  const liveTokens = await authorize(controlUrl, alice, bundle.mcpUrl);
   await jsonOk(await fetch(`${controlUrl}/api/runtimes/${runtime.id}/revoke`, post(alice, {})));
-  const afterRevokeRefresh = await tokenRequest(controlUrl, { grant_type: "refresh_token", client_id: tokens.clientId, refresh_token: refreshedTokens.refresh_token });
+  const afterRevokeRefresh = await tokenRequest(controlUrl, { grant_type: "refresh_token", client_id: liveTokens.clientId, refresh_token: liveTokens.refresh_token });
   assert.equal(afterRevokeRefresh.status, 400);
   assert.equal((await mcpPost(runtimeOrigin("e2e"), initializeMessage(), tokens.access_token)).status, 404);
   await assert.rejects(registerConnectorTarget(connector, `http://127.0.0.1:${runtimePort}`), /rejected the saved connector token/);

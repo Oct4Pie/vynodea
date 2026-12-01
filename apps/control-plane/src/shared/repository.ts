@@ -63,8 +63,10 @@ export interface McpOAuthRepository {
   createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void>;
   consumeMcpOAuthAuthorizationCode(codeHash: string, now: string): Promise<McpOAuthAuthorizationCode | undefined>;
   createMcpOAuthRefreshToken(input: McpOAuthRefreshToken): Promise<void>;
-  findMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<McpOAuthRefreshToken | undefined>;
-  revokeMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<void>;
+  findMcpOAuthRefreshTokenByHash(tokenHash: string): Promise<McpOAuthRefreshToken | undefined>;
+  // Returns false when the token was already revoked, so a racing reuse is detected.
+  rotateMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<boolean>;
+  revokeMcpOAuthRefreshTokenFamily(familyId: string, now: string): Promise<void>;
 }
 
 export interface GitHubConnectionRepository {
