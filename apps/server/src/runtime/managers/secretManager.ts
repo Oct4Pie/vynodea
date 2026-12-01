@@ -12,7 +12,6 @@ import {
   assertSecretName,
   assertEnvName,
   redactSecretValue,
-  redactSecretValues,
   markSetupCacheStale
 } from "../helpers/sharedHelpers.js";
 
@@ -36,7 +35,7 @@ export class SecretManager {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     assertSecretName(input.name);
-    await this.controller.approval.requireApprovalForRisk({
+    await this.controller.approval.gate({
       approvalId: input.approvalId,
       action: "secrets.set",
       risk: "high",
@@ -56,7 +55,7 @@ export class SecretManager {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     assertSecretName(input.name);
-    await this.controller.approval.requireApprovalForRisk({
+    await this.controller.approval.gate({
       approvalId: input.approvalId,
       action: "secrets.delete",
       risk: "high",

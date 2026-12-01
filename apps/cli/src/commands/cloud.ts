@@ -13,6 +13,7 @@ import {
   startCloudflareExposure
 } from "../cloudflare.js";
 import { connectRemote, loadConnectionProfile, startProxy } from "../proxy.js";
+import { offerOnboarding } from "./approvals.js";
 import {
   hiddenOption,
   parsePortOption,
@@ -64,6 +65,7 @@ async function runCloudLogin(options: LoginCliOptions): Promise<void> {
 }
 
 async function runLocalStart(options: CloudStartCliOptions): Promise<void> {
+  await offerOnboarding();
   const localPort = parseRequiredPortOption(options.port, "--port");
   process.env.VYNODEA_HTTP_HOST = options.host;
   process.env.VYNODEA_HTTP_PORT = String(localPort);
@@ -86,6 +88,7 @@ async function runLocalStart(options: CloudStartCliOptions): Promise<void> {
   printSuccess(`MCP runtime listening locally at ${runtime.url}`);
   if (dashboard) {
     printInfo(dashboard.existing ? `Dashboard already running at ${dashboard.url}` : `Dashboard listening at ${dashboard.url}`);
+    printPair("Sign in", dashboard.loginUrl);
   } else {
     printNote("Dashboard disabled.");
   }
@@ -98,6 +101,7 @@ async function runLocalStart(options: CloudStartCliOptions): Promise<void> {
 }
 
 async function runCloudStart(options: CloudStartCliOptions): Promise<void> {
+  await offerOnboarding();
   if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
   const localPort = parseRequiredPortOption(options.port, "--port");
   if (options.repair !== false) await refreshOutdatedRuntimeProfileIfNeeded(options.profile);
@@ -144,6 +148,7 @@ async function runCloudStart(options: CloudStartCliOptions): Promise<void> {
   printPair("Remote MCP URL", `${handle.publicUrl}/mcp`, brightCyan);
   if (dashboard) {
     printInfo(dashboard.existing ? `Dashboard already running at ${dashboard.url}` : `Dashboard listening at ${dashboard.url}`);
+    printPair("Sign in", dashboard.loginUrl);
   } else {
     printNote("Dashboard disabled.");
   }

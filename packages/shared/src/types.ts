@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { ApprovalAction } from "./approvals.js";
+
 export type RuntimeProviderName = "docker" | "podman" | "containerd" | "device";
 
 export type DeviceAccessMode = "sandboxed" | "limited" | "full";
@@ -9,9 +11,8 @@ export type WorkspaceStatus = "created" | "running" | "stopped" | "error";
 
 export type RiskLevel = "safe" | "medium" | "high" | "blocked";
 
-export type ApprovalRiskThreshold = "never" | Exclude<RiskLevel, "safe">;
 
-export type ApprovalStatus = "pending" | "approved" | "denied" | "expired";
+export type ApprovalStatus = "pending" | "approved" | "denied" | "expired" | "used";
 
 export type ManagedProcessStatus = "running" | "exited" | "stopped" | "error" | "unknown";
 
@@ -199,15 +200,19 @@ export interface ExecResult {
 export interface Approval {
   id: string;
   clientId: string;
+  sessionId?: string;
   workspaceId?: string;
-  action: string;
+  action: ApprovalAction;
   risk: Exclude<RiskLevel, "safe">;
   request: JsonObject;
+  requestHash: string;
   status: ApprovalStatus;
   reason: string;
   createdAt: string;
   expiresAt: string;
   resolvedAt?: string;
+  resolvedBy?: "operator" | "agent";
+  usedAt?: string;
 }
 
 export interface ManagedProcess {

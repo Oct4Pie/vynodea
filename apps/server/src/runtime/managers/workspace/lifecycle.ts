@@ -45,7 +45,17 @@ export class WorkspaceLifecycleManager {
     };
   }
 
-  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; deviceAccessMode?: DeviceAccessMode }): Promise<Workspace> {
+  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; deviceAccessMode?: DeviceAccessMode; approvalId?: string }): Promise<Workspace> {
+    if (input.runtimeProvider === "device") {
+      const accessMode = input.deviceAccessMode ?? "sandboxed";
+      await this.controller.approval.gate({
+        approvalId: input.approvalId,
+        action: "workspace.create",
+        risk: accessMode === "full" ? "high" : "medium",
+        request: { name: input.name, projectName: input.projectName ?? null, runtimeProvider: "device", deviceAccessMode: accessMode },
+        reason: `Create on-device workspace ${input.name} (${accessMode})`
+      });
+    }
     const projectName = input.projectName ?? input.name;
     const projectSlug = slugify(projectName);
     const workspaceSlug = slugify(input.name);
@@ -287,7 +297,7 @@ export class WorkspaceLifecycleManager {
   }): Promise<{ deletedWorkspaceId: string }> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
-    await this.controller.approval.requireApprovalForRisk({
+    await this.controller.approval.gate({
       approvalId: input.approvalId,
       action: "workspace.deleteWorkspace",
       risk: "high",
@@ -311,9 +321,17 @@ export class WorkspaceLifecycleManager {
     return { deletedWorkspaceId: workspace.id };
   }
 
-  async archiveWorkspace(input: { workspaceId?: string }): Promise<Workspace> {
+  async archiveWorkspace(input: { workspaceId?: string; approvalId?: string }): Promise<Workspace> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
+    await this.controller.approval.gate({
+      approvalId: input.approvalId,
+      action: "workspace.archiveWorkspace",
+      risk: "high",
+      workspaceId: workspace.id,
+      request: {},
+      reason: `Archive workspace ${workspace.name}`
+    });
     await this.controller.process.reconcileProcessRecords(state, workspace.id);
     await this.controller.process.cleanupProcesses({ workspaceId: workspace.id });
     await this.controller.provider.stopWorkspace(workspace);

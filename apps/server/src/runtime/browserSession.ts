@@ -8,6 +8,7 @@ import { PolicyDeniedError } from "@vynodea/shared";
 
 export interface BrowserOpenInput {
   url: string;
+  allowedOrigins: string[];
   width?: number;
   height?: number;
   timeoutMs?: number;
@@ -38,11 +39,13 @@ export class BrowserSessionManager {
   private context?: BrowserContext;
   private page?: Page;
   private workspaceId?: string;
+  private allowedOrigins = new Set<string>();
   private consoleMessages: BrowserConsoleEntry[] = [];
   private networkEntries = new Map<string, BrowserNetworkEntry>();
 
   async open(workspace: Workspace, input: BrowserOpenInput): Promise<BrowserSessionState> {
-    assertLocalBrowserUrl(input.url);
+    const allowedOrigins = new Set(input.allowedOrigins.map((item) => new URL(item).origin));
+    assertLocalBrowserUrl(input.url, allowedOrigins);
     const { chromium } = await import("playwright");
     await this.close();
 
@@ -61,8 +64,14 @@ export class BrowserSessionManager {
         height: input.height ?? 800
       }
     });
+    await this.context.route("**/*", (route) => {
+      const target = new URL(route.request().url());
+      if (isLoopbackHostname(target.hostname) && !allowedOrigins.has(target.origin)) return route.abort("blockedbyclient");
+      return route.continue();
+    });
     this.page = await this.context.newPage();
     this.workspaceId = workspace.id;
+    this.allowedOrigins = allowedOrigins;
     this.consoleMessages = [];
     this.networkEntries.clear();
     this.attachPageListeners(this.page);
@@ -79,7 +88,7 @@ export class BrowserSessionManager {
   }
 
   async navigate(input: { url: string; timeoutMs?: number }): Promise<BrowserSessionState> {
-    assertLocalBrowserUrl(input.url);
+    assertLocalBrowserUrl(input.url, this.allowedOrigins);
     const page = this.requirePage();
     await page.goto(input.url, {
       waitUntil: "domcontentloaded",
@@ -304,7 +313,12 @@ function requestKey(request: Request): string {
   return `${request.method()} ${request.url()} ${request.timing().startTime}`;
 }
 
-function assertLocalBrowserUrl(rawUrl: string): void {
+function isLoopbackHostname(hostname: string): boolean {
+  const value = hostname.toLowerCase();
+  return value === "localhost" || value === "127.0.0.1" || value === "[::1]" || value === "::1" || value.endsWith(".localhost");
+}
+
+function assertLocalBrowserUrl(rawUrl: string, allowedOrigins: Set<string>): void {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -314,8 +328,7 @@ function assertLocalBrowserUrl(rawUrl: string): void {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new PolicyDeniedError("browser URLs must use http or https.");
   }
-  const hostname = parsed.hostname.toLowerCase();
-  if (hostname !== "localhost" && hostname !== "127.0.0.1" && hostname !== "::1") {
-    throw new PolicyDeniedError("browser tools are limited to local workspace preview URLs.");
+  if (!isLoopbackHostname(parsed.hostname) || !allowedOrigins.has(parsed.origin)) {
+    throw new PolicyDeniedError("browser tools are limited to this workspace's preview URLs.");
   }
 }

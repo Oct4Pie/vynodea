@@ -7,17 +7,22 @@ import { WorkspaceDetail } from "./components/WorkspaceDetail";
 import { GitHub } from "./components/GitHub";
 import { Audit } from "./components/Audit";
 import { Settings } from "./components/Settings";
+import { Approvals } from "./components/approvals/Approvals";
+import { Onboarding } from "./components/approvals/Onboarding";
+import { SignIn } from "./components/SignIn";
+import type { OnboardingState } from "@vynodea/shared";
 import { useToast } from "./components/ui/toast";
-import { api, apiJson } from "./lib/api";
+import { ApiError, api, apiJson } from "./lib/api";
 import type { RuntimeSummary, Workspace } from "./lib/api";
 
-export type Screen = "overview" | "workspaces" | "workspace-detail" | "github" | "audit" | "settings";
+export type Screen = "overview" | "workspaces" | "workspace-detail" | "approvals" | "github" | "audit" | "settings";
 
 function screenFromHash(value: string | undefined): Screen | null {
   switch (value) {
     case "overview":
     case "workspaces":
     case "workspace-detail":
+    case "approvals":
     case "github":
     case "audit":
     case "settings":
@@ -33,9 +38,10 @@ export function App() {
   const [summary, setSummary] = useState<RuntimeSummary | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [loading, setLoading] = useState(true);
+  const [signedOut, setSignedOut] = useState(false);
+  const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem("vynodea-theme") === "dark");
 
-  // Apply theme
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", darkMode ? "dark" : "light");
     localStorage.setItem("vynodea-theme", darkMode ? "dark" : "light");
@@ -43,17 +49,28 @@ export function App() {
 
   const { toastError } = useToast();
 
-  // Load data
+  useEffect(() => {
+    const onUnauthorized = () => setSignedOut(true);
+    window.addEventListener("vynodea:unauthorized", onUnauthorized);
+    return () => window.removeEventListener("vynodea:unauthorized", onUnauthorized);
+  }, []);
+
+  useEffect(() => {
+    apiJson(api.api.onboarding.$get()).then(setOnboarding).catch((e: unknown) => {
+      if (!(e instanceof ApiError && e.status === 401)) toastError(e, "onboarding");
+    });
+  }, [toastError]);
+
   const loadData = useCallback(async () => {
     try {
       const [s, w] = await Promise.all([
-        apiJson<RuntimeSummary>(api.api.status.$get()),
-        apiJson<Workspace[]>(api.api.workspaces.$get()),
+        apiJson(api.api.status.$get()),
+        apiJson(api.api.workspaces.$get()),
       ]);
       setSummary(s);
       setWorkspaces(w);
     } catch (e) {
-      toastError(e, "dashboard");
+      if (!(e instanceof ApiError && e.status === 401)) toastError(e, "dashboard");
     } finally {
       setLoading(false);
     }
@@ -65,7 +82,6 @@ export function App() {
     return () => clearInterval(interval);
   }, [loadData]);
 
-  // Hash-based routing
   useEffect(() => {
     function onHash() {
       const hash = window.location.hash.slice(1) || "overview";
@@ -85,12 +101,16 @@ export function App() {
     window.location.hash = id ? `${s}/${id}` : s;
   }
 
+  if (signedOut) return <SignIn />;
+  if (onboarding && !onboarding.completed) return <Onboarding state={onboarding} onDone={setOnboarding} />;
+
   return (
     <Layout
       screen={screen}
       onNavigate={navigate}
       darkMode={darkMode}
       onToggleDarkMode={() => setDarkMode((v) => !v)}
+      pendingApprovals={summary?.approvalCount ?? 0}
     >
       {renderScreen()}
     </Layout>
@@ -104,6 +124,8 @@ export function App() {
         return <Workspaces workspaces={workspaces} loading={loading} onRefresh={loadData} onNavigate={navigate} />;
       case "workspace-detail":
         return <WorkspaceDetail workspaceId={workspaceId} workspaces={workspaces} onRefresh={loadData} onNavigate={navigate} toastError={toastError} />;
+      case "approvals":
+        return <Approvals workspaces={workspaces} onChanged={loadData} />;
       case "github":
         return <GitHub />;
       case "audit":

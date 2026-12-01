@@ -4,7 +4,7 @@ import { FileText, FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, apiJson } from "@/lib/api";
-import type { WorkspaceFileEntry, WorkspaceFilesResponse } from "@/lib/api";
+import type { WorkspaceFileEntry } from "@/lib/api";
 
 interface FilesTabProps {
   workspaceId: string;
@@ -23,7 +23,7 @@ export function FilesTab({ workspaceId }: FilesTabProps) {
     setContent(null);
     const path = dirPath || "";
     try {
-      const data = await apiJson<WorkspaceFilesResponse>(
+      const data = await apiJson(
         api.api.workspaces[":id"].files.$get({ param: { id: workspaceId }, query: { path } })
       );
       if (data.type === "directory") {
@@ -43,7 +43,7 @@ export function FilesTab({ workspaceId }: FilesTabProps) {
     setLoading(true);
     setError("");
     try {
-      const data = await apiJson<WorkspaceFilesResponse>(
+      const data = await apiJson(
         api.api.workspaces[":id"].files.$get({ param: { id: workspaceId }, query: { path: filePath } })
       );
       if (data.type === "file") setContent(data.content);

@@ -1,35 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { hc, type InferResponseType } from "hono/client";
+import { hc, type ClientResponse, type InferResponseType } from "hono/client";
+import type { SuccessStatusCode } from "hono/utils/http-status";
 import type { DashboardApi } from "@vynodea/server/admin-api";
 
-function getAuthToken(): string | null {
-  try { return localStorage.getItem("vynodea-auth-token"); } catch { return null; }
-}
-
-function authHeaders(): Record<string, string> {
-  const token = getAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
-// Create the built-in fetch wrapper that adds auth
-const patchedFetch: typeof fetch = (input, init) => {
-  if (typeof input === "string" && input.startsWith("/api/")) {
-    const initHeaders = init?.headers instanceof Headers
-      ? Object.fromEntries(init.headers.entries())
-      : Array.isArray(init?.headers)
-        ? Object.fromEntries(init.headers)
-        : init?.headers ?? {};
-    return fetch(input, {
-      ...init,
-      headers: { ...initHeaders, ...authHeaders() }
-    });
-  }
-  return fetch(input, init);
-};
-
-export const dashboardFetch = patchedFetch;
-
-export const api = hc<DashboardApi>("/", { fetch: patchedFetch });
+export const api = hc<DashboardApi>("/");
 
 type DashboardRoutes = typeof api.api;
 type WorkspaceRoutes = DashboardRoutes["workspaces"][":id"];
@@ -46,6 +20,7 @@ export type WorkspaceProcess = InferResponseType<DashboardRoutes["processes"]["$
 export type PrDraft = InferResponseType<DashboardRoutes["pr-drafts"]["$get"]>[number];
 export type GitHubStatus = InferResponseType<DashboardRoutes["github"]["status"]["$get"]>;
 export type GitHubRepo = InferResponseType<DashboardRoutes["github"]["repos"]["$get"]>[number];
+export type Approval = InferResponseType<DashboardRoutes["approvals"]["$get"]>[number];
 export type AuditEntry = InferResponseType<DashboardRoutes["audit"]["$get"]>[number];
 export type RuntimeImagePreset = InferResponseType<DashboardRoutes["runtime-image-presets"]["$get"]>[number];
 export type RuntimeProviderCapability = InferResponseType<DashboardRoutes["runtime-capabilities"]["$get"]>[number];
@@ -64,21 +39,28 @@ export type WorkspaceLogResponse = InferResponseType<WorkspaceRoutes["setup"]["l
 export type DependencyDetection = InferResponseType<WorkspaceRoutes["dependencies"]["$get"]>;
 export type GitHubBranchesResponse = InferResponseType<GithubRepoRoutes["branches"]["$get"]>;
 
-export async function apiJson<T>(
-  promise: Promise<{ json: () => Promise<T>; ok: boolean; status: number }>
-): Promise<T> {
+type SuccessBody<R> = R extends ClientResponse<infer T, infer S, infer _F> ? (S extends SuccessStatusCode ? T : never) : never;
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
+export async function apiJson<R extends ClientResponse<unknown>>(promise: Promise<R>): Promise<SuccessBody<R>> {
   const res = await promise;
   if (!res.ok) {
-    let errorMessage = `HTTP ${res.status}`;
+    let message = `HTTP ${res.status}`;
     try {
       const body: unknown = await res.json();
-      if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") {
-        errorMessage = body.error;
-      }
-    } catch { /* ignore parse error */ }
-    throw new Error(errorMessage);
+      if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") message = body.error;
+    } catch {
+      // non-JSON error body
+    }
+    if (res.status === 401) window.dispatchEvent(new Event("vynodea:unauthorized"));
+    throw new ApiError(message, res.status);
   }
-  return res.json();
+  return res.json() as Promise<SuccessBody<R>>;
 }
 
 export async function apiText(

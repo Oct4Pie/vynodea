@@ -3,6 +3,7 @@ import { useState } from "react";
 import {
   Home,
   Boxes,
+  ShieldCheck,
   ScrollText,
   Settings,
   Moon,
@@ -11,7 +12,6 @@ import {
 } from "lucide-react";
 import { GithubIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import {
   Sheet,
   SheetContent,
@@ -27,17 +27,19 @@ interface LayoutProps {
   onNavigate: (screen: Screen, id?: string) => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
+  pendingApprovals: number;
 }
 
 const navItems: { screen: Screen; icon: React.ReactNode; label: string }[] = [
   { screen: "overview", icon: <Home className="h-4 w-4" />, label: "Home" },
   { screen: "workspaces", icon: <Boxes className="h-4 w-4" />, label: "Workspaces" },
+  { screen: "approvals", icon: <ShieldCheck className="h-4 w-4" />, label: "Approvals" },
   { screen: "github", icon: <GithubIcon className="h-4 w-4" />, label: "GitHub" },
   { screen: "audit", icon: <ScrollText className="h-4 w-4" />, label: "Activity" },
   { screen: "settings", icon: <Settings className="h-4 w-4" />, label: "Settings" },
 ];
 
-export function Layout({ children, screen, onNavigate, darkMode, onToggleDarkMode }: LayoutProps) {
+export function Layout({ children, screen, onNavigate, darkMode, onToggleDarkMode, pendingApprovals }: LayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
@@ -72,6 +74,7 @@ export function Layout({ children, screen, onNavigate, darkMode, onToggleDarkMod
                   >
                     {item.icon}
                     {item.label}
+                    {item.screen === "approvals" && pendingApprovals > 0 && <span className="ml-auto rounded-full bg-destructive px-1.5 text-[10px] font-semibold text-destructive-foreground">{pendingApprovals}</span>}
                   </button>
                 </TooltipTrigger>
                 <TooltipContent side="right">{item.label}</TooltipContent>

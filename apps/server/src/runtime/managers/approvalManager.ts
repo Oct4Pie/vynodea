@@ -1,141 +1,142 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
+  APPROVAL_ACTIONS,
+  approvalCategoryLabels,
+  decideApproval,
   type Approval,
+  type ApprovalAction,
   type JsonObject,
+  type JsonValue,
   type RiskLevel,
   NotFoundError,
   PolicyDeniedError
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
-import { approvalRequiredForRisk } from "../../policy/approvalPolicy.js";
+import { currentActor } from "../actorContext.js";
+import { loadApprovalSettings, verifyApprovalPassword } from "../../policy/approvalSettings.js";
 import { id } from "../helpers/sharedHelpers.js";
 
-function secretsMatch(a: string, b: string): boolean {
-  const hmac = (s: string) => createHmac("sha256", "approval-cmp").update(s).digest();
-  return timingSafeEqual(hmac(a), hmac(b));
-}
-
-function expireApprovalIfNeeded(approval: Approval): Approval {
-  if (approval.status === "pending" && Date.parse(approval.expiresAt) < Date.now()) {
-    return { ...approval, status: "expired" };
-  }
-  return approval;
+export interface ApprovalGate {
+  approvalId?: string;
+  action: ApprovalAction;
+  risk: RiskLevel;
+  workspaceId?: string;
+  request: JsonObject;
+  reason?: string;
 }
 
 export class ApprovalManager {
   constructor(private readonly controller: RuntimeController) {}
 
-  async requestApproval(input: {
-    action: string;
-    reason: string;
-    risk: Exclude<RiskLevel, "safe">;
-    request?: JsonObject;
-    workspaceId?: string;
-  }): Promise<Approval> {
-    const now = new Date();
-    const approval: Approval = {
-      id: id("appr"),
-      clientId: "local-stdio",
-      workspaceId: input.workspaceId,
-      action: input.action,
-      risk: input.risk,
-      request: input.request ?? {},
-      status: "pending",
-      reason: input.reason,
-      createdAt: now.toISOString(),
-      expiresAt: new Date(now.getTime() + 5 * 60_000).toISOString()
-    };
-    const state = await this.controller.store.read();
-    state.approvals.push(approval);
-    await this.controller.store.write(state);
-    this.controller.logger.info("Approval requested", {
-      approvalId: approval.id,
-      action: approval.action,
-      workspaceId: approval.workspaceId,
-      risk: approval.risk
-    });
-    return approval;
-  }
-
-  async requireApprovalForRisk(input: {
-    approvalId?: string;
-    action: string;
-    risk: RiskLevel;
-    workspaceId?: string;
-    request?: JsonObject;
-    reason?: string;
-  }): Promise<void> {
-    if (input.risk === "safe") return;
-    if (!approvalRequiredForRisk(this.controller.config.approvalRiskThreshold, input.risk)) return;
-    await this.assertApproved({
-      approvalId: input.approvalId,
-      action: input.action,
-      risk: input.risk,
-      workspaceId: input.workspaceId,
-      request: input.request ?? {},
-      reason: input.reason
-    });
+  async gate(input: ApprovalGate): Promise<void> {
+    const actor = currentActor();
+    if (actor.kind === "operator" || input.risk === "safe") return;
+    const settings = loadApprovalSettings(this.controller.config);
+    const decision = decideApproval(settings.policy, input.action, input.risk);
+    if (decision === "allow") return;
+    const category = approvalCategoryLabels[APPROVAL_ACTIONS[input.action]].label;
+    if (decision === "deny") {
+      throw new PolicyDeniedError(`${category} are blocked by the approval policy on this runtime.`);
+    }
+    const requestHash = hashRequest(input);
+    if (!input.approvalId) {
+      const approval = await this.create({ ...input, risk: input.risk, requestHash, clientId: actor.clientId, sessionId: actor.sessionId }, settings.policy.expiryMinutes);
+      const hint = settings.passwordSet ? "Approve it in the Vynodea dashboard or with `vynodea approvals approve`." : "Finish onboarding in the Vynodea dashboard to approve it.";
+      throw new PolicyDeniedError(`Approval required (${category}). approvalId=${approval.id}. ${hint} Then retry with the same arguments and approvalId.`);
+    }
+    await this.consume(input.approvalId, input.action, input.workspaceId, requestHash);
   }
 
   async listApprovals(): Promise<Approval[]> {
     const state = await this.controller.store.read();
-    return state.approvals.map(expireApprovalIfNeeded);
+    const now = Date.now();
+    return state.approvals.map((approval) => withExpiry(approval, now));
   }
 
   async approvalStatus(approvalId: string): Promise<Approval> {
-    const state = await this.controller.store.read();
-    const approval = state.approvals.find((item) => item.id === approvalId);
+    const approval = (await this.listApprovals()).find((item) => item.id === approvalId);
     if (!approval) throw new NotFoundError(`Approval not found: ${approvalId}`);
-    return expireApprovalIfNeeded(approval);
-  }
-
-  async respondApproval(input: {
-    approvalId: string;
-    decision: "approved" | "denied";
-    secret?: string;
-  }): Promise<Approval> {
-    if (!this.controller.config.approvalSecret || !input.secret ||
-        !secretsMatch(input.secret, this.controller.config.approvalSecret)) {
-      throw new PolicyDeniedError(
-        "Approval password is not set for this runtime. Set it in Settings > Security in the local dashboard or set VYNODEA_APPROVAL_SECRET."
-      );
-    }
-    const state = await this.controller.store.read();
-    const approval = state.approvals.find((item) => item.id === input.approvalId);
-    if (!approval) throw new NotFoundError(`Approval not found: ${input.approvalId}`);
-    if (approval.status !== "pending") return approval;
-    approval.status = input.decision;
-    approval.resolvedAt = new Date().toISOString();
-    await this.controller.store.write(state);
-    this.controller.logger.info("Approval resolved", { approvalId: approval.id, decision: approval.status });
     return approval;
   }
 
-  async assertApproved(input: {
-    approvalId?: string;
-    action: string;
-    risk: Exclude<RiskLevel, "safe">;
-    workspaceId?: string;
-    request: JsonObject;
-    reason?: string;
-  }): Promise<void> {
-    if (!input.approvalId) {
-      const approval = await this.requestApproval({
-        action: input.action,
-        reason: input.reason ?? `${input.risk}-risk action`,
-        risk: input.risk,
-        workspaceId: input.workspaceId,
-        request: input.request
-      });
-      throw new PolicyDeniedError(`Approval required for ${input.risk}-risk action. approvalId=${approval.id}`);
+  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; password: string }): Promise<Approval> {
+    const actor = currentActor();
+    const settings = loadApprovalSettings(this.controller.config);
+    if (actor.kind === "agent" && !settings.policy.agentsMayRespond) {
+      throw new PolicyDeniedError("Agents cannot respond to approvals on this runtime.");
     }
-    const approval = await this.approvalStatus(input.approvalId);
-    if (approval.status !== "approved") {
-      throw new PolicyDeniedError(`Approval ${input.approvalId} is ${approval.status}.`);
-    }
-    if (approval.action !== input.action || approval.workspaceId !== input.workspaceId) {
-      throw new PolicyDeniedError("Approval does not match this action or workspace.");
-    }
+    if (!settings.passwordSet) throw new PolicyDeniedError("Set an approval password during onboarding first.");
+    if (!verifyApprovalPassword(this.controller.config, input.password)) throw new PolicyDeniedError("Incorrect approval password.");
+    const state = await this.controller.store.read();
+    const approval = state.approvals.find((item) => item.id === input.approvalId);
+    if (!approval) throw new NotFoundError(`Approval not found: ${input.approvalId}`);
+    const current = withExpiry(approval, Date.now());
+    if (current.status !== "pending") throw new PolicyDeniedError(`Approval ${approval.id} is ${current.status}.`);
+    const now = new Date();
+    approval.status = input.decision;
+    approval.resolvedAt = now.toISOString();
+    approval.resolvedBy = actor.kind;
+    approval.expiresAt = new Date(now.getTime() + settings.policy.expiryMinutes * 60_000).toISOString();
+    await this.controller.store.write(state);
+    this.controller.logger.info("Approval resolved", { approvalId: approval.id, decision: approval.status, by: actor.kind });
+    return approval;
   }
+
+  private async create(input: ApprovalGate & { risk: Exclude<RiskLevel, "safe">; requestHash: string; clientId?: string; sessionId?: string }, expiryMinutes: number): Promise<Approval> {
+    const now = new Date();
+    const state = await this.controller.store.read();
+    const existing = state.approvals.find((item) => item.requestHash === input.requestHash && withExpiry(item, now.getTime()).status === "pending");
+    if (existing) return existing;
+    const approval: Approval = {
+      id: id("appr"),
+      clientId: input.clientId ?? "mcp",
+      sessionId: input.sessionId,
+      workspaceId: input.workspaceId,
+      action: input.action,
+      risk: input.risk,
+      request: input.request,
+      requestHash: input.requestHash,
+      status: "pending",
+      reason: input.reason ?? `${input.risk}-risk ${input.action}`,
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + expiryMinutes * 60_000).toISOString()
+    };
+    state.approvals.push(approval);
+    await this.controller.store.write(state);
+    this.controller.logger.info("Approval requested", { approvalId: approval.id, action: approval.action, workspaceId: approval.workspaceId, risk: approval.risk });
+    return approval;
+  }
+
+  private async consume(approvalId: string, action: ApprovalAction, workspaceId: string | undefined, requestHash: string): Promise<void> {
+    const state = await this.controller.store.read();
+    const approval = state.approvals.find((item) => item.id === approvalId);
+    if (!approval) throw new NotFoundError(`Approval not found: ${approvalId}`);
+    const current = withExpiry(approval, Date.now());
+    if (current.status !== "approved") throw new PolicyDeniedError(`Approval ${approvalId} is ${current.status}.`);
+    if (approval.action !== action || approval.workspaceId !== workspaceId || approval.requestHash !== requestHash) {
+      throw new PolicyDeniedError(`Approval ${approvalId} was granted for a different request.`);
+    }
+    approval.status = "used";
+    approval.usedAt = new Date().toISOString();
+    await this.controller.store.write(state);
+  }
+}
+
+function withExpiry(approval: Approval, now: number): Approval {
+  if ((approval.status === "pending" || approval.status === "approved") && Date.parse(approval.expiresAt) < now) {
+    return { ...approval, status: "expired" };
+  }
+  return approval;
+}
+
+function hashRequest(input: Pick<ApprovalGate, "action" | "workspaceId" | "request">): string {
+  return createHash("sha256").update(canonicalJson({ action: input.action, workspaceId: input.workspaceId ?? null, request: input.request })).digest("hex");
+}
+
+function canonicalJson(value: JsonValue | undefined): string {
+  if (value === undefined) return "null";
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  return `{${Object.keys(value).sort().filter((key) => value[key] !== undefined).map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
 }

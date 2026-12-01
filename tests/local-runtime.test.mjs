@@ -8,6 +8,15 @@ import path from "node:path";
 import test from "node:test";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
 import { RuntimeProviderRouter } from "../apps/server/dist/runtime/providers/router/RuntimeProviderRouter.js";
+import { runAsAgent, runAsOperator } from "../apps/server/dist/runtime/actorContext.js";
+import { completeOnboarding } from "../apps/server/dist/policy/approvalSettings.js";
+import { approvalPolicyPresets } from "../packages/shared/dist/index.js";
+
+const APPROVAL_PASSWORD = "test-approval-password";
+
+function approve(controller, approvalId, decision = "approved") {
+  return runAsOperator(() => controller.respondApproval({ approvalId, decision, password: APPROVAL_PASSWORD }));
+}
 
 class FakeProvider {
   previews = new Map();
@@ -148,7 +157,8 @@ class FakeProvider {
   }
 }
 
-async function withController(fn, configOverrides = {}) {
+async function withController(fn, overrides = {}) {
+  const { actor = "operator", approvals, ...configOverrides } = overrides;
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-test-"));
   const config = {
     dataDir,
@@ -163,15 +173,16 @@ async function withController(fn, configOverrides = {}) {
     workspaceQuotaBytes: 2_147_483_648,
     snapshotRetentionCount: 5,
     approvalSecretPath: path.join(dataDir, "approval.json"),
-    approvalRiskThreshold: "never",
     ...configOverrides
   };
+  if (approvals) completeOnboarding(config, { password: APPROVAL_PASSWORD, policy: approvals === true ? approvalPolicyPresets.recommended : approvals });
 
   let controller;
   try {
     const provider = new FakeProvider();
     controller = new RuntimeController(config, provider);
-    await fn(controller, config, provider);
+    const run = () => fn(controller, config, provider);
+    await (actor === "agent" ? runAsAgent({ clientId: "test" }, run) : runAsOperator(run));
   } finally {
     if (controller) {
       for (const child of controller.runningProcesses.values()) {
@@ -340,14 +351,14 @@ test("open network policy requires approval and applies provider policy", async 
       const workspace = await controller.createWorkspace({ name: "open-policy" });
       await assert.rejects(() => controller.setNetworkPolicy({ workspaceId: workspace.id, policy: "open" }), /Approval required/);
       const [approval] = await controller.listApprovals();
-      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      await approve(controller, approval.id);
       const updated = await controller.setNetworkPolicy({ workspaceId: workspace.id, policy: "open", approvalId: approval.id });
       assert.equal(updated.networkPolicy, "open");
       assert.deepEqual(provider.appliedPolicies.at(-1), { workspaceId: workspace.id, policy: "open" });
       assert.equal((await controller.networkStatus(workspace.id)).policy, "open");
       assert.equal(workspace.id, updated.id);
     },
-    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
+    { actor: "agent", approvals: true }
   );
 });
 
@@ -447,12 +458,12 @@ test("workspace snapshots capture and restore repo state", async () => {
       await assert.rejects(() => controller.restoreSnapshot({ workspaceId: workspace.id,}), /Approval required/);
 
       const [approval] = await controller.listApprovals();
-      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      await approve(controller, approval.id);
       const restored = await controller.restoreSnapshot({ workspaceId: workspace.id, approvalId: approval.id });
       assert.equal(restored.snapshot.id, snapshot.id);
       assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "notes.txt", maxBytes: 1000 }), "before\n");
     },
-    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
+    { actor: "agent", approvals: true }
   );
 });
 
@@ -506,7 +517,7 @@ test("workspace secrets can be listed, injected into commands, and never returne
       const workspace = await controller.createWorkspace({ name: "secrets" });
       await assert.rejects(() => controller.setSecret({ workspaceId: workspace.id, name: "DATABASE_URL", value: "postgres://secret" }), /Approval required/);
       const [approval] = await controller.listApprovals();
-      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      await approve(controller, approval.id);
 
       const metadata = await controller.setSecret({ workspaceId: workspace.id, name: "DATABASE_URL", value: "postgres://secret", approvalId: approval.id });
       assert.equal(metadata.name, "DATABASE_URL");
@@ -522,12 +533,12 @@ test("workspace secrets can be listed, injected into commands, and never returne
       await assert.rejects(() => controller.deleteSecret({ workspaceId: workspace.id, name: "DATABASE_URL" }), /Approval required/);
       const deleteApproval = (await controller.listApprovals()).find((item) => item.action === "secrets.delete");
       assert.ok(deleteApproval);
-      await controller.respondApproval({ approvalId: deleteApproval.id, decision: "approved", secret: "test-secret" });
+      await approve(controller, deleteApproval.id);
       const deleted = await controller.deleteSecret({ workspaceId: workspace.id, name: "DATABASE_URL", approvalId: deleteApproval.id });
       assert.equal(deleted.removed, true);
       assert.deepEqual(await controller.listSecrets({ workspaceId: workspace.id }), []);
     },
-    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
+    { actor: "agent", approvals: true }
   );
 });
 
@@ -835,13 +846,20 @@ test("configured approval risk threshold gates commands", async () => {
   await withController(
     async (controller) => {
       const workspace = await controller.createWorkspace({ name: "risk-threshold" });
-      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard" }), /Approval required for high-risk action/);
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard" }), /Approval required \(Commands\)/);
       const [approval] = await controller.listApprovals();
-      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      await approve(controller, approval.id);
       const result = await controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard", approvalId: approval.id });
       assert.equal(result.exitCode, 0);
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard", approvalId: approval.id }), /is used/);
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard", approvalId: "appr_missing" }), /not found/);
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo docker ps" }), /Approval required/);
+      const pending = (await controller.listApprovals()).find((item) => item.status === "pending");
+      await approve(controller, pending.id);
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo docker ps -a", approvalId: pending.id }), /different request/);
+      assert.equal((await controller.exec({ workspaceId: workspace.id, cmd: "echo safe" })).exitCode, 0);
     },
-    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
+    { actor: "agent", approvals: true }
   );
 });
 
@@ -932,7 +950,7 @@ test("sqlite state persists across controller instances", async () => {
   await withController(async (controller, config) => {
     const workspace = await controller.createWorkspace({ name: "persisted" });
     await controller.writeFile({ workspaceId: workspace.id, path: "package.json", content: "{}\n" });
-    await controller.requestApproval({ action: "exec.run", reason: "manual", risk: "high", workspaceId: workspace.id });
+    await runAsAgent({}, () => assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo git push" }), /Approval required/));
 
     const restarted = new RuntimeController(config, new FakeProvider());
     assert.equal((await restarted.listWorkspaces()).length, 1);
@@ -1095,7 +1113,7 @@ test("file move stat and delete preserve path policy", async () => {
       await controller.writeFile({ workspaceId: workspace.id, path: "dir/c.txt", content: "c" });
       await assert.rejects(() => controller.deleteFile({ workspaceId: workspace.id, path: "dir", recursive: true }), /Approval required/);
     },
-    { approvalRiskThreshold: "high" }
+    { actor: "agent", approvals: true }
   );
 });
 
@@ -1518,11 +1536,11 @@ test("git branch checkout commit and restore approval flow", async () => {
       await controller.writeFile({ workspaceId: workspace.id, path: "one.txt", content: "changed\n" });
       await assert.rejects(() => controller.gitRestore({ workspaceId: workspace.id, path: "one.txt" }), /Approval required/);
       const [approval] = await controller.listApprovals();
-      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      await approve(controller, approval.id);
       await controller.gitRestore({ workspaceId: workspace.id, path: "one.txt", approvalId: approval.id });
       assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "one.txt", maxBytes: 100 }), "one\n");
     },
-    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
+    { actor: "agent", approvals: true }
   );
 });
 
@@ -1530,17 +1548,20 @@ test("workspace archive and delete require approval for deletion", async () => {
   await withController(
     async (controller) => {
       const workspace = await controller.createWorkspace({ name: "delete-me" });
-      await controller.archiveWorkspace({ workspaceId: workspace.id });
+      await assert.rejects(() => controller.archiveWorkspace({ workspaceId: workspace.id }), /Approval required/);
+      const [archiveApproval] = await controller.listApprovals();
+      await approve(controller, archiveApproval.id);
+      await controller.archiveWorkspace({ workspaceId: workspace.id, approvalId: archiveApproval.id });
       assert.equal((await controller.listWorkspaces()).length, 1);
 
       await assert.rejects(() => controller.deleteWorkspace({ workspaceId: workspace.id }), /Approval required/);
-      const [approval] = await controller.listApprovals();
-      await controller.respondApproval({ approvalId: approval.id, decision: "approved", secret: "test-secret" });
+      const approval = (await controller.listApprovals()).find((item) => item.status === "pending");
+      await approve(controller, approval.id);
       const result = await controller.deleteWorkspace({ workspaceId: workspace.id, approvalId: approval.id });
       assert.equal(result.deletedWorkspaceId, workspace.id);
       assert.equal((await controller.listWorkspaces()).length, 0);
     },
-    { approvalSecret: "test-secret", approvalRiskThreshold: "high" }
+    { actor: "agent", approvals: true }
   );
 });
 
@@ -1656,3 +1677,96 @@ async function readJson(req) {
   const text = Buffer.concat(chunks).toString("utf8");
   return text ? JSON.parse(text) : {};
 }
+
+test("approval policy categories block, allow, and ask as configured", async () => {
+  const policy = {
+    ...approvalPolicyPresets.recommended,
+    categories: { ...approvalPolicyPresets.recommended.categories, secrets: "block", git_discard: "allow" }
+  };
+  await withController(
+    async (controller) => {
+      const workspace = await controller.createWorkspace({ name: "policy" });
+      await assert.rejects(() => controller.setSecret({ workspaceId: workspace.id, name: "TOKEN", value: "x" }), /blocked by the approval policy/);
+      await controller.writeFile({ workspaceId: workspace.id, path: "one.txt", content: "one\n" });
+      await controller.gitCommit({ workspaceId: workspace.id, message: "initial", includeUntracked: true });
+      await controller.writeFile({ workspaceId: workspace.id, path: "one.txt", content: "two\n" });
+      await controller.gitRestore({ workspaceId: workspace.id, path: "one.txt" });
+      await assert.rejects(() => controller.createWorkspace({ name: "host", runtimeProvider: "device", deviceAccessMode: "full" }), /Approval required \(Host access\)/);
+      assert.equal((await controller.listApprovals()).length, 1);
+    },
+    { actor: "agent", approvals: policy }
+  );
+});
+
+test("approvals are pending before onboarding and agents cannot approve by default", async () => {
+  await withController(
+    async (controller) => {
+      const workspace = await controller.createWorkspace({ name: "fresh" });
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push" }), /Finish onboarding/);
+      const [approval] = await controller.listApprovals();
+      await assert.rejects(() => controller.respondApproval({ approvalId: approval.id, decision: "approved", password: "anything" }), /Agents cannot respond/);
+      await assert.rejects(() => approve(controller, approval.id), /Set an approval password/);
+    },
+    { actor: "agent" }
+  );
+});
+
+test("denied and wrong-password approvals cannot be used", async () => {
+  await withController(
+    async (controller) => {
+      const workspace = await controller.createWorkspace({ name: "deny" });
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push" }), /Approval required/);
+      const [approval] = await controller.listApprovals();
+      await assert.rejects(() => runAsOperator(() => controller.respondApproval({ approvalId: approval.id, decision: "approved", password: "wrong" })), /Incorrect approval password/);
+      await approve(controller, approval.id, "denied");
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push", approvalId: approval.id }), /is denied/);
+      await assert.rejects(() => approve(controller, approval.id), /is denied/);
+    },
+    { actor: "agent", approvals: true }
+  );
+});
+
+test("agents may respond only when the policy allows it and with the password", async () => {
+  await withController(
+    async (controller) => {
+      const workspace = await controller.createWorkspace({ name: "agent-respond" });
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push" }), /Approval required/);
+      const [approval] = await controller.listApprovals();
+      await assert.rejects(() => controller.respondApproval({ approvalId: approval.id, decision: "approved", password: "nope" }), /Incorrect approval password/);
+      const resolved = await controller.respondApproval({ approvalId: approval.id, decision: "approved", password: APPROVAL_PASSWORD });
+      assert.equal(resolved.resolvedBy, "agent");
+    },
+    { actor: "agent", approvals: { ...approvalPolicyPresets.recommended, agentsMayRespond: true } }
+  );
+});
+
+test("approval settings require the current password to change", async () => {
+  const { updateApprovalPolicy, onboardingState } = await import("../apps/server/dist/policy/approvalSettings.js");
+  await withController(
+    async (_controller, config) => {
+      assert.equal(onboardingState(config).completed, true);
+      assert.throws(() => updateApprovalPolicy(config, { currentPassword: "wrong", policy: { ...approvalPolicyPresets.recommended, enabled: false } }), /incorrect/);
+      assert.throws(() => completeOnboarding(config, { password: "another-password", policy: approvalPolicyPresets.relaxed }), /incorrect/);
+      const next = updateApprovalPolicy(config, { currentPassword: APPROVAL_PASSWORD, policy: approvalPolicyPresets.strict });
+      assert.equal(next.policy.commandThreshold, "medium");
+      const raw = JSON.parse(await fs.readFile(config.approvalSecretPath, "utf8"));
+      assert.match(raw.passwordHash, /^scrypt\$/);
+      assert.doesNotMatch(JSON.stringify(raw), new RegExp(APPROVAL_PASSWORD));
+      assert.equal((await fs.stat(config.approvalSecretPath)).mode & 0o777, 0o600);
+    },
+    { approvals: true }
+  );
+});
+
+test("legacy plaintext approval settings migrate to a hashed password", async () => {
+  const { loadApprovalSettings, verifyApprovalPassword } = await import("../apps/server/dist/policy/approvalSettings.js");
+  await withController(async (_controller, config) => {
+    await fs.writeFile(config.approvalSecretPath, JSON.stringify({ secret: "legacy-secret", riskThreshold: "medium" }));
+    const settings = loadApprovalSettings(config);
+    assert.equal(settings.passwordSet, true);
+    assert.equal(settings.onboardedAt, undefined);
+    assert.equal(settings.policy.commandThreshold, "medium");
+    assert.equal(verifyApprovalPassword(config, "legacy-secret"), true);
+    assert.doesNotMatch(await fs.readFile(config.approvalSecretPath, "utf8"), /legacy-secret/);
+  });
+});

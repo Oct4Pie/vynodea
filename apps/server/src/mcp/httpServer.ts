@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
@@ -40,8 +40,9 @@ export async function startHttpServer(controller: RuntimeController, config: Run
       if (url.pathname === "/health") {
         const challenge = req.headers["x-vynodea-connector-challenge"];
         const body: JsonObject = { ok: true };
-        if (typeof challenge === "string" && challenge.length > 0) {
+        if (typeof challenge === "string" && challenge.length > 0 && challenge.length <= 200) {
           body.challenge = challenge;
+          if (config.connectorToken) body.proof = createHmac("sha256", config.connectorToken).update(challenge).digest("base64url");
         }
         sendJson(res, 200, body);
         return;

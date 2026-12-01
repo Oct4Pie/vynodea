@@ -8,7 +8,9 @@ import type { RuntimeConfig } from "../config.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { RuntimeError } from "@vynodea/shared";
+import { RuntimeError, approvalResponseSchema, completeOnboardingSchema, updateApprovalPolicySchema } from "@vynodea/shared";
+import { runAsOperator } from "../runtime/actorContext.js";
+import { completeOnboarding, onboardingState, updateApprovalPolicy } from "../policy/approvalSettings.js";
 import {
   cloudGithubConfig,
   cloudGithubTokenForPrDraft,
@@ -126,7 +128,6 @@ const updatePrDraftSchema = z.object({
   paths: z.array(z.string()).optional()
 });
 
-const approvalResponseSchema = z.object({ secret: z.string().optional() });
 const pruneCachesSchema = z.object({ mode: z.enum(["stale", "all"]).optional() });
 const refreshGithubSchema = z.object({ authToken: z.string().optional(), localChanges: z.enum(["fail", "stash", "discard", "draft"]).optional() });
 const githubAppConfigSchema = z.object({
@@ -140,9 +141,6 @@ const previewOpenSchema = z.object({ port: z.number().int().positive(), workspac
 const browserSchema = z.object({ workspaceId: z.string().optional(), url: z.string().optional(), port: z.number().optional(), width: z.number().optional(), height: z.number().optional(), timeoutMs: z.number().optional() });
 const processCleanupSchema = z.object({ workspaceId: z.string().optional() });
 const stashRefSchema = z.object({ stashRef: z.string().optional(), ref: z.string().optional() });
-const approvalSecretSchema = z.object({ secret: z.string().min(1) });
-const approvalRiskThresholdSchema = z.enum(["never", "blocked", "high", "medium"]);
-const approvalThresholdSchema = z.object({ threshold: approvalRiskThresholdSchema });
 const browserClickSchema = z.object({ selector: z.string().optional(), text: z.string().optional(), workspaceId: z.string().optional() });
 const browserTypeSchema = z.object({ selector: z.string().min(1), text: z.string().min(1), workspaceId: z.string().optional() });
 const browserCloseSchema = z.object({ workspaceId: z.string().optional() });
@@ -221,13 +219,8 @@ export type DashboardClientSetup = z.infer<typeof clientSetupSchema>;
 export type DashboardGeneralConfig = z.infer<typeof generalConfigSchema>;
 
 const dashboardConfigFileSchema = generalConfigSchema.partial();
-const approvalSettingsSchema = z.object({
-  secret: z.string().optional(),
-  riskThreshold: approvalRiskThresholdSchema.optional()
-});
 
 type GeneralConfig = DashboardGeneralConfig;
-type ApprovalSettings = z.infer<typeof approvalSettingsSchema>;
 type DashboardErrorStatus = 400 | 401 | 403 | 404 | 409 | 429 | 500;
 
 function dashboardOrigin(config: RuntimeConfig): string {
@@ -280,25 +273,6 @@ async function saveGeneralConfig(config: RuntimeConfig, input: Partial<GeneralCo
     ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined))
   });
   await fs.writeFile(cfgPath, JSON.stringify(next, null, 2));
-  return next;
-}
-
-async function readApprovalSettings(config: RuntimeConfig): Promise<ApprovalSettings> {
-  const approvalPath = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
-  try {
-    return approvalSettingsSchema.parse(JSON.parse(await fs.readFile(approvalPath, "utf8")));
-  } catch {
-    return {};
-  }
-}
-
-async function saveApprovalSettings(config: RuntimeConfig, input: Partial<ApprovalSettings>): Promise<ApprovalSettings> {
-  const approvalPath = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
-  await fs.mkdir(path.dirname(approvalPath), { recursive: true });
-  const next = approvalSettingsSchema.parse({ ...await readApprovalSettings(config), ...input });
-  await fs.writeFile(approvalPath, JSON.stringify(next, null, 2));
-  if (next.secret !== undefined) config.approvalSecret = next.secret;
-  if (next.riskThreshold !== undefined) config.approvalRiskThreshold = next.riskThreshold;
   return next;
 }
 
@@ -433,7 +407,9 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json({ error: "Internal error" }, 500);
   });
 
-  // ─── Summary & Runtime ─────────────────────────────────────────────────
+  app.use(async (_c, next) => {
+    await runAsOperator(() => next());
+  });
 
   const routes = app
     .get("/summary", async (c) => {
@@ -457,7 +433,7 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
         processCount: processes.length,
         serviceCount: 0,
         dockerAvailable,
-        approvalCount: approvals.length,
+        approvalCount: approvals.filter((item) => item.status === "pending").length,
         setupCacheCount: 0,
         clientUrls,
         clientSetup: buildClientSetup(clientUrls),
@@ -492,7 +468,7 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
       processCount: processes.length,
       serviceCount: 0,
       dockerAvailable,
-      approvalCount: approvals.length,
+      approvalCount: approvals.filter((item) => item.status === "pending").length,
       setupCacheCount: 0,
       clientUrls,
       clientSetup: buildClientSetup(clientUrls),
@@ -507,7 +483,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(cloud ?? { configured: false });
   })
 
-  // ─── Templates & Storage ───────────────────────────────────────────────
     .get("/templates", async (c) => c.json(await controller.listTemplates()))
     .get("/storage", async (c) => {
     const workspaceId = c.req.query("workspaceId");
@@ -515,13 +490,11 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.storageStatus({ workspaceId }));
   })
 
-  // ─── Presets & Config ──────────────────────────────────────────────────
     .get("/setup-package-presets", (c) => c.json(controller.listSetupPackagePresets()))
     .get("/runtime-image-presets", (c) => c.json(controller.listRuntimeImagePresets()))
     .get("/runtime-capabilities", async (c) => c.json(await controller.runtimeCapabilities()))
     .get("/setup-script-templates", (c) => c.json(controller.listSetupScriptTemplates()))
 
-  // ─── Workspaces ────────────────────────────────────────────────────────
     .get("/workspaces", async (c) => c.json(await controller.listWorkspaces()))
     .post("/workspaces", zValidator("json", createWorkspaceSchema), async (c) => {
     const body = c.req.valid("json");
@@ -540,13 +513,11 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.recreateWorkspace({ workspaceId: c.req.param("id") }));
   })
 
-  // ─── Workspace Profile ─────────────────────────────────────────────────
     .post("/workspaces/:id/profile", zValidator("json", updateProfileSchema), async (c) => {
     const body = c.req.valid("json");
     return c.json(await controller.updateWorkspaceProfile({ workspaceId: c.req.param("id"), ...body }));
   })
 
-  // ─── Workspace Secrets ─────────────────────────────────────────────────
     .get("/workspaces/:id/secrets", async (c) => {
     return c.json(await controller.listSecrets({ workspaceId: c.req.param("id") }));
   })
@@ -558,7 +529,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.deleteSecret({ workspaceId: c.req.param("id"), name: c.req.param("name") }));
   })
 
-  // ─── Workspace Setup ───────────────────────────────────────────────────
     .post("/workspaces/:id/setup", zValidator("json", workspaceSetupSchema), async (c) => {
     const body = c.req.valid("json");
     return c.json(await controller.updateWorkspaceSetup({
@@ -582,7 +552,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.clearWorkspaceSetupCache({ workspaceId: c.req.param("id") }));
   })
 
-  // ─── Workspace Maintenance ─────────────────────────────────────────────
     .post("/workspaces/:id/maintenance", zValidator("json", workspaceMaintenanceSchema), async (c) => {
     const body = c.req.valid("json");
     return c.json(await controller.updateWorkspaceMaintenance({
@@ -600,7 +569,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json({ workspaceId: result.workspaceId, logPath: result.logPath, content: result.content });
   })
 
-  // ─── Workspace Files ───────────────────────────────────────────────────
     .get("/workspaces/:id/files", zValidator("query", workspaceFileQuerySchema), async (c) => {
     return c.json(await readWorkspaceFiles(controller, c.req.param("id"), c.req.valid("query").path ?? ""));
   })
@@ -608,7 +576,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await readWorkspaceFiles(controller, c.req.param("id"), c.req.param("*") || ""));
   })
 
-  // ─── Processes ─────────────────────────────────────────────────────────
     .get("/processes", async (c) => {
     const all = c.req.query("all") !== "false";
     return c.json(await controller.listProcesses({ all }));
@@ -625,7 +592,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.stopProcess({ workspaceId: c.req.query("workspaceId") ?? "", processId: c.req.param("id") }));
   })
 
-  // ─── Services ──────────────────────────────────────────────────────────
     .get("/services", async (c) => {
     return c.json(await controller.listServices({ workspaceId: c.req.query("workspaceId") ?? "" }));
   })
@@ -642,7 +608,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.text(await controller.serviceLogs({ workspaceId: c.req.query("workspaceId") ?? "", service: c.req.param("service") }));
   })
 
-  // ─── Previews ──────────────────────────────────────────────────────────
     .get("/previews", zValidator("query", workspaceIdQuerySchema), async (c) => {
     return c.json(await controller.listPreviews({ workspaceId: c.req.valid("query").workspaceId ?? "" }));
   })
@@ -654,7 +619,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.closePreview({ workspaceId: c.req.valid("query").workspaceId ?? "", previewId: c.req.param("id") }));
   })
 
-  // ─── Git ───────────────────────────────────────────────────────────────
     .get("/workspaces/:id/git-status", async (c) => {
     return c.text(await controller.gitStatus({ workspaceId: c.req.param("id") }));
   })
@@ -691,7 +655,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.sourceStatus({ workspaceId: c.req.param("id") }));
   })
 
-  // ─── GitHub ────────────────────────────────────────────────────────────
     .get("/github/status", async (c) => {
     return c.json(await dashboardGithubStatus(controller, config));
   })
@@ -747,7 +710,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.listGithubAppRepositories());
   })
 
-  // ─── PR Drafts ─────────────────────────────────────────────────────────
     .get("/pr-drafts", async (c) => {
     return c.json(await controller.listPullRequestDrafts({ workspaceId: c.req.query("workspaceId") ?? undefined }));
   })
@@ -775,7 +737,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.publishPullRequestDraft({ draftId, installationToken }));
   })
 
-  // ─── Audit ─────────────────────────────────────────────────────────────
     .get("/audit", async (c) => {
     const q = auditQuerySchema.parse(c.req.query());
     return c.json(await audit.list({
@@ -786,18 +747,19 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     }));
   })
 
-  // ─── Approvals ─────────────────────────────────────────────────────────
     .get("/approvals", async (c) => c.json(await controller.listApprovals()))
     .post("/approvals/:id/approve", zValidator("json", approvalResponseSchema), async (c) => {
     const body = c.req.valid("json");
-    return c.json(await controller.respondApproval({ approvalId: c.req.param("id"), decision: "approved", ...body }));
+    return c.json(await controller.respondApproval({ approvalId: c.req.param("id"), decision: "approved", password: body.password }));
   })
     .post("/approvals/:id/deny", zValidator("json", approvalResponseSchema), async (c) => {
     const body = c.req.valid("json");
-    return c.json(await controller.respondApproval({ approvalId: c.req.param("id"), decision: "denied", ...body }));
+    return c.json(await controller.respondApproval({ approvalId: c.req.param("id"), decision: "denied", password: body.password }));
   })
+    .get("/onboarding", (c) => c.json(onboardingState(config)))
+    .post("/onboarding", zValidator("json", completeOnboardingSchema), (c) => c.json(completeOnboarding(config, c.req.valid("json"))))
+    .put("/approvals/policy", zValidator("json", updateApprovalPolicySchema), (c) => c.json(updateApprovalPolicy(config, c.req.valid("json"))))
 
-  // ─── Configuration (Settings) ──────────────────────────────────────────
     .get("/config", async (c) => {
     const cloud = await loadCloudProfile(config);
     return c.json({
@@ -809,20 +771,8 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
       oauthMode: config.oauthMode,
       cloudConfigured: Boolean(cloud),
       cloudProfile: cloud ?? undefined,
-      dashboardTokenConfigured: Boolean(config.dashboardToken),
-      approvalSecretConfigured: Boolean(config.approvalSecret),
-      approvalRiskThreshold: config.approvalRiskThreshold ?? "never"
+      dashboardTokenConfigured: Boolean(config.dashboardToken)
     });
-  })
-    .post("/config/approval-secret", zValidator("json", approvalSecretSchema), async (c) => {
-    const body = c.req.valid("json");
-    await saveApprovalSettings(config, { secret: body.secret });
-    return c.json({ ok: true, approvalSecretConfigured: true });
-  })
-    .post("/config/approval-threshold", zValidator("json", approvalThresholdSchema), async (c) => {
-    const body = c.req.valid("json");
-    await saveApprovalSettings(config, { riskThreshold: body.threshold });
-    return c.json({ ok: true, approvalRiskThreshold: body.threshold });
   })
     .post("/config/general", zValidator("json", generalConfigSchema.partial()), async (c) => {
     const body = c.req.valid("json");
@@ -833,20 +783,17 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await loadGeneralConfig(config));
   })
 
-  // ─── Setup Caches ──────────────────────────────────────────────────────
     .get("/setup-caches", async (c) => c.json(await controller.listWorkspaceSetupCaches()))
     .post("/setup-caches/prune", zValidator("json", pruneCachesSchema), async (c) => {
     const body = c.req.valid("json");
     return c.json(await controller.pruneWorkspaceSetupCaches(body));
   })
 
-  // ─── Runtime Orphans ───────────────────────────────────────────────────
     .get("/runtime-orphans", async (c) => c.json(await controller.listRuntimeOrphanResources()))
     .post("/runtime-orphans/prune", async (c) => {
     return c.json(await controller.pruneRuntimeOrphanResources());
   })
 
-  // ─── Browser ───────────────────────────────────────────────────────────
     .post("/browser/open", zValidator("json", browserSchema), async (c) => {
     const body = c.req.valid("json");
     return c.json(await controller.browserOpen(body.workspaceId ? body : { ...body, workspaceId: undefined }));
@@ -858,7 +805,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.browserScreenshot({ workspaceId: c.req.query("workspaceId") ?? undefined }));
   })
 
-  // ─── Dependencies ──────────────────────────────────────────────────────
     .get("/workspaces/:id/dependencies", async (c) => {
     return c.json(await controller.detectDependencies({ workspaceId: c.req.param("id") }));
   })
@@ -871,7 +817,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(execResultSchema.parse(await controller.addDependency({ workspaceId: c.req.param("id"), name: body.name, dev: body.dev, packageManager: body.packageManager })));
   })
 
-  // ─── Package Scripts ───────────────────────────────────────────────────
     .get("/workspaces/:id/scripts", async (c) => {
     const deps = await controller.detectDependencies({ workspaceId: c.req.param("id") });
     return c.json({ scripts: deps.scripts ?? [], packageManager: deps.packageManager });
@@ -881,7 +826,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(execResultSchema.parse(await controller.runPackageScript({ workspaceId: c.req.param("id"), script: body.script, args: body.args })));
   })
 
-  // ─── Browser (extended) ────────────────────────────────────────────────
     .post("/browser/click", zValidator("json", browserClickSchema), async (c) => {
     const body = c.req.valid("json");
     return c.json(await controller.browserClick({ selector: body.selector, text: body.text, workspaceId: body.workspaceId }));
@@ -901,7 +845,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.browserClose({ workspaceId: body.workspaceId }));
   })
 
-  // ─── Tasks ─────────────────────────────────────────────────────────────
     .get("/workspaces/:id/tasks", zValidator("query", taskQuerySchema), async (c) => {
     const status = c.req.valid("query").status;
     return c.json(await controller.taskList({

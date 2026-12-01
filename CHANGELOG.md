@@ -5,6 +5,24 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Approvals are on by default for agent actions. First-run onboarding (dashboard or `vynodea onboard`) sets an approval password and per-category Ask/Allow/Block rules. Approvals are single-use and bound to the exact request.
+- The local dashboard requires a session opened with `vynodea dashboard --open`, checks the Host header, and rejects cross-origin writes.
+- On-device workspaces no longer inherit the host environment, and the macOS sandbox hides the Vynodea data directory and common credential folders.
+- Browser tools only open this workspace's preview URLs.
+- MCP tool names, scopes, and approval actions are typed; dashboard API calls infer response types from the server routes.
+
+### Added
+
+- Approvals inbox in the dashboard and `vynodea approvals list|approve|deny`.
+
+### Removed
+
+- `/api/config/approval-secret` and `/api/config/approval-threshold` (replaced by `/api/onboarding` and `/api/approvals/policy`).
+
 ## [0.1.2] — 2026-06-12
 
 ### Security
@@ -90,5 +108,3 @@ Initial open-source release of Vynodea.
   loads correctly instead of failing on an unresolved workspace import.
 - API error handling no longer surfaces raw HTML error pages in the UI.
 - The control-plane auth rate limiter is scoped per server instance.
-
-## [Unreleased]

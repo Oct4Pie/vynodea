@@ -27,8 +27,8 @@ export function GitHub() {
     setLoading(true);
     try {
       const [s, r] = await Promise.all([
-        apiJson<GitHubStatus>(api.api.github.status.$get()),
-        apiJson<GitHubRepo[]>(api.api.github.repos.$get()),
+        apiJson(api.api.github.status.$get()),
+        apiJson(api.api.github.repos.$get()),
       ]);
       setStatus(s);
       setRepos(r);
@@ -42,7 +42,7 @@ export function GitHub() {
     if (!fullName) return;
     setAdding(true);
     try {
-      await apiJson<unknown>(api.api.github.repos.$post({ json: { fullName, targetBranch: branch || undefined } }));
+      await apiJson(api.api.github.repos.$post({ json: { fullName, targetBranch: branch || undefined } }));
       setFullName("");
       setBranch("");
       await load();
@@ -61,7 +61,7 @@ export function GitHub() {
     setSyncing(true);
     setSyncError(null);
     try {
-      await apiJson<unknown>(api.api.github.sync.$post());
+      await apiJson(api.api.github.sync.$post());
       await load();
     } catch (error) {
       setSyncError(error instanceof Error ? error.message : String(error));

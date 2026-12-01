@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { Command } from "commander";
+import { runAsOperator } from "@vynodea/server";
+import { registerApprovalCommands } from "./commands/approvals.js";
 import { registerCloudCommands } from "./commands/cloud.js";
 import { registerDashboardCommands } from "./commands/dashboard.js";
 import { registerGitCommands } from "./commands/git.js";
@@ -24,7 +26,7 @@ program
 program.showHelpAfterError();
 program.showSuggestionAfterError();
 
-// Register all modular commands
+registerApprovalCommands(program);
 registerCloudCommands(program);
 registerDashboardCommands(program);
 registerGitCommands(program);
@@ -32,7 +34,6 @@ registerRuntimeCommands(program);
 registerSecretsCommands(program);
 registerWorkspaceCommands(program);
 
-// Keep the standard mcp server startup command directly in index
 program
   .command("mcp", { hidden: true })
   .description("Start the Model Context Protocol server.")
@@ -47,7 +48,7 @@ program
     await runStdioMcpServer();
   });
 
-program.parseAsync().catch((error: unknown) => {
+runAsOperator(() => program.parseAsync()).catch((error: unknown) => {
   const message = error instanceof Error ? error.message : String(error);
   console.error(style(`Error: ${message}`, brightRed, bold));
   process.exit(1);

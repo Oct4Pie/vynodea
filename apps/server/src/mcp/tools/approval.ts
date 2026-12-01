@@ -25,34 +25,28 @@ export function registerApprovalTools(
     server,
     audit,
     "approval.manage",
-    "Request, inspect, list, or respond to approvals for higher-risk runtime actions. Agents may request and check approvals, but responding requires the local approval secret so the model cannot approve its own risky action. Use approvalId returned here when retrying an action that requires approval.",
+    "List or inspect approvals for gated runtime actions. When an action returns an approvalId, ask the user to approve it in the Vynodea dashboard, then retry the same call with that approvalId. Responding is only possible if the user enabled agent responses during onboarding, and still requires the approval password.",
     {
-      action: z.enum(["request", "list", "status", "respond"]).describe("Approval operation to perform."),
+      action: z.enum(["list", "status", "respond"]).describe("Approval operation to perform."),
       approvalId: z.string().optional(),
-      targetAction: z.string().optional().describe("Name of the action that needs approval, for example git.restore or network.set_policy."),
       decision: z.enum(["approved", "denied"]).optional(),
-      secret: z.string().optional(),
-      reason: z.string().optional(),
-      risk: z.enum(["medium", "high", "blocked"]).default("high")
+      password: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
-        case "request":
-          requireScope("approval:request");
-          return json(await controller.requestApproval({ action: required(args.targetAction, "targetAction"), reason: required(args.reason, "reason"), risk: args.risk }));
         case "list":
           requireScope("approval:request");
           return json(await controller.listApprovals());
         case "status":
           requireScope("approval:request");
-          return args.approvalId ? json(await controller.approvalStatus(args.approvalId)) : json({ enabled: true, respondRequiresSecret: true });
+          return json(await controller.approvalStatus(required(args.approvalId, "approvalId")));
         case "respond":
           requireScope("approval:respond");
-          return json(await controller.respondApproval({ approvalId: required(args.approvalId, "approvalId"), decision: required(args.decision, "decision"), secret: args.secret }));
+          return json(await controller.respondApproval({ approvalId: required(args.approvalId, "approvalId"), decision: required(args.decision, "decision"), password: required(args.password, "password") }));
       }
-      throw new PolicyDeniedError(`Unsupported approval.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported approval.manage action: ${String(args.action)}`);
     },
-    (args) => (args.action === "respond" ? "high" : args.action === "request" ? "medium" : "safe")
+    (args) => (args.action === "respond" ? "high" : "safe")
   );
 
   registerTool(
@@ -108,49 +102,26 @@ export function registerApprovalTools(
   );
 
   if (toolProfile !== "compact") {
-    registerTool(
-      server,
-      audit,
-      "approval.request",
-      "Create an approval request for a high-risk action.",
-      {
-        action: z.string().min(1),
-        reason: z.string().min(1),
-        risk: z.enum(["medium", "high", "blocked"]).default("high")
-      },
-      async (args) => json(await controller.requestApproval({ action: args.action, reason: args.reason, risk: args.risk })),
-      () => "medium"
-    );
-
     registerTool(server, audit, "approval.list", "List approval requests.", {}, async () => json(await controller.listApprovals()));
 
     registerTool(
       server,
       audit,
       "approval.status",
-      "Return approval subsystem or approval request status.",
-      {
-        approvalId: z.string().optional()
-      },
-      async (args) => {
-        if (args.approvalId) return json(await controller.approvalStatus(args.approvalId));
-        return json({
-          enabled: true,
-          respondRequiresSecret: true,
-          message: "approval.respond requires VYNODEA_APPROVAL_SECRET. Actions that require approval must be rerun with an approved approvalId."
-        });
-      }
+      "Return the status of an approval request.",
+      { approvalId: z.string().min(1) },
+      async (args) => json(await controller.approvalStatus(args.approvalId))
     );
 
     registerTool(
       server,
       audit,
       "approval.respond",
-      "Approve or deny a pending approval request. Requires the local approval secret.",
+      "Approve or deny a pending approval. Only allowed if the user enabled agent responses, and requires the approval password.",
       {
         approvalId: z.string().min(1),
         decision: z.enum(["approved", "denied"]),
-        secret: z.string().optional()
+        password: z.string().min(1)
       },
       async (args) => json(await controller.respondApproval(args)),
       () => "high"

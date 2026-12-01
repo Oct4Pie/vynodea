@@ -5,81 +5,20 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { RuntimeError, type GitHubRepoSource } from "@vynodea/shared";
+import { RuntimeError } from "@vynodea/shared";
 import { AuditLogger } from "../audit/auditLogger.js";
 import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
-import { normalizeApprovalRiskThreshold } from "../policy/approvalPolicy.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 import { createDashboardApi } from "./api.js";
-import {
-  cloudGithubConfig,
-  cloudGithubTokenForPrDraft,
-  cloudGithubTokenForRepo,
-  combineGithubStatus,
-  findGithubRepoSource,
-  findGithubRepoSourceForWorkspace,
-  listCloudGithubRepositories,
-  normalizeCloudControlUrl,
-  saveCloudProfile,
-  type DashboardCloudProfile
-} from "./cloudGithub.js";
-
-export type {
-  CloudGithubTokenPurpose,
-  DashboardCloudGithubConfig,
-  DashboardCloudProfile
-} from "./cloudGithub.js";
-
-export interface PendingCloudSetup {
-  nonce: string;
-  allowedOrigin: string;
-  profileName: string;
-  expiresAt: number;
-}
+import { DASHBOARD_SESSION_COOKIE, DashboardSessions, dashboardSessionCookie } from "./dashboardAuth.js";
 
 export interface DashboardServerHandle {
   url: string;
   close(): Promise<void>;
 }
 
-interface DashboardRuntimeSummary {
-  dataDir: string;
-  workspaceRoot: string;
-  runtimeLogPath: string;
-  auditLogPath: string;
-  mcpUrl: string;
-  httpHost: string;
-  httpPort: number;
-  publicUrl: string;
-  oauthEnabled: boolean;
-  oauthMode: RuntimeConfig["oauthMode"];
-  githubAppConfigured: boolean;
-  approvalRespondEnabled: boolean;
-  approvalRiskThreshold: RuntimeConfig["approvalRiskThreshold"];
-}
-
-const cloudConfigureBodySchema = z.object({
-  nonce: z.string().min(1),
-  profileName: z.string().optional(),
-  controlUrl: z.string().min(1),
-  publicUrl: z.string().min(1),
-  mcpUrl: z.string().min(1),
-  registerUrl: z.string().min(1),
-  connectorToken: z.string().min(1)
-});
-
 const loginFormSchema = z.object({ token: z.string().optional() });
-const approvalSettingsSchema = z.object({
-  secret: z.string().optional(),
-  riskThreshold: z.enum(["never", "blocked", "high", "medium"]).optional(),
-  updatedAt: z.string().optional()
-});
-
-type CloudConfigureBody = z.infer<typeof cloudConfigureBodySchema>;
-type LoginForm = z.infer<typeof loginFormSchema>;
-type ApprovalSettings = z.infer<typeof approvalSettingsSchema>;
-
 
 export async function startDashboardServer(
   controller: RuntimeController,
@@ -88,22 +27,26 @@ export async function startDashboardServer(
   logger?: Logger
 ): Promise<DashboardServerHandle> {
   const host = input.host ?? "127.0.0.1";
-  if (!isLoopbackHost(host) && !config.dashboardToken) {
+  const loopback = isLoopbackHost(host);
+  if (!loopback && !config.dashboardToken) {
     throw new Error("Dashboard host must be loopback unless VYNODEA_DASHBOARD_TOKEN is configured.");
   }
   const port = input.port ?? 3941;
   const audit = new AuditLogger(config.auditLogPath);
   const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web");
   const tokenHash = config.dashboardToken ? sha256(config.dashboardToken) : undefined;
-  const secureCookie = host !== "127.0.0.1" && host !== "localhost" && host !== "::1";
-  const dashboardOrigin = setupOriginForDashboard(host, port);
-  const pendingCloudSetups = new Map<string, PendingCloudSetup>();
+  const sessions = new DashboardSessions(config.dataDir);
+  const allowedHosts = loopback ? new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) : undefined;
   const dashboardApi = createDashboardApi({ controller, audit, config });
 
   const server = http.createServer(async (req, res) => {
     try {
       if (!req.url) {
         sendText(res, 400, "Missing URL");
+        return;
+      }
+      if (allowedHosts && !allowedHosts.has((req.headers.host ?? "").toLowerCase())) {
+        sendText(res, 421, "Unexpected Host header.");
         return;
       }
       const url = new URL(req.url, `http://${req.headers.host ?? `${host}:${port}`}`);
@@ -118,48 +61,51 @@ export async function startDashboardServer(
         return;
       }
 
-      if (url.pathname === "/cloud/configure") {
-        await handleCloudConfigure({ req, res, url, config, pendingCloudSetups });
-        return;
-      }
-
-      if (req.method === "GET" && url.pathname === "/login") {
-        sendText(res, 200, loginHtml(), "text/html; charset=utf-8");
-        return;
-      }
-
-      if (req.method === "POST" && url.pathname === "/login") {
-        const body = await readForm(req);
-        if (!tokenHash || sha256(String(body.token ?? "")) !== tokenHash) {
-          sendText(res, 401, "Invalid dashboard token.");
+      if (req.method === "GET" && url.pathname === "/auth/login") {
+        const session = sessions.redeemLoginToken(url.searchParams.get("token") ?? "");
+        if (!session) {
+          sendText(res, 401, "This sign-in link is invalid, expired, or already used. Run `vynodea dashboard --open` for a new one.");
           return;
         }
-        res.writeHead(303, {
-          location: "/",
-          "set-cookie": sessionCookie(tokenHash, secureCookie)
-        });
+        res.writeHead(303, { location: "/", "set-cookie": dashboardSessionCookie(session, !loopback), "cache-control": "no-store" });
         res.end();
         return;
       }
 
-      const authenticated = isAuthenticated(req, tokenHash);
+      if (tokenHash && req.method === "GET" && url.pathname === "/login") {
+        sendText(res, 200, loginHtml(), "text/html; charset=utf-8");
+        return;
+      }
 
-      // Hono API routes (source of truth)
+      if (tokenHash && req.method === "POST" && url.pathname === "/login") {
+        const body = loginFormSchema.parse(Object.fromEntries(new URLSearchParams(await readBody(req, 20_000))));
+        if (!timingSafeEqual(sha256(body.token ?? ""), tokenHash)) {
+          sendText(res, 401, "Invalid dashboard token.");
+          return;
+        }
+        const session = sessions.issueSession();
+        res.writeHead(303, { location: "/", "set-cookie": dashboardSessionCookie(session, !loopback) });
+        res.end();
+        return;
+      }
+
+      const authenticated = sessions.isValidSession(parseCookies(req.headers.cookie ?? "")[DASHBOARD_SESSION_COOKIE]) || bearerMatches(req, tokenHash);
+
       if (url.pathname.startsWith("/api/")) {
         if (!authenticated) {
           sendJson(res, 401, { error: "unauthorized" });
           return;
         }
-        // Convert Node.js IncomingMessage to Hono-compatible Request
-        const chunks: Uint8Array[] = [];
-        for await (const chunk of req) chunks.push(chunk);
-        const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
-        const honoReq = new Request(url.toString(), {
+        if (req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req, url)) {
+          sendJson(res, 403, { error: "cross_origin_request" });
+          return;
+        }
+        const body = await readRawBody(req, 5_000_000);
+        const honoRes = await dashboardApi.fetch(new Request(url.toString(), {
           method: req.method,
           headers: requestHeaders(req),
-          body: body && req.method !== "GET" && req.method !== "HEAD" ? body : undefined
-        });
-        const honoRes = await dashboardApi.fetch(honoReq);
+          body: body.length > 0 && req.method !== "GET" && req.method !== "HEAD" ? new Uint8Array(body) : undefined
+        }));
         res.writeHead(honoRes.status, Object.fromEntries(honoRes.headers.entries()));
         if (honoRes.body) {
           const reader = honoRes.body.getReader();
@@ -173,7 +119,6 @@ export async function startDashboardServer(
         return;
       }
 
-      // Serve static SPA for all non-API routes
       if (tokenHash && !authenticated) {
         if (wantsHtml(req)) {
           res.writeHead(303, { location: "/login" });
@@ -205,77 +150,16 @@ export async function startDashboardServer(
   };
 }
 
-
-
-
-async function handleCloudConfigure(input: {
-  req: IncomingMessage;
-  res: ServerResponse;
-  url: URL;
-  config: RuntimeConfig;
-  pendingCloudSetups: Map<string, PendingCloudSetup>;
-}): Promise<void> {
-  const nonce = input.url.searchParams.get("nonce") ?? "";
-  const setup = input.pendingCloudSetups.get(nonce);
-  const corsHeaders = cloudSetupCorsHeaders(input.req, setup);
-  if (input.req.method === "OPTIONS") {
-    input.res.writeHead(setup ? 204 : 404, corsHeaders);
-    input.res.end();
-    return;
-  }
-  if (input.req.method !== "POST") {
-    sendJson(input.res, 405, { error: "method_not_allowed" }, corsHeaders);
-    return;
-  }
-  if (!setup || setup.expiresAt < Date.now()) {
-    sendJson(input.res, 400, { error: "Local setup link expired. Start setup again from the Vynodea Local dashboard." }, corsHeaders);
-    return;
-  }
-  const origin = input.req.headers.origin;
-  if (origin && origin !== setup.allowedOrigin) {
-    sendJson(input.res, 403, { error: "Local setup origin mismatch." }, corsHeaders);
-    return;
-  }
-  const body = await readJson(input.req, cloudConfigureBodySchema);
-  if (body.nonce !== setup.nonce) {
-    sendJson(input.res, 400, { error: "Local setup nonce mismatch." }, corsHeaders);
-    return;
-  }
-  const now = new Date().toISOString();
-  const profile: DashboardCloudProfile = {
-    name: body.profileName ?? setup.profileName,
-    controlUrl: body.controlUrl,
-    publicUrl: body.publicUrl,
-    mcpUrl: body.mcpUrl,
-    registerUrl: body.registerUrl,
-    connectorToken: body.connectorToken,
-    createdAt: now,
-    updatedAt: now
-  };
-  await saveCloudProfile(input.config, profile);
-  input.pendingCloudSetups.delete(nonce);
-  sendJson(input.res, 200, { ok: true, profileName: profile.name, mcpUrl: profile.mcpUrl }, corsHeaders);
-}
-
-function cloudSetupCorsHeaders(req: IncomingMessage, setup: PendingCloudSetup | undefined): Record<string, string> {
+function sameOrigin(req: IncomingMessage, url: URL): boolean {
   const origin = req.headers.origin;
-  const headers: Record<string, string> = {
-    "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "content-type",
-    "access-control-max-age": "600"
-  };
-  if (setup && origin === setup.allowedOrigin) headers["access-control-allow-origin"] = origin;
-  return headers;
+  if (!origin) return true;
+  return origin === url.origin;
 }
 
-function setupOriginForDashboard(host: string, port: number): string {
-  if (host === "::1") return `http://[::1]:${port}`;
-  if (host === "localhost") return `http://localhost:${port}`;
-  return `http://127.0.0.1:${port}`;
-}
-
-function base64Url(buffer: Buffer): string {
-  return buffer.toString("base64").replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "");
+function bearerMatches(req: IncomingMessage, tokenHash: string | undefined): boolean {
+  const header = req.headers.authorization;
+  if (!tokenHash || !header?.startsWith("Bearer ")) return false;
+  return timingSafeEqual(sha256(header.slice("Bearer ".length)), tokenHash);
 }
 
 function requestHeaders(req: IncomingMessage): Headers {
@@ -288,10 +172,6 @@ function requestHeaders(req: IncomingMessage): Headers {
     }
   }
   return headers;
-}
-
-function hasErrorCode(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
 async function serveStatic(input: { res: ServerResponse; url: URL; staticRoot: string }): Promise<void> {
@@ -312,115 +192,11 @@ async function serveStatic(input: { res: ServerResponse; url: URL; staticRoot: s
   sendBuffer(input.res, 200, body, contentType(resolved));
 }
 
-async function readJson<T>(req: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
-  const body = await readBody(req, 100_000);
-  let value: unknown = {};
-  try {
-    value = body ? JSON.parse(body) : {};
-  } catch {
-    throw new RuntimeError("Request body must be valid JSON.", "VALIDATION_ERROR", 400);
-  }
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) {
-    throw new RuntimeError(parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join(", "), "VALIDATION_ERROR", 400);
-  }
-  return parsed.data;
-}
-
-function requiredString(input: unknown, name: string): string {
-  if (typeof input !== "string" || !input.trim()) throw new Error(`${name} is required.`);
-  return input;
-}
-
-function optionalString(input: unknown): string | undefined {
-  return typeof input === "string" && input.trim() ? input : undefined;
-}
-
-function requiredPort(input: unknown, name: string): number {
-  const port = typeof input === "number" ? input : typeof input === "string" ? Number(input.trim()) : NaN;
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error(`${name} must be a TCP port between 1 and 65535.`);
-  return port;
-}
-
-function optionalGithubVisibility(input: unknown): GitHubRepoSource["visibility"] | undefined {
-  return input === "public" || input === "private" || input === "internal" || input === "unknown" ? input : undefined;
-}
-
-function optionalLocalChangesMode(input: unknown): "fail" | "stash" | "discard" | "draft" | undefined {
-  return input === "fail" || input === "stash" || input === "discard" || input === "draft" ? input : undefined;
-}
-
-function optionalAuditResult(input: unknown): "success" | "error" | "denied" | undefined {
-  return input === "success" || input === "error" || input === "denied" ? input : undefined;
-}
-
-function optionalRisk(input: unknown): "safe" | "medium" | "high" | "blocked" | undefined {
-  return input === "safe" || input === "medium" || input === "high" || input === "blocked" ? input : undefined;
-}
-
-async function optionalValue<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
-  try {
-    return await fn();
-  } catch {
-    return fallback;
-  }
-}
-
-function runtimeSummary(config: RuntimeConfig): DashboardRuntimeSummary {
-  const localOrigin = `http://${config.httpHost}:${config.httpPort}`;
-  return {
-    dataDir: config.dataDir,
-    workspaceRoot: config.workspaceRoot,
-    runtimeLogPath: config.runtimeLogPath,
-    auditLogPath: config.auditLogPath,
-    mcpUrl: `${localOrigin}/mcp`,
-    httpHost: config.httpHost,
-    httpPort: config.httpPort,
-    publicUrl: config.publicUrl,
-    oauthEnabled: config.oauthEnabled,
-    oauthMode: config.oauthMode,
-    githubAppConfigured: Boolean(config.githubInstallationToken || (config.githubAppId && (config.githubAppPrivateKey || config.githubAppPrivateKeyPath))),
-    approvalRespondEnabled: Boolean(config.approvalSecret),
-    approvalRiskThreshold: config.approvalRiskThreshold ?? "never"
-  };
-}
-
-async function saveApprovalSecret(config: RuntimeConfig, secret: string): Promise<void> {
-  await saveApprovalSettings(config, { secret });
-}
-
-async function saveApprovalSettings(config: RuntimeConfig, input: { secret?: string; riskThreshold?: RuntimeConfig["approvalRiskThreshold"] }): Promise<void> {
-  const target = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
-  await fs.mkdir(path.dirname(target), { recursive: true });
-  const existing = await readApprovalSettings(config);
-  const next = approvalSettingsSchema.parse({
-    ...existing,
-    ...(input.secret !== undefined ? { secret: input.secret } : {}),
-    ...(input.riskThreshold !== undefined ? { riskThreshold: input.riskThreshold } : {}),
-    updatedAt: new Date().toISOString()
-  });
-  await fs.writeFile(target, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-  await fs.chmod(target, 0o600).catch(() => undefined);
-  if (input.secret !== undefined) config.approvalSecret = input.secret;
-  if (input.riskThreshold !== undefined) config.approvalRiskThreshold = input.riskThreshold;
-}
-
-async function readApprovalSettings(config: RuntimeConfig): Promise<ApprovalSettings> {
-  const target = config.approvalSecretPath ?? path.join(config.dataDir, "approval.json");
-  try {
-    return approvalSettingsSchema.parse(JSON.parse(await fs.readFile(target, "utf8")));
-  } catch {
-    return {};
-  }
-}
-
-async function readForm(req: IncomingMessage): Promise<LoginForm> {
-  const body = await readBody(req, 20_000);
-  const params = new URLSearchParams(body);
-  return loginFormSchema.parse(Object.fromEntries(params.entries()));
-}
-
 async function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
+  return (await readRawBody(req, maxBytes)).toString("utf8");
+}
+
+async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
@@ -429,7 +205,7 @@ async function readBody(req: IncomingMessage, maxBytes: number): Promise<string>
     if (size > maxBytes) throw new Error("Request body too large.");
     chunks.push(buffer);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -478,17 +254,6 @@ function wantsHtml(req: IncomingMessage): boolean {
   return accept.includes("text/html") || accept.includes("*/*");
 }
 
-function isAuthenticated(req: IncomingMessage, tokenHash: string | undefined): boolean {
-  if (!tokenHash) return true;
-  const header = req.headers.authorization;
-  if (header?.startsWith("Bearer ")) {
-    return timingSafeEqual(sha256(header.slice("Bearer ".length)), tokenHash);
-  }
-  const cookie = parseCookies(req.headers.cookie ?? "").vynodea_dashboard_session;
-  if (!cookie) return false;
-  return timingSafeEqual(cookie, tokenHash);
-}
-
 function parseCookies(header: string): Record<string, string> {
   const cookies: Record<string, string> = {};
   for (const part of header.split(";")) {
@@ -497,17 +262,6 @@ function parseCookies(header: string): Record<string, string> {
     cookies[key] = decodeURIComponent(rest.join("="));
   }
   return cookies;
-}
-
-function sessionCookie(tokenHash: string, secure: boolean): string {
-  const parts = [
-    `vynodea_dashboard_session=${encodeURIComponent(tokenHash)}`,
-    "Path=/",
-    "HttpOnly",
-    "SameSite=Lax"
-  ];
-  if (secure) parts.push("Secure");
-  return parts.join("; ");
 }
 
 function sha256(value: string): string {
@@ -687,28 +441,3 @@ function loginHtml(): string {
 </html>`;
 }
 
-export {
-  sendJson,
-  sendText,
-  readJson,
-  requiredString,
-  optionalString,
-  requiredPort,
-  normalizeCloudControlUrl,
-  base64Url,
-  optionalValue,
-  cloudGithubConfig,
-  combineGithubStatus,
-  runtimeSummary,
-  saveApprovalSecret,
-  saveApprovalSettings,
-  optionalAuditResult,
-  optionalRisk,
-  cloudGithubTokenForRepo,
-  cloudGithubTokenForPrDraft,
-  findGithubRepoSource,
-  findGithubRepoSourceForWorkspace,
-  listCloudGithubRepositories,
-  optionalGithubVisibility,
-  optionalLocalChangesMode,
-};

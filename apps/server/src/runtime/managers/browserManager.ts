@@ -9,8 +9,12 @@ export class BrowserManager {
   async browserOpen(input: { url?: string; port?: number; previewId?: string; width?: number; height?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     const workspace = await this.controller.status(input.workspaceId);
     const url = input.url ?? (input.previewId ? await this.controller.service.previewUrlById(input.previewId, workspace.id) : await this.controller.service.resolvePreviewUrl(input.port, input.timeoutMs, workspace.id));
+    const previews = await this.controller.service.listPreviews({ workspaceId: workspace.id });
+    const allowedOrigins = previews.flatMap((preview) => (typeof preview.url === "string" && preview.url ? [preview.url] : []));
+    if (!input.url) allowedOrigins.push(url);
     const state = await this.controller.browser.open(workspace, {
       url,
+      allowedOrigins,
       width: input.width,
       height: input.height,
       timeoutMs: input.timeoutMs

@@ -159,7 +159,7 @@ export function createSessionRuntimeController(controller: RuntimeController, se
   return proxy;
 }
 
-export async function mcpSessionWorkspaceId(controller: RuntimeController, session?: McpSessionState, explicit?: string): Promise<string | undefined> {
+export function mcpSessionWorkspaceId(session?: McpSessionState, explicit?: string): string | undefined {
   if (explicit) return explicit;
   return session?.attachedWorkspaceId;
 }

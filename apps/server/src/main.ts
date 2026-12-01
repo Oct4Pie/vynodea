@@ -12,11 +12,14 @@ import { startDashboardServer, type DashboardServerHandle } from "./admin/dashbo
 
 export { loadConfig } from "./config.js";
 export { startDashboardServer };
+export { dashboardLoginUrl } from "./admin/dashboardAuth.js";
+export { runAsOperator } from "./runtime/actorContext.js";
+export { completeOnboarding, loadApprovalSettings, onboardingState, updateApprovalPolicy } from "./policy/approvalSettings.js";
 
 function createRuntimeProvider(config: RuntimeConfig): RuntimeProviderRouter {
   return new RuntimeProviderRouter({
     docker: new DockerProvider(config.defaultImage, { strictContainers: config.strictContainers }),
-    device: new DeviceProvider()
+    device: new DeviceProvider({ dataDir: config.dataDir })
   });
 }
 

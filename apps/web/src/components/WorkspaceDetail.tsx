@@ -13,14 +13,10 @@ import { TasksTab } from "@/components/workspace/TasksTab";
 import { useActionLock } from "@/hooks/use-action-lock";
 import { api, apiJson, apiText } from "@/lib/api";
 import type {
-  DependencyDetection,
-  ExecResult,
   GeneralConfig,
-  GitBranchResponse,
   PrDraft,
   PreviewRecord,
   Workspace,
-  WorkspaceLogResponse,
   WorkspaceProcess,
   WorkspaceService
 } from "@/lib/api";
@@ -56,14 +52,14 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
     setLoadingDetail(true);
     try {
       const [s, p, gs, gb, gd, pr, sl, ml] = await Promise.all([
-        apiJson<WorkspaceService[]>(api.api.services.$get({ query: { workspaceId } })).catch(() => []),
-        apiJson<WorkspaceProcess[]>(api.api.processes.$get({ query: { workspaceId } })).catch(() => []),
+        apiJson(api.api.services.$get({ query: { workspaceId } })).catch(() => []),
+        apiJson(api.api.processes.$get({ query: { workspaceId } })).catch(() => []),
         apiText(api.api.workspaces[":id"]["git-status"].$get({ param: { id: workspaceId } })).catch(() => ""),
-        apiJson<GitBranchResponse>(api.api.workspaces[":id"]["git-branch"].$get({ param: { id: workspaceId } })).catch(() => ({ current: null, branches: [], detached: false })),
+        apiJson(api.api.workspaces[":id"]["git-branch"].$get({ param: { id: workspaceId } })).catch(() => ({ current: null, branches: [], detached: false })),
         apiText(api.api.workspaces[":id"].diff.$get({ param: { id: workspaceId } })).catch(() => ""),
-        apiJson<PrDraft[]>(api.api["pr-drafts"].$get({ query: { workspaceId } })).catch(() => []),
-        apiJson<WorkspaceLogResponse>(api.api.workspaces[":id"].setup.log.$get({ param: { id: workspaceId } })).catch(() => ({ workspaceId, content: "" })),
-        apiJson<WorkspaceLogResponse>(api.api.workspaces[":id"].maintenance.log.$get({ param: { id: workspaceId } })).catch(() => ({ workspaceId, content: "" })),
+        apiJson(api.api["pr-drafts"].$get({ query: { workspaceId } })).catch(() => []),
+        apiJson(api.api.workspaces[":id"].setup.log.$get({ param: { id: workspaceId } })).catch(() => ({ workspaceId, content: "" })),
+        apiJson(api.api.workspaces[":id"].maintenance.log.$get({ param: { id: workspaceId } })).catch(() => ({ workspaceId, content: "" })),
       ]);
       setServices(s);
       setProcesses(p);
@@ -123,14 +119,14 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
         <div className="flex items-center gap-2 shrink-0">
           {ws.status !== "running" ? (
             <Button size="sm" variant="default" onClick={() => void withLock(`workspace:${ws.id}:start`, async () => {
-              await apiJson<unknown>(api.api.workspaces[":id"].start.$post({ param: { id: ws.id } }));
+              await apiJson(api.api.workspaces[":id"].start.$post({ param: { id: ws.id } }));
               onRefresh();
             }).catch((e) => toastError(e, "starting workspace"))}>
               <Play className="h-3.5 w-3.5 mr-1.5" /> Start
             </Button>
           ) : (
             <Button size="sm" variant="outline" onClick={() => void withLock(`workspace:${ws.id}:stop`, async () => {
-              await apiJson<unknown>(api.api.workspaces[":id"].stop.$post({ param: { id: ws.id } }));
+              await apiJson(api.api.workspaces[":id"].stop.$post({ param: { id: ws.id } }));
               onRefresh();
             }).catch((e) => toastError(e, "stopping workspace"))}>
               <Square className="h-3.5 w-3.5 mr-1.5" /> Stop
@@ -140,7 +136,7 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
             <RefreshCw className="h-3.5 w-3.5" />
           </Button>
           <Button size="sm" variant="ghost" className="text-destructive" onClick={() => void withLock(`workspace:${ws.id}:delete`, async () => {
-            await apiJson<unknown>(api.api.workspaces[":id"].$delete({ param: { id: ws.id } }));
+            await apiJson(api.api.workspaces[":id"].$delete({ param: { id: ws.id } }));
             onNavigate("workspaces");
           }).catch((e) => toastError(e, "deleting workspace"))}>
             <Trash2 className="h-3.5 w-3.5" />
@@ -327,7 +323,7 @@ function GitTab({ workspaceId, gitStatus, gitDiff, loading, onRefresh, toastErro
   useEffect(() => {
     void (async () => {
       try {
-        const general = await apiJson<GeneralConfig>(api.api.config.general.$get());
+        const general = await apiJson(api.api.config.general.$get());
         setDiffDisplay(general.diffDisplay);
       } catch {
         setDiffDisplay("unified");
@@ -339,7 +335,7 @@ function GitTab({ workspaceId, gitStatus, gitDiff, loading, onRefresh, toastErro
     if (!prTitle) return;
     setCreating(true);
     try {
-      await apiJson<unknown>(api.api["pr-drafts"].$post({
+      await apiJson(api.api["pr-drafts"].$post({
         json: { workspaceId, title: prTitle, targetBranch: prTargetBranch || undefined }
       }));
       setPrTitle("");
@@ -360,7 +356,7 @@ function GitTab({ workspaceId, gitStatus, gitDiff, loading, onRefresh, toastErro
     if (!message) return;
     setCommitting(true);
     try {
-      await apiJson<unknown>(api.api.workspaces[":id"]["git-commit"].$post({
+      await apiJson(api.api.workspaces[":id"]["git-commit"].$post({
         param: { id: workspaceId },
         json: { message, includeUntracked: true }
       }));
@@ -568,7 +564,7 @@ function PrDraftsTab({ workspaceId, prDrafts, loading, onRefresh, toastError }: 
     if (!title) return;
     setCreating(true);
     try {
-      await apiJson<unknown>(api.api["pr-drafts"].$post({
+      await apiJson(api.api["pr-drafts"].$post({
         json: { workspaceId, title, targetBranch: targetBranch || undefined }
       }));
       setTitle("");
@@ -581,7 +577,7 @@ function PrDraftsTab({ workspaceId, prDrafts, loading, onRefresh, toastError }: 
 
   async function publishDraft(draftId: string) {
     try {
-      await apiJson<unknown>(api.api["pr-drafts"][":id"].publish.$post({ param: { id: draftId } }));
+      await apiJson(api.api["pr-drafts"][":id"].publish.$post({ param: { id: draftId } }));
       onRefresh();
     } catch (e) { toastError(e, "publishing PR"); }
   }
@@ -759,7 +755,7 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const d = await apiJson<DependencyDetection>(api.api.workspaces[":id"].dependencies.$get({ param: { id: workspaceId } }));
+      const d = await apiJson(api.api.workspaces[":id"].dependencies.$get({ param: { id: workspaceId } }));
       setDeps(d);
     } catch (e) { toastError(e, "dependencies"); setDeps(null); }
     finally { setLoading(false); }
@@ -771,7 +767,7 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
     setInstalling(true);
     setScriptOutput("");
     try {
-      const r = await apiJson<ExecResult>(api.api.workspaces[":id"].dependencies.install.$post({ param: { id: workspaceId }, json: {} }));
+      const r = await apiJson(api.api.workspaces[":id"].dependencies.install.$post({ param: { id: workspaceId }, json: {} }));
       setScriptOutput(r.stdout + (r.stderr ? "\n" + r.stderr : ""));
       await load();
     } catch (e: unknown) { setScriptOutput(String(e)); toastError(e, "installing dependencies"); }
@@ -783,7 +779,7 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
     setAdding(true);
     setScriptOutput("");
     try {
-      const r = await apiJson<ExecResult>(api.api.workspaces[":id"].dependencies.add.$post({ param: { id: workspaceId }, json: { name: pkgName } }));
+      const r = await apiJson(api.api.workspaces[":id"].dependencies.add.$post({ param: { id: workspaceId }, json: { name: pkgName } }));
       setScriptOutput(r.stdout + (r.stderr ? "\n" + r.stderr : ""));
       setPkgName("");
     } catch (e: unknown) { setScriptOutput(String(e)); toastError(e, "adding dependency"); }
@@ -796,7 +792,7 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
     setScriptName(selectedScript);
     setScriptOutput("");
     try {
-      const r = await apiJson<ExecResult>(api.api.workspaces[":id"].scripts.run.$post({ param: { id: workspaceId }, json: { script: selectedScript } }));
+      const r = await apiJson(api.api.workspaces[":id"].scripts.run.$post({ param: { id: workspaceId }, json: { script: selectedScript } }));
       setScriptOutput(r.stdout + (r.stderr ? "\n" + r.stderr : ""));
     } catch (e: unknown) { setScriptOutput(String(e)); toastError(e, "running script"); }
     finally { setRunningScript(false); }
@@ -924,7 +920,7 @@ function PreviewsTab({ workspaceId, toastError }: { workspaceId: string; toastEr
 
   const load = useCallback(async () => {
     setLoading(true);
-    try { setPreviews(await apiJson<PreviewRecord[]>(api.api.previews.$get({ query: { workspaceId } }))); } catch (e) { toastError(e, "previews"); }
+    try { setPreviews(await apiJson(api.api.previews.$get({ query: { workspaceId } }))); } catch (e) { toastError(e, "previews"); }
     finally { setLoading(false); }
   }, [workspaceId, toastError]);
 
@@ -933,7 +929,7 @@ function PreviewsTab({ workspaceId, toastError }: { workspaceId: string; toastEr
   async function openPreview() {
     if (!port) return;
     setOpening(true);
-    try { await apiJson<unknown>(api.api.previews.open.$post({ json: { port: parseInt(port, 10), workspaceId } })); setPort(""); await load(); } catch (e) { toastError(e, "opening preview"); }
+    try { await apiJson(api.api.previews.open.$post({ json: { port: parseInt(port, 10), workspaceId } })); setPort(""); await load(); } catch (e) { toastError(e, "opening preview"); }
     finally { setOpening(false); }
   }
 

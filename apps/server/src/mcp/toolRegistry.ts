@@ -11,8 +11,9 @@ import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
-import { classifyCommandRisk } from "../policy/riskClassifier.js";
-import { ALL_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope } from "../policy/scopes.js";
+import { ALL_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope, type ToolName } from "../policy/scopes.js";
+import { loadApprovalSettings } from "../policy/approvalSettings.js";
+import { runAsAgent } from "../runtime/actorContext.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
 import { isDockerDaemonUnavailableMessage } from "../runtime/providers/docker/DockerProvider.js";
 import { createSessionRuntimeController, mcpSessionWorkspaceId, type McpSessionState } from "./sessionController.js";
@@ -48,6 +49,7 @@ export type RegisteredToolResult = {
 
 export interface McpAuthContext {
   scopes: string[];
+  clientId?: string;
 }
 
 interface McpServerContext {
@@ -82,13 +84,13 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     }
   };
 
-  registerWorkspaceTools(server, audit, scopedController, config, requireScope, toolProfile);
-  registerFsTools(server, audit, scopedController, config, requireScope, toolProfile);
-  registerGitTools(server, audit, scopedController, config, requireScope, toolProfile);
-  registerProcessTools(server, audit, scopedController, config, requireScope, toolProfile);
-  registerSecretsTools(server, audit, scopedController, config, requireScope, toolProfile);
-  registerBrowserTools(server, audit, scopedController, config, requireScope, toolProfile);
-  registerTaskTools(server, audit, scopedController, config, requireScope, toolProfile);
+  registerWorkspaceTools(server, audit, scopedController, requireScope, toolProfile);
+  registerFsTools(server, audit, scopedController, requireScope, toolProfile);
+  registerGitTools(server, audit, scopedController, requireScope, toolProfile);
+  registerProcessTools(server, audit, scopedController, requireScope, toolProfile);
+  registerSecretsTools(server, audit, scopedController, requireScope, toolProfile);
+  registerBrowserTools(server, audit, scopedController, requireScope, toolProfile);
+  registerTaskTools(server, audit, scopedController, requireScope, toolProfile);
   registerApprovalTools(server, audit, scopedController, config, requireScope, toolProfile);
 
   return server;
@@ -97,7 +99,7 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
 export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
   server: McpServer,
   audit: AuditLogger,
-  name: string,
+  name: ToolName,
   description: string,
   inputSchema: TSchema,
   handler: (args: z.infer<z.ZodObject<TSchema>>) => Promise<ToolResult | RegisteredToolResult>,
@@ -106,7 +108,6 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
   const context = serverContexts.get(server);
   const logger = context?.logger;
   const controller = context?.runtimeController;
-  const baseController = context?.baseRuntimeController ?? controller;
   const session = context?.mcpSessionState;
   const requiredScope = TOOL_SCOPES[name];
   const authContext = context?.authContext ?? { scopes: [...ALL_SCOPES] };
@@ -124,21 +125,12 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
       outputSchema,
       annotations: annotationsForTool(name)
     },
-    async (args): Promise<ToolResult> => {
+    async (args): Promise<ToolResult> => runAsAgent({ clientId: authContext.clientId, sessionId: session?.id }, async () => {
       const computedRisk = risk(args);
       logger?.info("MCP tool call", { tool: name, risk: computedRisk });
       logger?.verbose("MCP tool args", { tool: name, args });
-      const workspaceId = controller ? await mcpSessionWorkspaceId(baseController ?? controller, session, typeof args?.workspaceId === "string" ? args.workspaceId : undefined) : undefined;
+      const workspaceId = controller ? mcpSessionWorkspaceId(session, typeof args?.workspaceId === "string" ? args.workspaceId : undefined) : undefined;
       try {
-        if (controller && !controllerHandlesApproval(name, args) && !name.startsWith("approval.") && name !== "approval.manage") {
-          await controller.requireApprovalForRisk({
-            approvalId: typeof args?.approvalId === "string" ? args.approvalId : undefined,
-            action: name,
-            risk: computedRisk,
-            workspaceId,
-            request: args
-          });
-        }
         const result = await handler(args);
         const normalized = "toolResult" in result ? result : { toolResult: result, auditResult: "success" as const };
         await audit.record({
@@ -162,7 +154,7 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
           structuredContent: envelope
         };
       }
-    }
+    })
   );
   if (!authorized) {
     logger?.debug("Disabling MCP tool for scope mismatch", { tool: name, publicTool: publicName, requiredScope, grantedScopes: authContext.scopes });
@@ -206,18 +198,6 @@ function nextActionForError(message: string, blockedBy: string): string {
     return "start Docker Desktop or restore access to the Docker socket, then retry the workspace action";
   }
   return "diagnose files, logs, or command options and retry";
-}
-
-function controllerHandlesApproval(name: string, args: unknown): boolean {
-  if (!isJsonObject(args)) return false;
-  const action = typeof args.action === "string" ? args.action : undefined;
-  if (name === "workspace.manage" && action && ["delete", "restore"].includes(action)) return true;
-  if (name === "workspace.delete" || name === "workspace.restore") return true;
-  if (name === "git.restore" || (name === "git.manage" && action === "restore")) return true;
-  if (name === "network.set_policy" || (name === "network.manage" && action === "set_policy")) return true;
-  if (name === "fs.delete" && args.recursive === true) return true;
-  if (name === "fs.manage" && action === "delete" && args.recursive === true) return true;
-  return false;
 }
 
 function publicToolName(name: string): string {
@@ -474,9 +454,6 @@ export function attachedFileResult(value: JsonObject): ToolResult {
   return { content, structuredContent: { ...metadata, contentTypes: content.map((item) => item.type) } };
 }
 
-function isJsonObject(value: unknown): value is JsonObject {
-  return jsonObjectFrom(value) !== undefined;
-}
 
 function jsonValueFrom(value: unknown): JsonValue | undefined {
   if (value === null) return null;
@@ -499,10 +476,11 @@ function jsonObjectFrom(value: unknown): JsonObject | undefined {
 }
 
 export function runtimeStatus(config: ReturnType<typeof loadConfig>): ToolResult {
+  const approvals = loadApprovalSettings(config);
   return json({
-    approvals: "enabled",
+    approvals: approvals.policy.enabled ? "enabled" : "disabled",
+    approvalPolicy: approvals.policy,
     audit: "enabled",
-    approvalRiskThreshold: config.approvalRiskThreshold ?? "never",
     longRunningProcesses: "enabled",
     services: "enabled",
     previews: "enabled",

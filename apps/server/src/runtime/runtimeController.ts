@@ -13,7 +13,6 @@ import {
   type RuntimeOrphanCleanupResult,
   type RuntimeProviderName,
   type PullRequestDraft,
-  type RiskLevel,
   type RuntimeProviderCapability,
   type SecretMetadata,
   type Service,
@@ -100,7 +99,7 @@ export class RuntimeController {
     return [];
   }
 
-  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; deviceAccessMode?: DeviceAccessMode }): Promise<Workspace> {
+  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; deviceAccessMode?: DeviceAccessMode; approvalId?: string }): Promise<Workspace> {
     return this.workspace.createWorkspace(input);
   }
 
@@ -151,7 +150,7 @@ export class RuntimeController {
     return this.workspace.updateWorkspaceProfile(input);
   }
 
-  async archiveWorkspace(input: { workspaceId?: string }): Promise<Workspace> {
+  async archiveWorkspace(input: { workspaceId?: string; approvalId?: string }): Promise<Workspace> {
     return this.workspace.archiveWorkspace(input);
   }
 
@@ -479,15 +478,6 @@ export class RuntimeController {
     return this.taskManager.delete(input);
   }
 
-  // Approval Manager methods
-  async requestApproval(input: { action: string; reason: string; risk: Exclude<RiskLevel, "safe">; request?: JsonObject; workspaceId?: string }): Promise<Approval> {
-    return this.approval.requestApproval(input);
-  }
-
-  async requireApprovalForRisk(input: { approvalId?: string; action: string; risk: RiskLevel; workspaceId?: string; request?: JsonObject; reason?: string }): Promise<void> {
-    return this.approval.requireApprovalForRisk(input);
-  }
-
   async listApprovals(): Promise<Approval[]> {
     return this.approval.listApprovals();
   }
@@ -496,15 +486,8 @@ export class RuntimeController {
     return this.approval.approvalStatus(approvalId);
   }
 
-  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; secret?: string }): Promise<Approval> {
+  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; password: string }): Promise<Approval> {
     return this.approval.respondApproval(input);
-  }
-
-  async assertApproved(input: { approvalId?: string; action: string; risk: Exclude<RiskLevel, "safe">; request?: JsonObject; workspaceId?: string; reason?: string }): Promise<void> {
-    return this.approval.assertApproved({
-      ...input,
-      request: input.request ?? {}
-    });
   }
 
   // Git Manager methods

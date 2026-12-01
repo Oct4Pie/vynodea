@@ -715,6 +715,8 @@ async function startRuntimeForCloudflare(input: ResolvedCloudflareExposeOptions)
     process.env.VYNODEA_OAUTH_JWKS_URI = input.centralJwksUri ?? `${issuer}${oauthPaths.jwks}`;
     if (input.centralRuntimeId) process.env.VYNODEA_CENTRAL_RUNTIME_ID = input.centralRuntimeId;
     else delete process.env.VYNODEA_CENTRAL_RUNTIME_ID;
+    if (input.connectorToken) process.env.VYNODEA_CONNECTOR_TOKEN = input.connectorToken;
+    else delete process.env.VYNODEA_CONNECTOR_TOKEN;
     delete process.env.VYNODEA_OAUTH_BOOTSTRAP_SECRET;
   } else if (input.bootstrapSecret) {
     process.env.VYNODEA_OAUTH_ISSUER = input.publicUrl;

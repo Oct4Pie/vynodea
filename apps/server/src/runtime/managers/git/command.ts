@@ -9,15 +9,11 @@ import {
 } from "@vynodea/shared";
 import type { RuntimeController } from "../../runtimeController.js";
 import {
-  usesHttpGitRemote,
   assertSafeGitRef,
   assertSafeGitStashRef,
-  isGitClean,
-  assertGitClean,
   isDefaultIgnoredPath,
   gitIdentityEnv,
-  ensureRuntimeGitExcludes,
-  ensurePackageManagerShims
+  ensureRuntimeGitExcludes
 } from "../../helpers/sharedHelpers.js";
 
 const RUNTIME_ARTIFACT_PATHS = [".runtime", ".vynodea", ".npm-cache", ".pnpm-home", ".yarn-cache", ".pip-cache", ".uv-cache", ".cargo-home", ".go-cache"];
@@ -210,7 +206,7 @@ export class GitCommandManager {
   async gitRestore(input: { path: string; staged?: boolean; approvalId?: string; workspaceId?: string }): Promise<string> {
     const workspace = await this.workspace(input.workspaceId);
     await this.controller.workspaces.resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
-    await this.controller.approval.requireApprovalForRisk({
+    await this.controller.approval.gate({
       approvalId: input.approvalId,
       action: "git.restore",
       risk: "high",

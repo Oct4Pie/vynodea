@@ -14,8 +14,19 @@ import tseslint from "typescript-eslint";
 
 const nPlugin = nPluginModule.default ?? nPluginModule;
 const tsFiles = ["**/*.ts", "**/*.tsx"];
-const browserFiles = ["apps/web/src/**/*.ts", "apps/control-plane/src/frontend/**/*.{ts,tsx}"];
-const reactFiles = ["apps/control-plane/src/frontend/**/*.{ts,tsx}"];
+const browserFiles = ["apps/web/src/**/*.{ts,tsx}", "apps/control-plane/src/frontend/**/*.{ts,tsx}"];
+const reactFiles = ["apps/web/src/**/*.{ts,tsx}", "apps/control-plane/src/frontend/**/*.{ts,tsx}"];
+const browserFilesAll = ["apps/web/src/**/*.{ts,tsx}", "apps/control-plane/src/frontend/**/*.{ts,tsx}"];
+const apiClientFiles = [...browserFilesAll, "apps/cli/src/**/*.ts", "apps/server/src/admin/cloudGithub.ts"];
+const routeStringMessage = "Use the typed API client or contract path builder instead of a hand-written route.";
+const restrictedRouteSyntax = [
+  { selector: "CallExpression[callee.name='fetch'] > Literal.arguments:first-child[value=/^\\//]", message: routeStringMessage },
+  { selector: "CallExpression[callee.name='fetch'] > TemplateLiteral.arguments:first-child > TemplateElement:first-child[value.raw=/^\\//]", message: routeStringMessage },
+  { selector: "Literal[value=/^\\/(api|oauth|auth)\\//]", message: routeStringMessage },
+  { selector: "TemplateElement[value.raw=/(^|[^\\w])\\/(api|oauth)\\//]", message: routeStringMessage },
+  { selector: "AssignmentExpression[left.property.name='href'] > Literal.right[value=/^\\//]", message: routeStringMessage },
+  { selector: "CallExpression[callee.name='apiJson'][typeArguments]", message: "Let apiJson infer the response type from the route." }
+];
 const nodeFiles = [
   "apps/cli/src/**/*.ts",
   "apps/server/src/**/*.ts",
@@ -45,6 +56,7 @@ export default tseslint.config(
     ignores: [
       "**/dist/**",
       "**/node_modules/**",
+      ".claude/**",
       "apps/server/web/**",
       ".runtime/**",
       ".cloudflared/**",
@@ -88,13 +100,13 @@ export default tseslint.config(
       "@typescript-eslint/no-misused-promises": ["error", { checksVoidReturn: false }],
       "@typescript-eslint/no-base-to-string": "warn",
       "@typescript-eslint/no-redundant-type-constituents": "warn",
-      "@typescript-eslint/no-unnecessary-type-assertion": "warn",
+      "@typescript-eslint/no-unnecessary-type-assertion": "error",
       "@typescript-eslint/no-unsafe-argument": "off",
       "@typescript-eslint/no-unsafe-assignment": "off",
       "@typescript-eslint/no-unsafe-call": "off",
       "@typescript-eslint/no-unsafe-member-access": "off",
       "@typescript-eslint/no-unsafe-return": "off",
-      "@typescript-eslint/no-unused-vars": "warn",
+      "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" }],
       "@typescript-eslint/prefer-promise-reject-errors": "warn",
       "@typescript-eslint/require-await": "off",
       "@typescript-eslint/restrict-template-expressions": ["warn", { allowBoolean: true, allowNumber: true }],
@@ -148,6 +160,12 @@ export default tseslint.config(
       "react-hooks/refs": "warn",
       "react-hooks/set-state-in-effect": "warn",
       "react/prop-types": "off"
+    }
+  },
+  {
+    files: apiClientFiles,
+    rules: {
+      "no-restricted-syntax": ["error", ...restrictedRouteSyntax]
     }
   },
   {

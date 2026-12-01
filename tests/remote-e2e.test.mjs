@@ -1,7 +1,7 @@
 // End-to-end check of Vynodea Remote: the real Worker (wrangler dev, local D1) in front of a real runtime process.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
@@ -64,7 +64,8 @@ test("Vynodea Remote end to end through the Worker proxy", { timeout: 180_000 },
       VYNODEA_MCP_RESOURCE: bundle.mcpUrl,
       VYNODEA_OAUTH_ISSUER: controlUrl,
       VYNODEA_OAUTH_JWKS_URI: `${controlUrl}/oauth/jwks`,
-      VYNODEA_CENTRAL_RUNTIME_ID: runtime.id
+      VYNODEA_CENTRAL_RUNTIME_ID: runtime.id,
+      VYNODEA_CONNECTOR_TOKEN: bundle.connectorToken
     }
   });
   processes.push(runtimeProcess);
@@ -110,15 +111,17 @@ test("Vynodea Remote end to end through the Worker proxy", { timeout: 180_000 },
   const reReserved = await jsonOk(await fetch(`${controlUrl}/api/runtimes`, post(alice, { slug: "e2e" })), 201);
   assert.notEqual(reReserved.id, runtime.id);
 
-  // The running runtime still expects the old runtime id, so tokens for the new registration are refused there.
+  // The old runtime does not hold the new connector token, so it cannot be registered for the new reservation,
+  // and it refuses tokens minted for the new runtime id.
   const newBundle = await jsonOk(await fetch(`${controlUrl}/api/runtimes/${reReserved.id}/connection-bundle`, { headers: { cookie: alice } }));
-  await registerConnectorTarget({ ...connector, connectorToken: newBundle.connectorToken }, `http://127.0.0.1:${runtimePort}`);
+  await assert.rejects(registerConnectorTarget({ ...connector, connectorToken: newBundle.connectorToken }, `http://127.0.0.1:${runtimePort}`), /does not hold this connector token/);
   const newTokens = await authorize(controlUrl, alice, newBundle.mcpUrl);
-  const wrongRuntime = await mcpPost(runtimeOrigin("e2e"), initializeMessage(), newTokens.access_token);
+  const wrongRuntime = await mcpPost(`http://127.0.0.1:${runtimePort}`, initializeMessage(), newTokens.access_token);
   assert.equal(wrongRuntime.status, 401);
 
   const evil = await jsonOk(await fetch(`${controlUrl}/api/runtimes`, post(bob, { slug: "evil" })), 201);
   const evilBundle = await jsonOk(await fetch(`${controlUrl}/api/runtimes/${evil.id}/connection-bundle`, { headers: { cookie: bob } }));
+  fake.connectorToken = evilBundle.connectorToken;
   await registerConnectorTarget({ publicUrl: evilBundle.publicUrl, registerUrl: controlUrl, connectorToken: evilBundle.connectorToken }, fake.origin);
   for (const mode of ["html", "json", "sse", "redirect"]) {
     fake.mode = mode;
@@ -241,11 +244,12 @@ async function jsonOk(response, status = 200) {
 }
 
 async function startFakeTarget() {
-  const state = { mode: "html" };
+  const state = { mode: "html", connectorToken: "" };
   const server = http.createServer((req, res) => {
     if (req.url === "/health") {
+      const challenge = String(req.headers["x-vynodea-connector-challenge"] ?? "");
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true, challenge: req.headers["x-vynodea-connector-challenge"] }));
+      res.end(JSON.stringify({ ok: true, challenge, proof: createHmac("sha256", state.connectorToken).update(challenge).digest("base64url") }));
       return;
     }
     const cookie = { "set-cookie": "__Host-vynodea_session=stolen; Path=/; Secure" };
@@ -269,6 +273,9 @@ async function startFakeTarget() {
     origin: `http://127.0.0.1:${port}`,
     set mode(value) {
       state.mode = value;
+    },
+    set connectorToken(value) {
+      state.connectorToken = value;
     },
     close: () => new Promise((resolve) => server.close(resolve))
   };

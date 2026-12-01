@@ -12,6 +12,8 @@ import { StreamableHTTPClientTransport } from "../apps/server/node_modules/@mode
 import { exportJWK, generateKeyPair, SignJWT } from "../apps/server/node_modules/jose/dist/webapi/index.js";
 import { startHttpServer } from "../apps/server/dist/mcp/httpServer.js";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
+import { runAsOperator } from "../apps/server/dist/runtime/actorContext.js";
+import { TOOL_SCOPES } from "../packages/shared/dist/index.js";
 
 class FakeProvider {
   async createWorkspace() {}
@@ -98,6 +100,7 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
         "runtime_status",
         "secrets_manage",
         "service_manage",
+        "task_manage",
         "workspace_manage"
       ]
     );
@@ -122,6 +125,25 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
   });
 });
 
+test("MCP tool calls are gated as agent calls even when the server starts in an operator context", async () => {
+  await withHttpServer(async ({ url }) => {
+    const client = new Client({ name: "http-approval-test", version: "0.0.0" });
+    const transport = new StreamableHTTPClientTransport(new URL(url));
+    await client.connect(transport);
+    const created = await client.callTool({ name: "workspace_manage", arguments: { action: "create", name: "gated" } });
+    const workspaceId = created.structuredContent?.result?.id ?? JSON.parse(created.content[0].text).id;
+    const risky = await client.callTool({ name: "exec_manage", arguments: { action: "run", workspaceId, cmd: "git push origin main" } });
+    assert.equal(risky.isError, true);
+    assert.match(risky.content[0].text, /Approval required \(Commands\)/);
+    const respond = await client.callTool({ name: "approval_manage", arguments: { action: "list" } });
+    const [approval] = respond.structuredContent?.result ?? JSON.parse(respond.content[0].text);
+    assert.equal(approval.status, "pending");
+    const selfApprove = await client.callTool({ name: "approval_manage", arguments: { action: "respond", approvalId: approval.id, decision: "approved", password: "guess" } });
+    assert.equal(selfApprove.isError, true);
+    await transport.close();
+  }, { startAsOperator: true });
+});
+
 test("full tool profile also exposes legacy granular tools", async () => {
   const previous = process.env.VYNODEA_TOOL_PROFILE;
   process.env.VYNODEA_TOOL_PROFILE = "full";
@@ -136,6 +158,9 @@ test("full tool profile also exposes legacy granular tools", async () => {
       assert.ok(tools.tools.some((tool) => tool.name === "workspace_create"));
       assert.ok(tools.tools.some((tool) => tool.name === "fs_write"));
       assert.ok(tools.tools.some((tool) => tool.name === "fs_apply_patch"));
+      const registered = new Set(tools.tools.map((tool) => tool.name));
+      const unregistered = Object.keys(TOOL_SCOPES).map((name) => name.replaceAll(".", "_")).filter((name) => !registered.has(name));
+      assert.deepEqual(unregistered, []);
 
       const created = await client.callTool({ name: "workspace_create", arguments: { name: "full-profile-explicit" } });
       const workspaceId = created.structuredContent.id;
@@ -572,7 +597,7 @@ async function withHttpServer(fn, configOverrides = {}) {
     ...resolvedOverrides
   };
   const controller = new RuntimeController(config, new FakeProvider());
-  const handle = await startHttpServer(controller, config);
+  const handle = await (resolvedOverrides.startAsOperator ? runAsOperator(() => startHttpServer(controller, config)) : startHttpServer(controller, config));
   try {
     await fn({ ...handle, config });
   } finally {

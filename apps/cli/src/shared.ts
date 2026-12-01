@@ -1,20 +1,19 @@
-import { Command, Option } from "commander";
+import { Option } from "commander";
 import { execa } from "execa";
 import { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
-import { createRuntimeController, loadConfig, runDashboardServer } from "@vynodea/server";
+import { createRuntimeController, dashboardLoginUrl, loadConfig, runDashboardServer } from "@vynodea/server";
 import { callRoute, cloudProfileSlug, connectorRoutes, formatBytes, type CloudProfile, type ConnectorGithubRepository, type GithubTokenPurpose, type JsonObject } from "@vynodea/shared";
-import { doctorCloudProfile, loadCloudProfile, startCloudLogin, type CloudDoctorCheck } from "./cloudProfile.js";
+import { loadCloudProfile, startCloudLogin, type CloudDoctorCheck } from "./cloudProfile.js";
 import { loadConnectionProfile } from "./proxy.js";
 import {
   bold,
   dim,
   gray,
   style,
-  brightRed,
   brightYellow,
   brightWhite,
   print,
@@ -24,13 +23,12 @@ import {
   printPair,
   printSuccess,
   printWarning,
-  printError,
-  printCheck,
-  separator
+  printError
 } from "./terminal.js";
 
 export type DashboardCliHandle = {
   url: string;
+  loginUrl: string;
   existing: boolean;
   close(): Promise<void>;
 };
@@ -343,25 +341,21 @@ export async function startDashboardForCli(input: {
 }): Promise<DashboardCliHandle | undefined> {
   if (input.enabled === false) return undefined;
   if (input.token) process.env.VYNODEA_DASHBOARD_TOKEN = input.token;
+  const dataDir = loadConfig().dataDir;
 
   for (let offset = 0; offset < 20; offset += 1) {
     const port = input.port + offset;
-    const healthUrl = localDashboardUrl(input.host, port);
-    if (await isDashboardHealthy(healthUrl)) {
-      if (input.open) await openUrl(healthUrl);
-      return {
-        url: healthUrl,
-        existing: true,
-        close: async () => {}
-      };
+    const url = localDashboardUrl(input.host, port);
+    if (await isDashboardHealthy(url)) {
+      const loginUrl = dashboardLoginUrl(dataDir, url);
+      if (input.open) await openUrl(loginUrl);
+      return { url, loginUrl, existing: true, close: async () => {} };
     }
     try {
       const handle = await runDashboardServer({ host: input.host, port });
-      if (input.open) await openUrl(handle.url);
-      return {
-        ...handle,
-        existing: false
-      };
+      const loginUrl = dashboardLoginUrl(dataDir, handle.url);
+      if (input.open) await openUrl(loginUrl);
+      return { ...handle, loginUrl, existing: false };
     } catch (error) {
       if (!isAddressInUse(error) || offset === 19) throw error;
     }

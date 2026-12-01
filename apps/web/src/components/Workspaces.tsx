@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState, useEffect } from "react";
-import { Boxes, Plus, Trash2, Play, Square, Search, RefreshCw, ChevronDown, ChevronRight, Image, Package, Settings, Globe, Monitor, Shield } from "lucide-react";
+import { Boxes, Plus, RefreshCw, ChevronDown, ChevronRight, Image, Package, Settings, Globe, Monitor, Shield } from "lucide-react";
 import { GithubIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { api, apiJson } from "@/lib/api";
-import type { GitHubBranchesResponse, GitHubRepo, RuntimeImagePreset, RuntimeProviderCapability, SetupPackagePreset, Workspace } from "@/lib/api";
+import type { GitHubRepo, RuntimeImagePreset, RuntimeProviderCapability, SetupPackagePreset, Workspace } from "@/lib/api";
 import type { Screen } from "@/App";
 
 interface WorkspacesProps {
@@ -172,10 +172,10 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 
   useEffect(() => {
     void (async () => {
-      try { setRepos(await apiJson<GitHubRepo[]>(api.api.github.repos.$get())); } catch { /* */ }
-      try { setImages(await apiJson<RuntimeImagePreset[]>(api.api["runtime-image-presets"].$get())); } catch { /* */ }
+      try { setRepos(await apiJson(api.api.github.repos.$get())); } catch { /* */ }
+      try { setImages(await apiJson(api.api["runtime-image-presets"].$get())); } catch { /* */ }
       try {
-        const capabilities = await apiJson<RuntimeProviderCapability[]>(api.api["runtime-capabilities"].$get());
+        const capabilities = await apiJson(api.api["runtime-capabilities"].$get());
         setRuntimeCapabilities(capabilities);
         const provider = firstAvailableProvider(capabilities);
         if (provider) {
@@ -183,7 +183,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
           setDeviceAccessMode(firstAvailableDeviceMode(provider) ?? "");
         }
       } catch { /* */ }
-      try { setPackages(await apiJson<SetupPackagePreset[]>(api.api["setup-package-presets"].$get())); } catch { /* */ }
+      try { setPackages(await apiJson(api.api["setup-package-presets"].$get())); } catch { /* */ }
     })();
   }, []);
 
@@ -191,7 +191,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
     if (!selectedRepo) { setBranches([]); return; }
     void (async () => {
       try {
-        const data = await apiJson<GitHubBranchesResponse>(api.api.github.repos[":fullName"].branches.$get({ param: { fullName: selectedRepo } }));
+        const data = await apiJson(api.api.github.repos[":fullName"].branches.$get({ param: { fullName: selectedRepo } }));
         setBranches((data.branches ?? []).map(b => b.name));
       } catch { setBranches([]); }
     })();
@@ -207,7 +207,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 
       if (selectedRepo) {
         // Repo path: create workspace AND clone repo in one atomic step
-        const ws = await apiJson<Workspace>(api.api.github.repos[":fullName"].workspace.$post({
+        const ws = await apiJson(api.api.github.repos[":fullName"].workspace.$post({
           param: { fullName: selectedRepo },
           json: {
             workspaceName: name,
@@ -219,7 +219,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
         wsId = ws.id;
       } else {
         // Non-repo path: create empty workspace
-        const ws = await apiJson<Workspace>(api.api.workspaces.$post({
+        const ws = await apiJson(api.api.workspaces.$post({
           json: {
             name,
             runtimeProvider: runtimeProviderPayload,
@@ -231,7 +231,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 
       // Configure profile (image, network, packages)
       if ((!isDeviceRuntime && selectedImage) || networkPolicy !== "dev" || (!isDeviceRuntime && selectedPackagePreset)) {
-        await apiJson<unknown>(api.api.workspaces[":id"].profile.$post({
+        await apiJson(api.api.workspaces[":id"].profile.$post({
           param: { id: wsId },
           json: {
             runtimeImage: !isDeviceRuntime ? selectedImage || undefined : undefined,
@@ -243,7 +243,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 
       // Configure setup script
       if (setupScript || !setupEnabled) {
-        await apiJson<unknown>(api.api.workspaces[":id"].setup.$post({
+        await apiJson(api.api.workspaces[":id"].setup.$post({
           param: { id: wsId },
           json: {
             script: setupScript || "",

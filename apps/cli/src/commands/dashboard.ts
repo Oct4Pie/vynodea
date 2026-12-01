@@ -24,6 +24,7 @@ export function registerDashboardCommands(program: Command): void {
       });
       if (!handle) throw new Error("Dashboard was not started.");
       printInfo(handle.existing ? `Dashboard already running at ${handle.url}` : `Dashboard listening at ${handle.url}`);
+      printPair("Sign in", handle.loginUrl);
       printPair("Runtime log", loadConfig().runtimeLogPath, gray);
       if (handle.existing) return;
       await new Promise<void>((resolve) => {

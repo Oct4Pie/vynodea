@@ -3,10 +3,8 @@ import {
   type DeviceAccessMode,
   type GitHubRepoSource,
   type JsonObject,
-  type PullRequestDraft,
   type RuntimeProviderName,
-  type Workspace,
-  type RuntimeState,
+  type Workspace
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
 import { AppTokenManager } from "./git/appToken.js";

@@ -75,12 +75,16 @@ create table if not exists approvals (
   workspace_id text,
   action text not null,
   risk text not null,
+  session_id text,
   request_json text not null,
+  request_hash text,
   status text not null,
   reason text not null,
   expires_at text not null,
   created_at text not null,
-  resolved_at text
+  resolved_at text,
+  resolved_by text,
+  used_at text
 );
 
 create table if not exists processes (

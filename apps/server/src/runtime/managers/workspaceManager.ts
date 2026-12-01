@@ -26,7 +26,7 @@ import {
   attachWorkspaceSource,
 } from "../helpers/sharedHelpers.js";
 import { normalizeWorkspaceRelativePath, resolveWorkspacePath } from "../../policy/pathPolicy.js";
-import { measureWorkspaceStorage, type WorkspaceStorageStatus } from "../storage.js";
+import { type WorkspaceStorageStatus } from "../storage.js";
 
 export class WorkspaceManager {
   public readonly lifecycle: WorkspaceLifecycleManager;
@@ -34,7 +34,7 @@ export class WorkspaceManager {
   public readonly profile: WorkspaceProfileManager;
   public readonly storage: WorkspaceStorageManager;
 
-  constructor(private readonly controller: RuntimeController) {
+  constructor(controller: RuntimeController) {
     this.lifecycle = new WorkspaceLifecycleManager(controller);
     this.sourceStatusManager = new WorkspaceSourceStatusManager(controller);
     this.profile = new WorkspaceProfileManager(controller);

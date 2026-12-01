@@ -41,7 +41,7 @@ export class ProcessManager {
     const cmd = normalizePackageManagerCommand(input.cmd);
     assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
     const risk = classifyCommandRisk(cmd);
-    await this.controller.approval.requireApprovalForRisk({ approvalId: input.approvalId, action: "exec.run", risk, workspaceId: workspace.id, request: { cmd } });
+    await this.controller.approval.gate({ approvalId: input.approvalId, action: "exec.run", risk, workspaceId: workspace.id, request: { cmd, cwd: input.cwd ?? "." } });
     if (input.cwd && input.cwd !== ".") {
       await resolveWorkspacePath(workspace.repoPath, input.cwd, { mustExist: true });
     }
@@ -64,7 +64,7 @@ export class ProcessManager {
     const cmd = normalizePackageManagerCommand(input.cmd);
     assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
     const risk = classifyCommandRisk(cmd);
-    await this.controller.approval.requireApprovalForRisk({ approvalId: input.approvalId, action: "exec.start", risk, workspaceId: workspace.id, request: { cmd } });
+    await this.controller.approval.gate({ approvalId: input.approvalId, action: "exec.start", risk, workspaceId: workspace.id, request: { cmd, cwd: input.cwd ?? "." } });
     const cwd = input.cwd ?? ".";
     if (cwd !== ".") {
       await resolveWorkspacePath(workspace.repoPath, cwd, { mustExist: true });

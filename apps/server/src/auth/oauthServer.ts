@@ -31,14 +31,9 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
   return createLocalOAuthRuntime(config);
 }
 
-// Set by `vynodea remote connect`; rejects tokens minted for another runtime that reused this slug.
-function expectedCentralRuntimeId(): string | undefined {
-  return process.env.VYNODEA_CENTRAL_RUNTIME_ID?.trim() || undefined;
-}
-
 async function createCentralOAuthRuntime(config: RuntimeConfig): Promise<OAuthRuntime> {
   const jwks = createRemoteJWKSet(new URL(config.oauthJwksUri));
-  const runtimeId = expectedCentralRuntimeId();
+  const runtimeId = config.centralRuntimeId;
   return {
     async handle(req, res) {
       const url = new URL(req.url ?? "/", config.publicUrl);

@@ -24,6 +24,12 @@ import type { RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from ".
 const workspaceRuntimeBin = ".runtime/bin";
 
 export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry {
+  private readonly dataDir: string;
+
+  constructor(options: { dataDir?: string } = {}) {
+    this.dataDir = options.dataDir ?? process.env.VYNODEA_HOME ?? path.join(os.homedir(), ".vynodea");
+  }
+
   async runtimeCapabilities(): Promise<RuntimeProviderCapability[]> {
     const sandbox = await deviceSandboxAvailability();
     return [
@@ -128,6 +134,7 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
     const result = await execa(command.file, command.args, {
       cwd: command.cwd,
       env: command.env,
+      extendEnv: false,
       timeout: input.timeoutMs ?? 120_000,
       ...(input.maxOutputBytes === undefined ? {} : { maxBuffer: input.maxOutputBytes }),
       reject: false
@@ -170,7 +177,7 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
     const command = await this.commandFor({ ...input, cmd: `exec ${input.cmd}` }, workspace);
     return spawn(command.file, command.args, {
       cwd: command.cwd,
-      env: { ...process.env, ...command.env },
+      env: command.env,
       stdio: ["ignore", "pipe", "pipe"]
     });
   }
@@ -251,7 +258,7 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
     const cwd = workspaceCwd(workspace, input.cwd);
     const env = await deviceEnv(input, workspace);
     const mode = deviceAccessMode(workspace);
-    if (mode === "sandboxed") return sandboxedCommand(input.cmd, workspace, cwd, env);
+    if (mode === "sandboxed") return sandboxedCommand(input.cmd, workspace, cwd, env, this.dataDir);
     return hostShellCommand(input.cmd, cwd, env);
   }
 }
@@ -297,12 +304,12 @@ async function deviceSandboxAvailability(): Promise<DeviceSandboxAvailability> {
   return { available: false, reason: `Unsupported platform for sandboxed on-device mode: ${process.platform}.` };
 }
 
-async function sandboxedCommand(command: string, workspace: Workspace, cwd: string, env: Record<string, string>): Promise<DeviceCommand> {
+async function sandboxedCommand(command: string, workspace: Workspace, cwd: string, env: Record<string, string>, dataDir: string): Promise<DeviceCommand> {
   if (process.platform === "darwin") {
     const networkAllowed = workspace.networkPolicy !== "offline";
     return {
       file: "/usr/bin/sandbox-exec",
-      args: ["-p", macosSeatbeltProfile(workspace, networkAllowed), ...unixShellArgs(command)],
+      args: ["-p", macosSeatbeltProfile(workspace, networkAllowed, dataDir), ...unixShellArgs(command)],
       cwd,
       env
     };
@@ -365,7 +372,9 @@ async function bubblewrapArgs(command: string, workspace: Workspace, cwd: string
   return args;
 }
 
-function macosSeatbeltProfile(workspace: Workspace, networkAllowed: boolean): string {
+function macosSeatbeltProfile(workspace: Workspace, networkAllowed: boolean, dataDir: string): string {
+  const home = os.homedir();
+  const hiddenRoots = [dataDir, ...[".ssh", ".aws", ".gnupg", ".docker", ".kube", ".config/gh", ".netrc", "Library/Keychains"].map((item) => path.join(home, item))];
   const writableRoots = [workspace.rootPath, os.tmpdir()];
   const readableRoots = [
     "/",
@@ -392,7 +401,10 @@ function macosSeatbeltProfile(workspace: Workspace, networkAllowed: boolean): st
     "(allow signal (target self))",
     "(allow sysctl-read)",
     "(allow file-ioctl (regex #\"^/dev/tty.*\"))",
-    networkAllowed ? "(allow network-outbound)" : ""
+    `(deny file-read* file-write* ${hiddenRoots.map((item) => `(subpath ${seatbeltString(item)})`).join(" ")})`,
+    `(allow file-read* file-write* (subpath ${seatbeltString(workspace.rootPath)}))`,
+    networkAllowed ? "(allow network-outbound)" : "",
+    networkAllowed ? "(allow network-bind network-inbound (local ip \"localhost:*\"))" : ""
   ].filter(Boolean).join("\n");
 }
 
@@ -405,6 +417,7 @@ async function deviceEnv(input: ExecInput, workspace: Workspace): Promise<Record
   await fs.mkdir(home, { recursive: true });
   const pathValue = [path.join(workspace.repoPath, workspaceRuntimeBin), process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
   return {
+    ...hostEnvAllowlist(),
     ...input.env,
     PATH: pathValue,
     HOME: home,
@@ -458,4 +471,13 @@ async function pathExists(filePath: string): Promise<boolean> {
 
 function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
+}
+
+const passthroughEnv = ["LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL"];
+
+function hostEnvAllowlist(): Record<string, string> {
+  return Object.fromEntries(passthroughEnv.flatMap((name) => {
+    const value = process.env[name];
+    return value === undefined ? [] : [[name, value]];
+  }));
 }

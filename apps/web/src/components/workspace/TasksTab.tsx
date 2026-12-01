@@ -27,7 +27,7 @@ export function TasksTab({ workspaceId, toastError }: TasksTabProps) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setTasks(await apiJson<WorkspaceTask[]>(
+      setTasks(await apiJson(
         api.api.workspaces[":id"].tasks.$get({
           param: { id: workspaceId },
           query: { status: filter === "all" ? undefined : filter }
@@ -46,7 +46,7 @@ export function TasksTab({ workspaceId, toastError }: TasksTabProps) {
     if (!newTitle.trim()) return;
     setCreating(true);
     try {
-      await apiJson<unknown>(api.api.workspaces[":id"].tasks.$post({ param: { id: workspaceId }, json: { title: newTitle.trim() } }));
+      await apiJson(api.api.workspaces[":id"].tasks.$post({ param: { id: workspaceId }, json: { title: newTitle.trim() } }));
       setNewTitle("");
       await load();
     } catch (e) {
@@ -59,7 +59,7 @@ export function TasksTab({ workspaceId, toastError }: TasksTabProps) {
   async function toggleStatus(taskId: string, current: string) {
     try {
       const next = current === "todo" ? "in_progress" : current === "in_progress" ? "done" : "todo";
-      await apiJson<unknown>(api.api.workspaces[":id"].tasks[":taskId"].$post({ param: { id: workspaceId, taskId }, json: { status: next } }));
+      await apiJson(api.api.workspaces[":id"].tasks[":taskId"].$post({ param: { id: workspaceId, taskId }, json: { status: next } }));
       await load();
     } catch (e) {
       toastError(e, "updating task");
@@ -68,7 +68,7 @@ export function TasksTab({ workspaceId, toastError }: TasksTabProps) {
 
   async function deleteTask(taskId: string) {
     try {
-      await apiJson<unknown>(api.api.workspaces[":id"].tasks[":taskId"].$delete({ param: { id: workspaceId, taskId } }));
+      await apiJson(api.api.workspaces[":id"].tasks[":taskId"].$delete({ param: { id: workspaceId, taskId } }));
       await load();
     } catch (e) {
       toastError(e, "deleting task");

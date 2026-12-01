@@ -3,7 +3,6 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { AuditLogger } from "../../audit/auditLogger.js";
 import { RuntimeController } from "../../runtime/runtimeController.js";
-import { loadConfig } from "../../config.js";
 import { RuntimeScope } from "../../policy/scopes.js";
 import { PolicyDeniedError } from "@vynodea/shared";
 import {
@@ -17,7 +16,6 @@ export function registerSecretsTools(
   server: McpServer,
   audit: AuditLogger,
   controller: RuntimeController,
-  config: ReturnType<typeof loadConfig>,
   requireScope: (scope: RuntimeScope) => void,
   toolProfile: string
 ): void {

@@ -194,7 +194,8 @@ export function cloudProfileSlug(profile: { slug?: string; publicUrl: string }):
 
 export const runtimeHealthSchema = z.object({
   ok: z.literal(true),
-  challenge: z.string().optional()
+  challenge: z.string().optional(),
+  proof: z.string().optional()
 });
 
 export type ConnectorRuntime = z.infer<typeof connectorRuntimeSchema>;

@@ -87,7 +87,7 @@ export class WorkspaceStorageManager {
       : snapshots.at(-1);
 
     if (!snapshot) throw new NotFoundError("Snapshot not found.");
-    await this.controller.approval.requireApprovalForRisk({
+    await this.controller.approval.gate({
       approvalId: input.approvalId,
       action: "workspace.restoreSnapshot",
       risk: "high",

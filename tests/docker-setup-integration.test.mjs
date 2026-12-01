@@ -6,10 +6,11 @@ import path from "node:path";
 import test from "node:test";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
 import { DockerProvider } from "../apps/server/dist/runtime/providers/docker/DockerProvider.js";
+import { runAsOperator } from "../apps/server/dist/runtime/actorContext.js";
 
 const dockerIntegrationEnabled = true;
 
-test("Docker setup installs packages as root then runs user setup as workspace user", { skip: !dockerIntegrationEnabled, timeout: 300_000 }, async () => {
+test("Docker setup installs packages as root then runs user setup as workspace user", { skip: !dockerIntegrationEnabled, timeout: 300_000 }, () => runAsOperator(async () => {
   let mock;
   if (!dockerAvailable()) {
     mock = await setupMockDocker();
@@ -60,7 +61,7 @@ test("Docker setup installs packages as root then runs user setup as workspace u
     await removeDockerDataDir(dataDir);
     if (mock) await mock.cleanup().catch(() => undefined);
   }
-});
+}));
 
 async function removeDockerDataDir(dataDir) {
   try {
@@ -433,7 +434,6 @@ function configFor(dataDir) {
     workspaceQuotaBytes: 2_147_483_648,
     snapshotRetentionCount: 5,
     approvalSecretPath: path.join(dataDir, "approval.json"),
-    approvalRiskThreshold: "never",
     httpHost: "127.0.0.1",
     httpPort: 3939,
     allowedOrigins: [],

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
@@ -846,7 +846,8 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
     const headers = new Headers(request instanceof Request ? request.headers : init?.headers);
     if (upstream.hostname === "worker-target.trycloudflare.com") {
       if (upstream.pathname === "/health") {
-        return Response.json({ ok: true, challenge: headers.get("x-vynodea-connector-challenge") });
+        const challenge = headers.get("x-vynodea-connector-challenge");
+        return Response.json({ ok: true, challenge, proof: createHmac("sha256", bundle.connectorToken).update(challenge).digest("base64url") });
       }
       const mode = upstream.searchParams.get("mode");
       if (mode === "unauthorized") {

@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ApprovalRiskThreshold } from "@vynodea/shared";
-import { normalizeApprovalRiskThreshold } from "./policy/approvalPolicy.js";
 
 export interface RuntimeConfig {
   dataDir: string;
@@ -17,8 +14,6 @@ export interface RuntimeConfig {
   templatesDir: string;
   defaultImage: string;
   approvalSecretPath: string;
-  approvalSecret?: string;
-  approvalRiskThreshold: ApprovalRiskThreshold;
   dashboardToken?: string;
   httpHost: string;
   httpPort: number;
@@ -31,6 +26,8 @@ export interface RuntimeConfig {
   oauthJwksUri: string;
   mcpResource: string;
   oauthBootstrapSecret?: string;
+  centralRuntimeId?: string;
+  connectorToken?: string;
   workspaceQuotaBytes: number;
   snapshotRetentionCount: number;
   strictContainers: boolean;
@@ -52,7 +49,6 @@ export function loadConfig(): RuntimeConfig {
   const httpPort = Number(process.env.VYNODEA_HTTP_PORT ?? "3939");
   const publicUrl = (process.env.VYNODEA_PUBLIC_URL ?? `http://${httpHost}:${httpPort}`).replace(/\/$/, "");
   const approvalSecretPath = path.join(dataDir, "approval.json");
-  const persistedApproval = readPersistedApprovalSettings(approvalSecretPath);
   return {
     dataDir,
     statePath: path.join(dataDir, "state.json"),
@@ -64,8 +60,6 @@ export function loadConfig(): RuntimeConfig {
     templatesDir: process.env.VYNODEA_TEMPLATES_DIR ?? path.join(repoRoot, "templates"),
     defaultImage: process.env.VYNODEA_IMAGE ?? "node:22-bookworm",
     approvalSecretPath,
-    approvalSecret: process.env.VYNODEA_APPROVAL_SECRET ?? persistedApproval.secret,
-    approvalRiskThreshold: normalizeApprovalRiskThreshold(process.env.VYNODEA_APPROVAL_RISK_THRESHOLD ?? persistedApproval.riskThreshold),
     dashboardToken: process.env.VYNODEA_DASHBOARD_TOKEN,
     httpHost,
     httpPort,
@@ -81,6 +75,8 @@ export function loadConfig(): RuntimeConfig {
     oauthJwksUri: process.env.VYNODEA_OAUTH_JWKS_URI ?? `${process.env.VYNODEA_OAUTH_ISSUER ?? publicUrl}/oauth/jwks`,
     mcpResource: process.env.VYNODEA_MCP_RESOURCE ?? `${publicUrl}/mcp`,
     oauthBootstrapSecret: process.env.VYNODEA_OAUTH_BOOTSTRAP_SECRET,
+    centralRuntimeId: process.env.VYNODEA_CENTRAL_RUNTIME_ID?.trim() || undefined,
+    connectorToken: process.env.VYNODEA_CONNECTOR_TOKEN?.trim() || undefined,
     workspaceQuotaBytes: Number(process.env.VYNODEA_WORKSPACE_QUOTA_BYTES ?? "2147483648"),
     snapshotRetentionCount: Number(process.env.VYNODEA_SNAPSHOT_RETENTION ?? "5"),
     strictContainers: process.env.VYNODEA_STRICT_CONTAINERS !== "false",
@@ -112,15 +108,3 @@ function normalizePrivateKey(input: string | undefined): string | undefined {
     .trim();
 }
 
-function readPersistedApprovalSettings(filePath: string): { secret?: string; riskThreshold?: ApprovalRiskThreshold } {
-  try {
-    const value: unknown = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    if (!value || typeof value !== "object") return {};
-    const settings = value as { secret?: unknown; riskThreshold?: unknown; approvalRiskThreshold?: unknown };
-    const secret = typeof settings.secret === "string" && settings.secret.trim() ? settings.secret : undefined;
-    const riskThreshold = normalizeApprovalRiskThreshold(settings.riskThreshold ?? settings.approvalRiskThreshold);
-    return { secret, riskThreshold };
-  } catch {
-    return {};
-  }
-}

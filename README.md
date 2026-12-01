@@ -185,7 +185,11 @@ Tools publish structured MCP metadata and output schemas where supported, and th
 - Workspaces are isolated in Docker-backed project directories.
 - Prepared GitHub workspaces do not keep GitHub tokens or origin remotes.
 - GitHub PR publishing uses short-lived app tokens held by the local runtime.
-- High-risk actions create approvals before they can run. Set the local approval password from Settings > Security in the local dashboard.
+- Approvals are on by default. Agent actions in gated categories (risky commands, recursive deletes, discarding git changes, on-device workspaces, loosening network policy, deleting workspaces, restoring snapshots, secrets) wait for approval. Your own dashboard and CLI actions are not gated.
+- The first run asks you to set an approval password and choose Ask, Allow, or Block per category, in the dashboard or with `vynodea onboard`. Change it later in Settings > Security; changes need the current password.
+- An approval covers one exact request and is used up when the agent retries with it. Agents cannot approve unless you allow it, and even then need the password.
+- Review requests in the dashboard under Approvals, or with `vynodea approvals list|approve|deny`.
+- The local dashboard needs a session from `vynodea dashboard --open` (a one-time sign-in link), so processes and containers that can reach the port cannot use the API.
 - Secrets are stored as local sensitive state and are never returned raw by list/read APIs.
 - Hosted Vynodea runtime routes only proxy runtime MCP, OAuth metadata, and health paths, so quick tunnels are not general-purpose hosting endpoints.
 

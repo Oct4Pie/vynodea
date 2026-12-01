@@ -197,7 +197,7 @@ export class ControlPlaneService {
     const targetUrl = normalizeConnectorTargetUrl(input.targetUrl, this.config.testConnectorTargetOrigins);
 
     if (!this.config.skipConnectorHandshake) {
-      await verifyRuntimeTarget(targetUrl);
+      await verifyRuntimeTarget(targetUrl, input.connectorToken);
     }
 
     const now = new Date().toISOString();
@@ -325,7 +325,7 @@ export function normalizeConnectorTargetUrl(input: string, testOrigins: readonly
   return url.origin;
 }
 
-async function verifyRuntimeTarget(targetUrl: string): Promise<void> {
+async function verifyRuntimeTarget(targetUrl: string, connectorToken: string): Promise<void> {
   const healthUrl = `${targetUrl}${runtimePaths.health}`;
   const challenge = `vynodea-connector-challenge-${crypto.randomUUID()}`;
   let response: Response;
@@ -352,6 +352,9 @@ async function verifyRuntimeTarget(targetUrl: string): Promise<void> {
   const health = runtimeHealthSchema.safeParse(body);
   if (!health.success || health.data.challenge !== challenge) {
     throw new HttpError(400, `Connector target handshake failed: ${healthUrl} is not a Vynodea runtime.`);
+  }
+  if (!health.data.proof || health.data.proof !== (await hmacBase64Url(connectorToken, challenge))) {
+    throw new HttpError(400, "Connector target handshake failed: the runtime behind this tunnel does not hold this connector token. Restart it with `vynodea remote connect`.");
   }
 }
 
@@ -386,6 +389,11 @@ function legacyConnectorTokenHashes(runtime: RuntimeRegistration): string[] {
   } catch {
     return [value];
   }
+}
+
+async function hmacBase64Url(key: string, message: string): Promise<string> {
+  const cryptoKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return base64Url(new Uint8Array(await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message))));
 }
 
 async function hashSecret(secret: string): Promise<string> {

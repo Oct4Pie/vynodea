@@ -10,7 +10,7 @@ This repo is at a reasonable local MVP boundary.
 - Per-action OAuth scope filtering and enforcement for remote HTTP sessions, including compact consolidated tools.
 - Local sidecar proxy for no-auth localhost clients that need to reach a remote OAuth runtime.
 - Local dashboard for workspaces, approvals, audit log, and current diff.
-- Dashboard remote mode with access-token login and bearer auth for `/admin/*`.
+- Dashboard sessions from a one-time CLI sign-in link; remote mode with access-token login and bearer auth for `/api/*`.
 - Workspace network policy tools and enforcement for offline/deps/dev/open modes.
 - Docker-backed isolated workspaces.
 - SQLite runtime state.
@@ -45,14 +45,13 @@ This repo is at a reasonable local MVP boundary.
 - Workspace containers run as non-root with dropped capabilities.
 - Paths are workspace-relative and symlink escapes are blocked.
 - Process listing requires an explicit workspace or an MCP session attachment; cross-workspace listing is explicit.
-- Recursive deletes, workspace deletes, and git restore require approval.
+- Approvals are on by default for agent actions; categories and the command risk threshold are chosen during onboarding.
 - Blocked command patterns include Docker, Podman, mount, nsenter, sudo, and privileged container flags.
 - Offline network policy blocks outbound network commands, package manager commands, dependency tools, and previews.
 - Deps network policy allows dependency tools but blocks direct network commands and previews.
 - Deps network policy also moves the dev container onto a dedicated install bridge and stops non-dev sidecars until the workspace returns to dev/open mode.
-- Open network policy requires approval.
 - Browser tools are limited to local workspace preview URLs rather than arbitrary internet browsing.
-- `secrets.set` requires approval, secret values are stored outside the workspace tree, and secret reads are not exposed as a tool.
+- Secret values are stored outside the workspace tree and secret reads are not exposed as a tool.
 
 ## Quick Demo
 

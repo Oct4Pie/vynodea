@@ -7,6 +7,36 @@ import path from "node:path";
 import test from "node:test";
 import { AuditLogger } from "../apps/server/dist/audit/auditLogger.js";
 import { startDashboardServer } from "../apps/server/dist/admin/dashboardServer.js";
+import { dashboardLoginUrl } from "../apps/server/dist/admin/dashboardAuth.js";
+import { runAsAgent } from "../apps/server/dist/runtime/actorContext.js";
+import { completeOnboarding } from "../apps/server/dist/policy/approvalSettings.js";
+import { approvalPolicyPresets } from "../packages/shared/dist/index.js";
+
+let dashboardCookie;
+
+async function signIn(handle, config) {
+  const response = await fetch(dashboardLoginUrl(config.dataDir, handle.url), { redirect: "manual" });
+  assert.equal(response.status, 303);
+  dashboardCookie = response.headers.get("set-cookie")?.split(";")[0];
+  return dashboardCookie;
+}
+
+async function startSignedDashboard(controller, config, options) {
+  const handle = await startDashboardServer(controller, config, options);
+  await signIn(handle, config);
+  return handle;
+}
+
+function dfetch(url, init = {}) {
+  const headers = new Headers(init.headers);
+  if (dashboardCookie && !headers.has("cookie") && !headers.has("authorization")) headers.set("cookie", dashboardCookie);
+  return fetch(url, { ...init, headers });
+}
+
+async function pendingApproval(controller, workspaceId) {
+  await runAsAgent({}, () => assert.rejects(() => controller.exec({ workspaceId, cmd: "git push origin main" }), /Approval required/));
+  return (await controller.listApprovals()).find((item) => item.status === "pending");
+}
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
 
 class FakeProvider {
@@ -69,16 +99,17 @@ test("dashboard serves static app and local admin endpoints", async () => {
   const controller = new RuntimeController(config, new FakeProvider());
   const workspace = await controller.createWorkspace({ name: "dashboard-test", template: "blank-node" });
   await controller.writeFile({ workspaceId: workspace.id, path: "DASHBOARD.md", content: "dashboard smoke\n" });
-  const approval = await controller.requestApproval({ action: "test.action", reason: "dashboard test", risk: "high", workspaceId: workspace.id });
+  const approval = await pendingApproval(controller, workspace.id);
+  completeOnboarding(config, { password: "approval-password", policy: approvalPolicyPresets.recommended });
   const draft = await controller.draftPullRequest({ workspaceId: workspace.id, title: "Dashboard draft", description: "Review this change.", branchName: "dashboard draft", sourceRepo: "acme/dashboard" });
   await new AuditLogger(config.auditLogPath).record({ tool: "fs.write", args: { path: "DASHBOARD.md" }, risk: "medium", result: "success" });
 
-  const handle = await startDashboardServer(controller, config, { port });
+  const handle = await startSignedDashboard(controller, config, { port });
   try {
-    const html = await fetch(`${handle.url}/`).then((response) => response.text());
+    const html = await dfetch(`${handle.url}/`).then((response) => response.text());
     assert.match(html, /Vynodea/);
 
-    const summary = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
+    const summary = await dfetch(`${handle.url}/api/summary`).then((response) => response.json());
     assert.equal(summary.workspaces.length, 1);
     assert.equal(summary.approvals.length, 1);
     assert.equal(summary.audit.length, 1);
@@ -86,48 +117,48 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.equal(summary.githubRepos.length, 0);
     assert.ok(summary.runtime.clientSetup.some((entry) => entry.title === "Claude" && entry.value.includes("vynodea")));
 
-    const status = await fetch(`${handle.url}/api/status`).then((response) => response.json());
+    const status = await dfetch(`${handle.url}/api/status`).then((response) => response.json());
     assert.ok(status.clientSetup.some((entry) => entry.title === "Gemini CLI" && entry.value.includes("/mcp")));
 
-    const runtimeImagePresets = await fetch(`${handle.url}/api/runtime-image-presets`).then((response) => response.json());
+    const runtimeImagePresets = await dfetch(`${handle.url}/api/runtime-image-presets`).then((response) => response.json());
     assert.ok(runtimeImagePresets.some((preset) => preset.name === "python312" && preset.image === "python:3.12-bookworm"));
 
-    const setupPackagePresets = await fetch(`${handle.url}/api/setup-package-presets`).then((response) => response.json());
+    const setupPackagePresets = await dfetch(`${handle.url}/api/setup-package-presets`).then((response) => response.json());
     assert.ok(setupPackagePresets.some((preset) => preset.name === "python" && preset.packages.includes("python3")));
 
-    const setupScriptTemplates = await fetch(`${handle.url}/api/setup-script-templates`).then((response) => response.json());
+    const setupScriptTemplates = await dfetch(`${handle.url}/api/setup-script-templates`).then((response) => response.json());
     assert.ok(setupScriptTemplates.some((template) => template.name === "playwright" && template.script.includes("playwright install")));
 
-    const repo = await fetch(`${handle.url}/api/github/repos`, {
+    const repo = await dfetch(`${handle.url}/api/github/repos`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ fullName: "acme/dashboard", targetBranch: "main" })
     }).then((response) => response.json());
     assert.equal(repo.fullName, "acme/dashboard");
 
-    const repos = await fetch(`${handle.url}/api/github/repos`).then((response) => response.json());
+    const repos = await dfetch(`${handle.url}/api/github/repos`).then((response) => response.json());
     assert.equal(repos.length, 1);
     assert.equal(repos[0].cloneUrl, "https://github.com/acme/dashboard.git");
 
-    const diff = await fetch(`${handle.url}/api/workspaces/${workspace.id}/diff`).then((response) => response.text());
+    const diff = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/diff`).then((response) => response.text());
     assert.match(diff, /DASHBOARD.md/);
-    const services = await fetch(`${handle.url}/api/services?workspaceId=${workspace.id}`).then((response) => response.json());
+    const services = await dfetch(`${handle.url}/api/services?workspaceId=${workspace.id}`).then((response) => response.json());
     assert.equal(services[0].name, "dev");
 
-    const draftDetail = await fetch(`${handle.url}/api/pr-drafts/${draft.id}`).then((response) => response.json());
+    const draftDetail = await dfetch(`${handle.url}/api/pr-drafts/${draft.id}`).then((response) => response.json());
     assert.equal(draftDetail.branchName, "vynodea/dashboard-draft");
     assert.match(draftDetail.diff, /DASHBOARD.md/);
     await controller.writeFile({ workspaceId: workspace.id, path: "DASHBOARD.md", content: "dashboard smoke\nupdated draft\n" });
-    const updatedDraft = await fetch(`${handle.url}/api/pr-drafts/${draft.id}/update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((response) => response.json());
+    const updatedDraft = await dfetch(`${handle.url}/api/pr-drafts/${draft.id}/update`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then((response) => response.json());
     assert.match(updatedDraft.diff, /updated draft/);
-    const general = await fetch(`${handle.url}/api/config/general`, {
+    const general = await dfetch(`${handle.url}/api/config/general`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ branchFormat: "custom/{name}", diffDisplay: "split" })
     }).then((response) => response.json());
     assert.equal(general.branchFormat, "custom/{name}");
     assert.equal(general.diffDisplay, "split");
-    const formattedDraft = await fetch(`${handle.url}/api/pr-drafts`, {
+    const formattedDraft = await dfetch(`${handle.url}/api/pr-drafts`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ workspaceId: workspace.id, title: "Branch Format Check" })
@@ -136,62 +167,62 @@ test("dashboard serves static app and local admin endpoints", async () => {
 
     await controller.gitCommitForWorkspace(workspace.id, "baseline for stash", undefined, true);
     await controller.writeFile({ workspaceId: workspace.id, path: "STASH.md", content: "stash this\n" });
-    const stash = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes`, {
+    const stash = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ message: "dashboard stash", includeUntracked: true })
     }).then((response) => response.json());
     assert.equal(stash.ref, "stash@{0}");
-    const stashes = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes`).then((response) => response.json());
+    const stashes = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes`).then((response) => response.json());
     assert.equal(stashes.length, 1);
-    const stashDiff = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes/show?ref=${encodeURIComponent(stash.ref)}`, { method: "POST" }).then((response) => response.text());
+    const stashDiff = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes/show?ref=${encodeURIComponent(stash.ref)}`, { method: "POST" }).then((response) => response.text());
     assert.match(stashDiff, /STASH.md/);
-    const droppedStash = await fetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes/drop?ref=${encodeURIComponent(stash.ref)}`, { method: "POST" }).then((response) => response.text());
+    const droppedStash = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/git-stashes/drop?ref=${encodeURIComponent(stash.ref)}`, { method: "POST" }).then((response) => response.text());
     assert.match(droppedStash, /Dropped/);
 
-    const deletedDraft = await fetch(`${handle.url}/api/pr-drafts/${draft.id}`, { method: "DELETE" }).then((response) => response.json());
+    const deletedDraft = await dfetch(`${handle.url}/api/pr-drafts/${draft.id}`, { method: "DELETE" }).then((response) => response.json());
     assert.equal(deletedDraft.ok, true);
     assert.equal(deletedDraft.draftId, draft.id);
-    await fetch(`${handle.url}/api/pr-drafts/${formattedDraft.id}`, { method: "DELETE" }).then((response) => response.json());
-    const missingDraft = await fetch(`${handle.url}/api/pr-drafts/${draft.id}`);
+    await dfetch(`${handle.url}/api/pr-drafts/${formattedDraft.id}`, { method: "DELETE" }).then((response) => response.json());
+    const missingDraft = await dfetch(`${handle.url}/api/pr-drafts/${draft.id}`);
     assert.equal(missingDraft.status, 404);
 
-    const setupSaved = await fetch(`${handle.url}/api/workspaces/${workspace.id}/setup`, {
+    const setupSaved = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/setup`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ enabled: true, cacheEnabled: true, script: "echo dashboard-setup" })
     }).then((response) => response.json());
     assert.equal(setupSaved.setupScriptEnabled, true);
     assert.equal(setupSaved.setupCacheEnabled, true);
-    const setupRun = await fetch(`${handle.url}/api/workspaces/${workspace.id}/setup/run`, { method: "POST" }).then((response) => response.json());
+    const setupRun = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/setup/run`, { method: "POST" }).then((response) => response.json());
     assert.equal(setupRun.exitCode, 0);
-    const setupLog = await fetch(`${handle.url}/api/workspaces/${workspace.id}/setup/log`).then((response) => response.json());
+    const setupLog = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/setup/log`).then((response) => response.json());
     assert.match(setupLog.content, /dashboard-setup/);
-    const maintenanceSaved = await fetch(`${handle.url}/api/workspaces/${workspace.id}/maintenance`, {
+    const maintenanceSaved = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/maintenance`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ enabled: true, failurePolicy: "continue", script: "echo dashboard-maintenance" })
     }).then((response) => response.json());
     assert.equal(maintenanceSaved.maintenanceScriptEnabled, true);
-    const maintenanceRun = await fetch(`${handle.url}/api/workspaces/${workspace.id}/maintenance/run`, { method: "POST" }).then((response) => response.json());
+    const maintenanceRun = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/maintenance/run`, { method: "POST" }).then((response) => response.json());
     assert.equal(maintenanceRun.exitCode, 0);
-    const maintenanceLog = await fetch(`${handle.url}/api/workspaces/${workspace.id}/maintenance/log`).then((response) => response.json());
+    const maintenanceLog = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/maintenance/log`).then((response) => response.json());
     assert.match(maintenanceLog.content, /dashboard-maintenance/);
-    const setupDoctor = await fetch(`${handle.url}/api/workspaces/${workspace.id}/setup/doctor`).then((response) => response.json());
+    const setupDoctor = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/setup/doctor`).then((response) => response.json());
     assert.ok(setupDoctor.checks.some((check) => check.label === "Maintenance script"));
-    const setupCacheCleared = await fetch(`${handle.url}/api/workspaces/${workspace.id}/setup/cache/clear`, { method: "POST" }).then((response) => response.json());
+    const setupCacheCleared = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/setup/cache/clear`, { method: "POST" }).then((response) => response.json());
     assert.equal(setupCacheCleared.setupCacheStatus, "empty");
-    const setupCaches = await fetch(`${handle.url}/api/setup-caches`).then((response) => response.json());
+    const setupCaches = await dfetch(`${handle.url}/api/setup-caches`).then((response) => response.json());
     assert.equal(setupCaches.length, 1);
-    const prunedCaches = await fetch(`${handle.url}/api/setup-caches/prune`, {
+    const prunedCaches = await dfetch(`${handle.url}/api/setup-caches/prune`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ mode: "stale" })
     }).then((response) => response.json());
     assert.equal(prunedCaches.mode, "stale");
-    const recreated = await fetch(`${handle.url}/api/workspaces/${workspace.id}/recreate`, { method: "POST" }).then((response) => response.json());
+    const recreated = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/recreate`, { method: "POST" }).then((response) => response.json());
     assert.equal(recreated.status, "running");
-    const profile = await fetch(`${handle.url}/api/workspaces/${workspace.id}/profile`, {
+    const profile = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/profile`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -210,43 +241,43 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.deepEqual(profile.setupPackages, ["ripgrep", "jq"]);
     assert.deepEqual(profile.setupSecretNames, ["NPM_TOKEN"]);
 
-    const savedSecret = await fetch(`${handle.url}/api/workspaces/${workspace.id}/secrets`, {
+    const savedSecret = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/secrets`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name: "NPM_TOKEN", value: "secret-value" })
     }).then((response) => response.json());
     assert.equal(savedSecret.name, "NPM_TOKEN");
-    const secrets = await fetch(`${handle.url}/api/workspaces/${workspace.id}/secrets`).then((response) => response.json());
+    const secrets = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/secrets`).then((response) => response.json());
     assert.deepEqual(secrets.map((secret) => secret.name), ["NPM_TOKEN"]);
     assert.doesNotMatch(JSON.stringify(secrets), /secret-value/);
-    const deletedSecret = await fetch(`${handle.url}/api/workspaces/${workspace.id}/secrets/NPM_TOKEN`, { method: "DELETE" }).then((response) => response.json());
+    const deletedSecret = await dfetch(`${handle.url}/api/workspaces/${workspace.id}/secrets/NPM_TOKEN`, { method: "DELETE" }).then((response) => response.json());
     assert.equal(deletedSecret.removed, true);
 
-    const storage = await fetch(`${handle.url}/api/storage?workspaceId=${workspace.id}`).then((response) => response.json());
+    const storage = await dfetch(`${handle.url}/api/storage?workspaceId=${workspace.id}`).then((response) => response.json());
     assert.equal(storage.workspaceId, workspace.id);
     assert.match(JSON.stringify(storage), /quotaBytes/);
-    const cleanup = await fetch(`${handle.url}/api/processes/cleanup`, {
+    const cleanup = await dfetch(`${handle.url}/api/processes/cleanup`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ workspaceId: workspace.id })
     }).then((response) => response.json());
     assert.equal(cleanup.workspaceId, workspace.id);
-    const runtimeOrphans = await fetch(`${handle.url}/api/runtime-orphans`).then((response) => response.json());
+    const runtimeOrphans = await dfetch(`${handle.url}/api/runtime-orphans`).then((response) => response.json());
     assert.deepEqual(runtimeOrphans.resources.map((resource) => resource.name), ["vynodea_ws_deleted_dev"]);
     assert.equal(runtimeOrphans.removed.length, 0);
-    const prunedRuntimeOrphans = await fetch(`${handle.url}/api/runtime-orphans/prune`, { method: "POST" }).then((response) => response.json());
+    const prunedRuntimeOrphans = await dfetch(`${handle.url}/api/runtime-orphans/prune`, { method: "POST" }).then((response) => response.json());
     assert.deepEqual(prunedRuntimeOrphans.removed.map((resource) => resource.name), ["vynodea_ws_deleted_dev"]);
 
-    const approved = await fetch(`${handle.url}/api/approvals/${approval.id}/approve`, {
+    const approved = await dfetch(`${handle.url}/api/approvals/${approval.id}/approve`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ secret: "approval-secret" })
+      body: JSON.stringify({ password: "approval-password" })
     }).then((response) => response.json());
     assert.equal(approved.status, "approved");
 
-    const deletedWorkspace = await fetch(`${handle.url}/api/workspaces/${workspace.id}`, { method: "DELETE" }).then((response) => response.json());
+    const deletedWorkspace = await dfetch(`${handle.url}/api/workspaces/${workspace.id}`, { method: "DELETE" }).then((response) => response.json());
     assert.equal(deletedWorkspace.deletedWorkspaceId, workspace.id);
-    const summaryAfterDelete = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
+    const summaryAfterDelete = await dfetch(`${handle.url}/api/summary`).then((response) => response.json());
     assert.equal(summaryAfterDelete.workspaces.length, 0);
   } finally {
     await handle.close();
@@ -266,58 +297,77 @@ test("dashboard rejects non-loopback bind hosts", async () => {
   }
 });
 
-test("dashboard can set the approval password for this machine", async () => {
+test("dashboard onboarding sets the approval password and policy, then approves requests", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-approval-test-"));
   const port = await freePort();
   const config = configFor(dataDir, port);
-  config.approvalSecret = undefined;
   const controller = new RuntimeController(config, new FakeProvider());
   const workspace = await controller.createWorkspace({ name: "approval-dashboard" });
-  const approval = await controller.requestApproval({ action: "test.approval", reason: "needs review", risk: "high", workspaceId: workspace.id });
-  const handle = await startDashboardServer(controller, config, { port });
+  const approval = await pendingApproval(controller, workspace.id);
+  const handle = await startSignedDashboard(controller, config, { port });
+  const post = (url, body, method = "POST") => dfetch(`${handle.url}${url}`, { method, headers: { "content-type": "application/json", origin: handle.url }, body: JSON.stringify(body) });
   try {
-    const saved = await fetch(`${handle.url}/api/config/approval-secret`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ secret: "new-approval-password" })
-    }).then((response) => response.json());
-    assert.equal(saved.approvalSecretConfigured, true);
-    assert.equal(config.approvalSecret, "new-approval-password");
+    assert.equal((await dfetch(`${handle.url}/api/onboarding`).then((r) => r.json())).completed, false);
+    const tooShort = await post("/api/onboarding", { password: "short", policy: approvalPolicyPresets.recommended });
+    assert.equal(tooShort.status, 400);
 
+    const done = await post("/api/onboarding", { password: "new-approval-password", policy: approvalPolicyPresets.strict }).then((r) => r.json());
+    assert.equal(done.completed, true);
+    assert.equal(done.policy.commandThreshold, "medium");
     const persisted = JSON.parse(await fs.readFile(path.join(dataDir, "approval.json"), "utf8"));
-    assert.equal(persisted.secret, "new-approval-password");
+    assert.match(persisted.passwordHash, /^scrypt\$/);
 
-    const approved = await fetch(`${handle.url}/api/approvals/${approval.id}/approve`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ secret: "new-approval-password" })
-    }).then((response) => response.json());
+    const again = await post("/api/onboarding", { password: "attacker-password", policy: approvalPolicyPresets.relaxed });
+    assert.equal(again.status, 403);
+    const wrongPolicy = await post("/api/approvals/policy", { currentPassword: "nope", policy: approvalPolicyPresets.relaxed }, "PUT");
+    assert.equal(wrongPolicy.status, 403);
+    const policy = await post("/api/approvals/policy", { currentPassword: "new-approval-password", policy: approvalPolicyPresets.recommended }, "PUT").then((r) => r.json());
+    assert.equal(policy.policy.commandThreshold, "high");
+
+    const wrong = await post(`/api/approvals/${approval.id}/approve`, { password: "wrong" });
+    assert.equal(wrong.status, 403);
+    const approved = await post(`/api/approvals/${approval.id}/approve`, { password: "new-approval-password" }).then((r) => r.json());
     assert.equal(approved.status, "approved");
+    assert.equal(approved.resolvedBy, "operator");
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
   }
 });
 
-test("dashboard can set the approval risk threshold", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-policy-test-"));
+test("dashboard API requires a CLI-issued session and rejects reused links, bad hosts, and cross-origin writes", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-session-test-"));
   const port = await freePort();
   const config = configFor(dataDir, port);
   const controller = new RuntimeController(config, new FakeProvider());
   const handle = await startDashboardServer(controller, config, { port });
   try {
-    const saved = await fetch(`${handle.url}/api/config/approval-threshold`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ threshold: "high" })
-    }).then((res) => res.json());
-    assert.equal(saved.ok, true);
-    assert.equal(config.approvalRiskThreshold, "high");
-    const persisted = JSON.parse(await fs.readFile(path.join(dataDir, "approval.json"), "utf8"));
-    assert.equal(persisted.riskThreshold, "high");
+    assert.equal((await fetch(`${handle.url}/api/status`)).status, 401);
+    assert.equal((await fetch(`${handle.url}/health`)).status, 200);
+    const link = dashboardLoginUrl(dataDir, handle.url);
+    const first = await fetch(link, { redirect: "manual" });
+    assert.equal(first.status, 303);
+    const cookie = first.headers.get("set-cookie");
+    assert.match(cookie, /vynodea_dashboard=v1\./);
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /SameSite=Strict/);
+    assert.equal((await fetch(link, { redirect: "manual" })).status, 401);
+    const tampered = new URL(link);
+    tampered.searchParams.set("token", `${tampered.searchParams.get("token")}x`);
+    assert.equal((await fetch(tampered, { redirect: "manual" })).status, 401);
 
-    const summary = await fetch(`${handle.url}/api/status`).then((res) => res.json());
-    // risk threshold is config-level, not in this response;
+    const session = cookie.split(";")[0];
+    assert.equal((await fetch(`${handle.url}/api/status`, { headers: { cookie: session } })).status, 200);
+    assert.equal((await fetch(`${handle.url}/api/status`, { headers: { cookie: "vynodea_dashboard=v1.9999999999999.forged" } })).status, 401);
+    const crossOrigin = await fetch(`${handle.url}/api/config/general`, { method: "POST", headers: { cookie: session, origin: "http://evil.example", "content-type": "application/json" }, body: "{}" });
+    assert.equal(crossOrigin.status, 403);
+    const rebinding = await new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "/api/status", headers: { host: `attacker.example:${port}`, cookie: session } }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on("error", reject);
+    });
+    assert.equal(rebinding, 421);
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
@@ -334,17 +384,17 @@ test("dashboard supports token-authenticated remote mode", async () => {
 
   const handle = await startDashboardServer(controller, config, { host: "127.0.0.1", port });
   try {
-    const loginHtml = await fetch(`${handle.url}/`, { headers: { accept: "text/html" }, redirect: "manual" });
+    const loginHtml = await dfetch(`${handle.url}/`, { headers: { accept: "text/html" }, redirect: "manual" });
     assert.equal(loginHtml.status, 303);
     assert.equal(loginHtml.headers.get("location"), "/login");
 
-    const loginPage = await fetch(`${handle.url}/login`).then((response) => response.text());
+    const loginPage = await dfetch(`${handle.url}/login`).then((response) => response.text());
     assert.match(loginPage, /Dashboard access token required/);
 
-    const unauthorized = await fetch(`${handle.url}/api/summary`);
+    const unauthorized = await dfetch(`${handle.url}/api/summary`);
     assert.equal(unauthorized.status, 401);
 
-    const login = await fetch(`${handle.url}/login`, {
+    const login = await dfetch(`${handle.url}/login`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ token: "dashboard-secret" }),
@@ -352,15 +402,15 @@ test("dashboard supports token-authenticated remote mode", async () => {
     });
     assert.equal(login.status, 303);
     const setCookie = login.headers.get("set-cookie");
-    assert.match(setCookie ?? "", /vynodea_dashboard_session=/);
+    assert.match(setCookie ?? "", /vynodea_dashboard=/);
     const cookie = setCookie?.split(";")[0];
 
-    const summary = await fetch(`${handle.url}/api/summary`, {
+    const summary = await dfetch(`${handle.url}/api/summary`, {
       headers: { cookie }
     }).then((response) => response.json());
     assert.equal(summary.workspaces.length, 1);
 
-    const bearer = await fetch(`${handle.url}/api/summary`, {
+    const bearer = await dfetch(`${handle.url}/api/summary`, {
       headers: { authorization: "Bearer dashboard-secret" }
     }).then((response) => response.json());
     assert.equal(bearer.workspaces.length, 1);
@@ -408,9 +458,9 @@ test("dashboard GitHub defaults to Vynodea Remote and local config overrides it"
     }
   }, null, 2));
 
-  const handle = await startDashboardServer(controller, config, { port: dashboardPort });
+  const handle = await startSignedDashboard(controller, config, { port: dashboardPort });
   try {
-    const status = await fetch(`${handle.url}/api/github/status`).then((response) => response.json());
+    const status = await dfetch(`${handle.url}/api/github/status`).then((response) => response.json());
     assert.equal(status.githubAppProvider, "vynodea_remote");
     assert.equal(status.githubAppState, "remote_ready");
     assert.equal(status.githubStatusLabel, "Remote ready");
@@ -421,19 +471,19 @@ test("dashboard GitHub defaults to Vynodea Remote and local config overrides it"
     assert.equal(status.githubActions[0].kind, "sync_installed_repositories");
     assert.equal(status.githubActions[0].enabled, true);
 
-    const synced = await fetch(`${handle.url}/api/github/sync`, { method: "POST" }).then((response) => response.json());
+    const synced = await dfetch(`${handle.url}/api/github/sync`, { method: "POST" }).then((response) => response.json());
     assert.equal(synced.synced, 1);
     assert.equal(synced.repositories[0].fullName, "acme/remote-repo");
     assert.equal(synced.repositories[0].installationId, "987");
     assert.equal(remote.requests.repositories, 1);
 
-    await fetch(`${handle.url}/api/github/app-config`, {
+    await dfetch(`${handle.url}/api/github/app-config`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ appId: "12345", privateKey: "not-a-real-key", slug: "local-test-app" })
     }).then((response) => response.json());
 
-    const overridden = await fetch(`${handle.url}/api/github/status`).then((response) => response.json());
+    const overridden = await dfetch(`${handle.url}/api/github/status`).then((response) => response.json());
     assert.equal(overridden.githubAppProvider, "local");
     assert.equal(overridden.githubAppState, "local_ready");
     assert.equal(overridden.mode, "repo_sources_and_pr_drafts");
@@ -469,9 +519,9 @@ test("dashboard GitHub Remote requires a linked installation before sync", async
     }
   }, null, 2));
 
-  const handle = await startDashboardServer(controller, config, { port: dashboardPort });
+  const handle = await startSignedDashboard(controller, config, { port: dashboardPort });
   try {
-    const status = await fetch(`${handle.url}/api/github/status`).then((response) => response.json());
+    const status = await dfetch(`${handle.url}/api/github/status`).then((response) => response.json());
     assert.equal(status.githubAppProvider, "vynodea_remote");
     assert.equal(status.githubAppState, "remote_not_linked");
     assert.equal(status.githubStatusLabel, "Link required");
@@ -482,7 +532,7 @@ test("dashboard GitHub Remote requires a linked installation before sync", async
     assert.equal(status.githubActions[0].label, "Link existing GitHub App installation");
     assert.match(status.githubActions[0].href, /\/api\/github\/link\/start/);
 
-    const syncResponse = await fetch(`${handle.url}/api/github/sync`, { method: "POST" });
+    const syncResponse = await dfetch(`${handle.url}/api/github/sync`, { method: "POST" });
     assert.equal(syncResponse.status, 409);
     const syncBody = await syncResponse.json();
     assert.match(syncBody.error, /no GitHub App installation is linked/i);
@@ -507,9 +557,7 @@ function configFor(dataDir, port) {
     defaultImage: "fake",
     workspaceQuotaBytes: 2_147_483_648,
     snapshotRetentionCount: 5,
-    approvalSecret: "approval-secret",
     approvalSecretPath: path.join(dataDir, "approval.json"),
-    approvalRiskThreshold: "never",
     dashboardToken: undefined,
     httpHost: "127.0.0.1",
     httpPort: port,

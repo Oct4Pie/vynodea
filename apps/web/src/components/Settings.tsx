@@ -13,13 +13,15 @@ import { Input } from "@/components/ui/input";
 import { GitHubActionButtons } from "@/components/GitHubActionButtons";
 import { GithubIcon } from "@/components/icons";
 import { api, apiJson } from "@/lib/api";
+import { useToast } from "@/components/ui/toast";
+import { ApprovalPolicyForm } from "@/components/approvals/ApprovalPolicyForm";
+import type { ApprovalPolicy, OnboardingState } from "@vynodea/shared";
 import type {
   GeneralConfig,
   GitHubStatus,
   RuntimeConfig,
   RuntimeImagePreset,
   RuntimeOrphanResource,
-  RuntimeOrphanResources,
   SetupCache,
   SetupPackagePreset,
   SetupScriptTemplate
@@ -27,7 +29,6 @@ import type {
 
 type SettingsTab = "general" | "cloud" | "github" | "runtime" | "security";
 type DiffDisplay = GeneralConfig["diffDisplay"];
-type ApprovalRiskThreshold = RuntimeConfig["approvalRiskThreshold"];
 type RuntimeSubTab = "images" | "packages" | "scripts" | "caches" | "orphans";
 
 const runtimeSubTabs: RuntimeSubTab[] = ["images", "packages", "scripts", "caches", "orphans"];
@@ -42,18 +43,6 @@ function diffDisplayFromValue(value: string): DiffDisplay {
   return value === "split" ? "split" : "unified";
 }
 
-function approvalRiskThresholdFromValue(value: string): ApprovalRiskThreshold {
-  switch (value) {
-    case "blocked":
-      return "blocked";
-    case "high":
-      return "high";
-    case "medium":
-      return "medium";
-    default:
-      return "never";
-  }
-}
 
 export function Settings({ initialTab, darkMode, onToggleDarkMode }: SettingsProps) {
   const [tab, setTab] = useState<SettingsTab>(isSettingsTab(initialTab) ? initialTab : "general");
@@ -62,7 +51,7 @@ export function Settings({ initialTab, darkMode, onToggleDarkMode }: SettingsPro
 
   useEffect(() => {
     void (async () => {
-      try { setConfig(await apiJson<RuntimeConfig>(api.api.config.$get())); } catch { /* */ }
+      try { setConfig(await apiJson(api.api.config.$get())); } catch { /* */ }
       finally { setLoading(false); }
     })();
   }, []);
@@ -104,7 +93,6 @@ function Row({ label, value, mono, children }: { label: string; value?: string |
   return <div className="flex items-center justify-between text-sm"><span className="text-muted-foreground">{label}</span>{children ?? <span className={`font-medium ${mono ? "font-mono text-xs" : ""}`}>{value || "—"}</span>}</div>;
 }
 
-// ─── General ─────────────────────────────────────────────────────────────────
 
 function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeConfig | null; darkMode: boolean; onToggleDarkMode: () => void }) {
   const [branchFormat, setBranchFormat] = useState("vynodea/{name}");
@@ -114,7 +102,7 @@ function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeCon
   useEffect(() => {
     void (async () => {
       try {
-        const g = await apiJson<GeneralConfig>(api.api.config.general.$get());
+        const g = await apiJson(api.api.config.general.$get());
         if (g.branchFormat) setBranchFormat(g.branchFormat);
         if (g.diffDisplay) setDiffDisplay(g.diffDisplay);
       } catch { /* */ }
@@ -124,7 +112,7 @@ function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeCon
   async function save() {
     setSaving(true);
     try {
-      await apiJson<unknown>(api.api.config.general.$post({ json: { branchFormat, diffDisplay } }));
+      await apiJson(api.api.config.general.$post({ json: { branchFormat, diffDisplay } }));
     } catch { /* */ }
     finally { setSaving(false); }
   }
@@ -138,7 +126,6 @@ function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeCon
   </div>;
 }
 
-// ─── Remote ──────────────────────────────────────────────────────────────────
 
 function CloudTab({ config }: { config: RuntimeConfig | null }) {
   const connected = config?.cloudConfigured && config?.cloudProfile?.configured;
@@ -160,7 +147,6 @@ function CloudTab({ config }: { config: RuntimeConfig | null }) {
   </div>;
 }
 
-// ─── GitHub ──────────────────────────────────────────────────────────────────
 
 function GitHubTab() {
   const [status, setStatus] = useState<GitHubStatus | null>(null);
@@ -172,7 +158,7 @@ function GitHubTab() {
   const [syncError, setSyncError] = useState<string | null>(null);
 
   async function loadStatus() {
-    try { setStatus(await apiJson<GitHubStatus>(api.api.github.status.$get())); } catch { /* */ }
+    try { setStatus(await apiJson(api.api.github.status.$get())); } catch { /* */ }
   }
 
   useEffect(() => { void loadStatus(); }, []);
@@ -181,7 +167,7 @@ function GitHubTab() {
     if (!appId && !privateKey && !privateKeyPath) return;
     setSaving(true);
     try {
-      await apiJson<unknown>(api.api.github["app-config"].$post({
+      await apiJson(api.api.github["app-config"].$post({
         json: {
           appId: appId || undefined,
           privateKey: privateKey || undefined,
@@ -200,7 +186,7 @@ function GitHubTab() {
     setSyncing(true);
     setSyncError(null);
     try {
-      await apiJson<unknown>(api.api.github.sync.$post());
+      await apiJson(api.api.github.sync.$post());
       await loadStatus();
     } catch (error) {
       setSyncError(error instanceof Error ? error.message : String(error));
@@ -225,7 +211,6 @@ function GitHubTab() {
   </div>;
 }
 
-// ─── Runtime (Images, Presets, Caches, Orphans) ──────────────────────────────
 
 function RuntimeTab() {
   const [sub, setSub] = useState<RuntimeSubTab>("images");
@@ -247,7 +232,7 @@ function RuntimeTab() {
 function ImagePresets() {
   const [items, setItems] = useState<RuntimeImagePreset[]>([]);
   const [loading, setLoading] = useState(true);
-  useEffect(() => { void (async () => { try { setItems(await apiJson<RuntimeImagePreset[]>(api.api["runtime-image-presets"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
+  useEffect(() => { void (async () => { try { setItems(await apiJson(api.api["runtime-image-presets"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
   if (loading) return <Skeleton className="h-32 w-full" />;
   return <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Image className="h-4 w-4" />Docker image presets</CardTitle><CardDescription>Available base images for workspace runtimes.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-muted-foreground py-4 text-center">No image presets configured.</p> : <div className="space-y-1">{items.map((item, i) => <div key={i} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"><div className="flex items-center gap-2"><Image className="h-3.5 w-3.5 text-muted-foreground" /><span className="font-medium">{String(item.label ?? item.name ?? "")}</span></div><div className="flex items-center gap-2"><span className="text-xs text-muted-foreground">{String(item.description ?? "")}</span><code className="text-xs font-mono bg-muted px-1.5 py-0.5 rounded">{String(item.image ?? "")}</code></div></div>)}</div>}</CardContent></Card>;
 }
@@ -255,7 +240,7 @@ function ImagePresets() {
 function PackagePresets() {
   const [items, setItems] = useState<SetupPackagePreset[]>([]);
   const [loading, setLoading] = useState(true);
-  useEffect(() => { void (async () => { try { setItems(await apiJson<SetupPackagePreset[]>(api.api["setup-package-presets"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
+  useEffect(() => { void (async () => { try { setItems(await apiJson(api.api["setup-package-presets"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
   if (loading) return <Skeleton className="h-32 w-full" />;
   return <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Package className="h-4 w-4" />Package presets</CardTitle><CardDescription>Pre-configured package groups for workspace setup.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-muted-foreground py-4 text-center">No package presets configured.</p> : <div className="space-y-3">{items.map((item, i) => <div key={i} className="rounded-md border p-3 text-sm"><div className="flex items-center justify-between mb-1.5"><span className="font-medium">{item.label}</span><Badge variant="outline" className="text-[10px]">{item.packages.length} packages</Badge></div><p className="text-xs text-muted-foreground mb-2">{item.description}</p><div className="flex flex-wrap gap-1">{item.packages.map((p) => <Badge key={p} variant="secondary" className="text-[10px] font-mono">{p}</Badge>)}</div></div>)}</div>}</CardContent></Card>;
 }
@@ -263,7 +248,7 @@ function PackagePresets() {
 function ScriptTemplates() {
   const [items, setItems] = useState<SetupScriptTemplate[]>([]);
   const [loading, setLoading] = useState(true);
-  useEffect(() => { void (async () => { try { setItems(await apiJson<SetupScriptTemplate[]>(api.api["setup-script-templates"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
+  useEffect(() => { void (async () => { try { setItems(await apiJson(api.api["setup-script-templates"].$get())); } catch { /* */ } finally { setLoading(false); } })(); }, []);
   if (loading) return <Skeleton className="h-32 w-full" />;
   return <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Server className="h-4 w-4" />Setup script templates</CardTitle><CardDescription>Pre-written initialization scripts for workspaces.</CardDescription></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-muted-foreground py-4 text-center">No script templates configured.</p> : <div className="space-y-3">{items.map((item, i) => <div key={i} className="rounded-md border p-3 text-sm"><div className="flex items-center justify-between mb-1.5"><span className="font-medium">{String(item.label ?? item.name ?? "")}</span></div><p className="text-xs text-muted-foreground mb-2">{String(item.description ?? "")}</p><pre className="text-xs font-mono bg-muted/30 rounded p-2 overflow-auto max-h-32 whitespace-pre-wrap">{String(item.script ?? "")}</pre></div>)}</div>}</CardContent></Card>;
 }
@@ -275,7 +260,7 @@ function SetupCaches() {
   const load = async () => {
     setLoading(true);
     try {
-      setItems(await apiJson<SetupCache[]>(api.api["setup-caches"].$get()));
+      setItems(await apiJson(api.api["setup-caches"].$get()));
     } catch {
       /* ignore transient settings-panel failures */
     } finally {
@@ -283,7 +268,7 @@ function SetupCaches() {
     }
   };
   useEffect(() => { void load(); }, []);
-  async function prune() { setPruning(true); try { await apiJson<unknown>(api.api["setup-caches"].prune.$post({ json: { mode: "stale" } })); await load(); } catch { /* */ } finally { setPruning(false); } }
+  async function prune() { setPruning(true); try { await apiJson(api.api["setup-caches"].prune.$post({ json: { mode: "stale" } })); await load(); } catch { /* */ } finally { setPruning(false); } }
   if (loading) return <Skeleton className="h-32 w-full" />;
   return <Card><CardHeader className="flex flex-row items-center justify-between"><div><CardTitle className="text-base flex items-center gap-2"><HardDrive className="h-4 w-4" />Setup caches</CardTitle><CardDescription>Cached Docker layers for workspace initialization.</CardDescription></div><Button size="sm" variant="outline" onClick={prune} disabled={pruning || items.length === 0}><Trash2 className="h-3.5 w-3.5 mr-1" />{pruning ? "Pruning..." : "Prune stale"}</Button></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-muted-foreground py-4 text-center">No setup caches.</p> : <div className="space-y-1">{items.map((item, i) => <div key={i} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"><div className="flex items-center gap-2 min-w-0"><Badge variant={String(item.status) === "ready" ? "success" : String(item.status) === "stale" ? "warning" : "secondary"} className="text-[10px] shrink-0">{String(item.status ?? "")}</Badge><span className="font-mono text-xs truncate">{String(item.image ?? "")}</span></div><div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0 ml-2">{item.workspaceName ? <span>{String(item.workspaceName)}</span> : null}{item.sizeBytes ? <span>{Math.round(Number(item.sizeBytes) / 1024)} KB</span> : null}</div></div>)}</div>}</CardContent></Card>;
 }
@@ -295,7 +280,7 @@ function OrphanResources() {
   const load = async () => {
     setLoading(true);
     try {
-      const data = await apiJson<RuntimeOrphanResources>(api.api["runtime-orphans"].$get());
+      const data = await apiJson(api.api["runtime-orphans"].$get());
       setItems(data.resources);
     } catch {
       /* ignore transient settings-panel failures */
@@ -304,95 +289,77 @@ function OrphanResources() {
     }
   };
   useEffect(() => { void load(); }, []);
-  async function prune() { setPruning(true); try { await apiJson<unknown>(api.api["runtime-orphans"].prune.$post({ json: {} })); await load(); } catch { /* */ } finally { setPruning(false); } }
+  async function prune() { setPruning(true); try { await apiJson(api.api["runtime-orphans"].prune.$post({ json: {} })); await load(); } catch { /* */ } finally { setPruning(false); } }
   if (loading) return <Skeleton className="h-32 w-full" />;
   return <Card><CardHeader className="flex flex-row items-center justify-between"><div><CardTitle className="text-base flex items-center gap-2"><Trash2 className="h-4 w-4" />Orphan resources</CardTitle><CardDescription>Unused containers, networks, and volumes.</CardDescription></div><Button size="sm" variant="destructive" onClick={prune} disabled={pruning || items.length === 0}>{pruning ? "Pruning..." : "Prune all"}</Button></CardHeader><CardContent>{items.length === 0 ? <p className="text-sm text-muted-foreground py-4 text-center">No orphan resources found.</p> : <div className="space-y-1">{items.map((item, i) => <div key={i} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"><div className="flex items-center gap-2"><Badge variant="outline" className="text-[10px]">{String(item.type ?? "")}</Badge><span className="font-mono text-xs truncate">{String(item.name ?? "")}</span></div>{item.workspaceId ? <span className="text-xs text-muted-foreground">{String(item.workspaceId).slice(0, 8)}</span> : null}</div>)}</div>}</CardContent></Card>;
 }
 
-// ─── Security ────────────────────────────────────────────────────────────────
 
 function SecurityTab({ config }: { config: RuntimeConfig | null }) {
-  const [secret, setSecret] = useState("");
+  const [state, setState] = useState<OnboardingState | null>(null);
+  const [policy, setPolicy] = useState<ApprovalPolicy | null>(null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [saving, setSaving] = useState(false);
-  const [threshold, setThreshold] = useState<ApprovalRiskThreshold>(config?.approvalRiskThreshold ?? "never");
-  const [savingThresh, setSavingThresh] = useState(false);
-  const [message, setMessage] = useState("");
+  const { toast, toastError } = useToast();
 
-  useEffect(() => { setThreshold(config?.approvalRiskThreshold ?? "never"); }, [config?.approvalRiskThreshold]);
+  useEffect(() => {
+    apiJson(api.api.onboarding.$get()).then((next) => { setState(next); setPolicy(next.policy); }).catch((e: unknown) => toastError(e, "approval settings"));
+  }, [toastError]);
 
-  async function saveSecret() {
-    if (!secret) return;
-    setSaving(true); setMessage("");
+  async function save() {
+    if (!policy) return;
+    setSaving(true);
     try {
-      await apiJson<unknown>(api.api.config["approval-secret"].$post({ json: { secret } }));
-      setSecret("");
-      setMessage("Approval secret saved.");
-    } catch (e: unknown) { setMessage(String(e)); }
-    finally { setSaving(false); }
+      const next = await apiJson(api.api.approvals.policy.$put({ json: { currentPassword, newPassword: newPassword || undefined, policy } }));
+      setState(next);
+      setPolicy(next.policy);
+      setCurrentPassword("");
+      setNewPassword("");
+      toast("Approval settings saved.", "success");
+    } catch (e) {
+      toastError(e, "approval settings");
+    } finally {
+      setSaving(false);
+    }
   }
 
-  async function saveThreshold() {
-    setSavingThresh(true); setMessage("");
-    try {
-      await apiJson<unknown>(api.api.config["approval-threshold"].$post({ json: { threshold } }));
-      setMessage("Risk threshold updated.");
-    } catch (e: unknown) { setMessage(String(e)); }
-    finally { setSavingThresh(false); }
-  }
+  const changed = Boolean(state && policy && (JSON.stringify(state.policy) !== JSON.stringify(policy) || newPassword));
 
   return <div className="space-y-6">
-    <div><h3 className="text-lg font-semibold">Security</h3><p className="text-sm text-muted-foreground">Configure authentication and tool approval settings.</p></div>
+    <div><h3 className="text-lg font-semibold">Security</h3><p className="text-sm text-muted-foreground">Dashboard access and approval rules for agents.</p></div>
 
     <Card>
       <CardHeader>
         <CardTitle className="text-base flex items-center gap-2"><Key className="h-4 w-4" />Dashboard access</CardTitle>
-        <CardDescription>Token-based authentication for the local dashboard.</CardDescription>
+        <CardDescription>Sessions are opened from the CLI with <code className="bg-muted px-1 rounded text-xs">vynodea dashboard --open</code> and last 7 days.</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3">
-        <Row label="Status"><Badge variant={config?.dashboardTokenConfigured ? "success" : "secondary"}>{config?.dashboardTokenConfigured ? "Active" : "Not configured"}</Badge></Row>
-        {!config?.dashboardTokenConfigured && (
-          <div className="rounded-md bg-muted/50 p-3 text-sm">
-            <p className="text-muted-foreground">
-              Set the <code className="bg-muted px-1 rounded text-xs">VYNODEA_DASHBOARD_TOKEN</code> environment variable when starting the server to enable authentication. Restart required after changes.
-            </p>
-          </div>
-        )}
+      <CardContent>
+        <Row label="Remote token"><Badge variant={config?.dashboardTokenConfigured ? "success" : "secondary"}>{config?.dashboardTokenConfigured ? "Configured" : "Not configured"}</Badge></Row>
       </CardContent>
     </Card>
 
     <Card>
       <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2"><Shield className="h-4 w-4" />Tool approval</CardTitle>
-        <CardDescription>Require human approval for risky tool calls. Changes take effect immediately.</CardDescription>
+        <CardTitle className="text-base flex items-center gap-2"><Shield className="h-4 w-4" />Approval rules</CardTitle>
+        <CardDescription>Applies to agents connected over MCP. Your own actions in the dashboard and CLI are not gated.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="space-y-2">
-          <label className="text-sm font-medium">Approval secret</label>
-          <div className="flex gap-2">
-            <Input type="password" placeholder="Enter a secret phrase" value={secret} onChange={e => setSecret(e.target.value)} className="max-w-xs" />
-            <Button size="sm" onClick={saveSecret} disabled={saving || !secret}>{saving ? "Saving..." : "Save"}</Button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Status: <Badge variant={config?.approvalSecretConfigured ? "success" : "secondary"} className="text-[10px]">{config?.approvalSecretConfigured ? "Configured" : "Not set"}</Badge>
-          </p>
-        </div>
+        {!policy ? <Skeleton className="h-40 w-full" /> : <ApprovalPolicyForm value={policy} onChange={setPolicy} />}
         <Separator />
-        <div className="space-y-2">
-          <label className="text-sm font-medium">Risk threshold</label>
-          <div className="flex gap-2 items-center">
-            <select value={threshold} onChange={e => setThreshold(approvalRiskThresholdFromValue(e.target.value))} className="rounded-md border bg-background px-3 py-1.5 text-sm">
-              <option value="never">Never require approval</option>
-              <option value="blocked">Block all risky tools</option>
-              <option value="high">High risk only</option>
-              <option value="medium">Medium risk and above</option>
-            </select>
-            <Button size="sm" onClick={saveThreshold} disabled={savingThresh || threshold === config?.approvalRiskThreshold}>{savingThresh ? "Saving..." : "Update"}</Button>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <label htmlFor="sec-current" className="text-sm font-medium">Current approval password</label>
+            <Input id="sec-current" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
           </div>
-          <p className="text-xs text-muted-foreground">
-            Tools with risk level at or above this threshold will require approval before execution.
-          </p>
+          <div className="space-y-1">
+            <label htmlFor="sec-new" className="text-sm font-medium">New password (optional)</label>
+            <Input id="sec-new" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+          </div>
         </div>
-        {message && <p className="text-xs text-muted-foreground bg-muted/50 rounded px-3 py-1.5">{message}</p>}
+        <div className="flex justify-end">
+          <Button size="sm" onClick={() => void save()} disabled={saving || !changed || !currentPassword || (newPassword.length > 0 && newPassword.length < 8)}>{saving ? "Saving..." : "Save"}</Button>
+        </div>
       </CardContent>
     </Card>
   </div>;

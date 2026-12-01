@@ -237,7 +237,7 @@ export class FSManager {
       throw new PolicyDeniedError("Turn on recursive mode to delete folders.");
     }
     if (stat.isDirectory()) {
-      await this.controller.approval.requireApprovalForRisk({
+      await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "fs.delete",
         risk: "high",

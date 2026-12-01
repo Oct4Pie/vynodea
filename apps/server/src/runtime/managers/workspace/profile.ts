@@ -3,6 +3,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import {
   type DeviceAccessMode,
+  type NetworkPolicy,
+  type RiskLevel,
   PolicyDeniedError,
   type RuntimeProviderName,
   type Workspace,
@@ -61,10 +63,10 @@ export class WorkspaceProfileManager {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     if (workspace.networkPolicy !== input.policy) {
-      await this.controller.approval.requireApprovalForRisk({
+      await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.setNetworkPolicy",
-        risk: "high",
+        risk: networkPolicyChangeRisk(workspace.networkPolicy, input.policy),
         workspaceId: workspace.id,
         request: { policy: input.policy },
         reason: `Change network policy to ${input.policy}`
@@ -100,7 +102,7 @@ export class WorkspaceProfileManager {
     let providerChanged = false;
 
     if (input.runtimeProvider && workspace.runtimeProvider !== input.runtimeProvider) {
-      await this.controller.approval.requireApprovalForRisk({
+      await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.setRuntimeProvider",
         risk: "high",
@@ -140,7 +142,7 @@ export class WorkspaceProfileManager {
     }
 
     if (input.deviceAccessMode && workspace.runtimeProvider === "device" && workspace.deviceAccessMode !== input.deviceAccessMode) {
-      await this.controller.approval.requireApprovalForRisk({
+      await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.setDeviceAccessMode",
         risk: input.deviceAccessMode === "full" ? "high" : "medium",
@@ -153,10 +155,10 @@ export class WorkspaceProfileManager {
     }
 
     if (input.networkPolicy && workspace.networkPolicy !== input.networkPolicy) {
-      await this.controller.approval.requireApprovalForRisk({
+      await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.setNetworkPolicy",
-        risk: "high",
+        risk: networkPolicyChangeRisk(workspace.networkPolicy, input.networkPolicy),
         workspaceId: workspace.id,
         request: { policy: input.networkPolicy },
         reason: `Change network policy to ${input.networkPolicy}`
@@ -855,4 +857,11 @@ function setupPackageInstallScript(presets: string[], packages: string[]): strin
     `apt-get install -y --no-install-recommends ${uniquePackages.join(" ")}`,
     "rm -rf /var/lib/apt/lists/*"
   ].join("\n");
+}
+
+const networkPolicyOrder: Record<NetworkPolicy, number> = { offline: 0, deps: 1, dev: 2, open: 3 };
+
+function networkPolicyChangeRisk(from: NetworkPolicy, to: NetworkPolicy): RiskLevel {
+  if (networkPolicyOrder[to] <= networkPolicyOrder[from]) return "safe";
+  return to === "open" ? "high" : "medium";
 }

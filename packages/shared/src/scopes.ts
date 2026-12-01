@@ -46,7 +46,7 @@ export const ALL_SCOPES = [
 
 export type RuntimeScope = (typeof ALL_SCOPES)[number];
 
-export const TOOL_SCOPES: Record<string, RuntimeScope> = {
+export const TOOL_SCOPES = {
   "workspace.manage": "workspace:read",
   "fs.manage": "fs:read",
   "exec.manage": "exec:run",
@@ -69,18 +69,8 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "workspace.start": "workspace:start",
   "workspace.stop": "workspace:stop",
   "workspace.recreate": "workspace:start",
-  "workspace.setup_run": "workspace:start",
   "workspace.setup_log": "workspace:read",
-  "workspace.maintenance": "workspace:start",
-  "workspace.maintenance_run": "workspace:start",
-  "workspace.maintenance_log": "workspace:read",
-  "workspace.setup_doctor": "workspace:read",
-  "workspace.setup_package_presets": "workspace:read",
-  "workspace.runtime_orphans": "workspace:read",
-  "workspace.runtime_prune_orphans": "workspace:start",
-  "workspace.setup_clear_cache": "workspace:start",
   "workspace.setup_cache_list": "workspace:read",
-  "workspace.setup_cache_prune": "workspace:start",
   "workspace.archive": "workspace:delete",
   "workspace.delete": "workspace:delete",
   "workspace.snapshots": "workspace:read",
@@ -133,6 +123,7 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "browser.click": "browser:interact",
   "browser.type": "browser:interact",
   "browser.close": "browser:interact",
+  "browser.evaluate": "browser:interact",
 
   "secrets.list": "secrets:list",
   "secrets.set": "secrets:use",
@@ -146,13 +137,21 @@ export const TOOL_SCOPES: Record<string, RuntimeScope> = {
   "git.restore": "git:write",
   "git.commit": "git:commit",
 
-  "approval.request": "approval:request",
   "approval.status": "approval:request",
   "approval.list": "approval:request",
   "approval.respond": "approval:respond",
 
+  "task.manage": "workspace:read",
+  "task.list": "workspace:read",
+  "task.create": "workspace:read",
+  "task.update": "workspace:read",
+  "task.complete": "workspace:read",
+  "task.delete": "workspace:read",
+
   "audit.list": "audit:read"
-};
+} as const satisfies Record<string, RuntimeScope>;
+
+export type ToolName = keyof typeof TOOL_SCOPES;
 
 export function hasScope(grantedScopes: Iterable<string>, requiredScope: RuntimeScope): boolean {
   const granted = new Set(grantedScopes);

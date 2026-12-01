@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { deviceAccessModeSchema, runtimeProviderNameSchema, workspaceNetworkPolicySchema } from "@vynodea/shared";
+import { approvalActionSchema, deviceAccessModeSchema, runtimeProviderNameSchema, workspaceNetworkPolicySchema } from "@vynodea/shared";
 import type {
   Approval,
   ApprovalStatus,
@@ -19,7 +19,6 @@ import type {
   RuntimeProviderName,
   RuntimeState,
   Workspace,
-  WorkspaceRuntimeProfileStatus,
   WorkspaceSetupStatus,
   WorkspaceStatus
 } from "@vynodea/shared";
@@ -45,7 +44,7 @@ const workspaceSetupStatusSchema = z.enum(["not_configured", "skipped", "running
 const workspaceRuntimeProfileStatusSchema = z.enum(["applied", "recreate_required"]);
 const riskLevelSchema = z.enum(["safe", "medium", "high", "blocked"]);
 const approvalRiskSchema = z.enum(["medium", "high", "blocked"]);
-const approvalStatusSchema = z.enum(["pending", "approved", "denied", "expired"]);
+const approvalStatusSchema = z.enum(["pending", "approved", "denied", "expired", "used"]);
 const managedProcessStatusSchema = z.enum(["running", "exited", "stopped", "error", "unknown"]);
 const previewStatusSchema = z.enum(["open", "closed"]);
 const githubVisibilitySchema = z.enum(["public", "private", "internal", "unknown"]);
@@ -114,15 +113,19 @@ const workspaceSchema = z.object({
 const approvalSchema = z.object({
   id: z.string(),
   clientId: z.string(),
+  sessionId: z.string().optional(),
   workspaceId: z.string().optional(),
-  action: z.string(),
+  action: approvalActionSchema,
   risk: approvalRiskSchema,
   request: jsonObjectSchema,
+  requestHash: z.string(),
   status: approvalStatusSchema,
   reason: z.string(),
   createdAt: z.string(),
   expiresAt: z.string(),
-  resolvedAt: z.string().optional()
+  resolvedAt: z.string().optional(),
+  resolvedBy: z.enum(["operator", "agent"]).optional(),
+  usedAt: z.string().optional()
 });
 const managedProcessSchema = z.object({
   id: z.string(),
@@ -213,7 +216,10 @@ const pullRequestDraftSchema = z.object({
 const partialRuntimeStateSchema = z.object({
   projects: z.array(projectSchema).optional().catch([]),
   workspaces: z.array(workspaceSchema).optional().catch([]),
-  approvals: z.array(approvalSchema).optional().catch([]),
+  approvals: z.array(z.unknown()).optional().catch([]).transform((items) => (items ?? []).flatMap((item) => {
+    const parsed = approvalSchema.safeParse(item);
+    return parsed.success ? [parsed.data] : [];
+  })),
   processes: z.array(managedProcessSchema).optional().catch([]),
   previews: z.array(previewSchema).optional().catch([]),
   githubRepoSources: z.array(githubRepoSourceSchema).optional().catch([]),
@@ -221,7 +227,6 @@ const partialRuntimeStateSchema = z.object({
   pullRequestDrafts: z.array(pullRequestDraftSchema).optional().catch([])
 });
 
-type DbRow = z.infer<typeof dbRowSchema>;
 type PartialRuntimeStateInput = z.infer<typeof partialRuntimeStateSchema>;
 
 export class StateStore {
@@ -237,7 +242,7 @@ export class StateStore {
     const state: RuntimeState = {
       projects: db.prepare("select * from projects order by created_at").all().map(projectFromRow),
       workspaces: db.prepare("select * from workspaces order by created_at").all().map(workspaceFromRow),
-      approvals: db.prepare("select * from approvals order by created_at").all().map(approvalFromRow),
+      approvals: db.prepare("select * from approvals order by created_at").all().flatMap(approvalFromRow),
       processes: db.prepare("select * from processes order by started_at").all().map(processFromRow),
       previews: db.prepare("select * from previews order by created_at").all().map(previewFromRow),
       githubRepoSources: db.prepare("select * from github_repo_sources order by created_at").all().map(githubRepoSourceFromRow),
@@ -347,23 +352,27 @@ export class StateStore {
 
       const insertApproval = db.prepare(
         `insert into approvals (
-          id, client_id, workspace_id, action, risk, request_json, status, reason,
-          expires_at, created_at, resolved_at
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          id, client_id, session_id, workspace_id, action, risk, request_json, request_hash, status, reason,
+          expires_at, created_at, resolved_at, resolved_by, used_at
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const approval of state.approvals) {
         insertApproval.run(
           approval.id,
           approval.clientId,
+          approval.sessionId ?? null,
           approval.workspaceId ?? null,
           approval.action,
           approval.risk,
           JSON.stringify(approval.request),
+          approval.requestHash,
           approval.status,
           approval.reason,
           approval.expiresAt,
           approval.createdAt,
-          approval.resolvedAt ?? null
+          approval.resolvedAt ?? null,
+          approval.resolvedBy ?? null,
+          approval.usedAt ?? null
         );
       }
 
@@ -534,6 +543,10 @@ export class StateStore {
     addColumnIfMissing(db, "workspaces", "maintenance_last_run_at", "text");
     addColumnIfMissing(db, "workspaces", "maintenance_last_exit_code", "integer");
     addColumnIfMissing(db, "workspaces", "maintenance_last_log_path", "text");
+    addColumnIfMissing(db, "approvals", "session_id", "text");
+    addColumnIfMissing(db, "approvals", "request_hash", "text");
+    addColumnIfMissing(db, "approvals", "resolved_by", "text");
+    addColumnIfMissing(db, "approvals", "used_at", "text");
     addColumnIfMissing(db, "pull_request_drafts", "published_url", "text");
     addColumnIfMissing(db, "pull_request_drafts", "published_number", "integer");
     addColumnIfMissing(db, "pull_request_drafts", "published_branch", "text");
@@ -642,21 +655,29 @@ function workspaceFromRow(row: unknown): Workspace {
   };
 }
 
-function approvalFromRow(row: unknown): Approval {
+function approvalFromRow(row: unknown): Approval[] {
   const record = dbRowSchema.parse(row);
-  return {
+  const action = approvalActionSchema.safeParse(record.action);
+  const requestHash = nullableString(record.request_hash);
+  if (!action.success || !requestHash) return [];
+  const resolvedBy = z.enum(["operator", "agent"]).safeParse(record.resolved_by);
+  return [{
     id: stringValue(record.id),
     clientId: stringValue(record.client_id),
+    sessionId: nullableString(record.session_id),
     workspaceId: nullableString(record.workspace_id),
-    action: stringValue(record.action),
+    action: action.data,
     risk: approvalRiskValue(record.risk),
     request: parseJsonObject(stringValue(record.request_json)),
+    requestHash,
     status: approvalStatusValue(record.status),
     reason: stringValue(record.reason),
     expiresAt: stringValue(record.expires_at),
     createdAt: stringValue(record.created_at),
-    resolvedAt: nullableString(record.resolved_at)
-  };
+    resolvedAt: nullableString(record.resolved_at),
+    resolvedBy: resolvedBy.success ? resolvedBy.data : undefined,
+    usedAt: nullableString(record.used_at)
+  }];
 }
 
 function processFromRow(row: unknown): ManagedProcess {
@@ -799,10 +820,6 @@ function workspaceSetupStatusValue(value: unknown): WorkspaceSetupStatus | undef
   return parsed.success ? parsed.data : undefined;
 }
 
-function workspaceRuntimeProfileStatusValue(value: unknown): WorkspaceRuntimeProfileStatus | undefined {
-  const parsed = workspaceRuntimeProfileStatusSchema.safeParse(nullableString(value));
-  return parsed.success ? parsed.data : undefined;
-}
 
 function riskLevelValue(value: unknown): RiskLevel {
   return riskLevelSchema.catch("safe").parse(stringValue(value));

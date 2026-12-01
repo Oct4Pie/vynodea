@@ -18,7 +18,7 @@ export function Audit() {
   const load = async () => {
     setLoading(true);
     try {
-      setEntries(await apiJson<AuditEntry[]>(api.api.audit.$get()));
+      setEntries(await apiJson(api.api.audit.$get()));
     } catch {} finally { setLoading(false); }
   };
 

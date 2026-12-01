@@ -19,6 +19,7 @@ import {
   printPair,
   printNote
 } from "../terminal.js";
+import { controlPlaneBrowserUrl } from "@vynodea/shared";
 import { loadCloudProfile } from "../cloudProfile.js";
 
 export function registerGitCommands(program: Command): void {
@@ -103,7 +104,7 @@ export function registerGitCommands(program: Command): void {
       if (wantsRemote && options.selfHosted) throw new Error("Choose either --remote or --self-hosted, not both.");
       if (wantsRemote) {
         const profile = await loadCloudProfile(options.profile);
-        const url = `${profile.controlUrl}/api/github/install/start?returnTo=/`;
+        const url = controlPlaneBrowserUrl(profile.controlUrl, "githubInstallStart");
         printSuccess("Use the GitHub App integration from the saved remote profile.");
         printPair("GitHub App", url, brightCyan);
         printNote("Open the URL and install the app on selected repos, then sync explicitly.");

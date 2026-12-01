@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { startDashboardServer } from "../apps/server/dist/admin/dashboardServer.js";
+import { dashboardLoginUrl } from "../apps/server/dist/admin/dashboardAuth.js";
+import { runAsAgent } from "../apps/server/dist/runtime/actorContext.js";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
 
 class FakeProvider {
@@ -102,9 +104,29 @@ test("dashboard playwright smoke test", async (t) => {
       }
     });
 
-    // Go to dashboard overview
     await page.goto(handle.url);
+    await page.waitForSelector("text=Sign in required", { timeout: 10000 });
+
+    const workspace = await controller.createWorkspace({ name: "smoke" });
+    await runAsAgent({}, () => assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push origin main" }), /Approval required/));
+
+    await page.goto(dashboardLoginUrl(config.dataDir, handle.url));
+    await page.waitForSelector("text=Set up approvals", { timeout: 10000 });
+    await page.fill("#password", "smoke-approval-pw");
+    await page.fill("#repeat", "smoke-approval-pw");
+    await page.click("button:has-text('Next')");
+    await page.click("button:has-text('Strict')");
+    await page.click("button:has-text('Next')");
+    await page.click("button:has-text('Save and continue')");
     await page.waitForSelector("text=Home", { timeout: 10000 });
+
+    await page.click("text=Approvals");
+    await page.waitForSelector("text=git push origin main", { timeout: 10000 });
+    await page.fill("input[aria-label='Approval password']", "smoke-approval-pw");
+    await page.click("button:has-text('Approve')");
+    await page.waitForSelector("text=Nothing waiting for approval.", { timeout: 10000 });
+    const [approval] = await controller.listApprovals();
+    assert.equal(approval.status, "approved");
 
     // Navigate to workspaces screen
     await page.click("text=Workspaces");
@@ -151,9 +173,7 @@ function configFor(dataDir, port) {
     defaultImage: "fake",
     workspaceQuotaBytes: 2_147_483_648,
     snapshotRetentionCount: 5,
-    approvalSecret: "approval-secret",
     approvalSecretPath: path.join(dataDir, "approval.json"),
-    approvalRiskThreshold: "never",
     dashboardToken: undefined,
     httpHost: "127.0.0.1",
     httpPort: port,
