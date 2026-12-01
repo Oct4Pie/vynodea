@@ -24,8 +24,11 @@ export const oauthPaths = {
 // Browser navigation targets on the control plane (redirect flows, not JSON routes).
 export const controlPlaneBrowserPaths = {
   githubLoginStart: "/api/auth/github/start",
+  githubLoginCallback: "/api/auth/github/callback",
   githubInstallStart: "/api/github/install/start",
-  githubLinkStart: "/api/github/link/start"
+  githubInstallCallback: "/api/github/install/callback",
+  githubLinkStart: "/api/github/link/start",
+  githubLinkCallback: "/api/github/link/callback"
 } as const;
 
 export function controlPlaneBrowserUrl(controlUrl: string, path: keyof typeof controlPlaneBrowserPaths, returnTo = "/"): string {

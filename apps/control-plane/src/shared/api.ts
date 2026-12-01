@@ -158,7 +158,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       if (!deps.auth) throw new HttpError(404, "GitHub login is not enabled.");
       return deps.auth.startGitHubLogin(new URL(c.req.url).origin, c.req.query("returnTo") ?? "/");
     })
-    .get("/api/auth/github/callback", async (c) => {
+    .get(controlPlaneBrowserPaths.githubLoginCallback, async (c) => {
       if (!deps.auth) throw new HttpError(404, "GitHub login is not enabled.");
       const code = c.req.query("code");
       const state = c.req.query("state");
@@ -315,7 +315,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const user = await requireUser(c, deps);
       return deps.github.startInstall(user.id, c.req.query("returnTo") ?? "/");
     })
-    .get("/api/github/install/callback", async (c) => {
+    .get(controlPlaneBrowserPaths.githubInstallCallback, async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
       const user = await requireUser(c, deps);
       return deps.github.completeInstall(user.id, {
@@ -332,7 +332,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
         returnTo: c.req.query("returnTo") ?? "/"
       });
     })
-    .get("/api/github/link/callback", async (c) => {
+    .get(controlPlaneBrowserPaths.githubLinkCallback, async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
       const user = await requireUser(c, deps);
       return deps.github.completeLinkExisting(user.id, {

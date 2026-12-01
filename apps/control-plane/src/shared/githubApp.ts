@@ -3,7 +3,7 @@ import { importPKCS8, SignJWT } from "jose";
 import { z } from "zod/v4";
 import type { AuthRepository, GitHubConnectionRepository } from "./repository.js";
 import { badRequest, HttpError, notFound } from "./controlPlane.js";
-import { controlPlaneBrowserUrl, type ConnectorGithubRepository, type GithubTokenPurpose } from "@vynodea/shared";
+import { controlPlaneBrowserPaths, controlPlaneBrowserUrl, type ConnectorGithubRepository, type GithubTokenPurpose } from "@vynodea/shared";
 import type { ConnectorGitHubStatus, ControlPlaneRuntimeConfig, GitHubAppConnection, GitHubAppRepository, GitHubAppStatus } from "./types.js";
 
 const GITHUB_APP_INSTALL_STATE_PROVIDER = "github_app_install";
@@ -150,7 +150,7 @@ export class ControlPlaneGitHubAppService {
         installUrl: centralConfigured ? controlPlaneBrowserUrl(this.config.publicBaseUrl, "githubInstallStart") : undefined,
         linkExistingUrl: centralConfigured && this.githubUserVerificationConfigured() ? controlPlaneBrowserUrl(this.config.publicBaseUrl, "githubLinkStart") : undefined,
         appUrl: centralConfigured ? `${this.config.githubApp.webBaseUrl}/apps/${this.config.githubApp.centralAppSlug}/installations/new` : undefined,
-        setupCallbackUrl: `${this.config.publicBaseUrl}/api/github/install/callback`,
+        setupCallbackUrl: `${this.config.publicBaseUrl}${controlPlaneBrowserPaths.githubInstallCallback}`,
         userVerificationConfigured: this.githubUserVerificationConfigured()
       },
       custom: {
@@ -218,7 +218,7 @@ export class ControlPlaneGitHubAppService {
     });
     const url = new URL("/login/oauth/authorize", this.config.githubApp.webBaseUrl);
     url.searchParams.set("client_id", app.clientId);
-    url.searchParams.set("redirect_uri", `${this.config.publicBaseUrl}/api/github/link/callback`);
+    url.searchParams.set("redirect_uri", `${this.config.publicBaseUrl}${controlPlaneBrowserPaths.githubLinkCallback}`);
     url.searchParams.set("state", state);
     return Response.redirect(url.href, 302);
   }
@@ -483,7 +483,7 @@ export class ControlPlaneGitHubAppService {
         client_id: app.clientId,
         client_secret: app.clientSecret,
         code,
-        redirect_uri: `${this.config.publicBaseUrl}/api/github/link/callback`
+        redirect_uri: `${this.config.publicBaseUrl}${controlPlaneBrowserPaths.githubLinkCallback}`
       })
     });
     const parsed = gitHubOAuthTokenResponseSchema.parse(await response.json());

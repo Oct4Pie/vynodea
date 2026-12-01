@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { accountPageUrl } from "@vynodea/shared";
+import { accountPageUrl, controlPlaneBrowserPaths } from "@vynodea/shared";
 import { z } from "zod/v4";
 import { HttpError, badRequest } from "./controlPlane.js";
 import { passwordResetEmail, verificationEmail, type Mailer, type OutgoingEmail } from "./email.js";
@@ -297,7 +297,7 @@ export class ControlPlaneAuthService {
     await this.repository.createOAuthState(oauthState);
     const url = new URL("https://github.com/login/oauth/authorize");
     url.searchParams.set("client_id", clientId);
-    url.searchParams.set("redirect_uri", `${origin}/api/auth/github/callback`);
+    url.searchParams.set("redirect_uri", `${origin}${controlPlaneBrowserPaths.githubLoginCallback}`);
     url.searchParams.set("scope", "read:user user:email");
     url.searchParams.set("state", state);
     return Response.redirect(url.href, 302);
@@ -409,7 +409,7 @@ export class ControlPlaneAuthService {
         client_id: clientId,
         client_secret: clientSecret,
         code,
-        redirect_uri: `${origin}/api/auth/github/callback`
+        redirect_uri: `${origin}${controlPlaneBrowserPaths.githubLoginCallback}`
       })
     });
     const parsed = gitHubTokenResponseSchema.parse(await response.json());

@@ -169,6 +169,14 @@ export default tseslint.config(
     }
   },
   {
+    // Control-plane services build URLs to routes; api.ts is the route table itself.
+    files: ["apps/control-plane/src/shared/**/*.ts"],
+    ignores: ["apps/control-plane/src/shared/api.ts"],
+    rules: {
+      "no-restricted-syntax": ["error", ...restrictedRouteSyntax]
+    }
+  },
+  {
     files: nodeFiles,
     languageOptions: {
       globals: {

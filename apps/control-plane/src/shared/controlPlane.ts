@@ -3,7 +3,10 @@ import type { ConnectionBundle, ConnectorTargetUpdate, ControlPlaneRuntimeConfig
 import type { RuntimeRepository } from "./repository.js";
 import {
   CONNECTOR_STALE_AFTER_MS,
+  connectorRoutes,
   isReservedSlug as isReservedRuntimeSlug,
+  oauthPaths,
+  routeUrl,
   runtimeHealthSchema,
   runtimePaths,
   SLUG_REGEX,
@@ -171,7 +174,7 @@ export class ControlPlaneService {
       lastUsedAt: null,
       revokedAt: null
     });
-    const connectorRegistrationEndpoint = `${this.config.publicBaseUrl}/api/connectors/${encodeURIComponent(runtime.slug)}/target`;
+    const connectorRegistrationEndpoint = routeUrl(this.config.publicBaseUrl, connectorRoutes.target, { params: { slug: runtime.slug } }).href;
     return {
       runtimeId: runtime.id,
       slug: runtime.slug,
@@ -185,7 +188,7 @@ export class ControlPlaneService {
         VYNODEA_OAUTH_ENABLED: "true",
         VYNODEA_OAUTH_MODE: "central",
         VYNODEA_OAUTH_ISSUER: this.config.mcpOAuth.issuer,
-        VYNODEA_OAUTH_JWKS_URI: `${this.config.mcpOAuth.issuer}/oauth/jwks`,
+        VYNODEA_OAUTH_JWKS_URI: `${this.config.mcpOAuth.issuer}${oauthPaths.jwks}`,
         VYNODEA_MCP_RESOURCE: `${runtime.publicUrl}${runtimePaths.mcp}`,
         VYNODEA_CENTRAL_RUNTIME_ID: runtime.id
       }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
-import { controlPlaneBrowserPaths, DEFAULT_AI_SCOPES } from "@vynodea/shared";
+import { controlPlaneBrowserPaths, DEFAULT_AI_SCOPES, oauthPaths } from "@vynodea/shared";
 import { z } from "zod/v4";
 import { supportsGitHubAuth, supportsPasswordAuth } from "./auth.js";
 import { HttpError, badRequest } from "./controlPlane.js";
@@ -69,11 +69,11 @@ export class ControlPlaneMcpOAuthService {
   authorizationServerMetadata() {
     return {
       issuer: this.config.mcpOAuth.issuer,
-      authorization_endpoint: `${this.config.mcpOAuth.issuer}/oauth/authorize`,
-      token_endpoint: `${this.config.mcpOAuth.issuer}/oauth/token`,
-      registration_endpoint: `${this.config.mcpOAuth.issuer}/oauth/register`,
-      jwks_uri: `${this.config.mcpOAuth.issuer}/oauth/jwks`,
-      revocation_endpoint: `${this.config.mcpOAuth.issuer}/oauth/revoke`,
+      authorization_endpoint: `${this.config.mcpOAuth.issuer}${oauthPaths.authorize}`,
+      token_endpoint: `${this.config.mcpOAuth.issuer}${oauthPaths.token}`,
+      registration_endpoint: `${this.config.mcpOAuth.issuer}${oauthPaths.register}`,
+      jwks_uri: `${this.config.mcpOAuth.issuer}${oauthPaths.jwks}`,
+      revocation_endpoint: `${this.config.mcpOAuth.issuer}${oauthPaths.revoke}`,
       code_challenge_methods_supported: ["S256"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       response_types_supported: ["code"],
@@ -472,7 +472,7 @@ function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuth
         ${scopePreview.map((scope) => `<span class="scope">${escapeHtml(scope)}</span>`).join("")}
         ${remainingScopes ? `<span class="scope">+${remainingScopes} more</span>` : ""}
       </div>
-      <form method="post" action="/oauth/authorize">
+      <form method="post" action="${escapeHtml(oauthPaths.authorize)}">
         ${hiddenInputs}
         <button type="submit" name="decision" value="approve">Approve</button>
         <button type="submit" name="decision" value="cancel">Cancel</button>
