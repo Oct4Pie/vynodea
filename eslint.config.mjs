@@ -140,7 +140,7 @@ export default tseslint.config(
     ...react.configs.flat.recommended,
     settings: {
       react: {
-        version: "detect"
+        version: "19.3"
       }
     },
     plugins: {
