@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { execa } from "execa";
 import { RuntimeError, type ExecInput, type ExecResult, type Preview, type RuntimeProviderCapability, type RuntimeOrphanResource, type Service, type SetupCacheEntry, type Workspace, type WorkspaceStatus } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import { buildDevContainerHardeningArgs } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
-import type { RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
+import type { RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
 
 const previewPorts = [3000, 3001, 4173, 4174, 5173, 5174, 8000, 8080];
 const workspaceRuntimeBin = "/workspace/repo/.runtime/bin";
@@ -380,11 +380,25 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     await this.applyNetworkPolicy(workspace);
   }
 
-  async startProcess(input: ExecInput, workspace: Workspace): Promise<ChildProcess> {
+  async startProcess(input: ExecInput, workspace: Workspace, processId: string): Promise<RunningProcess> {
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
-    return spawn("docker", ["exec", "-w", cwd, ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", workspaceShellCommand(`exec ${input.cmd}`)], {
+    const container = this.containerName(workspace, input.service ?? "dev");
+    const pidFile = `/tmp/.vynodea-${processId}.pid`;
+    const run = `echo $$ > ${pidFile}; exec bash -c ${shellQuote(input.cmd)}`;
+    const script = `if setsid -w true 2>/dev/null; then exec setsid -w bash -c ${shellQuote(run)}; else ${run}; fi`;
+    const child = spawn("docker", ["exec", "-w", cwd, ...envArgs(input.env), container, "bash", "-lc", workspaceShellCommand(script)], {
       stdio: ["ignore", "pipe", "pipe"]
     });
+    child.once("exit", () => {
+      void execa("docker", ["exec", container, "rm", "-f", pidFile], { reject: false });
+    });
+    return {
+      child,
+      signal: async (signal) => {
+        await execa("docker", ["exec", container, "bash", "-c", `p=$(cat ${pidFile} 2>/dev/null) || exit 0; kill -${signal} -- -$p 2>/dev/null || kill -${signal} $p 2>/dev/null; true`], { reject: false });
+        if (signal === "SIGKILL") child.kill(signal);
+      }
+    };
   }
 
   async listServices(workspace: Workspace): Promise<Service[]> {
@@ -652,6 +666,10 @@ function workspaceEnvArgs(workspace: Workspace): string[] {
     "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
     ...Object.entries(workspace.runtimeEnv ?? {}).flatMap(([key, value]) => ["-e", `${key}=${value}`])
   ];
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 function workspaceShellCommand(cmd: string): string {

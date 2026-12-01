@@ -14,6 +14,7 @@ import {
   PolicyDeniedError
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
+import type { RunningProcess } from "../types.js";
 import { assertExecAllowedByNetworkPolicy } from "../../policy/networkPolicy.js";
 import { classifyCommandRisk } from "../../policy/riskClassifier.js";
 import { resolveWorkspacePath } from "../../policy/pathPolicy.js";
@@ -47,8 +48,8 @@ export class ProcessManager {
     }
     await ensureRuntimeGitExcludes(workspace.repoPath);
     await ensurePackageManagerShims(workspace.repoPath);
-    const running = await this.controller.provider.getWorkspaceStatus(workspace);
-    if (running !== "running") {
+    const status = await this.controller.provider.getWorkspaceStatus(workspace);
+    if (status !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
     await this.controller.workspace.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "exec", force: false });
@@ -71,8 +72,8 @@ export class ProcessManager {
     }
     await ensureRuntimeGitExcludes(workspace.repoPath);
     await ensurePackageManagerShims(workspace.repoPath);
-    const running = await this.controller.provider.getWorkspaceStatus(workspace);
-    if (running !== "running") {
+    const status = await this.controller.provider.getWorkspaceStatus(workspace);
+    if (status !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
     await this.controller.workspace.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "process", force: false });
@@ -81,10 +82,11 @@ export class ProcessManager {
     const logPath = path.join(workspace.rootPath, ".runtime", "logs", `${processId}.log`);
     await fs.mkdir(path.dirname(logPath), { recursive: true });
     const logStream = createWriteStream(logPath, { flags: "a" });
-    const child = await this.controller.provider.startProcess({ workspaceId: workspace.id, ...input, cmd, env: commandEnv({ ...workspace.runtimeEnv, ...input.env }) }, workspace, logPath);
+    const running = await this.controller.provider.startProcess({ workspaceId: workspace.id, ...input, cmd, env: commandEnv({ ...workspace.runtimeEnv, ...input.env }) }, workspace, processId);
+    const { child } = running;
     child.stdout?.pipe(logStream, { end: false });
     child.stderr?.pipe(logStream, { end: false });
-    this.controller.runningProcesses.set(processId, child);
+    this.controller.runningProcesses.set(processId, running);
 
     const record: ManagedProcess = {
       id: processId,
@@ -154,14 +156,8 @@ export class ProcessManager {
     if (input.workspaceId && processRecord.workspaceId !== input.workspaceId) {
       throw new NotFoundError(`Process not found in workspace: ${input.processId}`);
     }
-    const child = this.controller.runningProcesses.get(input.processId);
-    if (child && !child.killed && child.exitCode === null) {
-      child.kill("SIGTERM");
-      await waitForExit(child, 2_000);
-      if (child.exitCode === null && !child.killed) {
-        child.kill("SIGKILL");
-      }
-    }
+    const running = this.controller.runningProcesses.get(input.processId);
+    if (running && isAlive(running.child)) await terminate(running);
     processRecord.status = "stopped";
     processRecord.endedAt = new Date().toISOString();
     await this.controller.store.write(state);
@@ -188,13 +184,9 @@ export class ProcessManager {
     const stoppedProcessIds: string[] = [];
     const markedUnknownProcessIds: string[] = [];
     for (const processRecord of targetProcesses) {
-      const child = this.controller.runningProcesses.get(processRecord.id);
-      if (child && child.exitCode === null && !child.killed) {
-        child.kill("SIGTERM");
-        await waitForExit(child, 2_000);
-        if (child.exitCode === null && !child.killed) {
-          child.kill("SIGKILL");
-        }
+      const running = this.controller.runningProcesses.get(processRecord.id);
+      if (running && isAlive(running.child)) {
+        await terminate(running);
         processRecord.status = "stopped";
         processRecord.endedAt = now;
         stoppedProcessIds.push(processRecord.id);
@@ -259,8 +251,8 @@ export class ProcessManager {
       if (workspaceId && processRecord.workspaceId !== workspaceId) continue;
       if (processRecord.status !== "running") continue;
 
-      const child = this.controller.runningProcesses.get(processRecord.id);
-      if (child && child.exitCode === null && !child.killed) {
+      const child = this.controller.runningProcesses.get(processRecord.id)?.child;
+      if (child && isAlive(child)) {
         if (processRecord.runtimeOwned !== true) {
           processRecord.runtimeOwned = true;
           changed = true;
@@ -327,7 +319,21 @@ function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
+function isAlive(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null;
+}
+
+async function terminate(running: RunningProcess): Promise<void> {
+  await running.signal("SIGTERM");
+  await waitForExit(running.child, 2_000);
+  if (isAlive(running.child)) {
+    await running.signal("SIGKILL");
+    await waitForExit(running.child, 1_000);
+  }
+}
+
 function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
+  if (!isAlive(child)) return Promise.resolve();
   return new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
       resolve();

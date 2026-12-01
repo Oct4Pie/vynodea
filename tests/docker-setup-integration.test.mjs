@@ -63,6 +63,31 @@ test("Docker setup installs packages as root then runs user setup as workspace u
   }
 }));
 
+test("Stopping a process kills its whole tree inside the container", { skip: !dockerAvailable() && "docker not available", timeout: 180_000 }, () => runAsOperator(async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-docker-proc-"));
+  const provider = new DockerProvider("debian:bookworm-slim", { strictContainers: false });
+  const controller = new RuntimeController(configFor(dataDir), provider);
+  let workspace;
+  try {
+    workspace = await controller.createWorkspace({ name: "docker-proc" });
+    await controller.startWorkspace(workspace.id);
+    const listSleeps = async () => {
+      const result = await controller.exec({ workspaceId: workspace.id, cmd: "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -c '^sleep 7[0-9]' || true", timeoutMs: 30_000 });
+      return Number(result.stdout.trim());
+    };
+    const processRecord = await controller.startProcess({ workspaceId: workspace.id, cmd: "sleep 71 & sleep 72" });
+    for (let i = 0; i < 20 && (await listSleeps()) < 2; i += 1) await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(await listSleeps(), 2);
+
+    const stopped = await controller.stopProcess({ workspaceId: workspace.id, processId: processRecord.id });
+    assert.equal(stopped.status, "stopped");
+    assert.equal(await listSleeps(), 0);
+  } finally {
+    if (workspace) await provider.destroyWorkspace(workspace).catch(() => undefined);
+    await removeDockerDataDir(dataDir);
+  }
+}));
+
 async function removeDockerDataDir(dataDir) {
   try {
     await fs.rm(dataDir, { recursive: true, force: true });

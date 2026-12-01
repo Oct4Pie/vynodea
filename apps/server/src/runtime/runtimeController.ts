@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ChildProcess } from "node:child_process";
 import {
   type Approval,
   type DeviceAccessMode,
@@ -29,7 +28,7 @@ import { createNoopLogger, type Logger } from "../logging/logger.js";
 import { StateStore } from "./stateStore.js";
 import { SecretsStore } from "./secretsStore.js";
 import { BrowserSessionManager } from "./browserSession.js";
-import { hasRuntimeProviderRegistry, type RuntimeProvider } from "./types.js";
+import { hasRuntimeProviderRegistry, type RunningProcess, type RuntimeProvider } from "./types.js";
 import { type WorkspaceStorageStatus } from "./storage.js";
 
 // Import managers
@@ -47,7 +46,7 @@ import type { TemplateMetadata } from "./templateMetadata.js";
 export class RuntimeController {
   public readonly store: StateStore;
   public readonly secrets: SecretsStore;
-  public readonly runningProcesses = new Map<string, ChildProcess>();
+  public readonly runningProcesses = new Map<string, RunningProcess>();
   public readonly browser = new BrowserSessionManager();
   public readonly githubWorkspacePreparationLocks = new Map<string, Promise<Workspace>>();
   public readonly workspaceCreationLocks = new Map<string, Promise<Workspace>>();

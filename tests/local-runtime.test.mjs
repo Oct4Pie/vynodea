@@ -108,7 +108,8 @@ class FakeProvider {
     return this.listOrphanResources();
   }
   async startProcess(input) {
-    return spawn("bash", ["-lc", input.cmd], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("bash", ["-lc", input.cmd], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    return { child, signal: async (signal) => process.kill(-child.pid, signal) };
   }
   async listServices(workspace) {
     const metadataPath = path.join(workspace.rootPath, ".runtime", "template.json");

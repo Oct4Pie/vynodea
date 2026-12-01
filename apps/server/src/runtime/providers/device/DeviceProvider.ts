@@ -2,7 +2,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { execa } from "execa";
 import {
   PolicyDeniedError,
@@ -19,7 +19,7 @@ import {
   type WorkspaceStatus
 } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
-import type { RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
+import type { RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
 
 const workspaceRuntimeBin = ".runtime/bin";
 
@@ -172,14 +172,26 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
     return [];
   }
 
-  async startProcess(input: ExecInput, workspace: Workspace): Promise<ChildProcess> {
+  async startProcess(input: ExecInput, workspace: Workspace): Promise<RunningProcess> {
     this.assertCommandAllowed(workspace, input.cmd);
     const command = await this.commandFor({ ...input, cmd: `exec ${input.cmd}` }, workspace);
-    return spawn(command.file, command.args, {
+    const child = spawn(command.file, command.args, {
       cwd: command.cwd,
       env: command.env,
+      detached: true,
       stdio: ["ignore", "pipe", "pipe"]
     });
+    return {
+      child,
+      signal: async (signal) => {
+        if (child.pid === undefined) return;
+        try {
+          process.kill(-child.pid, signal);
+        } catch {
+          child.kill(signal);
+        }
+      }
+    };
   }
 
   async listServices(workspace: Workspace): Promise<Service[]> {

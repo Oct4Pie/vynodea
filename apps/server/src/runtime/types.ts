@@ -7,6 +7,11 @@ export type SetupExecInput = ExecInput & {
   userSetupCmd?: string;
 };
 
+export interface RunningProcess {
+  child: ChildProcess;
+  signal(signal: "SIGTERM" | "SIGKILL"): Promise<void>;
+}
+
 export interface RuntimeProvider {
   createWorkspace(workspace: Workspace): Promise<void>;
   destroyWorkspace(workspace: Workspace): Promise<void>;
@@ -21,7 +26,7 @@ export interface RuntimeProvider {
   pruneSetupCaches(input: { workspaces: Workspace[]; mode: "stale" | "all" }): Promise<SetupCacheEntry[]>;
   listOrphanResources(workspaces: Workspace[]): Promise<RuntimeOrphanResource[]>;
   pruneOrphanResources(workspaces: Workspace[]): Promise<RuntimeOrphanResource[]>;
-  startProcess(input: ExecInput, workspace: Workspace, logPath: string): Promise<ChildProcess>;
+  startProcess(input: ExecInput, workspace: Workspace, processId: string): Promise<RunningProcess>;
   listServices(workspace: Workspace): Promise<Service[]>;
   startService(input: { workspace: Workspace; service: string }): Promise<void>;
   stopService(input: { workspace: Workspace; service: string }): Promise<void>;

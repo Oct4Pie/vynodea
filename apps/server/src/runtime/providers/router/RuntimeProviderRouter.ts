@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { ChildProcess } from "node:child_process";
 import {
   RuntimeError,
   type ExecInput,
@@ -13,7 +12,7 @@ import {
   type Workspace,
   type WorkspaceStatus
 } from "@vynodea/shared";
-import type { RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
+import type { RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
 
 type ProviderMap = Partial<Record<RuntimeProviderName, RuntimeProvider>>;
 
@@ -106,8 +105,8 @@ export class RuntimeProviderRouter implements RuntimeProvider, RuntimeProviderRe
     return resources;
   }
 
-  startProcess(input: ExecInput, workspace: Workspace, logPath: string): Promise<ChildProcess> {
-    return this.providerFor(workspace).startProcess(input, workspace, logPath);
+  startProcess(input: ExecInput, workspace: Workspace, processId: string): Promise<RunningProcess> {
+    return this.providerFor(workspace).startProcess(input, workspace, processId);
   }
 
   listServices(workspace: Workspace): Promise<Service[]> {
