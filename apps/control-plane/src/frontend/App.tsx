@@ -413,16 +413,16 @@ function AppInner() {
       onToggleDarkMode={darkMode.toggle}
       onLogout={handleLogout}
     >
-      {renderPage()}
+      {renderPage(auth)}
     </DashboardLayout>
   );
 
-  function renderPage() {
+  function renderPage(user: AuthStatus) {
     switch (route.page) {
       case "home":
         return (
           <HomePage
-            auth={auth!}
+            auth={user}
             summary={summary}
             summaryLoading={summaryLoading}
             summaryError={summaryError}
@@ -499,7 +499,7 @@ function AppInner() {
             onRefreshClients={loadOAuthClients}
             sessionsError={sessionsError}
             clientsError={clientsError}
-            emailUnverified={auth!.emailEnabled && auth!.user?.emailVerified === false}
+            emailUnverified={user.emailEnabled && user.user?.emailVerified === false}
             onResendVerification={resendVerification}
           />
         );
