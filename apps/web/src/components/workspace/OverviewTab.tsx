@@ -82,7 +82,7 @@ export function OverviewTab({ ws, services, processes, onWorkspaceChanged }: Ove
         open={confirmRecreate}
         onOpenChange={setConfirmRecreate}
         title="Recreate runtime?"
-        description="The runtime is torn down and started again from the current profile. Anything running in it stops. Repo files are kept."
+        description="Rebuilds the runtime from the current profile. Running processes stop; repo files are kept."
         confirmLabel="Recreate"
         onConfirm={recreate}
       />

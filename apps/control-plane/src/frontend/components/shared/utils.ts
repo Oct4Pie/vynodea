@@ -9,7 +9,7 @@ export { errorMessage, friendlyErrorMessage, relativeTime };
 export async function readResponse<T>(response: { ok: boolean; status: number; text(): Promise<string>; json(): Promise<T> }): Promise<T> {
   if (!response.ok) {
     const text = await response.text();
-    // 403s carry an actionable reason (e.g. unverified email); keep it instead of the generic permission text.
+    // Keep the server's 403 reason, e.g. unverified email.
     const reason = response.status === 403 ? apiErrorSchema.safeParse(parseJson(text)) : undefined;
     if (reason?.success) throw new Error(reason.data.error);
     throw new Error(`HTTP ${response.status}: ${text}`);

@@ -128,7 +128,7 @@ export async function startCloudProfile(input: {
   });
 }
 
-// Returns undefined when the control plane predates the connector runtime route.
+// Undefined on control planes without the connector runtime route.
 export async function fetchConnectorRuntime(profile: CloudProfile): Promise<ConnectorRuntime | undefined> {
   try {
     return await callRoute(profile.registerUrl, connectorRoutes.runtime, {
@@ -325,7 +325,7 @@ function summarizeHttpBody(status: number, text: string): string {
   return summarizeText(text);
 }
 
-// The hosted proxy only forwards real MCP messages, so the probe is an initialize request without a token.
+// The proxy only forwards MCP messages, so probe with an unauthenticated initialize.
 async function mcpChallengeCheck(mcpUrl: string): Promise<CloudDoctorCheck> {
   const fix = "Run `vynodea remote connect`, then retry `vynodea remote doctor`.";
   try {

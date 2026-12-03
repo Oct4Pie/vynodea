@@ -56,7 +56,7 @@ const runtimePatchSchema = z.object({ localService: z.string().min(1) });
 
 export const CLIENT_IP_HEADER = "x-vynodea-client-ip";
 
-// x-forwarded-for is client-controlled behind Cloudflare; only cf-connecting-ip or the Node socket address is trusted.
+// x-forwarded-for is client-controlled; trust only cf-connecting-ip or the socket address.
 function clientIp(c: Context): string {
   return c.req.header("cf-connecting-ip") ?? c.req.header(CLIENT_IP_HEADER) ?? "unknown";
 }

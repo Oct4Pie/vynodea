@@ -16,9 +16,7 @@ function loadKey(dataDir: string): Buffer {
   try {
     const key = Buffer.from(fs.readFileSync(file, "utf8").trim(), "base64url");
     if (key.length >= 32) return key;
-  } catch {
-    // created below
-  }
+  } catch {}
   fs.mkdirSync(dataDir, { recursive: true });
   const key = crypto.randomBytes(32);
   try {

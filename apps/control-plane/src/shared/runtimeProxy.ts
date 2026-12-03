@@ -156,7 +156,7 @@ export async function sanitizeRuntimeResponse(
     return new Response(upstream.body.pipeThrough(sseValidator((reason) => options.onViolation?.(reason))), { status: upstream.status, headers });
   }
 
-  // Short plain-text error bodies (e.g. "Unauthorized") are passed through; anything else must be empty.
+  // Short plain-text errors pass; other bodies must be empty.
   const plainError = contentType === "text/plain" && upstream.status >= 400;
   const read = await readBodyWithLimit(upstream.body, plainError ? MAX_PLAIN_ERROR_BYTES : 0);
   if (!read.ok) return block(`content_type:${contentType || "none"}`);
@@ -168,7 +168,7 @@ export async function sanitizeRuntimeResponse(
   return new Response(null, { status: upstream.status, headers });
 }
 
-// Re-emits only complete SSE events whose data is a valid MCP server message; anything else ends the stream.
+// Passes through SSE events carrying MCP messages; anything else ends the stream.
 export function sseValidator(onViolation?: (reason: string) => void): TransformStream<Uint8Array, Uint8Array> {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();

@@ -20,7 +20,7 @@ import type {
 
 export interface AuthServiceOptions {
   mailer?: Mailer;
-  // Runs work after the response is sent (ctx.waitUntil on Workers). Awaited inline when absent.
+  // ctx.waitUntil on Workers; awaited inline when absent.
   defer?(task: Promise<unknown>): void;
 }
 

@@ -51,7 +51,7 @@ export class ContractHttpError extends Error {
     readonly status: number,
     message: string,
     readonly route: string,
-    // False when the body was not a JSON `{ error }`, e.g. a proxy page or an unknown route on an older server.
+    // False when the body was not a JSON `{ error }`.
     readonly apiError: boolean
   ) {
     super(message);
@@ -94,7 +94,7 @@ export function parseRouteQuery<R extends ContractRoute>(route: R, value: Record
   return parsed.data as RouteQuery<R>;
 }
 
-// Servers call this before responding so a handler cannot drift from the contract.
+// Validates handler output against the contract.
 export function routeResponse<R extends ContractRoute>(route: R, value: RouteResponse<R>): RouteResponse<R> {
   return route.response.parse(value) as RouteResponse<R>;
 }

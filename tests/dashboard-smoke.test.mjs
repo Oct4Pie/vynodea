@@ -157,7 +157,6 @@ test("dashboard playwright smoke test", async (t) => {
     assert.equal(await syncButton.isDisabled(), true);
     await page.waitForSelector("text=This machine is not connected to Vynodea Remote yet.", { timeout: 10000 });
 
-    // Secrets: set, list by name only, delete through the confirm dialog.
     await page.goto(`${handle.url}/#workspace-detail/${workspace.id}`);
     await page.getByRole("button", { name: "Secrets" }).click();
     await page.getByLabel("Secret name").fill("API_TOKEN");
@@ -171,7 +170,6 @@ test("dashboard playwright smoke test", async (t) => {
     await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
     await page.getByText("No secrets.").waitFor({ timeout: 10000 });
 
-    // Service controls and logs.
     await page.getByRole("button", { name: "Services", exact: true }).click();
     const devService = page.getByTestId("service-dev");
     await devService.getByRole("button", { name: "Restart" }).click();

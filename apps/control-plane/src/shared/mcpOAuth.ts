@@ -211,7 +211,7 @@ export class ControlPlaneMcpOAuthService {
     }
     if (token.expiresAt <= now) throw invalidRefreshToken();
     await this.assertGrantRuntime(token);
-    // The new token is stored before the old one is retired, so a concurrent replay revokes it with the rest of the family.
+    // Store the new token first so a concurrent replay revokes it with the family.
     const refreshToken = await this.createRefreshToken(token, token.familyId);
     if (!(await this.repository.rotateMcpOAuthRefreshToken(token.tokenHash, now))) {
       await this.repository.revokeMcpOAuthRefreshTokenFamily(token.familyId, now);

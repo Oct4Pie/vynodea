@@ -114,8 +114,7 @@ test("Vynodea Remote end to end through the Worker proxy", { timeout: 180_000 },
   const reReserved = await jsonOk(await fetch(`${controlUrl}/api/runtimes`, post(alice, { slug: "e2e" })), 201);
   assert.notEqual(reReserved.id, runtime.id);
 
-  // The old runtime does not hold the new connector token, so it cannot be registered for the new reservation,
-  // and it refuses tokens minted for the new runtime id.
+  // The old runtime can't register for the new reservation or accept its tokens.
   const newBundle = await jsonOk(await fetch(`${controlUrl}/api/runtimes/${reReserved.id}/connection-bundle`, { headers: { cookie: alice } }));
   await assert.rejects(registerConnectorTarget({ ...connector, connectorToken: newBundle.connectorToken }, `http://127.0.0.1:${runtimePort}`), /does not hold this connector token/);
   const newTokens = await authorize(controlUrl, alice, newBundle.mcpUrl);
