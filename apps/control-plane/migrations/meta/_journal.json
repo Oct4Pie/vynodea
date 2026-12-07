@@ -36,6 +36,69 @@
       "when": 1777968387133,
       "tag": "0004_lush_nekra",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1778900962000,
+      "tag": "0005_runtime_connector_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1778900962000,
+      "tag": "0006_runtime_rt_subdomain",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1778900962000,
+      "tag": "0007_runtime_hostname_prefix",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1778900962000,
+      "tag": "0008_purge_migrated_connector_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1778900962000,
+      "tag": "0009_runtime_hostname_suffix",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1778900962000,
+      "tag": "0010_purge_suffix_connector_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1778900962000,
+      "tag": "0011_github_app_connections",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796124661000,
+      "tag": "0012_refresh_token_families",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1796124662000,
+      "tag": "0013_email_verification",
+      "breakpoints": true
     }
   ]
 }
