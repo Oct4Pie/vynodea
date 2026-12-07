@@ -70,6 +70,14 @@ Add two proxied DNS records in the zone so the Worker routes fire: `AAAA @ 100::
 
 `CONTROL_PLANE_AUTH_MODE` is `password` by default. `github` and `password+github` also need `GITHUB_OAUTH_CLIENT_ID` and the `GITHUB_OAUTH_CLIENT_SECRET` secret, with the callback at `/api/auth/github/callback`. Password reset and email verification mail goes out through the `send_email` binding from `EMAIL_FROM`.
 
+The admin panel at `/admin` is for accounts whose email is listed in `VYNODEA_ADMIN_EMAILS` (comma-separated, case-insensitive) and verified. Set it as a secret so the addresses stay out of `wrangler.jsonc`:
+
+```bash
+pnpm exec wrangler secret put VYNODEA_ADMIN_EMAILS
+```
+
+Everyone else gets a 404 from the admin API. Admins can suspend accounts, disconnect or delete runtimes, close sign-ups and pause the relay, and every action is written to an audit log. The hosted terms, acceptable use policy and privacy note in the dashboard name the vynodea.dev operator; edit `LegalPages.tsx` before running your own public instance.
+
 Point the CLI at your deployment with `vynodea remote login --control-url https://your-domain`.
 
 For local development, `pnpm control:worker:dev` runs the Worker under `wrangler dev`, and `pnpm control:serve` (after `pnpm build`) runs a Node version of the API that keeps state in `~/.vynodea-control-plane`.

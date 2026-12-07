@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ConnectionBundle, ConnectorTargetUpdate, ControlPlaneRuntimeConfig, ControlPlaneSummary, RemoteCapacity, RuntimeRegistration } from "./types.js";
-import type { RuntimeRepository } from "./repository.js";
+import type { AuthRepository, RuntimeRepository } from "./repository.js";
 import {
   CONNECTOR_STALE_AFTER_MS,
   connectorRoutes,
@@ -22,7 +22,7 @@ const legacyConnectorTokenHashesSchema = z.array(z.string());
 export class ControlPlaneService {
   constructor(
     private readonly config: ControlPlaneRuntimeConfig,
-    private readonly repository: RuntimeRepository
+    private readonly repository: RuntimeRepository & Pick<AuthRepository, "findUserById">
   ) {}
 
   async summary(userId: string): Promise<ControlPlaneSummary> {
@@ -230,6 +230,8 @@ export class ControlPlaneService {
     if (!token && !legacyToken) {
       throw new HttpError(401, "Invalid connector token.");
     }
+    const owner = await this.repository.findUserById(runtime.userId);
+    if (owner?.suspendedAt) throw new HttpError(403, "This account is suspended.");
     const now = new Date().toISOString();
     if (token) await this.repository.markRuntimeConnectorTokenUsed(tokenHash, now);
     else {

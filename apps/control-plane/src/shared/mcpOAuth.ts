@@ -5,7 +5,7 @@ import { z } from "zod/v4";
 import { supportsGitHubAuth, supportsPasswordAuth } from "./auth.js";
 import { HttpError, badRequest } from "./controlPlane.js";
 import type { ControlPlaneAuthService } from "./auth.js";
-import type { McpOAuthRepository, RuntimeRepository } from "./repository.js";
+import type { AuthRepository, McpOAuthRepository, RuntimeRepository } from "./repository.js";
 import type { AuthenticatedUser, ControlPlaneRuntimeConfig, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, RuntimeRegistration } from "./types.js";
 
 interface SigningMaterial {
@@ -63,7 +63,7 @@ export class ControlPlaneMcpOAuthService {
   constructor(
     private readonly config: ControlPlaneRuntimeConfig,
     private readonly auth: ControlPlaneAuthService,
-    private readonly repository: RuntimeRepository & McpOAuthRepository
+    private readonly repository: RuntimeRepository & McpOAuthRepository & Pick<AuthRepository, "findUserById">
   ) {}
 
   authorizationServerMetadata() {
@@ -225,6 +225,8 @@ export class ControlPlaneMcpOAuthService {
     if (!runtime || runtime.id !== grant.runtimeId || runtime.status === "revoked" || `${runtime.publicUrl}/mcp` !== grant.resource) {
       throw badRequest("The runtime for this grant is no longer available.");
     }
+    const user = await this.repository.findUserById(grant.userId);
+    if (user?.suspendedAt) throw badRequest("This account is suspended.");
   }
 
   private async createRefreshToken(grant: TokenGrant, familyId: string): Promise<string> {

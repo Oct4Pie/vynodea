@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { getTableColumns, getTableName } from "drizzle-orm";
 import {
+  adminAuditLog,
   emailTokens,
   githubAppConnections,
   githubAppRepositories,
@@ -11,6 +12,8 @@ import {
   passwordCredentials,
   runtimeConnectorTokens,
   runtimeRegistrations,
+  runtimeUsageDaily,
+  serviceSettings,
   sessions,
   users
 } from "./schema.js";
@@ -27,7 +30,10 @@ type Table =
   | typeof mcpOAuthAuthorizationCodes
   | typeof mcpOAuthRefreshTokens
   | typeof githubAppConnections
-  | typeof githubAppRepositories;
+  | typeof githubAppRepositories
+  | typeof serviceSettings
+  | typeof runtimeUsageDaily
+  | typeof adminAuditLog;
 
 export function runtimeRegistrationMigrationSignature(): Array<{ name: string; notNull: boolean; primary: boolean }> {
   return tableColumnSignature(runtimeRegistrations);
@@ -47,7 +53,10 @@ export function controlPlaneMigrationSignatures(): Record<string, Array<{ name: 
       mcpOAuthAuthorizationCodes,
       mcpOAuthRefreshTokens,
       githubAppConnections,
-      githubAppRepositories
+      githubAppRepositories,
+      serviceSettings,
+      runtimeUsageDaily,
+      adminAuditLog
     ].map((table) => [getTableName(table), tableColumnSignature(table)])
   );
 }

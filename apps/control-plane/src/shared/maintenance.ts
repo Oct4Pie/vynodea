@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { AuthRepository, McpOAuthPruneResult, McpOAuthRepository } from "./repository.js";
+import { daysAgo } from "./admin.js";
+import type { AuthRepository, McpOAuthPruneResult, McpOAuthRepository, ServiceRepository } from "./repository.js";
 
 export const UNUSED_OAUTH_CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
+export const USAGE_RETENTION_DAYS = 90;
 
 export async function pruneExpiredState(
-  repository: McpOAuthRepository & Pick<AuthRepository, "pruneEmailTokens">,
+  repository: McpOAuthRepository & Pick<AuthRepository, "pruneEmailTokens"> & Pick<ServiceRepository, "pruneRuntimeUsage">,
   now = new Date()
-): Promise<McpOAuthPruneResult & { emailTokens: number }> {
+): Promise<McpOAuthPruneResult & { emailTokens: number; usageRows: number }> {
   const oauth = await repository.pruneMcpOAuthState({
     now: now.toISOString(),
     unusedClientCreatedBefore: new Date(now.getTime() - UNUSED_OAUTH_CLIENT_TTL_MS).toISOString()
   });
-  return { ...oauth, emailTokens: await repository.pruneEmailTokens(now.toISOString()) };
+  return {
+    ...oauth,
+    emailTokens: await repository.pruneEmailTokens(now.toISOString()),
+    usageRows: await repository.pruneRuntimeUsage(daysAgo(USAGE_RETENTION_DAYS, now))
+  };
 }
 
 export function throttled(intervalMs: number, task: () => Promise<unknown>): () => Promise<void> {

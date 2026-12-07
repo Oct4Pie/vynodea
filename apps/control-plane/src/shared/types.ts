@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ConnectorGithubStatus, RemoteCapacityResponse } from "@vynodea/shared";
+export type { AdminAuditEntry, AdminRuntime, AdminUser, ServiceSettings } from "@vynodea/shared";
 import type {
   EmailTokenRecord,
   GitHubAppConnectionRecord,
@@ -31,6 +32,8 @@ export interface ControlPlaneRuntimeConfig {
   defaultUserId?: string;
   maxRuntimesPerUser: number;
   maxRemoteRuntimes: number;
+  // Lowercased. Admin rights also need a verified email.
+  adminEmails?: string[];
   mcpOAuth: {
     issuer: string;
     privateJwk?: string;
@@ -75,9 +78,13 @@ export type RuntimeRegistration = Omit<RuntimeRegistrationRecord, "targetUrl" | 
   targetUpdatedAt?: string;
   lastError?: string;
 };
-export type ControlPlaneUser = Omit<UserRecord, "email" | "avatarUrl"> & {
+export type ControlPlaneUser = Omit<UserRecord, "email" | "avatarUrl" | "termsAcceptedAt" | "termsVersion" | "suspendedAt" | "suspensionReason"> & {
   email?: string;
   avatarUrl?: string;
+  termsAcceptedAt?: string;
+  termsVersion?: string;
+  suspendedAt?: string;
+  suspensionReason?: string;
 };
 export type ControlPlaneSession = SessionRecord;
 export type OAuthState = OAuthStateRecord;
@@ -159,7 +166,7 @@ export interface AuthStatus {
   authMode: ControlPlaneRuntimeConfig["auth"]["mode"];
   authMethods: ControlPlaneAuthMethods;
   emailEnabled: boolean;
-  user?: AuthenticatedUser & { emailVerified: boolean };
+  user?: AuthenticatedUser & { emailVerified: boolean; termsAccepted: boolean; admin: boolean };
 }
 
 export interface ConnectionBundle {

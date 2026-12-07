@@ -10,6 +10,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, jwtVerify } from "../app
 import { ControlPlaneService } from "../apps/control-plane/dist/server/controlPlane.js";
 import { startControlPlaneServer } from "../apps/control-plane/dist/server/index.js";
 import { JsonRuntimeRepository } from "../apps/control-plane/dist/server/stateStore.js";
+import { TERMS_VERSION } from "../packages/shared/dist/index.js";
 import { createControlPlaneApi } from "../apps/control-plane/dist/shared/api.js";
 import { ControlPlaneMcpOAuthService } from "../apps/control-plane/dist/shared/mcpOAuth.js";
 import { runtimeRegistrationActiveSlugIndexName } from "../apps/control-plane/dist/shared/schema.js";
@@ -50,7 +51,7 @@ test("control plane D1 migration is generated from the Drizzle schema shape", as
       .map((line) => line.trim().replace(/,$/, ""))
       .filter(Boolean)
       .map((line) => {
-        const match = line.match(/^[`"]?([a-z0-9_]+)[`"]?\s+text\b/i);
+        const match = line.match(/^[`"]?([a-z0-9_]+)[`"]?\s+(?:text|integer)\b/i);
         assert.ok(match, `unsupported migration column line: ${line}`);
         return {
           name: match[1],
@@ -487,6 +488,52 @@ test("password auth enforces strong signup passwords and creates sessions", asyn
     });
     assert.equal(login.status, 200);
     assert.ok(login.headers.get("set-cookie"));
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("Node control plane runs admin actions against the JSON state store", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-admin-"));
+  const port = await freePort();
+  const base = configFor(dataDir, port);
+  const config = { ...base, adminEmails: ["admin@example.com"], auth: { ...base.auth, mode: "password" } };
+  const handle = await startControlPlaneServer({ config });
+  const post = (url, body, cookie = "") =>
+    fetch(`${handle.url}${url}`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(body ?? {}) });
+  const signup = async (email) => {
+    const response = await post("/api/auth/signup", { email, password: "correct horse battery maple" });
+    assert.equal(response.status, 200);
+    return response.headers.get("set-cookie").split(";")[0];
+  };
+  try {
+    const adminCookie = await signup("admin@example.com");
+    const userCookie = await signup("user@example.com");
+    const overview = () => fetch(`${handle.url}/api/admin/overview`, { headers: { cookie: adminCookie } });
+    assert.equal((await overview()).status, 404, "email not verified yet");
+
+    const state = JSON.parse(await fs.readFile(config.statePath, "utf8"));
+    for (const credential of state.passwordCredentials) credential.emailVerifiedAt = credential.createdAt;
+    await fs.writeFile(config.statePath, JSON.stringify(state));
+    assert.equal((await overview()).status, 200);
+    assert.equal((await fetch(`${handle.url}/api/admin/overview`, { headers: { cookie: userCookie } })).status, 404);
+
+    const user = state.users.find((item) => item.email === "user@example.com");
+    assert.equal(user.termsVersion, TERMS_VERSION);
+    assert.equal((await post(`/api/admin/users/${user.id}/suspend`, { reason: "abuse" }, adminCookie)).status, 200);
+    const login = await post("/api/auth/login", { email: "user@example.com", password: "correct horse battery maple" });
+    assert.equal(login.status, 403);
+    assert.equal((await post("/api/admin/settings", { signupsOpen: false }, adminCookie)).status, 200);
+    assert.equal((await post("/api/auth/signup", { email: "late@example.com", password: "correct horse battery maple" })).status, 403);
+
+    const repository = new JsonRuntimeRepository(config.statePath);
+    await repository.incrementRuntimeUsage("rt_one", "2026-12-07");
+    await repository.incrementRuntimeUsage("rt_one", "2026-12-07");
+    const saved = JSON.parse(await fs.readFile(config.statePath, "utf8"));
+    assert.deepEqual(saved.runtimeUsage, [{ runtimeId: "rt_one", day: "2026-12-07", requests: 2 }]);
+    assert.deepEqual(saved.adminAuditLog.map((entry) => entry.action), ["user.suspend", "settings.update"]);
+    assert.ok(saved.users.find((item) => item.id === user.id).suspendedAt);
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });
@@ -1286,6 +1333,7 @@ class FakeD1 {
         const row = db.oauthStateRows.find((row) => row.state === params[0] && row.provider === params[1] && row.expires_at > params[2]);
         return row ? [row] : [];
       }
+      if (sql.includes('from "service_settings"')) return [];
       if (sql.includes('from "github_app_repositories"') && sql.includes('"connection_id" = ?')) {
         return [...db.githubRepositoryRows].filter((row) => row.connection_id === params[0]).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
       }
@@ -1455,6 +1503,9 @@ class FakeD1 {
             });
           }
           return { success: true, meta: {} };
+        }
+        if (sql.startsWith('insert into "runtime_usage_daily"')) {
+          return { success: true, meta: { changes: 1 } };
         }
         if (sql.startsWith('update "mcp_oauth_refresh_tokens"')) {
           return { success: true, meta: { changes: 0 } };

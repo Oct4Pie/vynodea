@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type {
+  AdminAuditEntry,
+  AdminRuntime,
+  AdminUser,
   AuthenticatedSession,
   ControlPlaneSession,
   ControlPlaneUser,
@@ -14,7 +17,8 @@ import type {
   OAuthState,
   PasswordCredential,
   RuntimeConnectorToken,
-  RuntimeRegistration
+  RuntimeRegistration,
+  ServiceSettings
 } from "./types.js";
 
 export interface OAuthUserInput {
@@ -29,6 +33,25 @@ export interface McpOAuthPruneResult {
   clients: number;
   codes: number;
   refreshTokens: number;
+}
+
+export interface AdminListInput {
+  search?: string;
+  limit: number;
+  offset: number;
+}
+
+export interface UsageWindow {
+  today: string;
+  weekStart: string;
+}
+
+export interface AdminCounts {
+  users: number;
+  runtimes: number;
+  connectedRuntimes: number;
+  requestsToday: number;
+  requestsWeek: number;
 }
 
 export interface RuntimeRepository {
@@ -51,7 +74,10 @@ export interface RuntimeRepository {
 export interface AuthRepository {
   upsertOAuthUser(input: OAuthUserInput): Promise<ControlPlaneUser>;
   findUserById(userId: string): Promise<ControlPlaneUser | undefined>;
+  findUserByProvider(provider: string, providerUserId: string): Promise<ControlPlaneUser | undefined>;
+  recordTermsAcceptance(userId: string, version: string, now: string): Promise<void>;
   createSession(input: ControlPlaneSession): Promise<void>;
+  // Skips sessions of suspended users.
   findSessionByTokenHash(tokenHash: string, now: string): Promise<AuthenticatedSession | undefined>;
   deleteSessionByTokenHash(tokenHash: string): Promise<void>;
   listSessionsForUser(userId: string, now: string): Promise<ControlPlaneSession[]>;
@@ -94,4 +120,21 @@ export interface GitHubConnectionRepository {
   listGithubAppRepositoriesForUser(userId: string): Promise<GitHubAppRepository[]>;
   listGithubAppRepositoriesForConnection(connectionId: string): Promise<GitHubAppRepository[]>;
   replaceGithubAppRepositoriesForConnection(connectionId: string, repositories: GitHubAppRepository[]): Promise<void>;
+}
+
+export interface ServiceRepository {
+  getServiceSettings(): Promise<ServiceSettings>;
+  setServiceSettings(settings: ServiceSettings, now: string): Promise<void>;
+  incrementRuntimeUsage(runtimeId: string, day: string): Promise<void>;
+  pruneRuntimeUsage(beforeDay: string): Promise<number>;
+}
+
+export interface AdminRepository extends ServiceRepository {
+  adminCounts(input: UsageWindow & { connectedSince: string }): Promise<AdminCounts>;
+  listUsersForAdmin(input: AdminListInput): Promise<{ items: AdminUser[]; total: number }>;
+  listRuntimesForAdmin(input: AdminListInput & UsageWindow): Promise<{ items: AdminRuntime[]; total: number }>;
+  findRuntimeById(runtimeId: string): Promise<RuntimeRegistration | undefined>;
+  updateUserSuspension(userId: string, suspension: { suspendedAt: string; reason: string } | undefined, now: string): Promise<void>;
+  createAdminAuditEntry(entry: AdminAuditEntry): Promise<void>;
+  listAdminAuditEntries(limit: number): Promise<AdminAuditEntry[]>;
 }

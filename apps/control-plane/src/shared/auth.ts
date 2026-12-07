@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { accountPageUrl, controlPlaneBrowserPaths } from "@vynodea/shared";
+import { accountPageUrl, controlPlaneBrowserPaths, TERMS_VERSION } from "@vynodea/shared";
 import { z } from "zod/v4";
 import { HttpError, badRequest } from "./controlPlane.js";
 import { passwordResetEmail, verificationEmail, type Mailer, type OutgoingEmail } from "./email.js";
-import type { AuthRepository } from "./repository.js";
+import type { AuthRepository, ServiceRepository } from "./repository.js";
 import type {
   AuthenticatedSession,
   AuthenticatedUser,
@@ -27,6 +27,7 @@ export interface AuthServiceOptions {
 const PASSWORD_RESET_TTL_MS = 30 * 60_000;
 const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60_000;
 const EMAIL_COOLDOWN_MS = 60_000;
+const SUSPENDED_MESSAGE = "This account is suspended. Contact contact@oct4pie.me.";
 
 interface GitHubTokenResponse {
   access_token?: string;
@@ -73,20 +74,50 @@ const gitHubEmailsResponseSchema = z.array(gitHubEmailResponseSchema);
 export class ControlPlaneAuthService {
   constructor(
     private readonly config: ControlPlaneRuntimeConfig,
-    private readonly repository: AuthRepository,
+    private readonly repository: AuthRepository & Pick<ServiceRepository, "getServiceSettings">,
     private readonly options: AuthServiceOptions = {}
   ) {}
 
   async status(request: Request): Promise<AuthStatus> {
     const session = await this.authenticate(request);
-    const credential = session ? await this.repository.findPasswordCredentialByUserId(session.user.id) : undefined;
+    const user = session ? await this.repository.findUserById(session.user.id) : undefined;
+    const credential = user ? await this.repository.findPasswordCredentialByUserId(user.id) : undefined;
     return {
       authenticated: Boolean(session),
       authMode: this.config.auth.mode,
       authMethods: authMethodsForConfig(this.config),
       emailEnabled: Boolean(this.options.mailer),
-      user: session ? { ...session.user, emailVerified: !credential || Boolean(credential.emailVerifiedAt) } : undefined
+      user:
+        session && user
+          ? {
+              ...session.user,
+              emailVerified: !credential || Boolean(credential.emailVerifiedAt),
+              termsAccepted: user.termsVersion === TERMS_VERSION,
+              admin: await this.isAdmin(user)
+            }
+          : undefined
     };
+  }
+
+  // Admins are listed in VYNODEA_ADMIN_EMAILS and must have a verified email.
+  async isAdmin(user: ControlPlaneUser): Promise<boolean> {
+    const email = user.email?.toLowerCase();
+    if (!email || !this.config.adminEmails?.includes(email)) return false;
+    const credential = await this.repository.findPasswordCredentialByUserId(user.id);
+    if (credential) return Boolean(credential.emailVerifiedAt) && credential.email === email;
+    return user.provider !== "password";
+  }
+
+  // Answers 404 so the admin API looks absent to everyone else.
+  async requireAdmin(request: Request): Promise<ControlPlaneUser> {
+    const session = await this.authenticate(request);
+    const user = session ? await this.repository.findUserById(session.user.id) : undefined;
+    if (!user || !(await this.isAdmin(user))) throw new HttpError(404, "Not found.");
+    return user;
+  }
+
+  async acceptTerms(userId: string): Promise<void> {
+    await this.repository.recordTermsAcceptance(userId, TERMS_VERSION, new Date().toISOString());
   }
 
   // Unverified password accounts can sign in but not reserve runtimes or mint connector tokens.
@@ -198,6 +229,7 @@ export class ControlPlaneAuthService {
 
   async passwordSignup(input: { email: string; password: string; name?: string }): Promise<Response> {
     if (!supportsPasswordAuth(this.config.auth.mode)) throw new HttpError(404, "Password signup is not enabled.");
+    await this.assertSignupsOpen();
     const email = normalizeEmail(input.email);
     const passwordCheck = validatePassword({ password: input.password, email, serviceName: "vynodea" });
     if (!passwordCheck.ok) throw badRequest(passwordCheck.reason);
@@ -211,7 +243,9 @@ export class ControlPlaneAuthService {
       email,
       name: input.name?.trim() || email,
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      termsAcceptedAt: now,
+      termsVersion: TERMS_VERSION
     };
     const credential: PasswordCredential = {
       userId: user.id,
@@ -255,6 +289,7 @@ export class ControlPlaneAuthService {
     }
     const user = await this.repository.findUserById(credential.userId);
     if (!user) throw badRequest(genericError);
+    if (user.suspendedAt) throw new HttpError(403, SUSPENDED_MESSAGE);
     await this.repository.updatePasswordCredential({
       ...credential,
       failedAttempts: "0",
@@ -309,6 +344,7 @@ export class ControlPlaneAuthService {
     if (!oauthState) throw badRequest("OAuth state is invalid or expired.");
     const token = await this.exchangeGitHubCode(origin, code);
     const profile = await this.fetchGitHubUser(token);
+    await this.assertCanSignIn("github", String(profile.id));
     const user = await this.repository.upsertOAuthUser({
       provider: "github",
       providerUserId: String(profile.id),
@@ -323,9 +359,11 @@ export class ControlPlaneAuthService {
   async mockLogin(name: string): Promise<Response> {
     if (!supportsMockAuth(this.config.auth.mode)) throw new HttpError(404, "Mock login is not enabled.");
     const cleanName = name.trim() || "Mock User";
+    const providerUserId = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    await this.assertCanSignIn("mock", providerUserId);
     const user = await this.repository.upsertOAuthUser({
       provider: "mock",
-      providerUserId: cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+      providerUserId,
       email: `${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, ".")}@example.test`,
       name: cleanName
     });
@@ -335,6 +373,17 @@ export class ControlPlaneAuthService {
         "set-cookie": await this.createSessionCookie(user)
       }
     });
+  }
+
+  private async assertSignupsOpen(): Promise<void> {
+    const settings = await this.repository.getServiceSettings();
+    if (!settings.signupsOpen) throw new HttpError(403, "New sign-ups are closed right now.");
+  }
+
+  private async assertCanSignIn(provider: string, providerUserId: string): Promise<void> {
+    const existing = await this.repository.findUserByProvider(provider, providerUserId);
+    if (!existing) await this.assertSignupsOpen();
+    else if (existing.suspendedAt) throw new HttpError(403, SUSPENDED_MESSAGE);
   }
 
   private async recordFailedPasswordAttempt(credential: PasswordCredential): Promise<void> {

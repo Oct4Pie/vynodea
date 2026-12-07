@@ -12,6 +12,15 @@ export function accountPageUrl(baseUrl: string, page: keyof typeof accountPagePa
   return `${baseUrl.replace(/\/$/, "")}/#${accountPagePaths[page]}?${new URLSearchParams({ token }).toString()}`;
 }
 
+// Bump when the terms change; users who accepted an older version see the notice again.
+export const TERMS_VERSION = "2026-12-07";
+
+export const legalPagePaths = {
+  terms: "/terms",
+  acceptableUse: "/acceptable-use",
+  privacy: "/privacy"
+} as const;
+
 const okSchema = z.object({ ok: z.literal(true) });
 const emailTokenSchema = z.string().min(16).max(256);
 
@@ -23,5 +32,6 @@ export const accountRoutes = {
   passwordResetRequest: defineRoute({ method: "POST", path: "/api/auth/password-reset/request", body: passwordResetRequestBodySchema, response: okSchema }),
   passwordResetComplete: defineRoute({ method: "POST", path: "/api/auth/password-reset/complete", body: passwordResetCompleteBodySchema, response: okSchema }),
   verifyEmail: defineRoute({ method: "POST", path: "/api/auth/email/verify", body: emailVerifyBodySchema, response: okSchema }),
-  resendVerification: defineRoute({ method: "POST", path: "/api/auth/email/resend", response: okSchema })
+  resendVerification: defineRoute({ method: "POST", path: "/api/auth/email/resend", response: okSchema }),
+  acceptTerms: defineRoute({ method: "POST", path: "/api/auth/terms/accept", response: okSchema })
 } as const;

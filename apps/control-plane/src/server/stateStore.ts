@@ -3,8 +3,24 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod/v4";
 import { publicUser } from "../shared/auth.js";
-import type { AuthRepository, GitHubConnectionRepository, McpOAuthPruneResult, McpOAuthRepository, OAuthUserInput, RuntimeRepository } from "../shared/repository.js";
+import { defaultServiceSettings } from "../shared/admin.js";
+import { withLiveness } from "../shared/controlPlane.js";
 import type {
+  AdminCounts,
+  AdminListInput,
+  AdminRepository,
+  AuthRepository,
+  GitHubConnectionRepository,
+  McpOAuthPruneResult,
+  McpOAuthRepository,
+  OAuthUserInput,
+  RuntimeRepository,
+  UsageWindow
+} from "../shared/repository.js";
+import type {
+  AdminAuditEntry,
+  AdminRuntime,
+  AdminUser,
   AuthenticatedSession,
   ControlPlaneSession,
   ControlPlaneUser,
@@ -19,7 +35,8 @@ import type {
   OAuthState,
   PasswordCredential,
   RuntimeConnectorToken,
-  RuntimeRegistration
+  RuntimeRegistration,
+  ServiceSettings
 } from "../shared/types.js";
 import type { ControlPlaneState } from "./types.js";
 
@@ -59,7 +76,11 @@ const controlPlaneUserSchema: z.ZodType<ControlPlaneUser> = z.object({
   name: z.string(),
   avatarUrl: z.string().optional(),
   createdAt: z.string(),
-  updatedAt: z.string()
+  updatedAt: z.string(),
+  termsAcceptedAt: z.string().optional(),
+  termsVersion: z.string().optional(),
+  suspendedAt: z.string().optional(),
+  suspensionReason: z.string().optional()
 });
 
 const controlPlaneSessionSchema: z.ZodType<ControlPlaneSession> = z.object({
@@ -173,6 +194,15 @@ const githubAppRepositorySchema: z.ZodType<GitHubAppRepository> = z.object({
   updatedAt: z.string()
 });
 
+const adminAuditEntrySchema: z.ZodType<AdminAuditEntry> = z.object({
+  id: z.string(),
+  createdAt: z.string(),
+  adminEmail: z.string(),
+  action: z.string(),
+  target: z.string(),
+  reason: z.string().optional()
+});
+
 const controlPlaneStateSchema: z.ZodType<ControlPlaneState> = z.object({
   runtimes: z.array(runtimeRegistrationSchema).default([]),
   runtimeConnectorTokens: z.array(runtimeConnectorTokenSchema).default([]),
@@ -185,7 +215,10 @@ const controlPlaneStateSchema: z.ZodType<ControlPlaneState> = z.object({
   mcpOAuthAuthorizationCodes: z.array(mcpOAuthAuthorizationCodeSchema).default([]),
   mcpOAuthRefreshTokens: z.array(mcpOAuthRefreshTokenSchema).default([]),
   githubAppConnections: z.array(githubAppConnectionSchema).default([]),
-  githubAppRepositories: z.array(githubAppRepositorySchema).default([])
+  githubAppRepositories: z.array(githubAppRepositorySchema).default([]),
+  serviceSettings: z.object({ signupsOpen: z.boolean(), relayPaused: z.boolean() }).default(defaultServiceSettings),
+  runtimeUsage: z.array(z.object({ runtimeId: z.string(), day: z.string(), requests: z.number() })).default([]),
+  adminAuditLog: z.array(adminAuditEntrySchema).default([])
 });
 
 function freshEmptyState(): ControlPlaneState {
@@ -201,7 +234,10 @@ function freshEmptyState(): ControlPlaneState {
     mcpOAuthAuthorizationCodes: [],
     mcpOAuthRefreshTokens: [],
     githubAppConnections: [],
-    githubAppRepositories: []
+    githubAppRepositories: [],
+    serviceSettings: { ...defaultServiceSettings },
+    runtimeUsage: [],
+    adminAuditLog: []
   };
 }
 
@@ -220,7 +256,8 @@ export class ControlPlaneStateStore {
 
   async write(state: ControlPlaneState): Promise<void> {
     await fs.mkdir(path.dirname(this.statePath), { recursive: true });
-    const tempPath = `${this.statePath}.${process.pid}.${Date.now()}.tmp`;
+    // Concurrent requests can write in the same millisecond, so the name needs more than a timestamp.
+    const tempPath = `${this.statePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
     await fs.writeFile(tempPath, JSON.stringify(state, null, 2), { mode: 0o600 });
     await fs.rename(tempPath, this.statePath);
   }
@@ -230,7 +267,7 @@ function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
-export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository, GitHubConnectionRepository {
+export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository, GitHubConnectionRepository, AdminRepository {
   private readonly store: ControlPlaneStateStore;
 
   constructor(statePath: string) {
@@ -347,6 +384,18 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     return (await this.store.read()).users.find((user) => user.id === userId);
   }
 
+  async findUserByProvider(provider: string, providerUserId: string): Promise<ControlPlaneUser | undefined> {
+    return (await this.store.read()).users.find((user) => user.provider === provider && user.providerUserId === providerUserId);
+  }
+
+  async recordTermsAcceptance(userId: string, version: string, now: string): Promise<void> {
+    const state = await this.store.read();
+    const user = state.users.find((item) => item.id === userId);
+    if (!user) return;
+    Object.assign(user, { termsAcceptedAt: now, termsVersion: version, updatedAt: now });
+    await this.store.write(state);
+  }
+
   async createSession(input: ControlPlaneSession): Promise<void> {
     const state = await this.store.read();
     state.sessions.push(input);
@@ -358,7 +407,7 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     const session = state.sessions.find((item) => item.tokenHash === tokenHash && item.expiresAt > now);
     if (!session) return undefined;
     const user = state.users.find((item) => item.id === session.userId);
-    if (!user) return undefined;
+    if (!user || user.suspendedAt) return undefined;
     session.lastSeenAt = now;
     await this.store.write(state);
     return {
@@ -553,6 +602,125 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     };
     if (result.clients || result.codes || result.refreshTokens) await this.store.write(state);
     return result;
+  }
+
+  async getServiceSettings(): Promise<ServiceSettings> {
+    return (await this.store.read()).serviceSettings;
+  }
+
+  async setServiceSettings(settings: ServiceSettings): Promise<void> {
+    const state = await this.store.read();
+    state.serviceSettings = { ...settings };
+    await this.store.write(state);
+  }
+
+  async incrementRuntimeUsage(runtimeId: string, day: string): Promise<void> {
+    const state = await this.store.read();
+    const row = state.runtimeUsage.find((item) => item.runtimeId === runtimeId && item.day === day);
+    if (row) row.requests += 1;
+    else state.runtimeUsage.push({ runtimeId, day, requests: 1 });
+    await this.store.write(state);
+  }
+
+  async pruneRuntimeUsage(beforeDay: string): Promise<number> {
+    const state = await this.store.read();
+    const before = state.runtimeUsage.length;
+    state.runtimeUsage = state.runtimeUsage.filter((row) => row.day >= beforeDay);
+    if (state.runtimeUsage.length !== before) await this.store.write(state);
+    return before - state.runtimeUsage.length;
+  }
+
+  async adminCounts(input: UsageWindow & { connectedSince: string }): Promise<AdminCounts> {
+    const state = await this.store.read();
+    const active = state.runtimes.filter((runtime) => runtime.status !== "revoked");
+    const requests = (from: (day: string) => boolean) => state.runtimeUsage.filter((row) => from(row.day)).reduce((sum, row) => sum + row.requests, 0);
+    return {
+      users: state.users.length,
+      runtimes: active.length,
+      connectedRuntimes: active.filter((runtime) => runtime.status === "connected" && (runtime.targetUpdatedAt ?? "") >= input.connectedSince).length,
+      requestsToday: requests((day) => day === input.today),
+      requestsWeek: requests((day) => day >= input.weekStart)
+    };
+  }
+
+  async listUsersForAdmin(input: AdminListInput): Promise<{ items: AdminUser[]; total: number }> {
+    const state = await this.store.read();
+    const search = input.search;
+    const matches = state.users
+      .filter((user) => !search || (user.email ?? "").toLowerCase().includes(search) || user.name.toLowerCase().includes(search))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const items = matches.slice(input.offset, input.offset + input.limit).map((user) => {
+      const credential = state.passwordCredentials.find((item) => item.userId === user.id);
+      const lastActiveAt = state.sessions
+        .filter((session) => session.userId === user.id)
+        .map((session) => session.lastSeenAt)
+        .sort()
+        .at(-1);
+      return {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        createdAt: user.createdAt,
+        emailVerified: credential ? Boolean(credential.emailVerifiedAt) : Boolean(user.email),
+        termsAcceptedAt: user.termsAcceptedAt,
+        runtimes: state.runtimes.filter((runtime) => runtime.userId === user.id && runtime.status !== "revoked").length,
+        lastActiveAt,
+        suspendedAt: user.suspendedAt,
+        suspensionReason: user.suspensionReason
+      };
+    });
+    return { items, total: matches.length };
+  }
+
+  async listRuntimesForAdmin(input: AdminListInput & UsageWindow): Promise<{ items: AdminRuntime[]; total: number }> {
+    const state = await this.store.read();
+    const search = input.search;
+    const ownerEmail = (userId: string) => state.users.find((user) => user.id === userId)?.email;
+    const matches = state.runtimes
+      .filter((runtime) => runtime.status !== "revoked")
+      .filter((runtime) => !search || runtime.slug.includes(search) || (ownerEmail(runtime.userId) ?? "").toLowerCase().includes(search))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const requests = (runtimeId: string, from: (day: string) => boolean) =>
+      state.runtimeUsage.filter((row) => row.runtimeId === runtimeId && from(row.day)).reduce((sum, row) => sum + row.requests, 0);
+    const items = matches.slice(input.offset, input.offset + input.limit).map((record) => {
+      const runtime = withLiveness(record);
+      return {
+        id: runtime.id,
+        slug: runtime.slug,
+        publicUrl: runtime.publicUrl,
+        userId: runtime.userId,
+        ownerEmail: ownerEmail(runtime.userId),
+        status: runtime.status,
+        lastSeenAt: runtime.targetUpdatedAt,
+        createdAt: runtime.createdAt,
+        requestsToday: requests(runtime.id, (day) => day === input.today),
+        requestsWeek: requests(runtime.id, (day) => day >= input.weekStart)
+      };
+    });
+    return { items, total: matches.length };
+  }
+
+  async findRuntimeById(runtimeId: string): Promise<RuntimeRegistration | undefined> {
+    return (await this.store.read()).runtimes.find((runtime) => runtime.id === runtimeId);
+  }
+
+  async updateUserSuspension(userId: string, suspension: { suspendedAt: string; reason: string } | undefined, now: string): Promise<void> {
+    const state = await this.store.read();
+    const user = state.users.find((item) => item.id === userId);
+    if (!user) return;
+    Object.assign(user, { suspendedAt: suspension?.suspendedAt, suspensionReason: suspension?.reason, updatedAt: now });
+    await this.store.write(state);
+  }
+
+  async createAdminAuditEntry(entry: AdminAuditEntry): Promise<void> {
+    const state = await this.store.read();
+    state.adminAuditLog.push(entry);
+    await this.store.write(state);
+  }
+
+  async listAdminAuditEntries(limit: number): Promise<AdminAuditEntry[]> {
+    const entries = (await this.store.read()).adminAuditLog;
+    return [...entries].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
   }
 
   async listGithubAppConnectionsForUser(userId: string): Promise<GitHubAppConnection[]> {

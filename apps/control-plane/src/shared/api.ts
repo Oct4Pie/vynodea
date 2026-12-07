@@ -5,6 +5,7 @@ import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
 import {
   accountRoutes,
+  adminRoutes,
   connectorRoutes,
   ContractRequestError,
   controlPlaneBrowserPaths,
@@ -16,13 +17,14 @@ import {
   type ContractRoute,
   type RouteBody
 } from "@vynodea/shared";
+import type { ControlPlaneAdminService } from "./admin.js";
 import type { ControlPlaneAuthService } from "./auth.js";
 import type { ControlPlaneGitHubAppService } from "./githubApp.js";
 import { RedirectError, type ControlPlaneMcpOAuthService } from "./mcpOAuth.js";
 import type { ControlPlaneRateLimiters, RateLimiter } from "./rateLimit.js";
 import { createRuntimeRequestSchema } from "./validation.js";
 import { connectorRuntimeView, HttpError, redactedRuntime, redactedRuntimes, type ControlPlaneService } from "./controlPlane.js";
-import type { AuthenticatedUser, AuthStatus, RuntimeRegistration } from "./types.js";
+import type { AuthenticatedUser, AuthStatus, ControlPlaneUser, RuntimeRegistration } from "./types.js";
 
 interface ControlPlaneApiDeps {
   service: ControlPlaneService;
@@ -30,6 +32,7 @@ interface ControlPlaneApiDeps {
   auth?: ControlPlaneAuthService;
   mcpOAuth?: ControlPlaneMcpOAuthService;
   github?: ControlPlaneGitHubAppService;
+  admin?: ControlPlaneAdminService;
   anonymousUserId?: string;
   afterRuntimeReserved?(runtime: RuntimeRegistration): void | Promise<void>;
   afterConnectorTargetUpdated?(runtime: RuntimeRegistration): void | Promise<void>;
@@ -149,7 +152,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
           authMode,
           authMethods: { password: false, github: false, mock: false },
           emailEnabled: false,
-          user: { ...anonymousUser(deps), emailVerified: true }
+          user: { ...anonymousUser(deps), emailVerified: true, termsAccepted: true, admin: false }
         });
       }
       return c.json(await deps.auth.status(c.req.raw));
@@ -207,6 +210,12 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const user = await deps.auth.requireUser(c.req.raw);
       await deps.auth.resendVerification(user.id);
       return c.json(routeResponse(accountRoutes.resendVerification, { ok: true }));
+    })
+    .post(accountRoutes.acceptTerms.path, async (c) => {
+      if (!deps.auth) throw new HttpError(404, "Accounts are not enabled.");
+      const user = await deps.auth.requireUser(c.req.raw);
+      await deps.auth.acceptTerms(user.id);
+      return c.json(routeResponse(accountRoutes.acceptTerms, { ok: true }));
     })
     .post("/api/auth/logout", async (c) => (deps.auth ? deps.auth.logout(c.req.raw) : c.json({ ok: true })))
     .get("/api/auth/sessions", async (c) => {
@@ -365,6 +374,51 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
         purpose: body.purpose
       });
       return c.json(routeResponse(connectorRoutes.githubToken, token));
+    })
+    .get(adminRoutes.overview.path, async (c) => {
+      const { admin } = await requireAdmin(c, deps);
+      return c.json(routeResponse(adminRoutes.overview, await admin.overview()));
+    })
+    .get(adminRoutes.users.path, async (c) => {
+      const { admin } = await requireAdmin(c, deps);
+      const query = parseRouteQuery(adminRoutes.users, { q: c.req.query("q"), offset: c.req.query("offset") });
+      return c.json(routeResponse(adminRoutes.users, await admin.listUsers(query)));
+    })
+    .get(adminRoutes.runtimes.path, async (c) => {
+      const { admin } = await requireAdmin(c, deps);
+      const query = parseRouteQuery(adminRoutes.runtimes, { q: c.req.query("q"), offset: c.req.query("offset") });
+      return c.json(routeResponse(adminRoutes.runtimes, await admin.listRuntimes(query)));
+    })
+    .post(adminRoutes.suspendUser.path, async (c) => {
+      const { admin, user } = await requireAdmin(c, deps);
+      const body = await contractBody(c, adminRoutes.suspendUser);
+      await admin.suspendUser(user, c.req.param("id"), body.reason);
+      return c.json(routeResponse(adminRoutes.suspendUser, { ok: true }));
+    })
+    .post(adminRoutes.unsuspendUser.path, async (c) => {
+      const { admin, user } = await requireAdmin(c, deps);
+      await admin.unsuspendUser(user, c.req.param("id"));
+      return c.json(routeResponse(adminRoutes.unsuspendUser, { ok: true }));
+    })
+    .post(adminRoutes.revokeSessions.path, async (c) => {
+      const { admin, user } = await requireAdmin(c, deps);
+      await admin.revokeSessions(user, c.req.param("id"));
+      return c.json(routeResponse(adminRoutes.revokeSessions, { ok: true }));
+    })
+    .post(adminRoutes.disconnectRuntime.path, async (c) => {
+      const { admin, user } = await requireAdmin(c, deps);
+      await admin.disconnectRuntime(user, c.req.param("id"));
+      return c.json(routeResponse(adminRoutes.disconnectRuntime, { ok: true }));
+    })
+    .post(adminRoutes.deleteRuntime.path, async (c) => {
+      const { admin, user } = await requireAdmin(c, deps);
+      await admin.deleteRuntime(user, c.req.param("id"));
+      return c.json(routeResponse(adminRoutes.deleteRuntime, { ok: true }));
+    })
+    .post(adminRoutes.updateSettings.path, async (c) => {
+      const { admin, user } = await requireAdmin(c, deps);
+      const body = await contractBody(c, adminRoutes.updateSettings);
+      return c.json(routeResponse(adminRoutes.updateSettings, await admin.updateSettings(user, body)));
     });
 
   return routes;
@@ -375,6 +429,11 @@ export type ControlPlaneApi = ReturnType<typeof createControlPlaneApi>;
 async function requireUser(c: Context, deps: ControlPlaneApiDeps): Promise<AuthenticatedUser> {
   if (!deps.auth) return anonymousUser(deps);
   return deps.auth.requireUser(c.req.raw);
+}
+
+async function requireAdmin(c: Context, deps: ControlPlaneApiDeps): Promise<{ admin: ControlPlaneAdminService; user: ControlPlaneUser }> {
+  if (!deps.auth || !deps.admin) throw new HttpError(404, "Not found.");
+  return { admin: deps.admin, user: await deps.auth.requireAdmin(c.req.raw) };
 }
 
 async function requireVerifiedUser(c: Context, deps: ControlPlaneApiDeps): Promise<AuthenticatedUser> {

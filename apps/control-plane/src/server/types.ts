@@ -22,4 +22,7 @@ export interface ControlPlaneState {
   mcpOAuthRefreshTokens: import("../shared/types.js").McpOAuthRefreshToken[];
   githubAppConnections: import("../shared/types.js").GitHubAppConnection[];
   githubAppRepositories: import("../shared/types.js").GitHubAppRepository[];
+  serviceSettings: import("../shared/types.js").ServiceSettings;
+  runtimeUsage: Array<{ runtimeId: string; day: string; requests: number }>;
+  adminAuditLog: import("../shared/types.js").AdminAuditEntry[];
 }

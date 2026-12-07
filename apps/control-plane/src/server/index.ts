@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { ControlPlaneAdminService } from "../shared/admin.js";
 import { CLIENT_IP_HEADER, createControlPlaneApi } from "../shared/api.js";
 import { memoryRateLimiters, type ControlPlaneRateLimiters } from "../shared/rateLimit.js";
 import { ControlPlaneAuthService } from "../shared/auth.js";
@@ -33,6 +34,7 @@ export async function startControlPlaneServer(input: { config?: ControlPlaneConf
     auth,
     github,
     mcpOAuth,
+    admin: auth ? new ControlPlaneAdminService(repository, service) : undefined,
     rateLimiters: input.rateLimiters ?? memoryRateLimiters(),
     anonymousUserId: config.defaultUserId ?? "local-dev-user",
     afterOAuthClientRegistered: throttled(PRUNE_INTERVAL_MS, () => pruneExpiredState(repository))

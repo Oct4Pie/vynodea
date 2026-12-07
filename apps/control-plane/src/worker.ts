@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { ControlPlaneAdminService, usageDay } from "./shared/admin.js";
 import { createControlPlaneApi } from "./shared/api.js";
 import { DEFAULT_AI_SCOPES, runtimePaths } from "@vynodea/shared";
 import { ControlPlaneAuthService } from "./shared/auth.js";
@@ -50,6 +51,7 @@ interface Env {
   SKIP_CONNECTOR_HANDSHAKE?: string;
   EMAIL?: SendEmail;
   EMAIL_FROM?: string;
+  VYNODEA_ADMIN_EMAILS?: string;
 }
 
 // Used only when a rate-limit binding is missing; counts are per isolate.
@@ -85,6 +87,7 @@ export default {
         auth,
         github,
         mcpOAuth,
+        admin: new ControlPlaneAdminService(repository, service),
         service,
         rateLimiters,
         afterRuntimeReserved(runtime) {
@@ -151,6 +154,7 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     defaultUserId: "cloud-user",
     maxRuntimesPerUser: 3,
     maxRemoteRuntimes: parsePositiveInteger(env.VYNODEA_MAX_REMOTE_RUNTIMES, 1000),
+    adminEmails: parseEmailList(env.VYNODEA_ADMIN_EMAILS),
     mcpOAuth: {
       issuer: (env.CENTRAL_OAUTH_ISSUER ?? publicBaseUrl).replace(/\/$/, ""),
       privateJwk: env.CENTRAL_OAUTH_PRIVATE_JWK,
@@ -193,6 +197,13 @@ function parseOrigins(input: string | undefined): string[] {
     .map((value) => new URL(value).origin);
 }
 
+function parseEmailList(input: string | undefined): string[] {
+  return (input ?? "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 function parsePositiveInteger(input: string | undefined, fallback: number): number {
   if (!input) return fallback;
   const value = Number(input);
@@ -221,6 +232,9 @@ async function proxyRuntimeRequest(input: {
   if (request.headers.get("upgrade")) {
     return runtimeJson({ error: "runtime_upgrade_not_allowed" }, 400);
   }
+  if ((await repository.getServiceSettings()).relayPaused) {
+    return runtimeJson({ error: "relay_paused" }, 503);
+  }
 
   let body: Uint8Array<ArrayBuffer> | undefined;
   if (requestUrl.pathname === runtimePaths.mcp && method === "POST") {
@@ -237,6 +251,9 @@ async function proxyRuntimeRequest(input: {
 
   const runtime = await repository.findRuntimeByPublicHostname(requestUrl.hostname);
   if (!runtime) return runtimeJson({ error: "runtime_not_found" }, 404);
+  if ((await repository.findUserById(runtime.userId))?.suspendedAt) {
+    return runtimeJson({ error: "runtime_suspended" }, 403);
+  }
   if (requestUrl.pathname === runtimePaths.protectedResourceMetadata) {
     return runtimeJson(
       {
@@ -270,6 +287,14 @@ async function proxyRuntimeRequest(input: {
   const headers = runtimeRequestHeaders(request.headers);
   headers.set("x-vynodea-runtime-slug", live.slug);
   headers.set("x-vynodea-public-url", live.publicUrl);
+
+  if (body) {
+    input.ctx.waitUntil(
+      repository.incrementRuntimeUsage(live.id, usageDay()).catch((error: unknown) => {
+        console.warn("[vynodea] usage_count_failed", error instanceof Error ? error.message : String(error));
+      })
+    );
+  }
 
   let upstream: Response;
   try {

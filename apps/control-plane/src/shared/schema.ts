@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { sql } from "drizzle-orm";
-import { index, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { z } from "zod/v4";
 
 export const runtimeStatusSchema = z.enum(["reserved", "connected", "error", "revoked"]);
@@ -21,6 +21,8 @@ export const githubAppConnectionsInstallationIndexName = "github_app_connections
 export const githubAppRepositoriesUserIndexName = "github_app_repositories_user_idx";
 export const githubAppRepositoriesConnectionIndexName = "github_app_repositories_connection_idx";
 export const githubAppRepositoriesConnectionFullNameIndexName = "github_app_repositories_connection_full_name_idx";
+export const runtimeUsageDailyIndexName = "runtime_usage_daily_runtime_day_idx";
+export const adminAuditLogCreatedIndexName = "admin_audit_log_created_idx";
 
 export const runtimeRegistrations = sqliteTable(
   "runtime_registrations",
@@ -64,7 +66,11 @@ export const users = sqliteTable(
     name: text("name").notNull(),
     avatarUrl: text("avatar_url"),
     createdAt: text("created_at").notNull(),
-    updatedAt: text("updated_at").notNull()
+    updatedAt: text("updated_at").notNull(),
+    termsAcceptedAt: text("terms_accepted_at"),
+    termsVersion: text("terms_version"),
+    suspendedAt: text("suspended_at"),
+    suspensionReason: text("suspension_reason")
   },
   (table) => [uniqueIndex(usersProviderIndexName).on(table.provider, table.providerUserId)]
 );
@@ -222,6 +228,35 @@ export const githubAppRepositories = sqliteTable(
   ]
 );
 
+export const serviceSettings = sqliteTable("service_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: text("updated_at").notNull()
+});
+
+export const runtimeUsageDaily = sqliteTable(
+  "runtime_usage_daily",
+  {
+    runtimeId: text("runtime_id").notNull(),
+    day: text("day").notNull(),
+    requests: integer("requests").notNull().default(0)
+  },
+  (table) => [uniqueIndex(runtimeUsageDailyIndexName).on(table.runtimeId, table.day)]
+);
+
+export const adminAuditLog = sqliteTable(
+  "admin_audit_log",
+  {
+    id: text("id").primaryKey(),
+    createdAt: text("created_at").notNull(),
+    adminEmail: text("admin_email").notNull(),
+    action: text("action").notNull(),
+    target: text("target").notNull(),
+    reason: text("reason")
+  },
+  (table) => [index(adminAuditLogCreatedIndexName).on(table.createdAt)]
+);
+
 export const runtimeRegistrationRecordSchema = createSelectSchema(runtimeRegistrations, {
   status: runtimeStatusSchema
 });
@@ -255,3 +290,4 @@ export type GitHubAppConnectionRecord = typeof githubAppConnections.$inferSelect
 export type NewGitHubAppConnectionRecord = typeof githubAppConnections.$inferInsert;
 export type GitHubAppRepositoryRecord = typeof githubAppRepositories.$inferSelect;
 export type NewGitHubAppRepositoryRecord = typeof githubAppRepositories.$inferInsert;
+export type AdminAuditLogRecord = typeof adminAuditLog.$inferSelect;

@@ -1,11 +1,12 @@
 // Runs the Worker against a real SQLite database built from the D1 migrations.
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { D1RuntimeRepository } from "../apps/control-plane/dist/worker/worker/d1Repository.js";
+import { adminRoutes, buildPath, TERMS_VERSION } from "../packages/shared/dist/index.js";
 import worker from "../apps/control-plane/dist/worker/worker.js";
 
 const privateJwk = JSON.stringify(generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "jwk" }));
@@ -94,6 +95,10 @@ test("scheduled maintenance prunes unused OAuth clients and expired grants", asy
   ).run(old, past, past);
   db.prepare("update mcp_oauth_clients set created_at = ? where client_id = ?").run(old, live.clientId);
 
+  const insertUsage = db.prepare("insert into runtime_usage_daily (runtime_id, day, requests) values (?, ?, 5)");
+  insertUsage.run(runtime.id, new Date(Date.now() - 91 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+  insertUsage.run(runtime.id, new Date().toISOString().slice(0, 10));
+
   const ctx = { promises: [], waitUntil(promise) { this.promises.push(promise); } };
   await worker.scheduled({ cron: "17 * * * *", scheduledTime: Date.now() }, env, ctx);
   await Promise.all(ctx.promises);
@@ -103,9 +108,15 @@ test("scheduled maintenance prunes unused OAuth clients and expired grants", asy
   assert.deepEqual(db.prepare("select code_hash from mcp_oauth_authorization_codes").all().map((row) => row.code_hash), ["code_live"]);
   assert.equal(db.prepare("select count(*) as n from mcp_oauth_refresh_tokens where token_hash = 'rt_expired'").get().n, 0);
   assert.equal((await refresh(env, live.clientId, live.refresh_token)).status, 200, "clients with live grants keep working");
+  assert.deepEqual(
+    db.prepare("select day from runtime_usage_daily").all().map((row) => row.day),
+    [new Date().toISOString().slice(0, 10)],
+    "usage older than 90 days is pruned"
+  );
 });
 
 const PASSWORD = "correct-horse-battery-staple-42";
+const ADMIN = "admin@example.com";
 
 test("password signups must verify their email before reserving runtimes or minting connector tokens", async () => {
   const { env, db, email } = await emailEnv();
@@ -256,6 +267,234 @@ test("email verification migration grandfathers existing password accounts", asy
   for (const migration of migrations.slice(index)) db.exec(migration.sql);
   assert.equal(db.prepare("select email_verified_at from password_credentials where user_id = 'u1'").get().email_verified_at, "2026-01-01T00:00:00.000Z");
 });
+
+test("admin routes answer 404 unless the caller is a listed admin with a verified email", async () => {
+  const { env, db } = await adminEnv();
+  const userCookie = await signup(env, "user@example.com");
+  const adminCookie = await signup(env, ADMIN);
+  const anonymous = "";
+
+  for (const cookie of [anonymous, userCookie, adminCookie]) {
+    for (const route of Object.values(adminRoutes)) {
+      const url = buildPath(route.path, { id: "x" });
+      const response = await call(env, url, route.method === "GET" ? { headers: { cookie } } : postJson(cookie, {}));
+      assert.equal(response.status, 404, `${route.method} ${route.path}`);
+    }
+  }
+  assert.equal((await me(env, adminCookie)).user.admin, false, "unverified email is not enough");
+
+  db.prepare("update password_credentials set email_verified_at = created_at").run();
+  assert.equal((await me(env, adminCookie)).user.admin, true);
+  assert.equal((await me(env, userCookie)).user.admin, false);
+  assert.equal((await adminGet(env, userCookie, adminRoutes.users.path)).status, 404);
+
+  const users = await (await adminGet(env, adminCookie, adminRoutes.users.path)).json();
+  assert.equal(users.total, 2);
+  assert.deepEqual(users.items.map((user) => user.email).sort(), [ADMIN, "user@example.com"]);
+  assert.ok(users.items.every((user) => user.emailVerified && user.termsAcceptedAt));
+  const search = await (await adminGet(env, adminCookie, `${adminRoutes.users.path}?q=USER@`)).json();
+  assert.deepEqual(search.items.map((user) => user.email), ["user@example.com"]);
+
+  await createRuntime(env, userCookie, "listed");
+  const runtimes = await (await adminGet(env, adminCookie, adminRoutes.runtimes.path)).json();
+  assert.equal(runtimes.total, 1);
+  assert.equal(runtimes.items[0].slug, "listed");
+  assert.equal(runtimes.items[0].ownerEmail, "user@example.com");
+  const overview = await (await adminGet(env, adminCookie, adminRoutes.overview.path)).json();
+  assert.equal(overview.users, 2);
+  assert.equal(overview.runtimes, 1);
+  assert.deepEqual(overview.settings, { signupsOpen: true, relayPaused: false });
+});
+
+test("suspension blocks sign-in, tokens, connectors and the relay until lifted", async (t) => {
+  const { env, db, adminCookie, userCookie, userId } = await adminSetup();
+  const { runtime, connect } = await connectRuntime(t, env, userCookie, "suspend-me");
+  const tokens = await authorize(env, userCookie, `${runtime.publicUrl}/mcp`);
+  assert.equal((await mcpPost(env, runtime)).status, 200);
+
+  const suspended = await adminPost(env, adminCookie, adminRoutes.suspendUser, userId, { reason: "phishing pages" });
+  assert.equal(suspended.status, 200, await suspended.clone().text());
+  assert.equal(db.prepare("select count(*) as n from sessions where user_id = ?").get(userId).n, 0);
+  assert.equal((await me(env, userCookie)).authenticated, false);
+
+  const login = await call(env, "/api/auth/login", postJson("", { email: "user@example.com", password: PASSWORD }));
+  assert.equal(login.status, 403);
+  assert.deepEqual(await login.json(), { error: "This account is suspended. Contact contact@oct4pie.me." });
+  const refused = await refresh(env, tokens.clientId, tokens.refresh_token);
+  assert.equal(refused.status, 400);
+  assert.match((await refused.json()).error, /suspended/);
+  assert.equal((await connect()).status, 403);
+  const relay = await mcpPost(env, runtime);
+  assert.equal(relay.status, 403);
+  assert.deepEqual(await relay.json(), { error: "runtime_suspended" });
+
+  assert.equal((await adminPost(env, adminCookie, adminRoutes.unsuspendUser, userId)).status, 200);
+  const back = await call(env, "/api/auth/login", postJson("", { email: "user@example.com", password: PASSWORD }));
+  assert.equal(back.status, 200);
+  assert.equal((await refresh(env, tokens.clientId, tokens.refresh_token)).status, 200);
+  assert.equal((await connect()).status, 200);
+  assert.equal((await mcpPost(env, runtime)).status, 200);
+});
+
+test("admins cannot suspend themselves", async () => {
+  const { env, db, adminCookie } = await adminSetup();
+  const adminId = db.prepare("select id from users where email = ?").get(ADMIN).id;
+  const response = await adminPost(env, adminCookie, adminRoutes.suspendUser, adminId, { reason: "oops" });
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).error, "You cannot suspend your own account.");
+  assert.equal(db.prepare("select suspended_at from users where id = ?").get(adminId).suspended_at, null);
+  assert.equal(db.prepare("select count(*) as n from admin_audit_log").get().n, 0);
+});
+
+test("a paused relay answers 503 for every runtime", async (t) => {
+  const { env, adminCookie, userCookie } = await adminSetup();
+  const { runtime } = await connectRuntime(t, env, userCookie, "paused");
+  assert.equal((await adminPost(env, adminCookie, adminRoutes.updateSettings, undefined, { relayPaused: true })).status, 200);
+
+  const relay = await mcpPost(env, runtime);
+  assert.equal(relay.status, 503);
+  assert.deepEqual(await relay.json(), { error: "relay_paused" });
+  assert.equal((await call(env, "https://other-rt.vynodea.dev/health")).status, 503);
+
+  assert.equal((await adminPost(env, adminCookie, adminRoutes.updateSettings, undefined, { relayPaused: false })).status, 200);
+  assert.equal((await mcpPost(env, runtime)).status, 200);
+});
+
+test("closed sign-ups block new accounts but not existing ones", async () => {
+  const { env, adminCookie } = await adminSetup();
+  const closed = await adminPost(env, adminCookie, adminRoutes.updateSettings, undefined, { signupsOpen: false });
+  assert.deepEqual(await closed.json(), { signupsOpen: false, relayPaused: false });
+
+  const blocked = await call(env, "/api/auth/signup", postJson("", { email: "late@example.com", password: PASSWORD }));
+  assert.equal(blocked.status, 403);
+  assert.deepEqual(await blocked.json(), { error: "New sign-ups are closed right now." });
+  assert.equal((await login(env, "user@example.com", PASSWORD)).status, 200);
+
+  await adminPost(env, adminCookie, adminRoutes.updateSettings, undefined, { signupsOpen: true });
+  await signup(env, "late@example.com");
+});
+
+test("sign-up records terms acceptance and older accounts can accept later", async () => {
+  const { env, db } = await emailEnv();
+  const cookie = await signup(env, "terms@example.com");
+  const row = db.prepare("select terms_accepted_at, terms_version from users where email = ?").get("terms@example.com");
+  assert.ok(row.terms_accepted_at);
+  assert.equal(row.terms_version, TERMS_VERSION);
+  assert.equal((await me(env, cookie)).user.termsAccepted, true);
+
+  db.prepare("update users set terms_accepted_at = null, terms_version = null").run();
+  assert.equal((await me(env, cookie)).user.termsAccepted, false);
+  assert.equal((await call(env, "/api/auth/terms/accept", postJson("", {}))).status, 401);
+  assert.equal((await call(env, "/api/auth/terms/accept", postJson(cookie, {}))).status, 200);
+  assert.equal((await me(env, cookie)).user.termsAccepted, true);
+  assert.equal(db.prepare("select terms_version from users").get().terms_version, TERMS_VERSION);
+});
+
+test("proxied MCP POSTs are counted per runtime per day", async (t) => {
+  const { env, db, adminCookie, userCookie } = await adminSetup();
+  const { runtime } = await connectRuntime(t, env, userCookie, "counted");
+  for (let index = 0; index < 3; index += 1) assert.equal((await mcpPost(env, runtime)).status, 200);
+  assert.equal((await call(env, `${runtime.publicUrl}/health`)).status, 200);
+
+  const today = new Date().toISOString().slice(0, 10);
+  assert.deepEqual(
+    db.prepare("select runtime_id, day, requests from runtime_usage_daily").all().map((row) => ({ ...row })),
+    [{ runtime_id: runtime.id, day: today, requests: 3 }]
+  );
+  const runtimes = await (await adminGet(env, adminCookie, adminRoutes.runtimes.path)).json();
+  assert.equal(runtimes.items[0].requestsToday, 3);
+  assert.equal(runtimes.items[0].requestsWeek, 3);
+  assert.equal((await (await adminGet(env, adminCookie, adminRoutes.overview.path)).json()).requestsToday, 3);
+});
+
+test("every admin action writes one audit row", async (t) => {
+  const { env, db, adminCookie, userCookie, userId } = await adminSetup();
+  const { runtime } = await connectRuntime(t, env, userCookie, "audited");
+  const steps = [
+    [adminRoutes.suspendUser, userId, { reason: "spam" }],
+    [adminRoutes.unsuspendUser, userId],
+    [adminRoutes.revokeSessions, userId],
+    [adminRoutes.disconnectRuntime, runtime.id],
+    [adminRoutes.deleteRuntime, runtime.id],
+    [adminRoutes.updateSettings, undefined, { signupsOpen: false }]
+  ];
+  for (const [route, id, body] of steps) {
+    const response = await adminPost(env, adminCookie, route, id, body);
+    assert.equal(response.status, 200, `${route.path}: ${await response.clone().text()}`);
+  }
+
+  const rows = db.prepare("select admin_email, action, target, reason from admin_audit_log order by rowid").all().map((row) => ({ ...row }));
+  assert.deepEqual(rows, [
+    { admin_email: ADMIN, action: "user.suspend", target: "user@example.com", reason: "spam" },
+    { admin_email: ADMIN, action: "user.unsuspend", target: "user@example.com", reason: null },
+    { admin_email: ADMIN, action: "user.revoke_sessions", target: "user@example.com", reason: null },
+    { admin_email: ADMIN, action: "runtime.disconnect", target: "audited", reason: null },
+    { admin_email: ADMIN, action: "runtime.delete", target: "audited", reason: null },
+    { admin_email: ADMIN, action: "settings.update", target: "signupsOpen=false", reason: null }
+  ]);
+  const stored = db.prepare("select status, target_url from runtime_registrations where id = ?").get(runtime.id);
+  assert.deepEqual({ ...stored }, { status: "revoked", target_url: null });
+  const overview = await (await adminGet(env, adminCookie, adminRoutes.overview.path)).json();
+  assert.equal(overview.audit.length, 6);
+});
+
+async function adminEnv() {
+  const created = await emailEnv();
+  created.env.VYNODEA_ADMIN_EMAILS = " Admin@Example.com ,ops@example.com";
+  return created;
+}
+
+async function adminSetup() {
+  const { env, db } = await adminEnv();
+  const adminCookie = await signup(env, ADMIN);
+  const userCookie = await signup(env, "user@example.com");
+  db.prepare("update password_credentials set email_verified_at = created_at").run();
+  const userId = db.prepare("select id from users where email = 'user@example.com'").get().id;
+  return { env, db, adminCookie, userCookie, userId };
+}
+
+function adminGet(env, cookie, url) {
+  return call(env, url, { headers: { cookie } });
+}
+
+function adminPost(env, cookie, route, id, body) {
+  return call(env, id ? buildPath(route.path, { id }) : route.path, postJson(cookie, body));
+}
+
+async function connectRuntime(t, env, cookie, slug) {
+  const runtime = await createRuntime(env, cookie, slug);
+  const bundle = await (await call(env, `/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } })).json();
+  const target = `https://${slug}-tunnel.trycloudflare.com`;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin !== target) return originalFetch(input, init);
+    if (url.pathname === "/health") {
+      const challenge = new Headers(init?.headers).get("x-vynodea-connector-challenge");
+      return Response.json({ ok: true, challenge, proof: createHmac("sha256", bundle.connectorToken).update(challenge).digest("base64url") });
+    }
+    return Response.json({ jsonrpc: "2.0", id: 1, result: {} });
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const connect = () =>
+    call(env, `/api/connectors/${slug}/target`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bundle.connectorToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ targetUrl: target })
+    });
+  assert.equal((await connect()).status, 200);
+  return { runtime, connect };
+}
+
+function mcpPost(env, runtime) {
+  return call(env, `${runtime.publicUrl}/mcp`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+  });
+}
 
 function fakeEmail() {
   return {
