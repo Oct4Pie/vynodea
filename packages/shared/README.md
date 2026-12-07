@@ -1,5 +1,5 @@
 # @vynodea/shared
 
-Shared types, Zod schemas, validation helpers, and error definitions for the Vynodea workspace runtime.
+Types, Zod schemas and route contracts shared by the Vynodea packages.
 
-Part of the [Vynodea](https://github.com/Oct4Pie/vynodea) monorepo — Apache-2.0 licensed.
+See the [main README](https://github.com/Oct4Pie/vynodea). Apache-2.0.

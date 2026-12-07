@@ -1,49 +1,16 @@
-# Contributing to Vynodea
+# Contributing
 
-Thanks for your interest in contributing. Vynodea is fully open source under the
-[Apache-2.0 license](LICENSE), and it is designed to be self-hosted. Vynodea Cloud
-is only an optional, free convenience for fast setup — every feature works without it.
-
-## Development setup
-
-Requirements: Node.js 22+, [pnpm](https://pnpm.io) 9.15.4, and Docker (for the
-runtime/workspace integration paths).
+You need Node 22+, pnpm 9 and Docker.
 
 ```bash
 pnpm install
-pnpm build
+pnpm lint
+pnpm typecheck
+pnpm test
 ```
 
-Common tasks:
+`pnpm test` builds every package first and needs a running Docker daemon. The dashboard tests skip unless Playwright's Chromium is installed (`pnpm exec playwright install chromium`).
 
-```bash
-pnpm test        # build + run the Node test suite
-pnpm lint        # eslint across the workspace
-pnpm dashboard   # run the local dashboard
-pnpm doctor      # check the local machine
-```
+Keep pull requests to one change, add a test in `tests/` when behavior changes, and follow the existing ESLint config. For security issues, see [SECURITY.md](SECURITY.md).
 
-## Pull requests
-
-1. Fork the repo and create a topic branch off `main`.
-2. Keep changes focused; one logical change per PR.
-3. Add or update tests for behavior changes (`tests/*.test.mjs`).
-4. Run `pnpm lint` and `pnpm test` locally before opening the PR.
-5. Write a clear PR description: what changed, why, and how you verified it.
-
-CI runs lint, the test suite, and the Docker setup integration job on every PR.
-
-## Reporting bugs and requesting features
-
-Use the GitHub issue templates. For security issues, do **not** open a public
-issue — follow [SECURITY.md](SECURITY.md) instead.
-
-## Code style
-
-- TypeScript across `apps/*` and `packages/*`.
-- Follow the existing ESLint config (`eslint.config.mjs`); do not add new
-  dependencies or patterns without discussion.
-- Match the conventions of the file you are editing.
-
-By contributing, you agree that your contributions are licensed under the
-Apache-2.0 license.
+Contributions are licensed under Apache-2.0.

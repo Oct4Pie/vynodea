@@ -1,0 +1,53 @@
+# Connecting clients
+
+The local dashboard shows a setup card per client with the config filled in. This page covers the same ground for when you set things up by hand.
+
+## Local stdio
+
+Claude Desktop, Claude Code, Cursor and Gemini CLI can launch the runtime as a child process:
+
+```json
+{
+  "mcpServers": {
+    "vynodea": {
+      "command": "node",
+      "args": ["/path/to/vynodea/apps/cli/dist/index.js", "mcp", "--stdio"]
+    }
+  }
+}
+```
+
+Stdio has no OAuth. The process runs with every scope because you started it yourself.
+
+## Local HTTP
+
+`vynodea start` serves Streamable HTTP at `http://127.0.0.1:3939/mcp` and a health check at `/health`. On loopback no token is needed. Binding to any other address requires `VYNODEA_HTTP_TOKEN` (or OAuth), and clients then send `Authorization: Bearer <token>`. Browser requests are rejected unless their `Origin` is loopback or listed in `VYNODEA_ALLOWED_ORIGINS`.
+
+## Remote clients
+
+ChatGPT and the Claude API MCP connector need a public HTTPS URL with OAuth. There are two ways to get one.
+
+With Vynodea Remote, `vynodea remote connect` prints a URL like `https://alice-rt.vynodea.dev/mcp`. Paste it into the client. The runtime's protected-resource metadata points the client at `https://vynodea.dev`, which handles client registration, consent and token signing. The runtime only checks the signed tokens.
+
+On your own domain, run the runtime with local OAuth (see [self-hosting](self-hosting.md)). The runtime then serves its own `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token` and `/oauth/jwks`.
+
+Both modes support dynamic client registration and require PKCE with S256. `tools/list` only returns the tools the token's scopes allow, and calls to other tools fail. Changing a workspace's network policy needs the extra `network:write` scope.
+
+For the Claude API connector, your code does the OAuth flow and passes the access token as `authorization_token`.
+
+Check a remote endpoint before configuring a client:
+
+```bash
+vynodea doctor --remote https://alice-rt.vynodea.dev/mcp
+```
+
+## Clients without remote OAuth
+
+Some clients can reach a localhost server but can't do the OAuth flow. Sign in once, then run a local proxy that adds the bearer token and refreshes it:
+
+```bash
+vynodea connect https://runtime.example.com/mcp
+vynodea proxy --local-port 3939
+```
+
+Point the client at `http://127.0.0.1:3939/mcp`. The proxy only binds to loopback. Profiles are saved in `~/.vynodea/connections.json`.

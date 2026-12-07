@@ -6,7 +6,7 @@ body:
     id: what-happened
     attributes:
       label: What happened?
-      description: A clear description of the bug and what you expected instead.
+      description: What you expected instead.
     validations:
       required: true
   - type: textarea
@@ -25,7 +25,7 @@ body:
       options:
         - Self-hosted (local runtime)
         - Self-hosted (own control plane)
-        - Vynodea Cloud
+        - Vynodea Remote
     validations:
       required: true
   - type: textarea

@@ -1,5 +1,5 @@
 # @vynodea/server
 
-Vynodea MCP server — Docker-backed isolated workspaces with policy enforcement, approval workflows, and audit logging.
+The Vynodea MCP runtime: Docker workspaces, policy checks, approvals and the audit log. Most people want [@vynodea/cli](https://www.npmjs.com/package/@vynodea/cli) instead.
 
-Part of the [Vynodea](https://github.com/Oct4Pie/vynodea) monorepo — Apache-2.0 licensed.
+See the [main README](https://github.com/Oct4Pie/vynodea). Apache-2.0.
