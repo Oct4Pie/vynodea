@@ -11,6 +11,7 @@ import {
   Sun,
   Menu,
   ChevronRight,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -30,8 +31,9 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { LegalLinks } from "./LegalPages";
 
-export type Page = "home" | "runtimes" | "runtime-detail" | "runtime-create" | "github" | "account" | "settings";
+export type Page = "home" | "runtimes" | "runtime-detail" | "runtime-create" | "github" | "account" | "settings" | "admin";
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -39,6 +41,8 @@ interface DashboardLayoutProps {
   onNavigate: (page: Page, id?: string) => void;
   userName?: string;
   userEmail?: string;
+  isAdmin?: boolean;
+  banner?: React.ReactNode;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onLogout: () => void;
@@ -60,17 +64,22 @@ const navItems: { page: Page; icon: React.ReactNode; label: string }[] = [
   { page: "settings", icon: <Settings className="h-4 w-4" />, label: "Settings" },
 ];
 
+const adminNavItem = { page: "admin" as const, icon: <ShieldCheck className="h-4 w-4" />, label: "Admin" };
+
 export function DashboardLayout({
   children,
   currentPage,
   onNavigate,
   userName,
   userEmail,
+  isAdmin,
+  banner,
   darkMode,
   onToggleDarkMode,
   onLogout,
 }: DashboardLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const items = isAdmin ? [...navItems, adminNavItem] : navItems;
 
   const userInitial = (userName || userEmail || "U").charAt(0).toUpperCase();
 
@@ -91,7 +100,7 @@ export function DashboardLayout({
           </div>
 
           <nav className="flex-1 space-y-0.5 p-3">
-            {navItems.map((item) => (
+            {items.map((item) => (
               <Tooltip key={item.page}>
                 <TooltipTrigger asChild>
                   <button
@@ -171,7 +180,7 @@ export function DashboardLayout({
               </SheetTitle>
             </SheetHeader>
             <nav className="space-y-0.5 p-3">
-              {navItems.map((item) => (
+              {items.map((item) => (
                 <button
                   key={item.page}
                   type="button"
@@ -220,8 +229,12 @@ export function DashboardLayout({
 
           <main className="flex-1 overflow-y-auto">
             <div className="mx-auto max-w-4xl p-4 lg:p-6">
+              {banner && <div className="pb-6">{banner}</div>}
               {children}
             </div>
+            <footer className="mx-auto flex max-w-4xl justify-end px-4 pb-6 text-xs text-muted-foreground lg:px-6">
+              <LegalLinks />
+            </footer>
           </main>
         </div>
       </div>

@@ -12,6 +12,9 @@ import { RuntimeCreate } from "./components/RuntimeCreate";
 import { GitHubPanel } from "./components/GitHubPanel";
 import { AccountPanel } from "./components/AccountPanel";
 import { ResetPasswordPage, VerifyEmailPage } from "./components/AccountEmailPages";
+import { AdminPanel } from "./components/AdminPanel";
+import { LegalPageView, legalPageForPath } from "./components/LegalPages";
+import { TermsNotice } from "./components/TermsNotice";
 import { Skeleton } from "@/components/ui/skeleton";
 
 import type {
@@ -65,11 +68,8 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
 }
 
 export function App() {
-  return (
-    <ErrorBoundary>
-      <AppInner />
-    </ErrorBoundary>
-  );
+  const legalPage = legalPageForPath(window.location.pathname);
+  return <ErrorBoundary>{legalPage ? <LegalPageView page={legalPage} /> : <AppInner />}</ErrorBoundary>;
 }
 
 function AppInner() {
@@ -336,6 +336,11 @@ function AppInner() {
     await callRoute(window.location.origin, accountRoutes.resendVerification, {});
   }
 
+  async function acceptTerms() {
+    await callRoute(window.location.origin, accountRoutes.acceptTerms, {});
+    setAuth(await loadAuth());
+  }
+
   async function revokeOAuthClient(clientId: string) {
     await readResponse(await api.api.oauth.clients[":clientId"].revoke.$post({ param: { clientId } }));
     await loadOAuthClients();
@@ -352,6 +357,7 @@ function AppInner() {
       case "github":
       case "account":
       case "settings":
+      case "admin":
         navigate({ page });
         break;
     }
@@ -391,6 +397,8 @@ function AppInner() {
       onNavigate={handleNavigate}
       userName={auth.user?.name}
       userEmail={auth.user?.email}
+      isAdmin={auth.user?.admin}
+      banner={auth.user?.termsAccepted === false ? <TermsNotice onAccept={acceptTerms} /> : null}
       darkMode={darkMode.value}
       onToggleDarkMode={darkMode.toggle}
       onLogout={handleLogout}
@@ -487,6 +495,8 @@ function AppInner() {
         );
       case "settings":
         return <SettingsPage darkMode={darkMode.value} onToggleDarkMode={darkMode.toggle} />;
+      case "admin":
+        return user.user?.admin ? <AdminPanel currentUserId={user.user.id} /> : <p className="text-sm text-muted-foreground">Page not found.</p>;
       default:
         return null;
     }

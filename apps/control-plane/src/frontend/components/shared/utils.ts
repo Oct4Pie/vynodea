@@ -86,6 +86,7 @@ export function parseRoute(hash: string): Route {
   if (path === "/github") return { page: "github" };
   if (path === "/account") return { page: "account" };
   if (path === "/settings") return { page: "settings" };
+  if (path === "/admin") return { page: "admin" };
   return { page: "home" };
 }
 
@@ -98,6 +99,7 @@ export function routeToHash(route: Route): string {
     case "github": return "#/github";
     case "account": return "#/account";
     case "settings": return "#/settings";
+    case "admin": return "#/admin";
     case "reset-password": return `#${accountPagePaths.resetPassword}?${new URLSearchParams({ token: route.token }).toString()}`;
     case "verify-email": return `#${accountPagePaths.verifyEmail}?${new URLSearchParams({ token: route.token }).toString()}`;
   }

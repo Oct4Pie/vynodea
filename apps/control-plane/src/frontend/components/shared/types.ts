@@ -36,6 +36,7 @@ export type Route =
   | { page: "github" }
   | { page: "account" }
   | { page: "settings" }
+  | { page: "admin" }
   | { page: "reset-password"; token: string }
   | { page: "verify-email"; token: string };
 

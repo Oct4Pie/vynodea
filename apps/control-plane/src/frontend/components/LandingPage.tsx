@@ -6,7 +6,9 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { legalPagePaths } from "@vynodea/shared";
 import { ForgotPasswordForm } from "./AccountEmailPages";
+import { LegalLinks } from "./LegalPages";
 
 function GithubIcon({ className }: { className?: string }) {
   return (
@@ -226,6 +228,13 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
                 <Button type="submit" className="w-full" size="lg" disabled={submitting}>
                   {submitting ? "Please wait..." : mode === "login" ? "Sign in" : "Create account"}
                 </Button>
+                {mode === "signup" && (
+                  <p className="text-center text-xs text-muted-foreground">
+                    By creating an account you agree to the{" "}
+                    <a href={legalPagePaths.terms} className="underline underline-offset-4 hover:text-foreground">Terms of use</a> and{" "}
+                    <a href={legalPagePaths.acceptableUse} className="underline underline-offset-4 hover:text-foreground">Acceptable use policy</a>.
+                  </p>
+                )}
                 {mode === "login" && passwordResetEnabled && (
                   <p className="text-center text-sm">
                     <button type="button" className="text-muted-foreground underline-offset-4 hover:underline" onClick={() => setMode("forgot")}>
@@ -265,6 +274,7 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
           <div className="flex items-center gap-4">
             <a href="https://github.com/Oct4Pie/vynodea" className="hover:text-foreground" target="_blank" rel="noreferrer">GitHub</a>
             <a href="https://github.com/Oct4Pie/vynodea/blob/main/LICENSE" className="hover:text-foreground" target="_blank" rel="noreferrer">Apache-2.0</a>
+            <LegalLinks />
           </div>
         </div>
       </footer>
