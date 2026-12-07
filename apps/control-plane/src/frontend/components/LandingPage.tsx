@@ -49,7 +49,6 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Nav */}
       <header className="sticky top-0 z-50 border-b bg-background/80 backdrop-blur-sm">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
           <div className="flex items-center gap-2">
@@ -75,7 +74,6 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
         </div>
       </header>
 
-      {/* Hero */}
       <section className="mx-auto max-w-5xl px-4 pt-20 pb-16">
         <div className="flex flex-col items-center text-center">
           <Badge variant="secondary" className="mb-4">
@@ -107,7 +105,6 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
         </div>
       </section>
 
-      {/* Features */}
       <section className="border-t bg-muted/30">
         <div className="mx-auto max-w-5xl px-4 py-16">
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -145,7 +142,6 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
         </div>
       </section>
 
-      {/* How it works */}
       <section className="mx-auto max-w-5xl px-4 py-16">
         <h2 className="text-center text-2xl font-bold tracking-tight">How it works</h2>
         <p className="mt-2 text-center text-muted-foreground">Three steps to a safe AI workspace.</p>
@@ -168,7 +164,6 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
         </div>
       </section>
 
-      {/* CTA / Auth */}
       <section id="auth-section" className="border-t bg-muted/30">
         <div className="mx-auto max-w-5xl px-4 py-16">
           <div className="mx-auto max-w-md">
@@ -264,7 +259,6 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
         </div>
       </section>
 
-      {/* Footer */}
       <footer className="border-t">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 text-xs text-muted-foreground">
           <span>&copy; {new Date().getFullYear()} Vynodea</span>

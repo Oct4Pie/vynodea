@@ -4,8 +4,6 @@ import { accountPagePaths, apiErrorSchema, errorMessage, friendlyErrorMessage, r
 import { api } from "./api";
 export { errorMessage, friendlyErrorMessage, relativeTime };
 
-// ─── API helpers ─────────────────────────────────────────────────────────────
-
 export async function readResponse<T>(response: { ok: boolean; status: number; text(): Promise<string>; json(): Promise<T> }): Promise<T> {
   if (!response.ok) {
     const text = await response.text();
@@ -31,8 +29,6 @@ export function shellQuote(value: string): string {
 }
 
 
-// ─── Auth helpers ────────────────────────────────────────────────────────────
-
 export function authMethodsForStatus(auth: AuthStatus | null): AuthStatus["authMethods"] {
   if (auth?.authMethods) return auth.authMethods;
   return {
@@ -48,8 +44,6 @@ export function getInitialTheme(): boolean {
   if (stored === "light") return false;
   return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
-
-// ─── URL / routing helpers ───────────────────────────────────────────────────
 
 export function safeReturnTo(): string | null {
   const value = new URLSearchParams(window.location.search).get("returnTo");
@@ -76,8 +70,6 @@ export function isLoopbackSetupUrl(value: string): boolean {
 export function safeRuntimeSlug(value: string | null): string | undefined {
   return value && /^[a-z0-9-]{3,63}$/u.test(value) ? value : undefined;
 }
-
-// ─── Hash-based routing ──────────────────────────────────────────────────────
 
 export function parseRoute(hash: string): Route {
   const [path = "/", query = ""] = (hash.replace(/^#/, "") || "/").split("?");
@@ -114,8 +106,6 @@ export function routeToHash(route: Route): string {
 export function navigate(route: Route) {
   window.location.hash = routeToHash(route);
 }
-
-// ─── Runtime state helpers ───────────────────────────────────────────────────
 
 export function runtimeConnectionState(runtime: RuntimeListItem): ConnectionState {
   if (runtime.status === "error") return "error";
@@ -156,8 +146,6 @@ export function pickLocalSetupRuntime(runtimes: RuntimeListItem[], localSetup: L
   return runtimes.length === 1 ? runtimes[0] : undefined;
 }
 
-// ─── GitHub helpers ──────────────────────────────────────────────────────────
-
 export function githubConnectionLabel(status: GitHubStatus | null): string {
   if (!status) return "checking";
   if (status.connections.length) return `${status.connections.length} connected`;
@@ -170,8 +158,6 @@ export function githubConnectionDetail(connection: GitHubStatus["connections"][n
   const checked = connection.lastSyncedAt ? `checked ${relativeTime(connection.lastSyncedAt)}` : "repository check pending";
   return `${connection.mode} app / installation ${connection.installationId} / ${checked}`;
 }
-
-// ─── OAuth helpers ───────────────────────────────────────────────────────────
 
 export function pendingOAuthFromReturnTo(): PendingOAuthRequest | null {
   const returnTo = safeReturnTo();
@@ -215,5 +201,3 @@ export function cancelPendingOAuth(pending: PendingOAuthRequest): void {
   if (pending.state) redirect.searchParams.set("state", pending.state);
   window.location.assign(redirect.href);
 }
-
-// ─── Time helpers ────────────────────────────────────────────────────────────

@@ -89,7 +89,6 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
 
   return (
     <div className="space-y-4">
-      {/* Top bar — like Codex task header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => onNavigate("workspaces")}>
@@ -143,7 +142,6 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
         </div>
       </div>
 
-      {/* Tab bar — like Codex tabs */}
       <div className="flex items-center gap-1 border-b overflow-x-auto">
         <TabButton active={tab === "overview"} onClick={() => setTab("overview")} icon={<FileText className="h-3.5 w-3.5" />}>Overview</TabButton>
         <TabButton active={tab === "services"} onClick={() => setTab("services")} icon={<Terminal className="h-3.5 w-3.5" />}>Services</TabButton>
@@ -157,7 +155,6 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
         <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FolderOpen className="h-3.5 w-3.5" />}>Files</TabButton>
       </div>
 
-      {/* Tab content */}
       {tab === "overview" && <OverviewTab ws={ws} services={services} processes={processes} onWorkspaceChanged={onRefresh} />}
       {tab === "services" && <ServicesTab workspaceId={ws.id} services={services} processes={processes} loading={loadingDetail} onRefresh={loadDetail} />}
       {tab === "dependencies" && <DependenciesTab workspaceId={ws.id} toastError={toastError} />}
@@ -206,8 +203,6 @@ function TabButton({ active, onClick, icon, children }: { active: boolean; onCli
   );
 }
 
-// ─── Git Tab — like Codex diff panel ─────────────────────────────────────────
-
 function GitTab({ workspaceId, gitStatus, gitDiff, loading, onRefresh, toastError }: { workspaceId: string; gitStatus: string; gitDiff: string; loading: boolean; onRefresh: () => void; toastError: (error: unknown, context?: string) => void }) {
   const [message, setMessage] = useState("");
   const [committing, setCommitting] = useState(false);
@@ -254,7 +249,6 @@ function GitTab({ workspaceId, gitStatus, gitDiff, loading, onRefresh, toastErro
     finally { setCommitting(false); }
   }
 
-  // Parse git status into sections
   const parseStatus = (raw: string) => {
     const lines = raw.split("\n").filter(Boolean);
     let branch = "";
@@ -290,7 +284,6 @@ function GitTab({ workspaceId, gitStatus, gitDiff, loading, onRefresh, toastErro
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4">
-      {/* Left: Diff content */}
       <div className="space-y-4">
         {totalChanges > 0 && (
           <Card>
@@ -374,7 +367,6 @@ function GitTab({ workspaceId, gitStatus, gitDiff, loading, onRefresh, toastErro
         ) : null}
       </div>
 
-      {/* Right: File list — like Codex sidebar */}
       <div className="space-y-3">
         {totalChanges > 0 && (
           <Card>
@@ -442,8 +434,6 @@ function FileRow({ path, type }: { path: string; type: "staged" | "modified" | "
   );
 }
 
-// ─── Dependencies Tab — like Codex environments/deps ────────────────────────
-
 function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toastError: (error: unknown, context?: string) => void }) {
   const [deps, setDeps] = useState<{ packageManager: string; evidence: string[]; availableOnPath: boolean; recommendedCommand?: string; scripts?: string[] } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -504,7 +494,6 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
-      {/* Left: Output */}
       <div className="space-y-4">
         {deps ? (
           <Card>
@@ -558,7 +547,6 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
         )}
       </div>
 
-      {/* Right: Actions */}
       <div className="space-y-3">
         <Card>
           <CardHeader className="pb-2">
@@ -611,8 +599,6 @@ function DependenciesTab({ workspaceId, toastError }: { workspaceId: string; toa
     </div>
   );
 }
-
-// ─── Previews Tab ───────────────────────────────────────────────────────────
 
 function PreviewsTab({ workspaceId, toastError }: { workspaceId: string; toastError: (error: unknown, context?: string) => void }) {
   const [previews, setPreviews] = useState<PreviewRecord[]>([]);

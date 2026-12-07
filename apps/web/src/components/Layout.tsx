@@ -45,7 +45,6 @@ export function Layout({ children, screen, onNavigate, darkMode, onToggleDarkMod
   return (
     <TooltipProvider>
       <div className="flex h-screen overflow-hidden bg-background">
-        {/* Desktop sidebar */}
         <aside className="hidden w-56 shrink-0 border-r bg-sidebar lg:flex lg:flex-col">
           <div className="flex h-14 items-center gap-2.5 border-b px-4">
             <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-xs font-bold">
@@ -94,7 +93,6 @@ export function Layout({ children, screen, onNavigate, darkMode, onToggleDarkMod
           </div>
         </aside>
 
-        {/* Mobile sidebar */}
         <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
           <SheetContent side="left" className="w-56 p-0">
             <SheetHeader className="border-b px-4 py-3">
@@ -128,7 +126,6 @@ export function Layout({ children, screen, onNavigate, darkMode, onToggleDarkMod
           </SheetContent>
         </Sheet>
 
-        {/* Main area */}
         <div className="flex flex-1 flex-col overflow-hidden">
           <header className="flex h-12 items-center gap-3 border-b px-4 lg:hidden">
             <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setSidebarOpen(true)}>

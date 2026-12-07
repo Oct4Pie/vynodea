@@ -279,7 +279,6 @@ export class ProcessManager {
   }
 }
 
-// Helpers
 function detectPortFromText(text: string): number | null {
   const patterns = [
     /127\.0\.0\.1:(\d{2,5})/,

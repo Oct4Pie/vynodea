@@ -38,8 +38,6 @@ import {
 } from "./components/shared";
 import { useActionTracker, useRouter } from "./components/shared/hooks";
 
-// ─── Error Boundary ─────────────────────────────────────────────────────────
-
 interface ErrorBoundaryState {
   hasError: boolean;
   error: Error | null;
@@ -65,8 +63,6 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
     return this.props.children;
   }
 }
-
-// ─── App ────────────────────────────────────────────────────────────────────
 
 export function App() {
   return (
@@ -117,8 +113,6 @@ function AppInner() {
   }, []);
 
   const [suggestedSlug] = useState(() => `user-${Math.random().toString(36).slice(2, 8)}`);
-
-  // ─── Data loading ──────────────────────────────────────────────────────
 
   const loadAuth = useCallback(async () => {
     return readResponse(await api.api.auth.me.$get());
@@ -218,8 +212,6 @@ function AppInner() {
     await Promise.all([loadSummary(), loadGitHub(), loadSessions(), loadOAuthClients()]);
   }, [loadGitHub, loadOAuthClients, loadSessions, loadSummary]);
 
-  // ─── Initial load ──────────────────────────────────────────────────────
-
   useEffect(() => {
     void (async () => {
       setInitLoading(true);
@@ -238,8 +230,6 @@ function AppInner() {
     })();
   }, [loadAuth, loadGitHub, loadOAuthClients, loadSessions, loadSummary]);
 
-  // ─── Polling ───────────────────────────────────────────────────────────
-
   useEffect(() => {
     if (!auth?.authenticated) return;
     let timer: number | undefined;
@@ -257,8 +247,6 @@ function AppInner() {
     document.addEventListener("visibilitychange", onVis);
     return () => { if (timer) clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); };
   }, [auth?.authenticated, loadSummary]);
-
-  // ─── Auth actions ──────────────────────────────────────────────────────
 
   async function handleLogin(email: string, password: string) {
     setAuthError(null);
@@ -289,8 +277,6 @@ function AppInner() {
     setSummary(null);
     setGithubStatus(null);
   }
-
-  // ─── Runtime actions ───────────────────────────────────────────────────
 
   async function createRuntime(slug: string, localService: string) {
     await runPending("runtime:create", async () => {
@@ -355,8 +341,6 @@ function AppInner() {
     await loadOAuthClients();
   }
 
-  // ─── Navigation helper ─────────────────────────────────────────────────
-
   function handleNavigate(page: Page, id?: string) {
     switch (page) {
       case "runtime-detail":
@@ -372,8 +356,6 @@ function AppInner() {
         break;
     }
   }
-
-  // ─── Render ────────────────────────────────────────────────────────────
 
   if (route.page === "reset-password") return <ResetPasswordPage token={route.token} />;
   if (route.page === "verify-email") return <VerifyEmailPage token={route.token} />;
@@ -511,8 +493,6 @@ function AppInner() {
   }
 }
 
-// ─── Settings page ──────────────────────────────────────────────────────────
-
 function SettingsPage({ darkMode, onToggleDarkMode }: { darkMode: boolean; onToggleDarkMode: () => void }) {
   return (
     <div className="space-y-6">
@@ -540,8 +520,6 @@ function startGithubLogin() {
   target.searchParams.set("returnTo", safeReturnTo() ?? `${window.location.pathname}${window.location.search}`);
   window.location.assign(target.href);
 }
-
-// ─── Dark mode hook ─────────────────────────────────────────────────────────
 
 function useDarkMode() {
   const [value, setValue] = useState(() => getInitialTheme());

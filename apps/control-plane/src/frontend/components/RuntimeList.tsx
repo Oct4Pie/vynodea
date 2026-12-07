@@ -50,14 +50,12 @@ export function RuntimeList({
         </Button>
       </div>
 
-      {/* Limit bar */}
       {summary && (
         <div className="text-sm text-muted-foreground">
           {runtimes.length} of {summary.maxRuntimesPerUser} runtimes used
         </div>
       )}
 
-      {/* List */}
       {loading && runtimes.length === 0 ? (
         <div className="space-y-3">
           {[1, 2, 3].map((i) => (

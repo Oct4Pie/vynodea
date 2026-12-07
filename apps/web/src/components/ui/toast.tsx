@@ -3,8 +3,6 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { X, CheckCircle, AlertCircle, AlertTriangle, Info } from "lucide-react";
 import { friendlyErrorMessage } from "@vynodea/shared";
 
-// ─── Types ───────────────────────────────────────────────────────────────────
-
 export type ToastVariant = "success" | "error" | "warning" | "info";
 
 export interface ToastItem {
@@ -15,11 +13,8 @@ export interface ToastItem {
 
 interface ToastContextValue {
   toast: (message: string, variant?: ToastVariant) => void;
-  /** Accepts an error or unknown value and maps it through friendlyErrorMessage. */
   toastError: (error: unknown, context?: string) => void;
 }
-
-// ─── Context (DIP: components depend on the toast abstraction, not implementation) ─
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
@@ -28,8 +23,6 @@ export function useToast(): ToastContextValue {
   if (!ctx) throw new Error("useToast must be used within a ToastProvider");
   return ctx;
 }
-
-// ─── Provider ─────────────────────────────────────────────────────────────────
 
 let nextId = 0;
 
@@ -58,7 +51,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     add(friendlyErrorMessage(error, context), "error");
   }, [add]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => { timers.current.forEach(clearTimeout); };
   }, []);
@@ -70,8 +62,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     </ToastContext.Provider>
   );
 }
-
-// ─── Container ────────────────────────────────────────────────────────────────
 
 const iconMap: Record<ToastVariant, ReactNode> = {
   success: <CheckCircle className="h-4 w-4" />,

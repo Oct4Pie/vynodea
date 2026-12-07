@@ -31,7 +31,6 @@ import { BrowserSessionManager } from "./browserSession.js";
 import { hasRuntimeProviderRegistry, type RunningProcess, type RuntimeProvider } from "./types.js";
 import { type WorkspaceStorageStatus } from "./storage.js";
 
-// Import managers
 import { WorkspaceManager } from "./managers/workspaceManager.js";
 import { GitManager, type GitHubRuntimeStatus } from "./managers/gitManager.js";
 import { FSManager } from "./managers/fsManager.js";
@@ -52,7 +51,7 @@ export class RuntimeController {
   public readonly workspaceCreationLocks = new Map<string, Promise<Workspace>>();
 
   public readonly workspace: WorkspaceManager;
-  public readonly workspaces: WorkspaceManager; // alias for workspace
+  public readonly workspaces: WorkspaceManager;
   public readonly git: GitManager;
   public readonly fs: FSManager;
   public readonly process: ProcessManager;
@@ -82,7 +81,6 @@ export class RuntimeController {
     this.taskManager = new TaskManager(this);
   }
 
-  // Workspace Manager methods
   async listWorkspaces(): Promise<Workspace[]> {
     return this.workspace.listWorkspaces();
   }
@@ -253,7 +251,6 @@ export class RuntimeController {
     return this.workspace.runPackageScript(input);
   }
 
-  // FS Manager methods
   async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number; workspaceId?: string }): Promise<string> {
     return this.fs.readFile(input);
   }
@@ -318,7 +315,6 @@ export class RuntimeController {
     return this.fs.search(input);
   }
 
-  // Process Manager methods
   async exec(input: Omit<ExecInput, "workspaceId"> & { workspaceId?: string }): Promise<ExecResult> {
     return this.process.exec(input);
   }
@@ -343,7 +339,6 @@ export class RuntimeController {
     return this.process.cleanupProcesses(input);
   }
 
-  // Secret Manager methods
   async listSecrets(input: { workspaceId?: string } = {}): Promise<SecretMetadata[]> {
     return this.secret.listSecrets(input);
   }
@@ -370,7 +365,6 @@ export class RuntimeController {
     return this.secret.useSecret(input);
   }
 
-  // Service Manager methods
   async listServices(input: { workspaceId?: string } = {}): Promise<Service[]> {
     return this.service.listServices(input);
   }
@@ -415,7 +409,6 @@ export class RuntimeController {
     return this.service.detectDevServer(input);
   }
 
-  // Browser Manager methods
   async browserOpen(input: { url?: string; port?: number; previewId?: string; width?: number; height?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.browserManager.browserOpen(input);
   }
@@ -456,7 +449,6 @@ export class RuntimeController {
     return this.browserManager.browserEvaluate(input);
   }
 
-  // Task Manager methods
   async taskCreate(input: { workspaceId: string; title: string; description?: string }): Promise<import("./managers/taskManager.js").Task> {
     return this.taskManager.create(input);
   }
@@ -489,7 +481,6 @@ export class RuntimeController {
     return this.approval.respondApproval(input);
   }
 
-  // Git Manager methods
   async githubStatus(): Promise<GitHubRuntimeStatus> {
     return this.git.githubStatus();
   }

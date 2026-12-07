@@ -39,7 +39,6 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
         </div>
       </div>
 
-      {/* Stats */}
       <div className="grid grid-cols-4 gap-4">
         <StatCard label="Workspaces" value={loading ? null : workspaces.length} />
         <StatCard label="Running" value={loading ? null : connectedWorkspaces.length} variant="success" />
@@ -47,7 +46,6 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
         <StatCard label="Services" value={loading ? null : summary?.serviceCount ?? null} />
       </div>
 
-      {/* Connection URLs */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
@@ -57,7 +55,6 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
           <CardDescription>Copy the connection URL for your MCP client.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          {/* Local */}
           <div>
             <div className="flex items-center gap-2 mb-2">
               <span className="text-xs font-medium text-muted-foreground uppercase">Local</span>
@@ -65,7 +62,6 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
             <CopyField label="Local MCP URL" value={summary?.clientUrls?.mcpLocal ?? "—"} />
           </div>
 
-          {/* Remote */}
           {summary?.clientUrls?.mcpRemote && (
             <>
               <Separator />
@@ -79,7 +75,6 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
             </>
           )}
 
-          {/* Remote profile info */}
           {summary?.cloud && (
             <>
               <Separator />
@@ -100,7 +95,6 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
 
       <ClientSetupCards summary={summary} />
 
-      {/* Quick links */}
       <div className="grid grid-cols-2 gap-4">
         <Card
           className="cursor-pointer hover:border-primary/50 transition-colors"
@@ -132,7 +126,6 @@ export function Overview({ summary, workspaces, loading, onNavigate }: OverviewP
         </Card>
       </div>
 
-      {/* Recent Workspaces */}
       {workspaces.length > 0 && (
         <Card>
           <CardHeader>

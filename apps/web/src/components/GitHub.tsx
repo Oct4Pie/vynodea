@@ -97,7 +97,6 @@ export function GitHub() {
         </Button>
       </div>
 
-      {/* Local GitHub App Connector */}
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
@@ -156,7 +155,6 @@ export function GitHub() {
         </CardContent>
       </Card>
 
-      {/* Add Repository */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
@@ -186,7 +184,6 @@ export function GitHub() {
         </CardContent>
       </Card>
 
-      {/* Repository List */}
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">

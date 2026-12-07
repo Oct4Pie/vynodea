@@ -90,7 +90,6 @@ export function RuntimeDetail({
         )}
       </div>
 
-      {/* Info */}
       <div className="grid gap-4 sm:grid-cols-2">
         <Card>
           <CardHeader className="pb-3">
@@ -110,7 +109,6 @@ export function RuntimeDetail({
         </Card>
       </div>
 
-      {/* Connection bundle */}
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">

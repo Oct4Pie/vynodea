@@ -6,7 +6,6 @@ import path from 'node:path';
 
 const ROOT_DIR = process.cwd();
 
-// 1. Run git diff --check
 console.log('Checking: git diff --check...');
 try {
   execSync('git diff --check', { stdio: 'inherit', cwd: ROOT_DIR });
@@ -25,7 +24,6 @@ try {
   process.exit(1);
 }
 
-// 2. Check for generated web JS files outside apps/web/dist
 console.log('\nChecking for generated web JS files outside apps/web/dist...');
 const webDir = path.join(ROOT_DIR, 'apps/web');
 
@@ -53,7 +51,6 @@ try {
   process.exit(1);
 }
 
-// 3. Warn or fail on source files over a threshold (1000 lines), excluding generated/dist
 console.log('\nChecking source file line counts (limit: 1000 lines)...');
 const LIMIT = 1000;
 

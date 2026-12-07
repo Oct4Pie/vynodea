@@ -318,7 +318,6 @@ export class FSManager {
   }
 }
 
-// Helpers
 async function walk(root: string, base: string, entries: string[], maxEntries: number, includeIgnored: boolean): Promise<void> {
   if (entries.length >= maxEntries) return;
   const dirents = await fs.readdir(root, { withFileTypes: true });

@@ -5,8 +5,6 @@ import { parseRoute } from "./utils";
 
 let toastId = 0;
 
-// ─── Toast hook ──────────────────────────────────────────────────────────────
-
 export function useToasts() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -21,8 +19,6 @@ export function useToasts() {
 
   return { toasts, addToast };
 }
-
-// ─── Action pending tracker ──────────────────────────────────────────────────
 
 export function useActionTracker() {
   const pendingActions = useRef(new Set<string>());
@@ -45,8 +41,6 @@ export function useActionTracker() {
   return { isActionPending, runAction };
 }
 
-// ─── Hash-based router ───────────────────────────────────────────────────────
-
 export function useRouter() {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.hash));
 
@@ -60,8 +54,6 @@ export function useRouter() {
 
   return route;
 }
-
-// ─── Online status ───────────────────────────────────────────────────────────
 
 export function useOnlineStatus() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
@@ -80,8 +72,6 @@ export function useOnlineStatus() {
   return isOnline;
 }
 
-// ─── Live relative time ──────────────────────────────────────────────────────
-
 export function useLiveTime(intervalMs = 10_000) {
   const [, setTick] = useState(0);
 
@@ -90,8 +80,6 @@ export function useLiveTime(intervalMs = 10_000) {
     return () => clearInterval(timer);
   }, [intervalMs]);
 }
-
-// ─── Debounce hook ───────────────────────────────────────────────────────────
 
 export function useDebounce<T>(value: T, delay: number): T {
   const [debounced, setDebounced] = useState(value);

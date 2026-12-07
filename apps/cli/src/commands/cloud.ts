@@ -162,7 +162,6 @@ async function runCloudStart(options: CloudStartCliOptions): Promise<void> {
   if (readiness.ready) {
     printSuccess("Connector is reachable. Press Ctrl-C to stop it.");
   } else {
-    // Note: printConnectorReadinessWarning is defined in shared.ts
     const firstProblem = readiness.checks.find((check) => check.level !== "ok");
     printWarning("Connector is still running locally, but the hosted route is not reachable yet.");
     if (firstProblem) {
@@ -559,7 +558,6 @@ export function registerCloudCommands(program: Command): void {
         return;
       }
       if (options.remote) {
-        // Note: checkRemote is imported from shared
         const checks = await import("../shared.js").then(m => m.checkRemote(options.remote!));
         printHeader("Remote MCP Check");
         for (const check of checks) {

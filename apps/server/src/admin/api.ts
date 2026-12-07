@@ -64,10 +64,6 @@ const execResultSchema = z.object({
   stderr: z.string()
 });
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// REQUEST SCHEMAS
-// ═══════════════════════════════════════════════════════════════════════════════
-
 const createWorkspaceSchema = z.object({
   name: z.string().min(1).max(63).regex(/^[a-z0-9][a-z0-9-]*[a-z0-9]$/),
   projectName: z.string().optional(),
@@ -170,10 +166,6 @@ const auditQuerySchema = z.object({
   tool: z.string().optional(),
   workspaceId: z.string().optional()
 });
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// HELPERS
-// ═══════════════════════════════════════════════════════════════════════════════
 
 async function optionalValue<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
   try { return await fn(); } catch { return fallback; }
@@ -383,10 +375,6 @@ function formatPrBranchName(template: string, title: string, date = new Date()):
     .replaceAll("{time}", `${hh}${min}`)
     .trim();
 }
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// API DEFINITION
-// ═══════════════════════════════════════════════════════════════════════════════
 
 interface DashboardApiDeps {
   controller: RuntimeController;
@@ -881,7 +869,6 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
 
 export type DashboardApi = ReturnType<typeof createDashboardApi>;
 
-// Export response types for frontend use
 export type DashboardClientSetupEntry = DashboardClientSetup[number];
 export type RuntimeSummaryResponse = z.infer<typeof runtimeSummarySchema>;
 export type WorkspaceResponse = Awaited<ReturnType<RuntimeController["status"]>>;

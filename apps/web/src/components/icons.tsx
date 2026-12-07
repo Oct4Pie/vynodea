@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-// Shared icon components — use when lucide-react doesn't have the icon
-// or when we need a custom SVG.
 
 export function GithubIcon({ className }: { className?: string }) {
   return (

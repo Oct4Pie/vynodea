@@ -2,14 +2,6 @@
 import { useCallback, useRef } from "react";
 import { lockKey } from "@vynodea/shared";
 
-/**
- * DIP: Action lock hook prevents double-submits. Uses the shared lockKey()
- * utility for consistent colon-delimited key formatting across all dashboards.
- *
- * Usage:
- *   const { withLock } = useActionLock();
- *   await withLock("workspace:start", "abc123", async () => { ... });
- */
 export function useActionLock() {
   const inFlight = useRef(new Set<string>());
 

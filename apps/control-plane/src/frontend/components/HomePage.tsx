@@ -40,7 +40,6 @@ export function HomePage({
 
   return (
     <div className="space-y-6">
-      {/* Pending OAuth */}
       {pendingOAuth && (
         <Card className="border-primary/30 bg-primary/5">
           <CardContent className="flex items-center justify-between p-4">
@@ -60,7 +59,6 @@ export function HomePage({
         </Card>
       )}
 
-      {/* Local setup banner */}
       {localSetup && !localConfigured && runtimes.length > 0 && (
         <Card className="border-primary/30 bg-primary/5">
           <CardContent className="flex items-center justify-between p-4">
@@ -75,7 +73,6 @@ export function HomePage({
         </Card>
       )}
 
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">
@@ -91,14 +88,12 @@ export function HomePage({
         </Button>
       </div>
 
-      {/* Error */}
       {summaryError && (
         <Card className="border-destructive/30 bg-destructive/5">
           <CardContent className="p-4 text-sm text-destructive">{summaryError}</CardContent>
         </Card>
       )}
 
-      {/* Stats */}
       <div className="grid gap-4 sm:grid-cols-3">
         <Card>
           <CardHeader className="pb-2">
@@ -120,7 +115,6 @@ export function HomePage({
         </Card>
       </div>
 
-      {/* Runtimes */}
       <div>
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-semibold">Your runtimes</h3>
@@ -186,7 +180,6 @@ export function HomePage({
         )}
       </div>
 
-      {/* Selected bundle */}
       {selectedBundle && (
         <Card>
           <CardHeader>

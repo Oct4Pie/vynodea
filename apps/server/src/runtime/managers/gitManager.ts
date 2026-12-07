@@ -46,8 +46,6 @@ export class GitManager {
     this.command = new GitCommandManager(controller);
   }
 
-  // --- GitHub App / Token Operations ---
-
   async githubAppConfig() {
     return this.appToken.githubAppConfig();
   }
@@ -102,8 +100,6 @@ export class GitManager {
       await fs.rm(scriptPath, { force: true });
     }
   }
-
-  // --- Repository Source Operations ---
 
   async githubStatus(): Promise<GitHubRuntimeStatus> {
     const state = await this.controller.store.read();
@@ -190,8 +186,6 @@ export class GitManager {
     return this.repoSource.workspaceWorkBranch(workspace, targetBranch);
   }
 
-  // --- PR Draft Operations ---
-
   async draftPullRequest(input: {
     workspaceId?: string;
     title: string;
@@ -233,8 +227,6 @@ export class GitManager {
   }) {
     return this.prDraft.createPullRequestDraft(input);
   }
-
-  // --- Local Git Commands / Status Operations ---
 
   async gitStatusForWorkspace(workspaceId: string) {
     return this.command.gitStatusForWorkspace(workspaceId);

@@ -6,7 +6,6 @@ import { execa } from "execa";
 import { PolicyDeniedError, formatBytes, generateId as id } from "@vynodea/shared";
 import type { Workspace, RuntimeState } from "@vynodea/shared";
 
-// Constants
 export const WORKSPACE_SETUP_MAX_BYTES = 64_000;
 export const WORKSPACE_SETUP_TIMEOUT_MS = 900_000;
 export const WORKSPACE_SETUP_MAX_OUTPUT_BYTES = 1_000_000;

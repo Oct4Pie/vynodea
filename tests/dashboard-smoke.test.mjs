@@ -82,7 +82,6 @@ test("dashboard playwright smoke test", async (t) => {
   const provider = new FakeProvider();
   const controller = new RuntimeController(config, provider);
 
-  // Start the server
   const handle = await startDashboardServer(controller, config, { port });
 
   let browser;
@@ -142,11 +141,9 @@ test("dashboard playwright smoke test", async (t) => {
     const [approval] = await controller.listApprovals();
     assert.equal(approval.status, "approved");
 
-    // Navigate to workspaces screen
     await page.click("text=Workspaces");
     await page.waitForSelector("text=Create and manage project workspaces", { timeout: 10000 });
 
-    // Navigate to settings screen
     await page.click("text=Settings");
     await page.waitForSelector("text=Manage your Vynodea runtime", { timeout: 10000 });
 
@@ -181,7 +178,6 @@ test("dashboard playwright smoke test", async (t) => {
     await devService.getByRole("button", { name: "Start", exact: true }).waitFor({ timeout: 10000 });
     assert.deepEqual(provider.serviceCalls, ["restart:dev", "stop:dev"]);
 
-    // Assert no browser console/runtime errors occurred
     if (consoleErrors.length > 0) {
       throw new Error(`Browser console errors encountered:\n${consoleErrors.map((e) => e.message).join("\n")}`);
     }

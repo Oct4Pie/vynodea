@@ -147,8 +147,6 @@ export function Workspaces({ workspaces, loading, onRefresh, onNavigate }: Works
   );
 }
 
-// ─── Create Workspace Form — like Codex environment creation ─────────────────
-
 function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
   const [name, setName] = useState("");
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
@@ -206,7 +204,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
       let wsId: string;
 
       if (selectedRepo) {
-        // Repo path: create workspace AND clone repo in one atomic step
         const ws = await apiJson(api.api.github.repos[":fullName"].workspace.$post({
           param: { fullName: selectedRepo },
           json: {
@@ -218,7 +215,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
         }));
         wsId = ws.id;
       } else {
-        // Non-repo path: create empty workspace
         const ws = await apiJson(api.api.workspaces.$post({
           json: {
             name,
@@ -229,7 +225,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
         wsId = ws.id;
       }
 
-      // Configure profile (image, network, packages)
       if ((!isDeviceRuntime && selectedImage) || networkPolicy !== "dev" || (!isDeviceRuntime && selectedPackagePreset)) {
         await apiJson(api.api.workspaces[":id"].profile.$post({
           param: { id: wsId },
@@ -241,7 +236,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
         }));
       }
 
-      // Configure setup script
       if (setupScript || !setupEnabled) {
         await apiJson(api.api.workspaces[":id"].setup.$post({
           param: { id: wsId },
@@ -273,9 +267,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
         <CardDescription>Configure a new development environment. Start with a name and optionally link a GitHub repository.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        {/* Basic */}
         <div className="space-y-4">
-          {/* Name */}
           <div>
             <label className="text-sm font-medium">Name</label>
             <Input
@@ -287,7 +279,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
             <p className="text-xs text-muted-foreground mt-1">Lowercase letters, numbers, and hyphens. {name.length}/63</p>
           </div>
 
-          {/* GitHub Repository */}
           {repos.length > 0 && (
             <div>
               <label className="text-sm font-medium flex items-center gap-1.5">
@@ -330,7 +321,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 
         <Separator />
 
-        {/* Advanced configuration — collapsible like Codex */}
         <div>
           <button
             type="button"
@@ -345,7 +335,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 
         {advancedOpen && (
           <div className="space-y-6 pl-6 border-l-2 border-muted">
-            {/* Runtime provider */}
             {runtimeCapabilities.length > 0 && (
               <div>
                 <label className="text-sm font-medium flex items-center gap-1.5">
@@ -409,7 +398,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
               </div>
             )}
 
-            {/* Container image */}
             {!isDeviceRuntime && (
             <div>
               <label className="text-sm font-medium flex items-center gap-1.5">
@@ -436,7 +424,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
             </div>
             )}
 
-            {/* Setup packages */}
             {!isDeviceRuntime && packages.length > 0 && (
               <div>
                 <label className="text-sm font-medium flex items-center gap-1.5">
@@ -458,7 +445,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
               </div>
             )}
 
-            {/* Network policy */}
             <div>
               <label className="text-sm font-medium flex items-center gap-1.5">
                 <Globe className="h-3.5 w-3.5" /> Network policy
@@ -476,7 +462,6 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
               </select>
             </div>
 
-            {/* Setup script */}
             <div>
               <label className="text-sm font-medium flex items-center gap-1.5">
                 <Settings className="h-3.5 w-3.5" /> Setup script

@@ -18,7 +18,6 @@ import { describeContainerHardening } from "../runtime/providers/docker/hardenin
 import { isDockerDaemonUnavailableMessage } from "../runtime/providers/docker/DockerProvider.js";
 import { createSessionRuntimeController, mcpSessionWorkspaceId, type McpSessionState } from "./sessionController.js";
 
-// Import categorized tool registers
 import { registerWorkspaceTools } from "./tools/workspace.js";
 import { registerFsTools } from "./tools/fs.js";
 import { registerGitTools } from "./tools/git.js";

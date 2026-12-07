@@ -41,8 +41,6 @@ export class WorkspaceManager {
     this.storage = new WorkspaceStorageManager(controller);
   }
 
-  // --- Facade methods to preserve public signatures ---
-
   findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
     return this.lifecycle.findWorkspace(state, workspaceId);
   }

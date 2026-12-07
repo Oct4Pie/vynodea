@@ -6,19 +6,16 @@ export function ConfirmDialog({ prompt, onClose }: { prompt: ConfirmPrompt; onCl
   const dialogRef = useRef<HTMLElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
-  // Auto-focus cancel button (safer default)
   useEffect(() => {
     cancelRef.current?.focus();
   }, []);
 
-  // Escape key to close
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
       }
-      // Focus trap
       if (e.key === "Tab" && dialogRef.current) {
         const focusable = dialogRef.current.querySelectorAll<HTMLElement>(
           'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'

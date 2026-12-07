@@ -97,7 +97,6 @@ test("MCP compact and full tool profiles", async () => {
   const originalRegisterTool = McpServerClass.prototype.registerTool;
 
   try {
-    // 1. Test compact profile
     process.env.VYNODEA_TOOL_PROFILE = "compact";
     const compactTools = [];
     McpServerClass.prototype.registerTool = function(name, extra, handler) {
@@ -107,7 +106,6 @@ test("MCP compact and full tool profiles", async () => {
 
     createMcpServer(controller);
 
-    // 2. Test full profile
     process.env.VYNODEA_TOOL_PROFILE = "full";
     const fullTools = [];
     McpServerClass.prototype.registerTool = function(name, extra, handler) {
@@ -154,7 +152,6 @@ test("GitHub status owns installed repository sync capability", async () => {
 });
 
 test("profile schema validation input building", () => {
-  // Test valid payload
   const valid = buildWorkspaceProfileUpdateInput({
     networkPolicy: "dev",
     runtimeImage: "node:22",
@@ -164,13 +161,11 @@ test("profile schema validation input building", () => {
   assert.equal(valid.runtimeImage, "node:22");
   assert.deepEqual(valid.setupPackages, ["git", "curl"]);
 
-  // Test cleaning invalid elements in arrays
   const withInvalidElements = buildWorkspaceProfileUpdateInput({
     setupPackages: ["git", 123, "curl", null]
   });
   assert.deepEqual(withInvalidElements.setupPackages, ["git", "curl"]);
 
-  // Test invalid network policy throws ZodError
   assert.throws(() => {
     buildWorkspaceProfileUpdateInput({
       networkPolicy: "invalid_policy_name"

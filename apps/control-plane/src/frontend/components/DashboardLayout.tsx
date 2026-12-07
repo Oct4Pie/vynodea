@@ -77,9 +77,7 @@ export function DashboardLayout({
   return (
     <TooltipProvider>
       <div className="flex h-screen overflow-hidden bg-background">
-        {/* Desktop sidebar */}
         <aside className="hidden w-56 shrink-0 border-r bg-sidebar lg:flex lg:flex-col">
-          {/* Brand */}
           <div className="flex h-14 items-center gap-2.5 border-b px-4">
             <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-xs font-bold">
               V
@@ -92,7 +90,6 @@ export function DashboardLayout({
             </div>
           </div>
 
-          {/* Nav */}
           <nav className="flex-1 space-y-0.5 p-3">
             {navItems.map((item) => (
               <Tooltip key={item.page}>
@@ -126,7 +123,6 @@ export function DashboardLayout({
             </Button>
           </nav>
 
-          {/* User */}
           <div className="border-t p-3">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -164,7 +160,6 @@ export function DashboardLayout({
           </div>
         </aside>
 
-        {/* Mobile sidebar */}
         <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
           <SheetContent side="left" className="w-56 p-0">
             <SheetHeader className="border-b px-4 py-3">
@@ -210,9 +205,7 @@ export function DashboardLayout({
           </SheetContent>
         </Sheet>
 
-        {/* Main area */}
         <div className="flex flex-1 flex-col overflow-hidden">
-          {/* Mobile top bar */}
           <header className="flex h-12 items-center gap-3 border-b px-4 lg:hidden">
             <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setSidebarOpen(true)}>
               <Menu className="h-4 w-4" />
@@ -225,7 +218,6 @@ export function DashboardLayout({
             </div>
           </header>
 
-          {/* Content */}
           <main className="flex-1 overflow-y-auto">
             <div className="mx-auto max-w-4xl p-4 lg:p-6">
               {children}
