@@ -14,6 +14,8 @@
 - Dashboard controls for secrets, setup, services, stashes and PR review.
 - Control plane: password reset and email verification, refresh token family revocation on reuse, and pruning of unused OAuth clients and expired grants.
 - Removed `/api/config/approval-secret` and `/api/config/approval-threshold` in favor of `/api/onboarding` and `/api/approvals/policy`.
+- Removed compatibility aliases from the CLI and MCP tools, and migrations for older state files. The `*_manage` tools only change things; reads go through `workspace_inspect`, `fs_inspect`, `git_inspect` and `exec_inspect`.
+- `vynodea ws` gained `storage`, `snapshots`, `snapshot` and `restore`. `tunnel cloudflare` and `proxy` take `--host` and `--port`.
 
 ## 0.1.2 (2026-06-12)
 

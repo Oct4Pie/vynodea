@@ -78,7 +78,6 @@ const updateProfileSchema = z.object({
   runtimeImage: z.string().optional(),
   networkPolicy: z.enum(["dev", "open", "deps", "offline"]).optional(),
   runtimeEnv: z.record(z.string(), z.string()).optional(),
-  packagePresets: z.array(z.string()).optional(),
   setupPackagePresets: z.array(z.string()).optional(),
   setupPackages: z.array(z.string()).optional(),
   setupSecretNames: z.array(z.string()).optional()
@@ -136,7 +135,7 @@ const githubAppConfigSchema = z.object({
 const previewOpenSchema = z.object({ port: z.number().int().positive(), workspaceId: z.string().optional() });
 const browserSchema = z.object({ workspaceId: z.string().optional(), url: z.string().optional(), port: z.number().optional(), width: z.number().optional(), height: z.number().optional(), timeoutMs: z.number().optional() });
 const processCleanupSchema = z.object({ workspaceId: z.string().optional() });
-const stashRefSchema = z.object({ stashRef: z.string().optional(), ref: z.string().optional() });
+const stashRefSchema = z.object({ ref: z.string().optional() });
 const browserClickSchema = z.object({ selector: z.string().optional(), text: z.string().optional(), workspaceId: z.string().optional() });
 const browserTypeSchema = z.object({ selector: z.string().min(1), text: z.string().min(1), workspaceId: z.string().optional() });
 const browserCloseSchema = z.object({ workspaceId: z.string().optional() });
@@ -627,15 +626,15 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
   })
     .post("/workspaces/:id/git-stashes/show", zValidator("query", stashRefSchema), async (c) => {
     const body = c.req.valid("query");
-    return c.text(await controller.gitStashShow({ workspaceId: c.req.param("id"), ref: body.stashRef ?? body.ref }));
+    return c.text(await controller.gitStashShow({ workspaceId: c.req.param("id"), ref: body.ref }));
   })
     .post("/workspaces/:id/git-stashes/pop", zValidator("query", stashRefSchema), async (c) => {
     const body = c.req.valid("query");
-    return c.text(await controller.gitStashPop({ workspaceId: c.req.param("id"), ref: body.stashRef ?? body.ref }));
+    return c.text(await controller.gitStashPop({ workspaceId: c.req.param("id"), ref: body.ref }));
   })
     .post("/workspaces/:id/git-stashes/drop", zValidator("query", stashRefSchema), async (c) => {
     const body = c.req.valid("query");
-    return c.text(await controller.gitStashDrop({ workspaceId: c.req.param("id"), ref: body.stashRef ?? body.ref }));
+    return c.text(await controller.gitStashDrop({ workspaceId: c.req.param("id"), ref: body.ref }));
   })
     .get("/workspaces/:id/diff", async (c) => {
     return c.text(await controller.gitDiff(await controller.status(c.req.param("id")), { path: c.req.query("path") ?? undefined }));
