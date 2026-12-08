@@ -288,7 +288,13 @@ export class PermissionManager {
               ? sandbox.filesystemDetail ?? "OS sandbox active."
               : sandbox.reason ?? "No OS sandbox on this machine."
       },
+      // readableRoots limits file tools. The OS sandbox only limits writes, so commands can read elsewhere.
       readableRoots: [...new Set(this.readableRoots(workspace).filter((root) => root !== runtimeDir(workspace, "tool-output")))],
+      commandReads: !device
+        ? "Only what is in the container."
+        : enforced
+          ? "Anywhere your user can read, except the secret paths and the Vynodea data folder."
+          : "Anywhere your user can read. Only your deny rules apply.",
       writableRoots: mode === "read-only" && device ? [] : this.writableRoots(workspace).filter((root) => root !== runtimeDir(workspace, "tool-output")),
       allowedRoots: await this.allowedRoots()
     };

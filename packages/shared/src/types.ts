@@ -49,6 +49,8 @@ export interface WorkspaceAccess {
   network: boolean;
   sandbox: { available: boolean; enforced: boolean; detail: string };
   readableRoots: string[];
+  /** What commands can read. The OS sandbox limits writes, not reads. */
+  commandReads: string;
   writableRoots: string[];
   allowedRoots: string[];
 }

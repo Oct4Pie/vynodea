@@ -61,6 +61,10 @@ export async function readRunningState(): Promise<RunningState | undefined> {
   return healthy ? state : undefined;
 }
 
+function activeBypass(workspace: { bypassGrant?: { until?: string } }): boolean {
+  return Boolean(workspace.bypassGrant && (!workspace.bypassGrant.until || Date.parse(workspace.bypassGrant.until) > Date.now()));
+}
+
 export async function collectStatus(version: string): Promise<StatusSummary> {
   const config = loadConfig();
   const controller = createCliRuntimeController();
@@ -83,11 +87,11 @@ export async function collectStatus(version: string): Promise<StatusSummary> {
     workspaces: { total: workspaces.length, running: workspaces.filter((workspace) => workspace.status === "running").length },
     folders: workspaces
       .filter((workspace) => workspace.folderPath)
-      .map((workspace) => ({ name: workspace.name, path: workspace.folderPath ?? "", mode: workspace.permissionMode ?? "workspace-write" })),
+      .map((workspace) => ({ name: workspace.name, path: workspace.folderPath ?? "", mode: activeBypass(workspace) ? "bypass" : workspace.permissionMode ?? "workspace-write" })),
     bypass: [
       ...(running?.bypass ? [{ name: "every workspace (vynodea start --bypass)", until: running.bypass.until }] : []),
       ...workspaces
-        .filter((workspace) => workspace.bypassGrant && (!workspace.bypassGrant.until || Date.parse(workspace.bypassGrant.until) > Date.now()))
+        .filter(activeBypass)
         .map((workspace) => ({ name: workspace.name, until: workspace.bypassGrant?.until }))
     ],
     problems: integrity.problems,
