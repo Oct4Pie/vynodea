@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { z } from "zod";
-import { MissingArgumentError, NotFoundError, PolicyDeniedError, RuntimeError, type JsonObject, type JsonValue, type RiskLevel } from "@vynodea/shared";
+import { MissingArgumentError, NotFoundError, PolicyDeniedError, RuntimeError, type AuditResult, type JsonObject, type JsonValue, type RiskLevel } from "@vynodea/shared";
 import { AuditLogger } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
@@ -43,7 +43,7 @@ export type ToolResult = {
 
 export type RegisteredToolResult = {
   toolResult: ToolResult;
-  auditResult?: "success" | "error" | "denied";
+  auditResult?: AuditResult;
   auditError?: string;
 };
 
@@ -815,7 +815,7 @@ export async function commandResult<T extends { exitCode: number | null; timedOu
     });
     return {
       toolResult: { isError: true, content: [{ type: "text", text: JSON.stringify(envelope, null, 2) }], structuredContent: envelope },
-      auditResult: "error",
+      auditResult: "timed_out",
       auditError: "Command timed out"
     };
   }
@@ -828,7 +828,7 @@ export async function commandResult<T extends { exitCode: number | null; timedOu
       failureKind: ok ? undefined : classifyCommandFailure(`${value.stderr}\n${value.stdout}`),
       ...output
     }),
-    auditResult: ok ? "success" : "error",
+    auditResult: ok ? "success" : "failed",
     auditError: ok ? undefined : value.stderr || `Command exited with code ${value.exitCode}`
   };
 }

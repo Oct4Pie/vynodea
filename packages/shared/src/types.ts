@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ApprovalAction } from "./approvals.js";
+import type { AuditResult } from "./schemas.js";
 
 export type RuntimeProviderName = "docker" | "podman" | "containerd" | "device";
 
@@ -372,7 +373,7 @@ export interface AuditLogEntry {
   tool: string;
   argsHash: string;
   risk: RiskLevel;
-  result: "success" | "error" | "denied";
+  result: AuditResult;
   error?: string;
   approvalId?: string;
 }

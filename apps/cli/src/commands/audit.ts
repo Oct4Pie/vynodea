@@ -10,7 +10,7 @@ export function registerAuditCommand(program: Command): void {
     .description("Show recent tool calls from agents")
     .option("-w, --workspace <workspace>", "Only this workspace")
     .option("--tool <name>", "Only tools whose name contains this")
-    .addOption(new Option("--result <result>", "Only this result").choices(["success", "error", "denied"]))
+    .addOption(new Option("--result <result>", "Only this result").choices(["success", "failed", "timed_out", "error", "denied"]))
     .option("-n, --limit <count>", "How many entries", "20")
     .option("--json", "Print JSON")
     .addHelpText(
@@ -21,7 +21,7 @@ Examples:
   vynodea audit --workspace demo --tool exec
   vynodea audit --result denied -n 50`
     )
-    .action(async (options: { workspace?: string; tool?: string; result?: "success" | "error" | "denied"; limit: string; json?: boolean }) => {
+    .action(async (options: { workspace?: string; tool?: string; result?: "success" | "failed" | "timed_out" | "error" | "denied"; limit: string; json?: boolean }) => {
       const controller = createCliRuntimeController();
       const workspaces = await controller.listWorkspaces();
       const names = new Map(workspaces.map((workspace) => [workspace.id, workspace.name]));

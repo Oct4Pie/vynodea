@@ -53,6 +53,8 @@ export function Audit() {
         >
           <option value="">All results</option>
           <option value="success">Success</option>
+          <option value="failed">Failed</option>
+          <option value="timed_out">Timed out</option>
           <option value="error">Error</option>
           <option value="denied">Denied</option>
         </select>
@@ -79,7 +81,7 @@ export function Audit() {
                 <div key={`${entry.clientId}-${entry.timestamp}`} className="flex items-center justify-between rounded-md border px-3 py-2 text-sm">
                   <div className="flex items-center gap-3 min-w-0">
                     <Badge
-                      variant={entry.result === "success" ? "success" : entry.result === "denied" ? "warning" : entry.result === "error" ? "destructive" : "secondary"}
+                      variant={entry.result === "success" ? "success" : entry.result === "denied" || entry.result === "timed_out" ? "warning" : entry.result === "error" || entry.result === "failed" ? "destructive" : "secondary"}
                       className="shrink-0"
                     >
                       {entry.result}

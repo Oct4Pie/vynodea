@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { AuditLogEntry, RiskLevel } from "@vynodea/shared";
+import { auditResultSchema, type AuditLogEntry, type RiskLevel } from "@vynodea/shared";
 import { z } from "zod";
 
 const riskLevelSchema = z.enum(["safe", "medium", "high", "blocked"]);
@@ -14,7 +14,7 @@ const auditLogEntrySchema = z.object({
   tool: z.string(),
   argsHash: z.string(),
   risk: riskLevelSchema,
-  result: z.enum(["success", "error", "denied"]),
+  result: auditResultSchema,
   error: z.string().optional(),
   approvalId: z.string().optional()
 });

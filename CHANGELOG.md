@@ -26,6 +26,7 @@
 - Capped output reports `truncation`: which end was kept, original and kept sizes, and `savedTo` when the full output was saved. Logs keep their end and everything else its start. `fs_inspect read` past `maxBytes` returns the start of the file instead of failing. Character caps no longer split grapheme clusters.
 - `fs_manage` diffs show only the edit, for tracked and untracked files alike.
 - `exec_manage run` answers about one `docker exec` after its timeout. The command gets SIGTERM, then SIGKILL a second later if it is still running.
+- Audit entries record `failed` for a non-zero exit and `timed_out` for a timeout, apart from `error`.
 - `task_manage create` takes `status`.
 
 ## 0.1.2 (2026-06-12)

@@ -102,7 +102,7 @@ test("exec timeout is a tool error with the partial output", async () => {
 
     const audit = await call("audit_list", { tool: "exec_manage" });
     const [entry] = JSON.parse(audit.content[0].text);
-    assert.equal(entry.result, "error");
+    assert.equal(entry.result, "timed_out");
     assert.equal(entry.error, "Command timed out");
   });
 });
@@ -590,5 +590,21 @@ test("character caps keep grapheme clusters whole", async () => {
 
     const bytes = await call("exec_manage", { action: "run", command: "emoji", maxBytes: 30 });
     assert.equal(bytes.structuredContent.stdout, family);
+  });
+});
+
+test("audit results separate failed commands, timeouts and errors", async () => {
+  await withClient(async ({ call, provider }) => {
+    await createWorkspace(call);
+    provider.execResult = () => ({ exitCode: 3, stdout: "", stderr: "boom", timedOut: false, risk: "safe" });
+    await call("exec_manage", { action: "run", command: "exit 3" });
+    provider.execResult = () => ({ exitCode: null, stdout: "", stderr: "", timedOut: true, risk: "safe" });
+    await call("exec_manage", { action: "run", command: "sleep 30", timeoutMs: 1000 });
+    await call("fs_inspect", { action: "read", path: "missing.txt" });
+
+    const results = async (filter) => JSON.parse((await call("audit_list", filter)).content[0].text).map((entry) => `${entry.tool}:${entry.result}`);
+    assert.deepEqual(await results({ tool: "exec_manage" }), ["exec_manage:timed_out", "exec_manage:failed"]);
+    assert.deepEqual(await results({ result: "failed" }), ["exec_manage:failed"]);
+    assert.deepEqual(await results({ result: "error" }), ["fs_inspect:error"]);
   });
 });

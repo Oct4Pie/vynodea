@@ -5,7 +5,7 @@ import { AuditLogger } from "../../audit/auditLogger.js";
 import { RuntimeController } from "../../runtime/runtimeController.js";
 import { loadConfig } from "../../config.js";
 import { RuntimeScope } from "../../policy/scopes.js";
-import { PolicyDeniedError } from "@vynodea/shared";
+import { PolicyDeniedError, auditResultSchema } from "@vynodea/shared";
 import {
   registerTool,
   json,
@@ -82,7 +82,7 @@ export function registerApprovalTools(
     "List recent audit log entries for tool calls. Use this to inspect what clients did, which tools ran, their risk classification, whether they succeeded, and any approval linkage. Results are bounded by limit to avoid flooding context.",
     {
       limit: z.number().int().min(1).max(500).default(100).describe("Maximum audit entries to return."),
-      result: z.enum(["success", "error", "denied"]).optional(),
+      result: auditResultSchema.optional().describe("failed is a command that exited non-zero, timed_out one that was killed at its timeout, error any other tool failure."),
       risk: z.enum(["safe", "medium", "high", "blocked"]).optional(),
       tool: z.string().optional().describe("Tool name filter, for example browser_manage."),
       workspaceId: z.string().optional()

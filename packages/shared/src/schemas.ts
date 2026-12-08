@@ -9,6 +9,9 @@ export const workspaceNameSchema = z
 
 export const relativePathSchema = z.string().min(1).max(4096);
 
+export const auditResultSchema = z.enum(["success", "failed", "timed_out", "error", "denied"]);
+export type AuditResult = z.infer<typeof auditResultSchema>;
+
 export const workspaceNetworkPolicySchema = z.enum(["offline", "deps", "dev", "open"]);
 export const runtimeProviderNameSchema = z.enum(["docker", "podman", "containerd", "device"]);
 export const deviceAccessModeSchema = z.enum(["sandboxed", "limited", "full"]);

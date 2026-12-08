@@ -8,7 +8,7 @@ import type { RuntimeConfig } from "../config.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { RuntimeError, approvalResponseSchema, completeOnboardingSchema, updateApprovalPolicySchema } from "@vynodea/shared";
+import { RuntimeError, approvalResponseSchema, auditResultSchema, completeOnboardingSchema, updateApprovalPolicySchema } from "@vynodea/shared";
 import { runAsOperator } from "../runtime/actorContext.js";
 import { completeOnboarding, onboardingState, updateApprovalPolicy } from "../policy/approvalSettings.js";
 import {
@@ -158,10 +158,9 @@ const taskQuerySchema = z.object({ status: taskStatusSchema.optional() });
 const taskCreateSchema = z.object({ title: z.string().min(1), description: z.string().optional() });
 const taskUpdateSchema = z.object({ title: z.string().optional(), description: z.string().optional(), status: taskStatusSchema.optional() });
 
-const auditResultEnum = z.enum(["success", "error", "denied"]);
 const auditQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(1000).default(100),
-  result: auditResultEnum.optional(),
+  result: auditResultSchema.optional(),
   tool: z.string().optional(),
   workspaceId: z.string().optional()
 });
