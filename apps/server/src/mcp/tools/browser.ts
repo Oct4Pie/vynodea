@@ -81,7 +81,7 @@ export function registerBrowserTools(
           requireScope("browser:interact");
           return json(await controller.browserClose({ workspaceId: args.workspaceId }));
       }
-      throw new PolicyDeniedError(`Unsupported browser.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported browser_manage action: ${args.action}`);
     },
     (args) => (["open", "navigate", "click", "type", "close"].includes(args.action) ? "medium" : "safe")
   );

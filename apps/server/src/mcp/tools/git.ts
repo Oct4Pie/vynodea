@@ -85,7 +85,7 @@ export function registerGitTools(
           requireScope("git:read");
           return boundedText(controller, await controller.gitShow({ workspaceId: args.workspaceId, ref: required(args.ref, "ref") }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-show", extension: "diff" });
       }
-      throw new PolicyDeniedError(`Unsupported git.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported git_manage action: ${args.action}`);
     },
     (args) => (["restore", "stash_pop", "stash_drop"].includes(args.action) ? "high" : ["checkout", "commit", "stash"].includes(args.action) ? "medium" : "safe")
   );
@@ -191,7 +191,7 @@ export function registerGitTools(
           requireScope("github:pr_draft");
           return json(await controller.deletePullRequestDraft({ draftId: required(args.draftId, "draftId") }));
       }
-      throw new PolicyDeniedError(`Unsupported github.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported github_manage action: ${args.action}`);
     },
     (args) => (args.action === "prepare_workspace" && args.runtimeProvider === "device" && args.deviceAccessMode === "full" ? "high" : ["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "delete_pr_draft"].includes(args.action) ? "medium" : "safe")
   );

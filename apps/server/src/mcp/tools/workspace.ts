@@ -138,7 +138,7 @@ export function registerWorkspaceTools(
           requireScope("workspace:delete");
           return json(await controller.restoreSnapshot({ workspaceId: args.workspaceId, snapshotId: args.snapshotId, approvalId: args.approvalId }));
       }
-      throw new PolicyDeniedError(`Unsupported workspace.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported workspace_manage action: ${args.action}`);
     },
     (args) => (["delete", "restore"].includes(args.action) || (args.action === "create" && args.runtimeProvider === "device" && args.deviceAccessMode === "full") || (args.action === "update_profile" && (args.networkPolicy === "open" || args.runtimeProvider || args.deviceAccessMode === "full")) ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
   );

@@ -53,7 +53,7 @@ export function registerSecretsTools(
           requireScope("secrets:use");
           return commandResult(controller, await controller.useSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), envName: args.envName, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxOutputBytes });
       }
-      throw new PolicyDeniedError(`Unsupported secrets.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported secrets_manage action: ${args.action}`);
     },
     (args) => (args.action === "set" || args.action === "delete" ? "high" : args.action === "use" ? "medium" : "safe")
   );

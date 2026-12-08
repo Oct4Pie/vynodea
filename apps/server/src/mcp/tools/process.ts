@@ -61,7 +61,7 @@ export function registerProcessTools(
           requireScope("exec:long_running");
           return json(await controller.cleanupProcesses({ workspaceId: args.workspaceId, processId: args.processId }));
       }
-      throw new PolicyDeniedError(`Unsupported exec.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported exec_manage action: ${args.action}`);
     },
     (args) => (args.action === "run" || args.action === "start" ? classifyCommandRisk(args.cmd ?? "") : "safe")
   );
@@ -100,7 +100,7 @@ export function registerProcessTools(
           requireScope("service:read");
           return json(await controller.detectDevServer({ workspaceId: args.workspaceId, timeoutMs: args.timeoutMs }));
       }
-      throw new PolicyDeniedError(`Unsupported service.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported service_manage action: ${args.action}`);
     },
     (args) => (["start", "stop", "restart"].includes(args.action) ? "medium" : "safe")
   );
@@ -136,7 +136,7 @@ export function registerProcessTools(
           requireScope("preview:open");
           return json(await controller.closePreview({ workspaceId: args.workspaceId, previewId: args.previewId, port: args.port }));
       }
-      throw new PolicyDeniedError(`Unsupported preview.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported preview_manage action: ${args.action}`);
     },
     (args) => (["open", "close"].includes(args.action) ? "medium" : "safe")
   );

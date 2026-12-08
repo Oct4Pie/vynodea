@@ -68,7 +68,7 @@ export function registerTaskTools(
             taskId: required(args.taskId, "taskId")
           }));
       }
-      throw new PolicyDeniedError(`Unsupported task.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported task_manage action: ${args.action}`);
     },
     (args) => (args.action === "delete" ? "high" : "safe")
   );

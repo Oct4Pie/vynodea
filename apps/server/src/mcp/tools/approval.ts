@@ -44,7 +44,7 @@ export function registerApprovalTools(
           requireScope("approval:respond");
           return json(await controller.respondApproval({ approvalId: required(args.approvalId, "approvalId"), decision: required(args.decision, "decision"), password: required(args.password, "password") }));
       }
-      throw new PolicyDeniedError(`Unsupported approval.manage action: ${String(args.action)}`);
+      throw new PolicyDeniedError(`Unsupported approval_manage action: ${String(args.action)}`);
     },
     (args) => (args.action === "respond" ? "high" : "safe")
   );
@@ -69,7 +69,7 @@ export function registerApprovalTools(
           requireScope("network:write");
           return json(await controller.setNetworkPolicy({ workspaceId: args.workspaceId, policy: required(args.policy, "policy"), approvalId: args.approvalId }));
       }
-      throw new PolicyDeniedError(`Unsupported network.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported network_manage action: ${args.action}`);
     },
     (args) => (args.action === "set_policy" && args.policy === "open" ? "high" : args.action === "set_policy" ? "medium" : "safe")
   );

@@ -99,7 +99,7 @@ export function registerFsTools(
           requireScope("fs:search");
           return boundedText(controller, await controller.search({ workspaceId: args.workspaceId, query: required(args.query, "query"), path: args.path, maxResults: args.maxResults, timeoutMs: args.timeoutMs, includeIgnored: args.includeIgnored, literal: args.literal }), { maxOutputChars: args.maxOutputChars, prefix: "fs-search", extension: "json" });
       }
-      throw new PolicyDeniedError(`Unsupported fs.manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported fs_manage action: ${args.action}`);
     },
     (args) => (args.action === "delete" && args.recursive ? "high" : ["write", "patch", "apply_patch", "replace_lines", "patch_regex", "insert_before", "insert_after", "move", "delete"].includes(args.action) ? "medium" : "safe")
   );
