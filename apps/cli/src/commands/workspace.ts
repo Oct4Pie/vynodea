@@ -167,7 +167,7 @@ Examples:
       `
 Modes mean the same on this machine and in Docker. In Docker a change replaces the container; files and caches stay.
 bypass means full-access with no approval prompts. Only your own deny rules still apply.
-Only you can turn it on, here or in the dashboard; agents can't. It asks for the approval password.
+Only you can turn it on, here or in the dashboard; agents can't. It asks for the approval password if you set one.
 Any other mode turns bypass off.
 
 Examples:

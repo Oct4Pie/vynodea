@@ -284,8 +284,8 @@ async function printLocalDoctor(port: number): Promise<void> {
     withFix(await checkWritable(config.dataDir, "Data directory"), "Set VYNODEA_HOME to a writable directory."),
     portCheck,
     onboarding.completed
-      ? { level: "ok", label: "Approval password", detail: "set" }
-      : { level: "warn", label: "Approval password", detail: "not set", fix: "Run `vynodea onboard`." }
+      ? { level: "ok", label: "Approvals", detail: onboarding.passwordSet ? "set up, with a password" : "set up" }
+      : { level: "warn", label: "Approvals", detail: "not set up", fix: "Run `vynodea onboard`." }
   ];
 
   printHeader("This machine");

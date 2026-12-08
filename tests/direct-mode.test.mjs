@@ -572,6 +572,8 @@ test("the bypass lock blocks every way of turning bypass on", async () => {
   try {
     const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
     await assert.rejects(operator(() => controller.lockBypass({ password: "wrong-password", source: "CLI" })), /Incorrect/);
+    await assert.rejects(operator(() => controller.lockBypass({ source: "CLI" })), /Incorrect/);
+    await assert.rejects(operator(() => controller.enableBypass({ workspaceId: ws.id })), /Incorrect/);
     const lock = await operator(() => controller.lockBypass({ password: PASSWORD, source: "CLI" }));
     assert.match(lock.by, /\(CLI\)$/);
     const message = /Bypass is locked by .*\(CLI\).*vynodea permissions unlock-bypass/s;
@@ -625,6 +627,7 @@ test("settings changed outside Vynodea fall back to the strictest mode", async (
     assert.ok((await auditEntries(config)).some((entry) => entry.tool === "policy_tampered"));
 
     await assert.rejects(operator(() => controller.resealPolicy("wrong-password")), /Incorrect/);
+    await assert.rejects(operator(() => controller.resealPolicy()), /Incorrect/);
     await operator(() => controller.resealPolicy(PASSWORD));
     assert.equal((await operator(() => controller.policyIntegrity())).ok, true);
 
@@ -638,6 +641,53 @@ test("settings changed outside Vynodea fall back to the strictest mode", async (
     assert.equal(settings.policy.enabled, true);
     assert.equal(settings.passwordSet, false);
     assert.equal((await operator(() => controller.policyIntegrity())).ok, false);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("without an approval password, bypass, its lock and reseal ask for none, until approval settings are tampered", async () => {
+  const { config, controller, folder, cleanup } = await setup({ onboard: false });
+  try {
+    completeOnboarding(config, { policy: approvalPolicyPresets.recommended });
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
+    const other = path.join(folder, "..", "other");
+    await fs.mkdir(other);
+    const approvalId = await agent(() => controller.openFolder({ path: other, permissionMode: mode })).then(() => undefined, approvalIdFrom);
+    assert.ok(approvalId);
+
+    await operator(() => controller.lockBypass({ source: "CLI" }));
+    await assert.rejects(operator(() => controller.enableBypass({ workspaceId: ws.id })), /locked/);
+    await assert.rejects(agent(() => controller.unlockBypass({})), /Only the user/);
+    await operator(() => controller.unlockBypass({}));
+    await assert.rejects(agent(() => controller.enableBypass({ workspaceId: ws.id })), /Only the user/);
+    await operator(() => controller.enableBypass({ workspaceId: ws.id }));
+    assert.equal((await operator(() => controller.workspaceAccess(ws.id))).bypass, true);
+
+    const db = new DatabaseSync(config.dbPath);
+    db.prepare("update workspaces set device_access_mode = 'full-access' where id = ?").run(ws.id);
+    db.close();
+    assert.equal((await operator(() => controller.policyIntegrity())).ok, false);
+    await operator(() => controller.resealPolicy());
+    assert.equal((await operator(() => controller.policyIntegrity())).ok, true);
+
+    // A tampered approval file has no password hash, which must not read as "no password, allow everything".
+    const file = config.approvalSecretPath;
+    const stored = JSON.parse(await fs.readFile(file, "utf8"));
+    await fs.writeFile(file, JSON.stringify({ ...stored, policy: { ...stored.policy, enabled: false } }));
+    assert.equal(loadApprovalSettings(config).tampered, true);
+    const tampered = /changed outside Vynodea/;
+    await assert.rejects(operator(() => controller.respondApproval({ approvalId, decision: "approved" })), tampered);
+    await assert.rejects(operator(() => controller.enableBypass({ workspaceId: ws.id })), tampered);
+    await assert.rejects(operator(() => controller.enableRuntimeBypass({})), tampered);
+    await assert.rejects(operator(() => controller.lockBypass({ source: "CLI" })), tampered);
+    await assert.rejects(operator(() => controller.unlockBypass({})), tampered);
+    await assert.rejects(operator(() => controller.resealPolicy()), tampered);
+
+    // Onboarding again is the way out.
+    completeOnboarding(config, { policy: approvalPolicyPresets.recommended });
+    const approved = await operator(() => controller.respondApproval({ approvalId, decision: "approved" }));
+    assert.equal(approved.status, "approved");
   } finally {
     await cleanup();
   }

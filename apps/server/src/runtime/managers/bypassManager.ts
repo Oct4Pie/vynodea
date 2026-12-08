@@ -3,7 +3,7 @@ import { PolicyDeniedError, type BypassGrant, type Workspace } from "@vynodea/sh
 import type { RuntimeController } from "../runtimeController.js";
 import { currentActor } from "../actorContext.js";
 import { AuditLogger } from "../../audit/auditLogger.js";
-import { loadApprovalSettings, verifyApprovalPassword } from "../../policy/approvalSettings.js";
+import { assertApprovalPassword, loadApprovalSettings } from "../../policy/approvalSettings.js";
 import { assertNotRoot, grantActive, runtimeBypassGrant, setRuntimeBypass } from "../../policy/permissions.js";
 import { z } from "zod";
 import os from "node:os";
@@ -27,7 +27,7 @@ export class BypassManager {
     this.audit = new AuditLogger(controller.config.auditLogPath);
   }
 
-  async enable(input: { workspaceId?: string; forMs?: number; password: string }): Promise<Workspace> {
+  async enable(input: { workspaceId?: string; forMs?: number; password?: string }): Promise<Workspace> {
     this.assertUser(input.password);
     await this.assertUnlocked();
     const state = await this.controller.store.read();
@@ -62,7 +62,7 @@ export class BypassManager {
     await this.record("bypass_expired", workspace.id, {});
   }
 
-  async enableRuntime(input: { forMs?: number; password: string }): Promise<BypassGrant> {
+  async enableRuntime(input: { forMs?: number; password?: string }): Promise<BypassGrant> {
     this.assertUser(input.password);
     await this.assertUnlocked();
     const value = grant(input.forMs);
@@ -97,9 +97,9 @@ export class BypassManager {
     return { ok: problems.length === 0, problems };
   }
 
-  async reseal(password: string): Promise<void> {
+  async reseal(password?: string): Promise<void> {
     this.assertOperator();
-    if (!verifyApprovalPassword(this.controller.config, password)) throw new PolicyDeniedError("Incorrect approval password.");
+    assertApprovalPassword(this.controller.config, password);
     await this.controller.permissions.resealRules();
     await this.controller.store.reseal();
     this.reported.clear();
@@ -112,7 +112,7 @@ export class BypassManager {
   }
 
   // Like Claude Code's disableBypassPermissionsMode: while set, nothing can turn bypass on.
-  async lock(input: { password: string; source: string }): Promise<BypassLock> {
+  async lock(input: { password?: string; source: string }): Promise<BypassLock> {
     this.assertUser(input.password);
     const lock = { by: `${os.userInfo().username} (${input.source})`, at: new Date().toISOString() };
     await this.controller.store.setSetting(LOCK_KEY, JSON.stringify(lock));
@@ -120,7 +120,7 @@ export class BypassManager {
     return lock;
   }
 
-  async unlock(input: { password: string }): Promise<void> {
+  async unlock(input: { password?: string }): Promise<void> {
     this.assertUser(input.password);
     if (this.controller.store.policyTampered()) {
       throw new PolicyDeniedError("Settings were changed outside Vynodea. Check them, then run `vynodea permissions reseal` before unlocking.");
@@ -134,7 +134,7 @@ export class BypassManager {
     if (!lock) return;
     const reason = lock.reason ? ` ${lock.reason}` : "";
     const since = lock.at && Date.parse(lock.at) > 0 ? ` since ${lock.at}` : "";
-    throw new PolicyDeniedError(`Bypass is locked by ${lock.by}${since}.${reason} To remove the lock, run \`vynodea permissions unlock-bypass\` (needs the approval password).`);
+    throw new PolicyDeniedError(`Bypass is locked by ${lock.by}${since}.${reason} To remove the lock, run \`vynodea permissions unlock-bypass\` (asks for the approval password if one is set).`);
   }
 
   async keepDefaultDenies(): Promise<boolean> {
@@ -153,13 +153,10 @@ export class BypassManager {
     }
   }
 
-  private assertUser(password: string): void {
+  private assertUser(password: string | undefined): void {
     this.assertOperator();
     assertNotRoot("Bypass");
-    if (!loadApprovalSettings(this.controller.config).passwordSet) {
-      throw new PolicyDeniedError("Set an approval password first with `vynodea onboard`.");
-    }
-    if (!verifyApprovalPassword(this.controller.config, password)) throw new PolicyDeniedError("Incorrect approval password.");
+    assertApprovalPassword(this.controller.config, password);
   }
 
   private async record(tool: string, workspaceId: string | undefined, args: Record<string, string | null>): Promise<void> {

@@ -56,7 +56,7 @@ export function loadApprovalSettings(config: ApprovalSettingsConfig): ApprovalSe
 export function onboardingState(config: ApprovalSettingsConfig): OnboardingState {
   const settings = loadApprovalSettings(config);
   return {
-    completed: Boolean(settings.onboardedAt && settings.passwordSet),
+    completed: Boolean(settings.onboardedAt),
     completedAt: settings.onboardedAt,
     passwordSet: settings.passwordSet,
     policy: settings.policy
@@ -70,19 +70,26 @@ export function verifyApprovalPassword(config: ApprovalSettingsConfig, password:
   return hash ? verifyPasswordHash(password, hash) : false;
 }
 
-export function completeOnboarding(config: ApprovalSettingsConfig, input: { password: string; currentPassword?: string; policy: ApprovalPolicy }): OnboardingState {
-  assertPasswordStrength(input.password);
+// Passes when no password is set, otherwise checks it. Tampered settings lost their hash, so they never pass.
+export function assertApprovalPassword(config: ApprovalSettingsConfig, password: string | undefined): void {
+  const settings = loadApprovalSettings(config);
+  if (settings.tampered) throw new PolicyDeniedError("Approval settings were changed outside Vynodea. Run `vynodea onboard` again first.");
+  if (settings.passwordSet && !(password && verifyApprovalPassword(config, password))) throw new PolicyDeniedError("Incorrect approval password.");
+}
+
+export function completeOnboarding(config: ApprovalSettingsConfig, input: { password?: string; currentPassword?: string; policy: ApprovalPolicy }): OnboardingState {
+  if (input.password) assertPasswordStrength(input.password);
   const stored = readStored(config);
   const envSecret = process.env.VYNODEA_APPROVAL_SECRET;
   if (envSecret) {
-    if (!constantTimeEqual(input.password, envSecret)) throw new PolicyDeniedError("Password must match VYNODEA_APPROVAL_SECRET.");
+    if (!input.password || !constantTimeEqual(input.password, envSecret)) throw new PolicyDeniedError("Password must match VYNODEA_APPROVAL_SECRET.");
   } else if (stored.passwordHash && !(input.currentPassword && verifyPasswordHash(input.currentPassword, stored.passwordHash))) {
     throw new PolicyDeniedError("Current approval password is incorrect.");
   }
   const now = new Date().toISOString();
   writeStored(config, {
     version: 2,
-    passwordHash: envSecret ? stored.passwordHash : hashPassword(input.password),
+    passwordHash: envSecret ? stored.passwordHash : input.password ? hashPassword(input.password) : undefined,
     policy: approvalPolicySchema.parse(input.policy),
     onboardedAt: stored.onboardedAt ?? now,
     updatedAt: now
@@ -90,14 +97,17 @@ export function completeOnboarding(config: ApprovalSettingsConfig, input: { pass
   return onboardingState(config);
 }
 
-export function updateApprovalPolicy(config: ApprovalSettingsConfig, input: { currentPassword: string; newPassword?: string; policy: ApprovalPolicy }): OnboardingState {
-  if (!verifyApprovalPassword(config, input.currentPassword)) throw new PolicyDeniedError("Current approval password is incorrect.");
-  if (input.newPassword && process.env.VYNODEA_APPROVAL_SECRET) throw new PolicyDeniedError("The approval password is set by VYNODEA_APPROVAL_SECRET.");
+export function updateApprovalPolicy(
+  config: ApprovalSettingsConfig,
+  input: { currentPassword?: string; newPassword?: string; removePassword?: boolean; policy: ApprovalPolicy }
+): OnboardingState {
+  assertApprovalPassword(config, input.currentPassword);
+  if ((input.newPassword || input.removePassword) && process.env.VYNODEA_APPROVAL_SECRET) throw new PolicyDeniedError("The approval password is set by VYNODEA_APPROVAL_SECRET.");
   if (input.newPassword) assertPasswordStrength(input.newPassword);
   const stored = readStored(config);
   writeStored(config, {
     ...stored,
-    passwordHash: input.newPassword ? hashPassword(input.newPassword) : stored.passwordHash,
+    passwordHash: input.removePassword ? undefined : input.newPassword ? hashPassword(input.newPassword) : stored.passwordHash,
     policy: approvalPolicySchema.parse(input.policy),
     updatedAt: new Date().toISOString()
   });

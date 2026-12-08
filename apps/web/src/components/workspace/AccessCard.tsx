@@ -12,6 +12,7 @@ import { useToast } from "@/components/ui/toast";
 import { DetailRow } from "@/components/workspace/DetailRow";
 import { ApiError, api, apiJson } from "@/lib/api";
 import type { Workspace, WorkspaceAccess, WorkspaceCheckpoint } from "@/lib/api";
+import { usePasswordSet } from "@/hooks/use-password-set";
 
 const MODES = [
   { value: "read-only", label: "Read-only: commands can't write" },
@@ -215,6 +216,7 @@ export function AccessCard({ ws, access, onChanged }: { ws: Workspace; access: W
 function BypassDialog({ ws, open, onOpenChange, onDone }: { ws: Workspace; open: boolean; onOpenChange: (open: boolean) => void; onDone: () => void }) {
   const { toastError } = useToast();
   const [password, setPassword] = useState("");
+  const passwordSet = usePasswordSet();
   const [duration, setDuration] = useState("");
   const [remote, setRemote] = useState<string | null>(null);
   const [remoteOk, setRemoteOk] = useState(false);
@@ -225,7 +227,7 @@ function BypassDialog({ ws, open, onOpenChange, onDone }: { ws: Workspace; open:
     try {
       await apiJson(api.api.workspaces[":id"].bypass.$post({
         param: { id: ws.id },
-        json: { password, for: duration.trim() || undefined, acknowledgeRemote: remoteOk || undefined }
+        json: { password: password || undefined, for: duration.trim() || undefined, acknowledgeRemote: remoteOk || undefined }
       }));
       setPassword("");
       onOpenChange(false);
@@ -259,14 +261,16 @@ function BypassDialog({ ws, open, onOpenChange, onDone }: { ws: Workspace; open:
             <span className="text-muted-foreground">Turn off after (optional, like 30m or 2h)</span>
             <Input value={duration} onChange={(e) => setDuration(e.target.value)} placeholder="2h" />
           </label>
-          <label className="grid gap-1">
-            <span className="text-muted-foreground">Approval password</span>
-            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </label>
+          {passwordSet && (
+            <label className="grid gap-1">
+              <span className="text-muted-foreground">Approval password</span>
+              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </label>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Cancel</Button>
-          <Button variant="destructive" onClick={() => void submit()} disabled={busy || !password || (remote !== null && !remoteOk)}>
+          <Button variant="destructive" onClick={() => void submit()} disabled={busy || (passwordSet && !password) || (remote !== null && !remoteOk)}>
             {busy ? "Working..." : "Turn on bypass"}
           </Button>
         </DialogFooter>

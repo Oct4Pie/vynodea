@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { EmptyState, PageHeader } from "@/components/shared/Page";
 import { api, apiJson, type Approval, type Workspace } from "@/lib/api";
+import { usePasswordSet } from "@/hooks/use-password-set";
 import { cn } from "@/lib/utils";
 
 type View = "pending" | "history";
@@ -21,6 +22,7 @@ export function Approvals({ workspaces, onChanged }: { workspaces: Workspace[]; 
   const [passwordMissing, setPasswordMissing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const passwordSet = usePasswordSet();
   const { toast, toastError } = useToast();
 
   const load = useCallback(async () => {
@@ -38,7 +40,7 @@ export function Approvals({ workspaces, onChanged }: { workspaces: Workspace[]; 
   }, [load]);
 
   async function respond(item: Approval, decision: "approve" | "deny", allowRoot?: boolean) {
-    if (!password) {
+    if (passwordSet && !password) {
       setPasswordMissing(true);
       passwordRef.current?.focus();
       return;
@@ -46,7 +48,7 @@ export function Approvals({ workspaces, onChanged }: { workspaces: Workspace[]; 
     setBusy(item.id);
     try {
       const route = api.api.approvals[":id"][decision];
-      await apiJson(route.$post({ param: { id: item.id }, json: { password, allowRoot } }));
+      await apiJson(route.$post({ param: { id: item.id }, json: { password: password || undefined, allowRoot } }));
       toast(decision === "approve" ? "Approved. The agent can retry it once." : "Denied.", decision === "approve" ? "success" : "info");
       await load();
       onChanged();
@@ -82,7 +84,7 @@ export function Approvals({ workspaces, onChanged }: { workspaces: Workspace[]; 
         <Skeleton className="h-40 w-full" />
       ) : view === "pending" ? (
         <div className="flex flex-col gap-4">
-          <PasswordField
+          {passwordSet && <PasswordField
             inputRef={passwordRef}
             value={password}
             missing={passwordMissing && !password}
@@ -90,7 +92,7 @@ export function Approvals({ workspaces, onChanged }: { workspaces: Workspace[]; 
               setPassword(value);
               setPasswordMissing(false);
             }}
-          />
+          />}
           {pending.length === 0 ? (
             <EmptyState icon={<ShieldCheck className="size-5" />} title="Nothing waiting for approval.">
               When an agent asks to do something your rules gate, it shows up here. This page checks every few seconds.

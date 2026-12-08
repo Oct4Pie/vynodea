@@ -15,7 +15,7 @@ import {
 import type { RuntimeController } from "../runtimeController.js";
 import { currentActor, noteBypass, noteMatchedRule } from "../actorContext.js";
 import { bypassActive, runtimeBypassGrant } from "../../policy/permissions.js";
-import { loadApprovalSettings, verifyApprovalPassword } from "../../policy/approvalSettings.js";
+import { assertApprovalPassword, loadApprovalSettings } from "../../policy/approvalSettings.js";
 import { id } from "../helpers/sharedHelpers.js";
 
 export interface ApprovalGate {
@@ -64,7 +64,7 @@ export class ApprovalManager {
       const risk = input.risk === "safe" ? "medium" : input.risk;
       const approval = await this.create({ ...input, risk, requestHash, clientId: actor.clientId, sessionId: actor.sessionId }, settings.policy.expiryMinutes);
       const ruleNote = input.rule ? ` Rule: ${input.rule}.` : "";
-      const hint = settings.passwordSet ? "Approve it in the Vynodea dashboard or with `vynodea approvals`." : "Finish onboarding in the Vynodea dashboard to approve it.";
+      const hint = settings.tampered ? "The user must run `vynodea onboard` before it can be approved." : "Approve it in the Vynodea dashboard or with `vynodea approvals`.";
       throw new PolicyDeniedError(`Approval required (${category}). approvalId=${approval.id}.${ruleNote} ${hint} Then retry with the same arguments and approvalId.`);
     }
     await this.consume(input.approvalId, input.action, input.workspaceId, requestHash);
@@ -89,14 +89,14 @@ export class ApprovalManager {
     return approval;
   }
 
-  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; password: string; allowRoot?: boolean }): Promise<Approval> {
+  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; password?: string; allowRoot?: boolean }): Promise<Approval> {
     const actor = currentActor();
     const settings = loadApprovalSettings(this.controller.config);
-    if (actor.kind === "agent" && !settings.policy.agentsMayRespond) {
+    // Agents always need the password, so without one they can never answer.
+    if (actor.kind === "agent" && !(settings.policy.agentsMayRespond && settings.passwordSet)) {
       throw new PolicyDeniedError("Agents cannot respond to approvals on this runtime.");
     }
-    if (!settings.passwordSet) throw new PolicyDeniedError("Set an approval password during onboarding first.");
-    if (!verifyApprovalPassword(this.controller.config, input.password)) throw new PolicyDeniedError("Incorrect approval password.");
+    assertApprovalPassword(this.controller.config, input.password);
     const state = await this.controller.store.read();
     const approval = state.approvals.find((item) => item.id === input.approvalId);
     if (!approval) throw new NotFoundError(`Approval not found: ${input.approvalId}`);

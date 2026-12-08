@@ -90,10 +90,10 @@ const accessUpdateSchema = z.object({
 
 const allowedRootSchema = z.object({ path: z.string().min(1) });
 
-const passwordSchema = z.object({ password: z.string().min(1) });
+const passwordSchema = z.object({ password: z.string().optional() });
 
 const bypassSchema = z.object({
-  password: z.string().min(1),
+  password: z.string().optional(),
   for: z.string().optional(),
   acknowledgeRemote: z.boolean().optional()
 });

@@ -72,7 +72,7 @@ export function ApprovalPolicyForm({ value, onChange, disabled }: { value: Appro
         <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={value.agentsMayRespond} disabled={disabled} onChange={(e) => onChange({ ...value, agentsMayRespond: e.target.checked })} />
         <span>
           Let agents answer approvals over MCP
-          <span className="block text-xs text-muted-foreground">They still need the approval password. Leave off unless you pass the password to an agent on purpose.</span>
+          <span className="block text-xs text-muted-foreground">They still need the approval password, so this does nothing without one. Leave off unless you pass the password to an agent on purpose.</span>
         </span>
       </label>
 

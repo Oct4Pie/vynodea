@@ -396,6 +396,36 @@ test("dashboard onboarding sets the approval password and policy, then approves 
   }
 });
 
+test("dashboard onboarding without a password answers approvals with none, and a password added later is required", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-nopw-test-"));
+  const port = await freePort();
+  const config = configFor(dataDir, port);
+  const controller = new RuntimeController(config, new FakeProvider());
+  const workspace = await controller.createWorkspace({ name: "no-password" });
+  const first = await pendingApproval(controller, workspace.id);
+  const handle = await startSignedDashboard(controller, config, { port });
+  const post = (url, body, method = "POST") => dfetch(`${handle.url}${url}`, { method, headers: { "content-type": "application/json", origin: handle.url }, body: JSON.stringify(body) });
+  try {
+    const done = await post("/api/onboarding", { policy: approvalPolicyPresets.recommended }).then((r) => r.json());
+    assert.equal(done.completed, true);
+    assert.equal(done.passwordSet, false);
+    const approved = await post(`/api/approvals/${first.id}/approve`, {}).then((r) => r.json());
+    assert.equal(approved.status, "approved");
+
+    const added = await post("/api/approvals/policy", { newPassword: "later-password", policy: approvalPolicyPresets.strict }, "PUT").then((r) => r.json());
+    assert.equal(added.passwordSet, true);
+    const second = await pendingApproval(controller, workspace.id);
+    assert.equal((await post(`/api/approvals/${second.id}/deny`, {})).status, 403);
+    assert.equal((await post("/api/approvals/policy", { removePassword: true, policy: approvalPolicyPresets.strict }, "PUT")).status, 403);
+    const removed = await post("/api/approvals/policy", { currentPassword: "later-password", removePassword: true, policy: approvalPolicyPresets.strict }, "PUT").then((r) => r.json());
+    assert.equal(removed.passwordSet, false);
+    assert.equal((await post(`/api/approvals/${second.id}/deny`, {}).then((r) => r.json())).status, "denied");
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("dashboard API requires a CLI-issued session and rejects reused links, bad hosts, and cross-origin writes", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dashboard-session-test-"));
   const port = await freePort();

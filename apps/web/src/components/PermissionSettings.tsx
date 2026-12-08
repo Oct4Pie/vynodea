@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api, apiJson } from "@/lib/api";
 import type { PermissionRule } from "@/lib/api";
+import { usePasswordSet } from "@/hooks/use-password-set";
 
 const effectOrder = { deny: 0, ask: 1, allow: 2 } as const;
 
@@ -21,6 +22,8 @@ export function PermissionSettings() {
   const [effect, setEffect] = useState<"allow" | "ask" | "deny">("ask");
   const [ruleText, setRuleText] = useState("");
   const [password, setPassword] = useState("");
+  const passwordSet = usePasswordSet();
+  const needsPassword = passwordSet && !password;
 
   const load = useCallback(async () => {
     const [r, rs, keep, l] = await Promise.all([
@@ -131,13 +134,13 @@ export function PermissionSettings() {
         <CardContent className="space-y-3 text-sm">
           <p>{lock ? `Locked by ${lock.by}${lock.reason ? `. ${lock.reason}` : ""}` : "Not locked."}</p>
           <div className="flex gap-2">
-            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Approval password" />
+            {passwordSet && <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Approval password" />}
             {lock ? (
-              <Button variant="outline" disabled={!password} onClick={() => void run("Lock removed", () => apiJson(api.api.permissions["bypass-lock"].remove.$post({ json: { password } }))).then(() => setPassword(""))}>Unlock</Button>
+              <Button variant="outline" disabled={needsPassword} onClick={() => void run("Lock removed", () => apiJson(api.api.permissions["bypass-lock"].remove.$post({ json: { password: password || undefined } }))).then(() => setPassword(""))}>Unlock</Button>
             ) : (
-              <Button variant="outline" disabled={!password} onClick={() => void run("Bypass locked", () => apiJson(api.api.permissions["bypass-lock"].$post({ json: { password } }))).then(() => setPassword(""))}>Lock</Button>
+              <Button variant="outline" disabled={needsPassword} onClick={() => void run("Bypass locked", () => apiJson(api.api.permissions["bypass-lock"].$post({ json: { password: password || undefined } }))).then(() => setPassword(""))}>Lock</Button>
             )}
-            <Button variant="outline" disabled={!password} onClick={() => void run("Settings signed again", () => apiJson(api.api.permissions.reseal.$post({ json: { password } }))).then(() => setPassword(""))}>
+            <Button variant="outline" disabled={needsPassword} onClick={() => void run("Settings signed again", () => apiJson(api.api.permissions.reseal.$post({ json: { password: password || undefined } }))).then(() => setPassword(""))}>
               Accept changed settings
             </Button>
           </div>
