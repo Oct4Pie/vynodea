@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import { promisify } from "node:util";
 import path from "node:path";
 import {
   type Service,
@@ -11,7 +13,7 @@ import {
   PolicyDeniedError
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
-import { assertNetworkOn } from "../../policy/permissions.js";
+import { assertNetworkOn, networkOn } from "../../policy/permissions.js";
 import {
   id,
   ensureRuntimeGitExcludes,
@@ -146,7 +148,8 @@ export class ServiceManager {
     }
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
-    assertNetworkOn(workspace, "A preview");
+    if (workspace.runtimeProvider === "device") await this.assertMachinePort(workspace, state, input.port);
+    else assertNetworkOn(workspace, "A preview");
     const running = await this.controller.provider.getWorkspaceStatus(workspace);
     if (running !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
@@ -202,7 +205,7 @@ export class ServiceManager {
       if (!preview) throw new NotFoundError(`Preview not found: ${input.previewId}`);
       port = preview.port;
     }
-    const services = await this.controller.provider.listServices(workspace);
+    const services = await this.servicesFor(workspace, state, port);
     const devService = services.find((service) => service.name === "dev");
     const candidates = (devService?.ports ?? []).filter((item) => item.host && item.hostPort);
     const mapping = port
@@ -236,7 +239,7 @@ export class ServiceManager {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     await this.syncPreviewMappings(state, workspace);
-    const services = await this.controller.provider.listServices(workspace);
+    const services = await this.servicesFor(workspace, state, input.port);
     const matchingService = services.find((service) =>
       service.ports.some((port) => port.containerPort === input.port || port.hostPort === input.port)
     );
@@ -320,6 +323,8 @@ export class ServiceManager {
   }
 
   async syncPreviewMappings(state: RuntimeState, workspace: Workspace, options: { closeUnmapped?: boolean } = {}): Promise<void> {
+    // A machine preview is the port itself on 127.0.0.1, so there is no mapping to refresh.
+    if (workspace.runtimeProvider === "device") return;
     const services = await this.controller.provider.listServices(workspace).catch((): Service[] => []);
     const devService = services.find((service) => service.name === "dev");
     let changed = false;
@@ -351,8 +356,56 @@ export class ServiceManager {
     }
   }
 
+  // Containers publish ports through a port map. On the machine a server listens on 127.0.0.1
+  // directly, so its open previews and the asked-for port (when allowed) are the map.
+  private async servicesFor(workspace: Workspace, state: RuntimeState, port?: number): Promise<Service[]> {
+    const services = await this.controller.provider.listServices(workspace);
+    if (workspace.runtimeProvider !== "device") return services;
+    const ports = state.previews.filter((item) => item.workspaceId === workspace.id && item.status === "open").map((item) => item.port);
+    if (port && !ports.includes(port) && (await this.machinePortAllowed(workspace, state, port))) ports.push(port);
+    return services.map((service) =>
+      service.name === "dev" ? { ...service, ports: ports.map((item) => ({ containerPort: item, host: "127.0.0.1", hostPort: item })) } : service
+    );
+  }
+
+  private async assertMachinePort(workspace: Workspace, state: RuntimeState, port: number): Promise<void> {
+    if (await this.machinePortAllowed(workspace, state, port)) return;
+    if (process.platform !== "darwin") {
+      throw new PolicyDeniedError("A preview of a folder on this machine needs the network on for the workspace.");
+    }
+    throw new PolicyDeniedError(
+      `Port ${port} isn't served by a process this workspace started. Start the dev server with exec_manage action=start, or turn the network on for the workspace.`
+    );
+  }
+
+  // The browser runs outside the sandbox. With the network on, commands can reach any local port
+  // anyway. With it off, only a server this workspace started may be opened, so the browser can't
+  // be used to reach other services on the machine.
+  private async machinePortAllowed(workspace: Workspace, state: RuntimeState, port: number): Promise<boolean> {
+    if (networkOn(workspace)) return true;
+    if (process.platform !== "darwin") return false;
+    const groups = new Set(
+      state.processes
+        .filter((item) => item.workspaceId === workspace.id && item.status === "running")
+        .map((item) => this.controller.runningProcesses.get(item.id)?.child.pid)
+        .filter((pid): pid is number => pid !== undefined)
+    );
+    if (groups.size === 0) return false;
+    const listeners = await run("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-t"]);
+    for (const pid of listeners.split("\n").map((line) => line.trim()).filter(Boolean)) {
+      const group = Number((await run("ps", ["-o", "pgid=", "-p", pid])).trim());
+      if (groups.has(group)) return true;
+    }
+    return false;
+  }
+
   async resolvePreviewUrl(port?: number, timeoutMs?: number, workspaceId?: string): Promise<string> {
     const preview = await this.verifyPreview({ workspaceId, port, timeoutMs });
+    if ((typeof preview.url !== "string" || !preview.url) && port) {
+      const state = await this.controller.store.read();
+      const workspace = this.findWorkspace(state, workspaceId);
+      if (workspace.runtimeProvider === "device") await this.assertMachinePort(workspace, state, port);
+    }
     if (typeof preview.url !== "string" || !preview.url) {
       throw new PolicyDeniedError("No preview URL is available. Open a preview port or detect the dev server first.");
     }
@@ -365,5 +418,15 @@ export class ServiceManager {
     const preview = state.previews.find((item) => item.workspaceId === workspace.id && item.id === previewId && item.status === "open");
     if (!preview) throw new NotFoundError(`Open preview not found: ${previewId}`);
     return preview.url;
+  }
+}
+
+const execFileAsync = promisify(execFile);
+
+async function run(command: string, args: string[]): Promise<string> {
+  try {
+    return (await execFileAsync(command, args, { timeout: 3000 })).stdout;
+  } catch {
+    return "";
   }
 }

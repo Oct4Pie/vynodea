@@ -1,3 +1,4 @@
+import http from "node:http";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
@@ -867,6 +868,11 @@ test("restrictReads limits what sandboxed commands can read", { skip: noSandbox 
     const npm = await run("npm test");
     assert.equal(npm.exitCode, 0, npm.stderr);
     assert.match(npm.stdout, /tests ok/);
+    // Without a package.json of its own, node reads the ones above the folder.
+    await fs.rm(path.join(folder, "package.json"));
+    await fs.writeFile(path.join(folder, "script.js"), "console.log('script ok');\n");
+    const script = await run("node script.js");
+    assert.equal(script.exitCode, 0, script.stderr);
     const blocked = await run(`cat ${outside}/secret.txt`);
     assert.notEqual(blocked.exitCode, 0);
     assert.match(blocked.stderr, /not permitted/);
@@ -889,6 +895,48 @@ test("saved tool output can be read back in an opened folder", async () => {
     const saved = await agent(() => controller.saveToolOutput({ workspaceId: ws.id, content: "full output\n", prefix: "test" }));
     assert.match((await agent(() => controller.readFile({ workspaceId: ws.id, path: saved.path }))).text, /full output/);
   } finally {
+    await cleanup();
+  }
+});
+
+test("with the network off, a machine preview opens only a server the workspace started", { skip: noSandbox }, async () => {
+  const { controller, folder, cleanup } = await setup();
+  const outside = http.createServer((_req, res) => res.end("outside"));
+  await new Promise((resolve) => outside.listen(0, "127.0.0.1", resolve));
+  const outsidePort = outside.address().port;
+  let processId;
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder }));
+    assert.equal(ws.access.network, false);
+    await fs.writeFile(path.join(folder, "server.cjs"), `require("http").createServer((q, s) => s.end("inside")).listen(0, "127.0.0.1", function () { console.log("PORT " + this.address().port); });\n`);
+    const started = await agent(() => controller.startProcess({ workspaceId: ws.id, cmd: "node server.cjs" }));
+    processId = started.id;
+    let port;
+    for (let i = 0; i < 100 && !port; i += 1) {
+      const logs = await controller.process.processLogs({ processId, maxBytes: 1000 }).catch(() => ({ text: "" }));
+      port = Number(/PORT (\d+)/.exec(logs.text)?.[1]) || undefined;
+      if (!port) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(port, "the sandboxed server listens on localhost");
+
+    const preview = await agent(() => controller.verifyPreview({ workspaceId: ws.id, port }));
+    assert.equal(preview.status, "reachable");
+    assert.equal(preview.url, `http://127.0.0.1:${port}`);
+    assert.equal((await agent(() => controller.openPreview({ workspaceId: ws.id, port }))).url, `http://127.0.0.1:${port}`);
+
+    await assert.rejects(agent(() => controller.openPreview({ workspaceId: ws.id, port: outsidePort })), /isn't served by a process this workspace started/);
+    await assert.rejects(agent(() => controller.service.resolvePreviewUrl(outsidePort, 1000, ws.id)), /isn't served by a process this workspace started/);
+
+    // Commands still can't reach other local servers.
+    const reach = await operator(() => controller.exec({ workspaceId: ws.id, cmd: `node -e "require('net').connect(${outsidePort},'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(3))"` }));
+    assert.equal(reach.exitCode, 3);
+
+    // With the network on, any local port can be previewed, as commands can reach it anyway.
+    await operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, network: true }));
+    assert.equal((await agent(() => controller.verifyPreview({ workspaceId: ws.id, port: outsidePort }))).status, "reachable");
+  } finally {
+    if (processId) await operator(() => controller.stopProcess({ processId })).catch(() => undefined);
+    outside.close();
     await cleanup();
   }
 });

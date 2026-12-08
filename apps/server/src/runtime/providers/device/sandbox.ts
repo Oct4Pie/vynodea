@@ -52,7 +52,9 @@ export function macosSeatbeltProfile(policy: SandboxPolicy): string {
   const lines = [
     "(version 1)",
     "(deny default)",
-    policy.restrictReads ? `(allow file-read-metadata)\n(allow file-read* (literal "/") ${subpaths(policy.toolchain)})` : "(allow file-read*)",
+    policy.restrictReads
+      ? `(allow file-read-metadata)\n(allow file-read* (literal "/") ${subpaths(policy.toolchain)} ${parentPackageFiles([...policy.readable, ...policy.writable])})`
+      : "(allow file-read*)",
     "(allow process-exec)",
     "(allow process-fork)",
     "(allow signal (target same-sandbox))",
@@ -74,7 +76,8 @@ export function macosSeatbeltProfile(policy: SandboxPolicy): string {
     policy.denyRead.length ? `(deny file-read* ${regexes(policy.denyRead)})` : "",
     policy.denyWrite.length ? `(deny file-write* ${regexes(policy.denyWrite)})` : "",
     policy.network ? "(allow network-outbound)" : "",
-    policy.network ? '(allow network-bind network-inbound (local ip "localhost:*"))' : "",
+    // A dev server may listen on localhost even with the network off. Outbound stays blocked.
+    '(allow network-bind network-inbound (local ip "localhost:*"))',
     policy.network ? "(allow system-socket)" : ""
   ];
   return lines.filter(Boolean).join("\n");
@@ -106,6 +109,19 @@ export async function toolchainPaths(): Promise<string[]> {
   const candidates = [...SYSTEM_READ_PATHS, path.dirname(path.dirname(node)), ...HOME_TOOL_PATHS.map((item) => path.join(os.homedir(), item))];
   const real = await Promise.all(candidates.map((item) => fs.realpath(item).catch(() => undefined)));
   return [...new Set(real.filter((item) => item !== undefined))];
+}
+
+// Node reads the nearest package.json above a script to tell ESM from CommonJS, and stops with an
+// error when the sandbox refuses one. Those files are the only thing above the folders it may read.
+function parentPackageFiles(dirs: string[]): string {
+  const files = new Set<string>();
+  for (const dir of dirs) {
+    for (let parent = path.dirname(dir); ; parent = path.dirname(parent)) {
+      files.add(path.join(parent, "package.json"));
+      if (parent === path.dirname(parent)) break;
+    }
+  }
+  return [...files].map((file) => `(literal ${quote(file)})`).join(" ");
 }
 
 function quote(value: string): string {

@@ -34,6 +34,8 @@ In every mode rules decide what asks; in bypass only deny rules apply. In `read-
 
 The network setting is on or off (`open` or `offline` in the API), and means the same in both places: in the sandbox or the container's network, nothing matches command text, so `cat go.mod` runs offline. With the network off, the container has only a loopback interface, and installs, previews and sidecar services are refused up front. `full-access` and bypass always have the network; `workspace_inspect access` then reports `network: true` and keeps the setting in `savedNetworkPolicy`.
 
+On macOS a command on this machine can serve on localhost even with the network off, so an agent can run a dev server and look at it with the browser tools. The browser then opens only a port that a process the workspace started (`exec_manage start`) listens on; with the network on, any local port. On Linux the sandbox gives commands their own network when it's off, so previews there need the network on.
+
 On the machine, commands run with `/bin/sh -c`, which reads no profile or rc file; `PATH` is the runtime's own plus `/etc/paths`. The sandbox is `sandbox-exec` on macOS and bubblewrap on Linux. Child processes inherit it, so an agent that starts another agent (say `claude --dangerously-skip-permissions`) stays inside the outer folder's limits. Without a sandbox on the machine, only `full-access` and Docker are available.
 
 In Docker the mount, root filesystem and network are fixed when the container is made, so changing the mode or the network replaces the container. The folder is a bind mount and caches are named volumes, so files and caches stay; running processes stop. Bypass starting or running out does the same at the next command.
