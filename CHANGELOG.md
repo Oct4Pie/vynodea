@@ -5,10 +5,6 @@
 - The approval password is optional and off by default. Onboarding asks whether to use one, `vynodea onboard --preset <name>` works without one, and with none set, approving, bypass, its lock, reseal and approval settings ask for no password. Add, change or remove it later with `vynodea onboard` or in the dashboard settings.
 - Gemini CLI is gone from the dashboard, vynodea.dev and the docs. Antigravity (`agy`) replaces it.
 
-## Unreleased
-
-- Gemini CLI is gone from the dashboard, vynodea.dev and the docs. Antigravity (`agy`) replaces it.
-
 ## 0.2.0 (2026-12-08)
 
 - Docker workspaces take the same modes as workspaces on the machine. `read-only` mounts the folder read-only, `full-access` and bypass get the network and a writable root filesystem, and a mode or network change replaces the container and keeps the files. `vynodea ws create|open` take `--docker`, `--machine` and `--mode`, the dashboard Access card can switch the environment, and `workspace_inspect access` reports `environment`. See [docs/modes.md](docs/modes.md).
