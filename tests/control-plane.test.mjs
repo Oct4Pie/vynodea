@@ -1024,7 +1024,8 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
       env,
       ctx
     );
-    assert.equal(notMcpMethod.status, 415);
+    assert.equal(notMcpMethod.status, 200);
+    assert.equal((await notMcpMethod.json()).error.code, -32601);
 
     const unauthorized = await worker.fetch(mcpPost("?mode=unauthorized"), env, ctx);
     assert.equal(unauthorized.status, 401);

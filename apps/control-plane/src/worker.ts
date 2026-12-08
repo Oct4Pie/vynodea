@@ -236,6 +236,13 @@ async function proxyRuntimeRequest(input: {
     return runtimeJson({ error: "relay_paused" }, 503);
   }
 
+  // Quick tunnels do not carry server-sent events, so the optional GET stream is not offered.
+  if (requestUrl.pathname === runtimePaths.mcp && (method === "GET" || method === "HEAD")) {
+    const headers = securityHeaders();
+    headers.set("allow", "POST, DELETE");
+    return new Response(null, { status: 405, headers });
+  }
+
   let body: Uint8Array<ArrayBuffer> | undefined;
   if (requestUrl.pathname === runtimePaths.mcp && method === "POST") {
     const contentType = request.headers.get("content-type") ?? "";
@@ -246,6 +253,10 @@ async function proxyRuntimeRequest(input: {
     if (!read.ok) return runtimeJson({ error: "runtime_request_too_large" }, 413);
     body = read.bytes;
     const check = validateClientMessage(new TextDecoder().decode(body));
+    if (!check.ok && "unknownMethod" in check) {
+      const { id, method: rpcMethod } = check.unknownMethod;
+      return runtimeJson({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${rpcMethod}` } }, 200);
+    }
     if (!check.ok) return runtimeJson({ error: check.error }, check.status);
   }
 

@@ -88,7 +88,13 @@ export async function readBodyWithLimit(body: ReadableStream<Uint8Array> | null,
   return { ok: true, bytes };
 }
 
-export function validateClientMessage(text: string): { ok: true } | { ok: false; status: 400 | 415; error: string } {
+export type ClientMessageCheck =
+  | { ok: true }
+  | { ok: false; status: 400 | 415; error: string }
+  // A well-formed request for a method the relay does not forward; answered with a JSON-RPC error.
+  | { ok: false; status: 200; error: string; unknownMethod: { id: string | number; method: string } };
+
+export function validateClientMessage(text: string): ClientMessageCheck {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -96,8 +102,10 @@ export function validateClientMessage(text: string): { ok: true } | { ok: false;
     return { ok: false, status: 400, error: "mcp_request_body_must_be_valid_json" };
   }
   if (Array.isArray(value)) return { ok: false, status: 415, error: "mcp_batch_requests_not_supported" };
-  if (JSONRPCRequestSchema.safeParse(value).success) {
-    return ClientRequestSchema.safeParse(value).success ? { ok: true } : { ok: false, status: 415, error: "mcp_method_not_allowed" };
+  const request = JSONRPCRequestSchema.safeParse(value);
+  if (request.success) {
+    if (ClientRequestSchema.safeParse(value).success) return { ok: true };
+    return { ok: false, status: 200, error: "mcp_method_not_allowed", unknownMethod: { id: request.data.id, method: request.data.method } };
   }
   if (JSONRPCNotificationSchema.safeParse(value).success) {
     return ClientNotificationSchema.safeParse(value).success ? { ok: true } : { ok: false, status: 415, error: "mcp_method_not_allowed" };
@@ -106,9 +114,19 @@ export function validateClientMessage(text: string): { ok: true } | { ok: false;
   return { ok: false, status: 415, error: "mcp_endpoint_only_accepts_standard_mcp_client_messages" };
 }
 
+// JSON-RPC errors, including transport errors such as a missing session that carry id: null.
+const jsonRpcErrorSchema = z
+  .object({
+    jsonrpc: z.literal("2.0"),
+    id: z.union([z.string(), z.number(), z.null()]),
+    error: z.object({ code: z.number().int(), message: z.string(), data: z.unknown().optional() }).strict()
+  })
+  .strict();
+
 export function isValidServerMessage(value: unknown): boolean {
   if (Array.isArray(value)) return false;
   if (JSONRPCResponseSchema.safeParse(value).success) return true;
+  if (jsonRpcErrorSchema.safeParse(value).success) return true;
   if (JSONRPCRequestSchema.safeParse(value).success) return ServerRequestSchema.safeParse(value).success;
   if (JSONRPCNotificationSchema.safeParse(value).success) return ServerNotificationSchema.safeParse(value).success;
   return false;

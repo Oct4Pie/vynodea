@@ -39,7 +39,13 @@ test("only MCP client messages are forwarded to runtimes", () => {
   assert.deepEqual(validateClientMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })), { ok: true });
   assert.deepEqual(validateClientMessage(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })), { ok: true });
   assert.deepEqual(validateClientMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} })), { ok: true });
-  assert.equal(validateClientMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "proxy/fetch" })).ok, false);
+  assert.deepEqual(validateClientMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "proxy/fetch" })), {
+    ok: false,
+    status: 200,
+    error: "mcp_method_not_allowed",
+    unknownMethod: { id: 1, method: "proxy/fetch" }
+  });
+  assert.equal(validateClientMessage(JSON.stringify({ jsonrpc: "2.0", method: "notifications/proxy" })).status, 415);
   assert.equal(validateClientMessage(JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "tools/list" }])).ok, false);
   assert.equal(validateClientMessage("not json").ok, false);
 });
@@ -63,6 +69,15 @@ test("runtime responses are filtered to MCP content with safe headers", async ()
   assert.equal(plainError.headers.get("www-authenticate"), `Bearer resource_metadata="${runtime.publicUrl}/.well-known/oauth-protected-resource"`);
   const accepted = await sanitizeRuntimeResponse(new Response(null, { status: 202 }), { publicUrl: runtime.publicUrl });
   assert.equal(accepted.status, 202);
+  const noSession = await sanitizeRuntimeResponse(
+    Response.json({ jsonrpc: "2.0", error: { code: -32000, message: "Bad Request: No valid session ID provided" }, id: null }, { status: 400 }),
+    { publicUrl: runtime.publicUrl }
+  );
+  assert.equal(noSession.status, 400);
+  const extraFields = await sanitizeRuntimeResponse(Response.json({ jsonrpc: "2.0", id: null, error: { code: 1, message: "x" }, html: "<b>" }, { status: 400 }), {
+    publicUrl: runtime.publicUrl
+  });
+  assert.equal(extraFields.status, 502);
 });
 
 test("SSE streams end at the first non-MCP event", async () => {

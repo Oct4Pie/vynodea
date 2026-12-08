@@ -84,7 +84,10 @@ test("Vynodea Remote end to end through the Worker proxy", { timeout: 180_000 },
   assert.equal(unauthenticated.headers.get("set-cookie"), null);
 
   const blockedMethod = await mcpPost(runtimeOrigin("e2e"), { jsonrpc: "2.0", id: 9, method: "evil/relay" });
-  assert.equal(blockedMethod.status, 415);
+  assert.equal(blockedMethod.status, 200);
+  assert.deepEqual((await blockedMethod.json()).error, { code: -32601, message: "Method not found: evil/relay" });
+  const sseStream = await fetch(`${runtimeOrigin("e2e")}/mcp`, { headers: { accept: "text/event-stream" } });
+  assert.equal(sseStream.status, 405);
   const batch = await mcpPost(runtimeOrigin("e2e"), [initializeMessage()]);
   assert.equal(batch.status, 415);
 
