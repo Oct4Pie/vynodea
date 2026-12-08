@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useState } from "react";
-import { History, ShieldAlert } from "lucide-react";
+import { History, ShieldAlert, Trash2 } from "lucide-react";
 import { relativeTime } from "@vynodea/shared";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -82,14 +82,16 @@ export function AccessCard({ ws, access, onChanged }: { ws: Workspace; access: W
   if (!access) return null;
   const device = ws.runtimeProvider === "device";
 
-  async function update(body: { permissionMode?: Exclude<Mode, "bypass">; approvalMode?: Approvals; network?: boolean; restrictReads?: boolean }) {
+  async function update(body: { permissionMode?: Exclude<Mode, "bypass">; approvalMode?: Approvals; network?: boolean; restrictReads?: boolean; readableDirs?: string[]; writableDirs?: string[] }): Promise<boolean> {
     try {
       if (access?.bypass && body.permissionMode) await apiJson(api.api.workspaces[":id"].bypass.$delete({ param: { id: ws.id } }));
       await apiJson(api.api.workspaces[":id"].access.$post({ param: { id: ws.id }, json: body }));
       toast("Saved", "success");
       onChanged();
+      return true;
     } catch (e) {
       toastError(e, "changing access");
+      return false;
     }
   }
 
@@ -178,6 +180,20 @@ export function AccessCard({ ws, access, onChanged }: { ws: Workspace; access: W
           </label>
         )}
 
+        {access.opened && (
+          <div className="space-y-2 pt-2">
+            <p className="font-medium">Extra folders</p>
+            <p className="text-muted-foreground">
+              Agents in this workspace can also read or write these folders.
+              {device ? "" : " In Docker only file tools reach them; commands see just the container."}
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <FolderList label="Can read" dirs={ws.readableDirs ?? []} onChange={(dirs) => update({ readableDirs: dirs })} />
+              <FolderList label="Can write" dirs={ws.writableDirs ?? []} onChange={(dirs) => update({ writableDirs: dirs })} />
+            </div>
+          </div>
+        )}
+
         {ws.folderPath && (
           <div className="space-y-2 pt-2">
             <p className="flex items-center gap-1.5 font-medium"><History className="size-3.5" /> Checkpoints</p>
@@ -210,6 +226,31 @@ export function AccessCard({ ws, access, onChanged }: { ws: Workspace; access: W
         onConfirm={async () => { if (restore) await restoreCheckpoint(restore); }}
       />
     </Card>
+  );
+}
+
+function FolderList({ label, dirs, onChange }: { label: string; dirs: string[]; onChange: (dirs: string[]) => Promise<boolean> }) {
+  const [dir, setDir] = useState("");
+  return (
+    <div className="space-y-2">
+      <p className="text-muted-foreground">{label}</p>
+      {dirs.length === 0 ? <p className="text-muted-foreground">None.</p> : (
+        <ul className="divide-y rounded-md border">
+          {dirs.map((item) => (
+            <li key={item} className="flex items-center justify-between gap-2 px-3 py-1.5">
+              <span className="font-mono text-xs break-all">{item}</span>
+              <Button size="sm" variant="ghost" aria-label={`Remove ${item}`} onClick={() => void onChange(dirs.filter((other) => other !== item))}>
+                <Trash2 className="size-3.5" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex gap-2">
+        <Input value={dir} onChange={(e) => setDir(e.target.value)} placeholder="/Users/you/shared" />
+        <Button variant="outline" disabled={!dir.trim()} onClick={() => void onChange([...dirs, dir.trim()]).then((ok) => { if (ok) setDir(""); })}>Add</Button>
+      </div>
+    </div>
   );
 }
 

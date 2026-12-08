@@ -9,6 +9,7 @@
 - Browser tools work in workspaces on this machine. A preview is the port on 127.0.0.1. On macOS a dev server can listen on localhost with the network off, and the browser then opens only a server the workspace started. With read limits on, `node` can read the `package.json` files above the folder, so scripts in folders without one no longer fail.
 - New Apps page in the dashboard and `vynodea apps` to limit which workspaces each OAuth app can use, or block it. Apps can use every workspace until you change that. See [docs/clients.md](docs/clients.md).
 - Gemini CLI is gone from the dashboard, vynodea.dev and the docs. Antigravity (`agy`) replaces it.
+- The dashboard Access card can add and remove extra readable and writable folders. Workspace pages have a Rules card for rules that apply to that workspace only, and the Settings rule form can add a rule for one workspace.
 
 ## 0.2.0 (2026-12-08)
 

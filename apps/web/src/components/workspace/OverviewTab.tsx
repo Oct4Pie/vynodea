@@ -12,6 +12,7 @@ import { SourceCard } from "@/components/workspace/SourceCard";
 import { api, apiJson } from "@/lib/api";
 import type { Workspace, WorkspaceAccess, WorkspaceAgent, WorkspaceProcess, WorkspaceService } from "@/lib/api";
 import { AccessCard } from "@/components/workspace/AccessCard";
+import { RulesCard } from "@/components/workspace/RulesCard";
 
 interface OverviewTabProps {
   ws: Workspace;
@@ -38,6 +39,7 @@ export function OverviewTab({ ws, access, services, processes, onWorkspaceChange
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <AccessCard ws={ws} access={access} onChanged={onWorkspaceChanged} />
+      <RulesCard ws={ws} />
 
       <Card>
         <CardHeader className="pb-2">
