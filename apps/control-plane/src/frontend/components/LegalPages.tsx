@@ -15,8 +15,10 @@ const lastUpdated = new Date(`${TERMS_VERSION}T00:00:00Z`).toLocaleDateString("e
 });
 
 export function legalPageForPath(pathname: string): LegalPage | undefined {
-  const entry = Object.entries(legalPagePaths).find(([, path]) => path === pathname);
-  return entry?.[0] as LegalPage | undefined;
+  for (const page of Object.keys(legalPagePaths) as LegalPage[]) {
+    if (legalPagePaths[page] === pathname) return page;
+  }
+  return undefined;
 }
 
 export function LegalLinks({ className = "" }: { className?: string }) {
