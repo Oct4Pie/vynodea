@@ -165,7 +165,7 @@ function toolErrorEnvelope(error: unknown, tool: string): JsonObject {
   const message = error instanceof Error ? error.message : String(error);
   const blockedBy =
     message.includes("Approval required") || message.includes("Approval ") ? "vynodea_policy" :
-    message.includes("No workspace is attached to this MCP session") ? "session_state" :
+    message.includes("No workspace is attached to this MCP session") || message.includes("Workspace is not running") ? "session_state" :
     isDockerDaemonUnavailableMessage(message) ? "runtime_os" :
     message.includes("Network policy") || message.includes("Path traversal") || message.includes("Unsafe") || error instanceof PolicyDeniedError ? "vynodea_policy" :
     message.includes("ENOENT") || message.includes("no such file") || message.includes("not found") ? "runtime_os" :
@@ -183,13 +183,18 @@ function toolErrorEnvelope(error: unknown, tool: string): JsonObject {
 }
 
 function nextActionForError(message: string, blockedBy: string): string {
+  if (message.includes("Workspace is not running")) {
+    return "call workspace_manage with action=start, then retry";
+  }
   if (blockedBy === "session_state") {
     return "call workspace_manage with action=attach and a workspace id/name, or pass workspaceId explicitly";
   }
   if (blockedBy === "vynodea_policy") {
     if (message.includes("Approval required")) {
-      const match = message.match(/approvalId: ([a-z0-9-]+)/i);
-      return match ? `request approval or retry command with approvalId: ${match[1]}` : "request approval using approval_request";
+      const match = message.match(/approvalId: ([\w-]+)/i);
+      return match
+        ? `ask the user to approve ${match[1]} in the Vynodea dashboard or with \`vynodea approvals\`, then retry with approvalId: ${match[1]}`
+        : "ask the user to approve the request in the Vynodea dashboard, then retry";
     }
     return "check policy limits or request admin policy exception";
   }

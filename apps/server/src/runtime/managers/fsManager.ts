@@ -129,7 +129,7 @@ export class FSManager {
       if (hasErrorCode(error, "ENOENT")) return undefined;
       throw error;
     });
-    const before = await this.controller.git.gitDiff(workspace);
+    const before = await this.controller.git.gitDiff(workspace, { path: input.path });
     const tmp = `${resolved}.${process.pid}.tmp`;
     try {
       await fs.writeFile(tmp, input.content, "utf8");
@@ -144,7 +144,7 @@ export class FSManager {
       }
       throw error;
     }
-    const after = await this.controller.git.gitDiff(workspace);
+    const after = await this.controller.git.gitDiff(workspace, { path: input.path });
     return diffDelta(before, after);
   }
 

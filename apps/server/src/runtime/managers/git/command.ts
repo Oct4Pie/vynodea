@@ -5,7 +5,8 @@ import {
   type Workspace,
   type RuntimeState,
   NotFoundError,
-  PolicyDeniedError
+  PolicyDeniedError,
+  RuntimeError
 } from "@vynodea/shared";
 import type { RuntimeController } from "../../runtimeController.js";
 import {
@@ -88,7 +89,7 @@ export class GitCommandManager {
     const workspace = await this.workspace(input.workspaceId);
     const args = input.create ? ["checkout", "-b", input.branch] : ["checkout", input.branch];
     const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "Git checkout failed");
+    if (result.exitCode !== 0) throw gitFailure("git checkout", result.stderr || result.stdout);
     return result.stdout || result.stderr;
   }
 
@@ -101,7 +102,7 @@ export class GitCommandManager {
       reject: false,
       env: gitIdentityEnv()
     });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "Git commit failed");
+    if (result.exitCode !== 0) throw gitFailure("git commit", result.stderr || result.stdout);
     return [this.commitPreflightSummary(preflight), result.stdout || result.stderr].filter(Boolean).join("\n\n");
   }
 
@@ -139,9 +140,9 @@ export class GitCommandManager {
     const message = input.message?.trim() || `vynodea stash ${new Date().toISOString()}`;
     const args = ["stash", "push", ...(input.includeUntracked ? ["-u"] : []), "-m", message];
     const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git stash failed");
+    if (result.exitCode !== 0) throw gitFailure("git stash", result.stderr || result.stdout);
     const [stash] = await this.gitStashListForRepo(workspace.repoPath);
-    if (!stash) throw new PolicyDeniedError(result.stdout || "No local changes were available to stash.");
+    if (!stash) throw new RuntimeError(result.stdout || "No local changes were available to stash.", "GIT", 400);
     return { ...stash, stdout: result.stdout };
   }
 
@@ -157,7 +158,7 @@ export class GitCommandManager {
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     const result = await execa("git", ["stash", "show", "--include-untracked", "--patch", "--stat", ref], { cwd: workspace.repoPath, reject: false, maxBuffer: input.maxBytes ?? 1_000_000 });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git stash show failed");
+    if (result.exitCode !== 0) throw gitFailure("git stash show", result.stderr || result.stdout);
     return result.stdout;
   }
 
@@ -167,7 +168,7 @@ export class GitCommandManager {
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     const result = await execa("git", ["stash", "pop", ref], { cwd: workspace.repoPath, reject: false });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git stash pop failed");
+    if (result.exitCode !== 0) throw gitFailure("git stash pop", result.stderr || result.stdout);
     return result.stdout || result.stderr;
   }
 
@@ -177,7 +178,7 @@ export class GitCommandManager {
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     const result = await execa("git", ["stash", "drop", ref], { cwd: workspace.repoPath, reject: false });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git stash drop failed");
+    if (result.exitCode !== 0) throw gitFailure("git stash drop", result.stderr || result.stdout);
     return result.stdout || result.stderr;
   }
 
@@ -185,7 +186,8 @@ export class GitCommandManager {
     const workspace = await this.workspace(input.workspaceId);
     const maxCount = Math.min(Math.max(input.maxCount ?? 10, 1), 100);
     const result = await execa("git", ["log", `--max-count=${maxCount}`, "--format=%H%x1f%s%x1f%an%x1f%cI"], { cwd: workspace.repoPath, reject: false });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || "git log failed");
+    if (result.exitCode !== 0 && /does not have any commits yet/u.test(result.stderr)) return [];
+    if (result.exitCode !== 0) throw gitFailure("git log", result.stderr);
     return result.stdout
       .split("\n")
       .filter(Boolean)
@@ -199,7 +201,7 @@ export class GitCommandManager {
     const workspace = await this.workspace(input.workspaceId);
     assertSafeGitRef(input.ref);
     const result = await execa("git", ["show", "--stat", "--patch", input.ref], { cwd: workspace.repoPath, reject: false, maxBuffer: input.maxBytes ?? 1_000_000 });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git show failed");
+    if (result.exitCode !== 0) throw gitFailure("git show", result.stderr || result.stdout);
     return result.stdout;
   }
 
@@ -216,7 +218,7 @@ export class GitCommandManager {
     const before = await this.gitDiff(workspace);
     const args = input.staged ? ["restore", "--staged", "--", input.path] : ["restore", "--", input.path];
     const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
-    if (result.exitCode !== 0) throw new PolicyDeniedError(result.stderr || result.stdout || "git restore failed");
+    if (result.exitCode !== 0) throw gitFailure("git restore", result.stderr || result.stdout);
     const after = await this.gitDiff(workspace);
     return this.controller.workspaces.diffDelta(before, after);
   }
@@ -336,4 +338,9 @@ export class GitCommandManager {
       return { ref, message };
     });
   }
+}
+
+// Git exit codes are ordinary command failures, not policy decisions, so agents get the right next step.
+function gitFailure(command: string, output: string): RuntimeError {
+  return new RuntimeError(`${command} failed: ${output.trim() || "no output"}`, "GIT", 400);
 }

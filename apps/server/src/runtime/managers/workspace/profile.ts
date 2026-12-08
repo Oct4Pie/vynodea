@@ -413,7 +413,7 @@ export class WorkspaceProfileManager {
     const pathCheck = await this.controller.provider.exec(
       {
         workspaceId: workspace.id,
-        cmd: "printf 'uid='; id -u; printf '\\npnpm='; command -v pnpm || true; printf '\\npnpmVersion='; pnpm --version 2>/dev/null || true; printf '\\nshim='; test -x .runtime/bin/pnpm && echo yes || echo no",
+        cmd: "printf 'uid='; id -u; printf '\\npnpm='; command -v pnpm || true; printf '\\npnpmVersion='; pnpm --version 2>/dev/null || true; printf '\\nshim='; test -x .runtime/bin/pnpm && echo yes || echo no; printf '\\nusesPnpm='; { test -f pnpm-lock.yaml || grep -qs '\"packageManager\": *\"pnpm' package.json; } && echo yes || echo no",
         timeoutMs: 60_000,
         maxOutputBytes: 100_000,
         env: commandEnv(workspace.runtimeEnv)
@@ -425,11 +425,16 @@ export class WorkspaceProfileManager {
     const pnpmPath = output.match(/pnpm=([^\n]+)/)?.[1]?.trim();
     const pnpmVersion = output.match(/pnpmVersion=([^\n]+)/)?.[1]?.trim();
     const shim = output.match(/shim=([^\n]+)/)?.[1]?.trim();
+    const usesPnpm = output.match(/usesPnpm=([^\n]+)/)?.[1]?.trim() === "yes";
     checks.push({
       level: uid && uid !== "0" ? "ok" : "warn",
       label: "Runtime user",
       detail: uid ? `non-root uid ${uid}` : "Could not read container user."
     });
+    if (!usesPnpm) {
+      checks.push({ level: "ok", label: "Package manager", detail: "This workspace does not use pnpm, so the pnpm checks were skipped." });
+      return { workspace: attachedWorkspace, checks, nextActions };
+    }
     checks.push({
       level: pnpmPath && pnpmVersion ? "ok" : "fail",
       label: "pnpm PATH",

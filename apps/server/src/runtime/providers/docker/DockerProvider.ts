@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
+import fs from "node:fs/promises";
 import { execa } from "execa";
 import { RuntimeError, type ExecInput, type ExecResult, type Preview, type RuntimeProviderCapability, type RuntimeOrphanResource, type Service, type SetupCacheEntry, type Workspace, type WorkspaceStatus } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
@@ -86,6 +87,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     const existing = await execa("docker", ["ps", "-a", "--filter", `name=^/${containerName}$`, "--format", "{{.Names}}"], { reject: false });
     if (existing.stdout.trim() === containerName) {
       await execa("docker", ["start", containerName]);
+      await this.assertRepoMountVisible(workspace);
       await this.applyNetworkPolicy(workspace);
       await this.startDependentServices(workspace);
       return;
@@ -94,6 +96,21 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     await this.runDevContainer(workspace, await this.imageForWorkspace(workspace), targetNetwork);
     await this.applyNetworkPolicy(workspace);
     await this.startDependentServices(workspace);
+  }
+
+  // Docker Desktop and similar VMs mount an empty folder when the host path is not shared with the VM.
+  private async assertRepoMountVisible(workspace: Workspace): Promise<void> {
+    const hostEntries = await fs.readdir(workspace.repoPath).catch(() => []);
+    if (hostEntries.length === 0) return;
+    const listed = await execa("docker", ["exec", this.containerName(workspace, "dev"), "ls", "-A", "/workspace/repo"], { reject: false });
+    if (listed.exitCode === 0 && listed.stdout.trim() === "") {
+      await execa("docker", ["rm", "-f", this.containerName(workspace, "dev")], { reject: false });
+      throw new RuntimeError(
+        `Docker mounted ${workspace.repoPath} as an empty folder, so commands cannot see the workspace files. ` +
+          "Share this path with Docker (Docker Desktop: Settings > Resources > File sharing), or set VYNODEA_HOME to a folder under your home directory.",
+        "RUNTIME_OS"
+      );
+    }
   }
 
   async recreateWorkspace(workspace: Workspace): Promise<void> {
@@ -123,6 +140,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
       "sleep",
       "infinity"
     ]);
+    await this.assertRepoMountVisible(workspace);
   }
 
   async stopWorkspace(workspace: Workspace): Promise<void> {
