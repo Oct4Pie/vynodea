@@ -25,7 +25,14 @@ function run(args, options = {}) {
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
-test.after(() => fs.rmSync(home, { recursive: true, force: true }));
+test.after(async () => {
+  // The demo workspace gets a real container and network; remove them so test runs don't use up Docker's address pools.
+  const controller = server.createRuntimeController();
+  for (const workspace of await controller.listWorkspaces().catch(() => [])) {
+    await controller.provider.destroyWorkspace(workspace).catch(() => undefined);
+  }
+  fs.rmSync(home, { recursive: true, force: true });
+});
 
 test("bare vynodea on a fresh home points at onboard and start", () => {
   const result = run([]);
