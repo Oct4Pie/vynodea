@@ -16,6 +16,7 @@ import {
   gitIdentityEnv,
   ensureRuntimeGitExcludes
 } from "../../helpers/sharedHelpers.js";
+import { headBytes } from "../../helpers/text.js";
 
 const RUNTIME_ARTIFACT_PATHS = [".runtime", ".vynodea", ".npm-cache", ".pnpm-home", ".yarn-cache", ".pip-cache", ".uv-cache", ".cargo-home", ".go-cache"];
 
@@ -348,6 +349,5 @@ function gitFailure(command: string, output: string): RuntimeError {
 }
 
 function limitBytes(text: string, maxBytes?: number): string {
-  if (maxBytes === undefined || Buffer.byteLength(text) <= maxBytes) return text;
-  return Buffer.from(text).subarray(0, maxBytes).toString("utf8");
+  return maxBytes === undefined ? text : headBytes(text, maxBytes);
 }

@@ -16,6 +16,7 @@ import { loadApprovalSettings } from "../policy/approvalSettings.js";
 import { runAsAgent } from "../runtime/actorContext.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
 import { isDockerDaemonUnavailableMessage } from "../runtime/providers/docker/DockerProvider.js";
+import { headBytes, headChars } from "../runtime/helpers/text.js";
 import { createSessionRuntimeController, mcpSessionWorkspaceId, type McpSessionState } from "./sessionController.js";
 
 import { registerWorkspaceTools } from "./tools/workspace.js";
@@ -444,11 +445,8 @@ function clipOutput(value: string, limits: OutputLimits): { text: string; sizes?
   if (value.length <= maxChars && (limits.maxBytes === undefined || originalBytes <= limits.maxBytes)) {
     return { text: value };
   }
-  let kept = value.slice(0, maxChars);
-  if (limits.maxBytes !== undefined && Buffer.byteLength(kept) > limits.maxBytes) {
-    // Cutting bytes can split a multi-byte character; drop the replacement char it leaves.
-    kept = Buffer.from(kept).subarray(0, limits.maxBytes).toString("utf8").replace(/\uFFFD$/u, "");
-  }
+  let kept = headChars(value, maxChars);
+  if (limits.maxBytes !== undefined) kept = headBytes(kept, limits.maxBytes);
   return {
     text: kept,
     sizes: {
@@ -642,7 +640,7 @@ export function diffResult(operation: string, pathValue: string, diff: string): 
     ok: true,
     operation,
     path: pathValue,
-    diff: diffTruncated ? `${trimmed.slice(0, 120_000)}\n... diff truncated ...` : trimmed,
+    diff: diffTruncated ? `${headChars(trimmed, 120_000)}\n... diff truncated ...` : trimmed,
     diffTruncated,
     warnings: trimmed ? [] : ["No visible git diff was produced. The file may be ignored, unchanged, or only metadata moved."]
   };

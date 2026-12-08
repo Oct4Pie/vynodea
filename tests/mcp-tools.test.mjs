@@ -370,3 +370,19 @@ test("task_manage uses the attached workspace", async () => {
   });
 });
 
+test("output limits keep surrogate pairs and UTF-8 characters whole", async () => {
+  await withClient(async ({ call, provider }) => {
+    await createWorkspace(call);
+    provider.execResult = () => ({ exitCode: 0, stdout: "\u{1F600}".repeat(100), stderr: "", timedOut: false, risk: "safe" });
+    const chars = await call("exec_manage", { action: "run", cmd: "emoji", maxOutputChars: 91 });
+    assert.ok(chars.structuredContent.stdout.isWellFormed());
+    assert.equal(chars.structuredContent.stdout.length, 90);
+
+    provider.execResult = () => ({ exitCode: 0, stdout: "€".repeat(1000), stderr: "", timedOut: false, risk: "safe" });
+    const bytes = await call("exec_manage", { action: "run", cmd: "euro", maxOutputBytes: 1025 });
+    const kept = bytes.structuredContent.stdout;
+    assert.equal(Buffer.byteLength(kept), 1023);
+    assert.doesNotMatch(kept, /�/);
+  });
+});
+

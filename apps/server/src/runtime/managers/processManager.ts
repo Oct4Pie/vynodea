@@ -25,6 +25,7 @@ import {
   ensurePackageManagerShims,
   normalizePackageManagerCommand
 } from "../helpers/sharedHelpers.js";
+import { decodeTail } from "../helpers/text.js";
 
 export class ProcessManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -143,7 +144,7 @@ export class ProcessManager {
       const bytes = Math.min(stat.size, maxBytes);
       const buffer = Buffer.alloc(bytes);
       await handle.read(buffer, 0, bytes, Math.max(0, stat.size - bytes));
-      return buffer.toString("utf8");
+      return decodeTail(buffer);
     } finally {
       await handle.close();
     }

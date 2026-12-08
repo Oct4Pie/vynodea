@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import { execa } from "execa";
 import { PolicyDeniedError, formatBytes, generateId as id } from "@vynodea/shared";
 import type { Workspace, RuntimeState } from "@vynodea/shared";
+import { decodeTail } from "./text.js";
 
 export const WORKSPACE_SETUP_MAX_BYTES = 64_000;
 export const WORKSPACE_SETUP_TIMEOUT_MS = 900_000;
@@ -85,7 +86,7 @@ export async function readTextTail(filePath: string, maxBytes: number): Promise<
     const buffer = Buffer.alloc(stat.size - start);
     await handle.read(buffer, 0, buffer.length, start);
     const prefix = start > 0 ? `[showing last ${maxBytes} bytes]\n` : "";
-    return `${prefix}${buffer.toString("utf8")}`;
+    return `${prefix}${decodeTail(buffer)}`;
   } finally {
     await handle.close();
   }

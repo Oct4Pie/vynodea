@@ -1102,6 +1102,31 @@ test("browser tools inspect and interact with the current local preview", async 
   }
 });
 
+test("process log tails start on a character boundary", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "utf8-logs" });
+    const processRecord = await controller.startProcess({ workspaceId: workspace.id, cmd: "node -e \"process.stdout.write('\\u20ac'.repeat(1000) + 'end')\"" });
+    await waitForLogs(controller, processRecord.id, /end$/);
+    const tail = await controller.processLogs({ workspaceId: workspace.id, processId: processRecord.id, maxBytes: 1025 });
+    assert.ok(Buffer.byteLength(tail) <= 1025);
+    assert.doesNotMatch(tail, /�/);
+    assert.ok(tail.endsWith("€".repeat(10) + "end"));
+  });
+});
+
+test("git show maxBytes cuts on a character boundary", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "utf8-git" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "euro.txt", content: "€".repeat(1000) });
+    await controller.gitCommit({ workspaceId: workspace.id, message: "euro", includeUntracked: true });
+    for (const maxBytes of [1024, 1025, 1026]) {
+      const shown = await controller.gitShow({ workspaceId: workspace.id, ref: "HEAD", maxBytes });
+      assert.ok(Buffer.byteLength(shown) <= maxBytes);
+      assert.doesNotMatch(shown, /�/);
+    }
+  });
+});
+
 test("file move stat and delete preserve path policy", async () => {
   await withController(
     async (controller) => {
