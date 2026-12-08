@@ -7,7 +7,7 @@ import { GithubIcon, Logo, REPO_URL } from "./shared/Brand";
 import { CopyButton } from "./shared/Copy";
 import { LegalLinks } from "./LegalPages";
 
-const clients = ["Claude", "ChatGPT", "Codex", "Gemini CLI", "Antigravity", "Cursor", "Grok"];
+const clients = ["Claude", "ChatGPT", "Codex", "Antigravity", "Cursor", "Grok"];
 
 const steps: { title: string; body: ReactNode; command?: string }[] = [
   { title: "Install and start Vynodea", body: "Needs Node 22 or newer and Docker.", command: "npm install -g @vynodea/cli\nvynodea start" },

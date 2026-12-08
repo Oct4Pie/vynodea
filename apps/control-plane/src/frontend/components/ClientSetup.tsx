@@ -71,19 +71,6 @@ const guides: ClientGuide[] = [
     ],
   },
   {
-    id: "gemini",
-    name: "Gemini CLI",
-    docs: "https://geminicli.com/docs/tools/mcp-server/",
-    steps: (url) => [
-      <>
-        Add the server:
-        <Command command={`gemini mcp add --transport http ${SERVER_NAME} ${url}`} className="mt-2" />
-      </>,
-      <>Start Gemini CLI and run <code className="font-mono text-[13px]">/mcp auth {SERVER_NAME}</code> to sign in.</>,
-    ],
-    note: <>Sign-in needs a browser on the same machine, so it won&apos;t work over a plain SSH session.</>,
-  },
-  {
     id: "antigravity",
     name: "Antigravity",
     docs: "https://antigravity.google/docs/mcp?tab=cli",

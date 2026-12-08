@@ -279,7 +279,7 @@ function buildClientSetup(clientUrls: ClientUrls): z.infer<typeof clientSetupSch
     { title: "Claude", mode: "stdio", value: stdioConfig },
     { title: "ChatGPT", mode: remoteMcp ? "remote OAuth" : "remote setup", value: remoteMcp ?? "vynodea remote login\nvynodea remote connect" },
     { title: "Cursor", mode: "stdio", value: cursorConfig },
-    { title: "Gemini CLI", mode: "HTTP MCP", value: remoteMcp ?? clientUrls.mcpLocal },
+    { title: "Antigravity", mode: "stdio", value: "agy mcp add vynodea vynodea mcp --stdio" },
     { title: "stdio clients", mode: "command", value: "vynodea mcp --stdio" }
   ];
 }

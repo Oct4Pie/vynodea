@@ -4,7 +4,7 @@ The local dashboard shows a setup card per client with the config filled in. Thi
 
 ## Local stdio
 
-Claude Desktop, Claude Code, Cursor and Gemini CLI can launch the runtime as a child process:
+Claude Desktop, Claude Code, Codex, Cursor and Antigravity can launch the runtime as a child process:
 
 ```json
 {
@@ -17,7 +17,7 @@ Claude Desktop, Claude Code, Cursor and Gemini CLI can launch the runtime as a c
 }
 ```
 
-With the npm package installed globally, the command is `vynodea` with args `["mcp", "--stdio"]`. `vynodea doctor` prints the right one for your install.
+With the npm package installed globally, the command is `vynodea` with args `["mcp", "--stdio"]`. For Antigravity, run `agy mcp add vynodea vynodea mcp --stdio`. `vynodea doctor` prints the right one for your install.
 
 Stdio has no OAuth. The process runs with every scope because you started it yourself.
 

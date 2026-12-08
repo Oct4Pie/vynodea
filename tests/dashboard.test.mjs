@@ -131,7 +131,7 @@ test("dashboard serves static app and local admin endpoints", async () => {
     assert.ok(summary.runtime.clientSetup.some((entry) => entry.title === "Claude" && entry.value.includes("vynodea")));
 
     const status = await dfetch(`${handle.url}/api/status`).then((response) => response.json());
-    assert.ok(status.clientSetup.some((entry) => entry.title === "Gemini CLI" && entry.value.includes("/mcp")));
+    assert.ok(status.clientSetup.some((entry) => entry.title === "Antigravity" && entry.value.includes("mcp --stdio")));
 
     const runtimeImagePresets = await dfetch(`${handle.url}/api/runtime-image-presets`).then((response) => response.json());
     assert.ok(runtimeImagePresets.some((preset) => preset.name === "python312" && preset.image === "python:3.12-bookworm"));
