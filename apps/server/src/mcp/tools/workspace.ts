@@ -11,16 +11,16 @@ import {
   type ToolResult,
   json,
   boundedText,
-  required } from "../toolRegistry.js";
+  required
+} from "../toolRegistry.js";
 
 export function registerWorkspaceTools(
   server: McpServer,
   audit: AuditLogger,
   controller: RuntimeController,
-  requireScope: (scope: RuntimeScope) => void,
-  toolProfile: string
+  requireScope: (scope: RuntimeScope) => void
 ): void {
-  const readActions = ["list", "attached", "status", "profile", "storage", "snapshots", "templates", "setup_log", "maintenance_log", "setup_doctor", "setup_cache_list", "runtime_capabilities", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "runtime_orphans"] as const;
+  const readActions = ["list", "attached", "status", "storage", "snapshots", "templates", "setup_log", "maintenance_log", "setup_doctor", "setup_cache_list", "runtime_capabilities", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "runtime_orphans"] as const;
   const readShape = {
     workspaceId: z.string().optional(),
     maxBytes: z.number().int().min(1).max(1_000_000).optional(),
@@ -36,7 +36,6 @@ export function registerWorkspaceTools(
       case "attached":
         return json(await controller.workspaceAttachmentStatus());
       case "status":
-      case "profile":
         return json(await controller.status(args.workspaceId));
       case "storage":
         return json(await controller.storageStatus({ workspaceId: args.workspaceId }));
@@ -69,7 +68,7 @@ export function registerWorkspaceTools(
     server,
     audit,
     "workspace.inspect",
-    "Read-only workspace information: list, attached, status, profile, storage, snapshots, templates, setup and maintenance logs, setup_doctor, caches, runtime capabilities and presets. Clients that auto-approve read-only tools run this without asking. Use workspace_manage to create, attach, start, stop or change workspaces.",
+    "Read-only workspace information: list, attached, status, storage, snapshots, templates, setup and maintenance logs, setup_doctor, caches, runtime capabilities and presets. Clients that auto-approve read-only tools run this without asking. Use workspace_manage to create, attach, start, stop or change workspaces.",
     { action: z.enum(readActions).describe("Read operation to perform."), ...readShape },
     readWorkspace
   );
@@ -78,16 +77,16 @@ export function registerWorkspaceTools(
     server,
     audit,
     "workspace.manage",
-    "Manage workspace lifecycle and recovery. Use this for creating workspaces, attaching this MCP session to a workspace, checking the session attachment, starting/stopping containers, listing templates, and creating/restoring snapshots. Destructive actions such as delete and restore are high risk and may require approval depending on the runtime approval policy.",
+    "Create, attach, start, stop, recreate, archive, delete, snapshot and restore workspaces, and update a workspace profile. Use workspace_inspect for reads. Delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["list", "attached", "create", "attach", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_log", "setup_doctor", "runtime_capabilities", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "maintenance_log", "setup_cache_list", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
+      action: z.enum(["create", "attach", "update_profile", "start", "stop", "recreate", "runtime_prune_orphans", "archive", "delete", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
       projectName: z.string().min(1).max(80).optional(),
       template: z.string().min(1).max(80).optional(),
       snapshotId: z.string().optional(),
       label: z.string().min(1).max(120).optional(),
-      ...readShape,
+      workspaceId: z.string().optional(),
       runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
       deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
       runtimeImage: z.string().optional(),
@@ -100,23 +99,6 @@ export function registerWorkspaceTools(
     },
     async (args) => {
       switch (args.action) {
-        case "list":
-        case "attached":
-        case "status":
-        case "profile":
-        case "storage":
-        case "snapshots":
-        case "templates":
-        case "setup_log":
-        case "maintenance_log":
-        case "setup_doctor":
-        case "setup_cache_list":
-        case "runtime_capabilities":
-        case "runtime_image_presets":
-        case "setup_package_presets":
-        case "setup_script_templates":
-        case "runtime_orphans":
-          return readWorkspace({ ...args, action: args.action });
         case "create":
           requireScope("workspace:create");
           return json(await controller.createWorkspace({ name: required(args.name, "name"), projectName: args.projectName, template: args.template, runtimeProvider: args.runtimeProvider, deviceAccessMode: args.deviceAccessMode }));
@@ -129,9 +111,6 @@ export function registerWorkspaceTools(
             const update = buildWorkspaceProfileUpdateInput(args);
             return json(hasWorkspaceProfileUpdateFields(update) ? await controller.updateWorkspaceProfile(update) : await controller.status(args.workspaceId));
           }
-        case "source_status":
-          requireScope("github:read");
-          return json(await controller.sourceStatus({ workspaceId: args.workspaceId }));
         case "start":
           requireScope("workspace:start");
           return json(await controller.startWorkspace(args.workspaceId));
@@ -161,223 +140,4 @@ export function registerWorkspaceTools(
     },
     (args) => (["delete", "restore"].includes(args.action) || (args.action === "create" && args.runtimeProvider === "device" && args.deviceAccessMode === "full") || (args.action === "update_profile" && (args.networkPolicy === "open" || args.runtimeProvider || args.deviceAccessMode === "full")) ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
   );
-
-  if (toolProfile !== "compact") {
-    registerTool(server, audit, "workspace.list", "List known workspaces.", {}, async () => {
-      const workspaces = await controller.listWorkspaces();
-      return json(workspaces);
-    });
-
-    registerTool(
-      server,
-      audit,
-      "workspace.create",
-      "Create a new workspace and attach this MCP session to it. Container mode is the default; on-device mode runs commands directly on this machine with the selected device access mode.",
-      {
-        name: z.string().min(1).max(80),
-        projectName: z.string().min(1).max(80).optional(),
-        template: z.string().min(1).max(80).optional(),
-        runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-        deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional()
-      },
-      async (args) => json(await controller.createWorkspace(args)),
-      (args) => args.runtimeProvider === "device" && args.deviceAccessMode === "full" ? "high" : "safe"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.attach",
-      "Attach a workspace by id, name, or slug.",
-      {
-        workspace: z.string().min(1)
-      },
-      async (args) => json(await controller.attachWorkspace(args.workspace))
-    );
-
-    registerTool(server, audit, "workspace.attached", "Return the workspace attached to this MCP session, or detached status.", {}, async () => json(await controller.workspaceAttachmentStatus()));
-
-    registerTool(
-      server,
-      audit,
-      "workspace.status",
-      "Inspect workspace runtime status. Pass workspaceId or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.status(args.workspaceId))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.storage",
-      "Return workspace repo storage usage, snapshot usage, and quota status.",
-      {
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.storageStatus(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.start",
-      "Start a workspace container. Pass workspaceId or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.startWorkspace(args.workspaceId)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.stop",
-      "Stop a workspace container. Pass workspaceId or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.stopWorkspace(args.workspaceId)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.recreate",
-      "Recreate a dev container from the workspace image/cache. Pass workspaceId or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.recreateWorkspace({ workspaceId: args.workspaceId })),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.setup_log",
-      "Return the latest workspace setup log.",
-      {
-        workspaceId: z.string().optional(),
-        maxBytes: z.number().int().min(1).max(1_000_000).optional(),
-        maxOutputChars: z.number().int().min(1).optional()
-      },
-      async (args) => boundedText(controller, (await controller.workspaceSetupLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-setup-log", extension: "log" })
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.setup_cache_list",
-      "List Docker setup cache images known to this runtime, including stale and orphaned images.",
-      {},
-      async () => json(await controller.listWorkspaceSetupCaches())
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.profile",
-      "Inspect or update a workspace runtime profile: runtime provider, on-device access mode, image, network policy, runtime env, setup package presets, and setup secret names. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional(),
-        runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-        deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
-        runtimeImage: z.string().optional(),
-        runtimeEnv: z.record(z.string(), z.string()).optional(),
-        networkPolicy: z.enum(["offline", "deps", "dev", "open"]).optional(),
-        setupPackagePresets: z.array(z.string()).optional(),
-        setupPackages: z.array(z.string()).optional(),
-        setupSecretNames: z.array(z.string()).optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => {
-        const update = buildWorkspaceProfileUpdateInput(args);
-        if (!hasWorkspaceProfileUpdateFields(update)) {
-          return json(await controller.status(args.workspaceId));
-        }
-        return json(await controller.updateWorkspaceProfile(update));
-      },
-      (args) => {
-        const update = buildWorkspaceProfileUpdateInput(args);
-        if (update.networkPolicy === "open" || update.runtimeProvider || update.deviceAccessMode === "full") return "high";
-        return hasWorkspaceProfileUpdateFields(update) ? "medium" : "safe";
-      }
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.archive",
-      "Archive a workspace without deleting files. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.archiveWorkspace(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.delete",
-      "Delete a workspace, including runtime files. May require approval depending on the runtime approval policy.",
-      {
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.deleteWorkspace(args)),
-      () => "high"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.snapshots",
-      "List snapshots for a workspace. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional()
-      },
-      async (args) => json(await controller.snapshots(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.snapshot",
-      "Create a filesystem snapshot for a workspace. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional(),
-        label: z.string().min(1).max(120).optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.createSnapshot(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "workspace.restore",
-      "Restore a workspace from a snapshot. Defaults to the latest snapshot and may require approval depending on the runtime approval policy.",
-      {
-        workspaceId: z.string().optional(),
-        snapshotId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.restoreSnapshot(args)),
-      () => "high"
-    );
-
-    registerTool(server, audit, "template.list", "List available workspace templates.", {}, async () => json(await controller.listTemplates()));
-  }
 }

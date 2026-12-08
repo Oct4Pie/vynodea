@@ -7,7 +7,7 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { z } from "zod";
 import { MissingArgumentError, NotFoundError, PolicyDeniedError, RuntimeError, type JsonObject, type JsonValue, type RiskLevel } from "@vynodea/shared";
-import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
+import { AuditLogger } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
@@ -76,21 +76,20 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     mcpSessionState: session
   });
   const audit = new AuditLogger(config.auditLogPath);
-  const toolProfile = (process.env.VYNODEA_TOOL_PROFILE ?? "compact").toLowerCase();
   const requireScope = (scope: RuntimeScope): void => {
     if (!hasScope(auth.scopes, scope)) {
       throw new PolicyDeniedError(`Tool action requires scope: ${scope}`);
     }
   };
 
-  registerWorkspaceTools(server, audit, scopedController, requireScope, toolProfile);
-  registerFsTools(server, audit, scopedController, requireScope, toolProfile);
-  registerGitTools(server, audit, scopedController, requireScope, toolProfile);
-  registerProcessTools(server, audit, scopedController, requireScope, toolProfile);
-  registerSecretsTools(server, audit, scopedController, requireScope, toolProfile);
-  registerBrowserTools(server, audit, scopedController, requireScope, toolProfile);
-  registerTaskTools(server, audit, scopedController, requireScope, toolProfile);
-  registerApprovalTools(server, audit, scopedController, config, requireScope, toolProfile);
+  registerWorkspaceTools(server, audit, scopedController, requireScope);
+  registerFsTools(server, audit, scopedController, requireScope);
+  registerGitTools(server, audit, scopedController, requireScope);
+  registerProcessTools(server, audit, scopedController, requireScope);
+  registerSecretsTools(server, audit, scopedController, requireScope);
+  registerBrowserTools(server, audit, scopedController, requireScope);
+  registerTaskTools(server, audit, scopedController, requireScope);
+  registerApprovalTools(server, audit, scopedController, config, requireScope);
 
   return server;
 }
@@ -102,7 +101,7 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
   description: string,
   inputSchema: TSchema,
   handler: (args: z.infer<z.ZodObject<TSchema>>) => Promise<ToolResult | RegisteredToolResult>,
-  risk: (args: z.infer<z.ZodObject<TSchema>>) => RiskLevel = () => riskForTool(name)
+  risk: (args: z.infer<z.ZodObject<TSchema>>) => RiskLevel = () => "safe"
 ): void {
   const context = serverContexts.get(server);
   const logger = context?.logger;
@@ -227,7 +226,7 @@ function classifyToolError(error: unknown, message: string, tool: string, args: 
       code: "WORKSPACE_NOT_FOUND",
       blockedBy: "not_found",
       retryable: false,
-      nextAction: "call workspace_manage with action=list to find a valid workspace id, then attach it or pass it as workspaceId"
+      nextAction: "call workspace_inspect with action=list to find a valid workspace id, then attach it or pass it as workspaceId"
     };
   }
   if (message.startsWith("No browser session is open") || message.startsWith("Browser session belongs to a different workspace")) {
@@ -313,67 +312,13 @@ function titleForTool(name: string): string {
   return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
 }
 
-const READ_ONLY_TOOLS = new Set<string>([
-  "workspace.inspect",
-  "fs.inspect",
-  "git.inspect",
-  "exec.inspect",
-  "audit.list",
-  "runtime.status",
-  "workspace.list",
-  "workspace.attached",
-  "workspace.status",
-  "workspace.storage",
-  "workspace.snapshots",
-  "workspace.setup_log",
-  "workspace.setup_cache_list",
-  "template.list",
-  "fs.tree",
-  "fs.read",
-  "fs.attach",
-  "fs.stat",
-  "fs.search",
-  "exec.list",
-  "exec.logs",
-  "service.list",
-  "service.logs",
-  "devserver.detect",
-  "network.status",
-  "preview.list",
-  "port.status",
-  "preview.verify",
-  "browser.snapshot",
-  "browser.console",
-  "browser.network",
-  "secrets.list",
-  "git.status",
-  "git.diff",
-  "git.branch",
-  "approval.status",
-  "approval.list",
-  "task.list"
-]);
+const READ_ONLY_TOOLS = new Set<string>(["workspace.inspect", "fs.inspect", "git.inspect", "exec.inspect", "audit.list", "runtime.status"]);
 
-// Can lose data: overwrites or deletes files, discards git work, removes workspaces, secrets or containers.
-const DESTRUCTIVE_TOOLS = new Set<string>([
-  "workspace.manage",
-  "fs.manage",
-  "git.manage",
-  "workspace.recreate",
-  "workspace.delete",
-  "workspace.restore",
-  "fs.write",
-  "fs.move",
-  "fs.patch",
-  "fs.apply_patch",
-  "fs.delete",
-  "git.restore",
-  "secrets.delete",
-  "task.delete"
-]);
+// Can lose data: overwrites or deletes files, discards git work, removes workspaces or tasks.
+const DESTRUCTIVE_TOOLS = new Set<string>(["workspace.manage", "fs.manage", "git.manage", "github.manage", "task.manage"]);
 
 // Runs arbitrary commands, which can reach the network and change anything in the workspace.
-const COMMAND_TOOLS = new Set<string>(["exec.manage", "exec.run", "exec.start", "secrets.manage", "secrets.use"]);
+const COMMAND_TOOLS = new Set<string>(["exec.manage", "secrets.manage"]);
 
 function annotationsForTool(name: string): ToolAnnotations {
   const title = titleForTool(name);
@@ -409,14 +354,6 @@ function outputSchemaForTool(name: string): z.ZodObject<z.ZodRawShape> | undefin
       stdout: z.string().optional(),
       stderr: z.string().optional()
     });
-  const mutationOutput = outputObject({
-      ok: z.boolean().optional(),
-      operation: z.string().optional(),
-      path: z.string().optional(),
-      diff: z.string().optional(),
-      diffTruncated: z.boolean().optional(),
-      warnings: z.array(z.string()).optional()
-    });
   const textOutput = outputObject({
       text: z.string().optional(),
       result: jsonValueSchema.optional()
@@ -445,13 +382,12 @@ function outputSchemaForTool(name: string): z.ZodObject<z.ZodRawShape> | undefin
       result: jsonValueSchema.optional()
     });
 
-  if (name === "exec.manage" || name.startsWith("exec.") || name === "secrets.use") return commandOutput;
-  if (name.startsWith("fs.write") || name.startsWith("fs.patch") || name.startsWith("fs.move") || name.startsWith("fs.delete") || name === "git.restore") return mutationOutput;
-  if (name === "workspace.manage" || name.startsWith("workspace.") || name === "template.list") return workspaceOutput;
-  if (name === "preview.manage" || name.startsWith("preview.") || name === "port.status" || name === "service.manage" || name.startsWith("service.") || name === "devserver.detect") return previewOutput;
-  if (name === "browser.manage" || name.startsWith("browser.") || name === "fs.attach") return browserOutput;
-  if (name === "fs.manage" || name.startsWith("fs.") || name === "git.manage" || name.startsWith("git.") || name === "approval.manage" || name.startsWith("approval.") || name === "network.manage" || name.startsWith("network.") || name === "secrets.manage" || name.startsWith("secrets.") || name === "audit.list" || name === "runtime.status") return textOutput;
-  return undefined;
+  if (name.startsWith("exec.")) return commandOutput;
+  if (name.startsWith("workspace.")) return workspaceOutput;
+  if (name === "preview.manage" || name === "service.manage") return previewOutput;
+  if (name === "browser.manage") return browserOutput;
+  if (name === "task.manage" || name === "github.manage") return undefined;
+  return textOutput;
 }
 
 function ensureStructuredContent(result: ToolResult): ToolResult {
@@ -625,7 +561,6 @@ export function runtimeStatus(config: ReturnType<typeof loadConfig>): ToolResult
     persistence: "sqlite",
     tmpExecution: canExecutePath("/tmp") ? "enabled" : "noexec",
     tmpExecutionHint: canExecutePath("/tmp") ? undefined : "/tmp appears to be mounted noexec. Use workspace-local scripts or direct node/corepack invocation.",
-    toolProfile: process.env.VYNODEA_TOOL_PROFILE ?? "compact",
     containerHardening: describeContainerHardening({ strictContainers: config.strictContainers }),
     rootlessDockerRequired: config.requireRootlessDocker
   });

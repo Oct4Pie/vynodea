@@ -20,8 +20,7 @@ export function registerProcessTools(
   server: McpServer,
   audit: AuditLogger,
   controller: RuntimeController,
-  requireScope: (scope: RuntimeScope) => void,
-  toolProfile: string
+  requireScope: (scope: RuntimeScope) => void
 ): void {
   const readShape = {
     workspaceId: z.string().optional(),
@@ -52,13 +51,16 @@ export function registerProcessTools(
     server,
     audit,
     "exec.manage",
-    "Run commands or manage tracked long-running processes inside the workspace container. Use run for bounded commands like tests and builds; use start/logs/stop for dev servers. Commands are policy-checked, timed, audited, and high-risk commands require approval.",
+    "Run commands or manage tracked long-running processes inside the workspace container. Use run for bounded commands like tests and builds, start and stop for dev servers, and exec_inspect to list processes or read their logs. Commands are policy-checked, timed, audited, and high-risk commands require approval.",
     {
-      action: z.enum(["run", "start", "list", "logs", "stop", "cleanup"]).describe("Command/process operation to perform."),
+      action: z.enum(["run", "start", "stop", "cleanup"]).describe("Command/process operation to perform."),
       cmd: z.string().optional().describe("Shell command to run inside the workspace service container."),
       cwd: z.string().default(".").describe("Workspace-relative working directory."),
       timeoutMs: z.number().int().min(1000).max(300_000).optional(),
-      ...readShape,
+      workspaceId: readShape.workspaceId,
+      processId: readShape.processId,
+      maxOutputBytes: readShape.maxOutputBytes,
+      maxOutputChars: readShape.maxOutputChars,
       service: z.string().optional(),
       approvalId: z.string().optional()
     },
@@ -70,9 +72,6 @@ export function registerProcessTools(
         case "start":
           requireScope("exec:long_running");
           return json(await controller.startProcess({ workspaceId: args.workspaceId, cmd: required(args.cmd, "cmd"), cwd: args.cwd, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
-        case "list":
-        case "logs":
-          return readProcesses({ ...args, action: args.action });
         case "stop":
           requireScope("exec:long_running");
           return json(await controller.stopProcess({ workspaceId: args.workspaceId, processId: required(args.processId, "processId") }));
@@ -159,232 +158,4 @@ export function registerProcessTools(
     },
     (args) => (["open", "close"].includes(args.action) ? "medium" : "safe")
   );
-
-  if (toolProfile !== "compact") {
-    registerTool(
-      server,
-      audit,
-      "exec.run",
-      "Run a bounded command in a workspace container. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        cmd: z.string().min(1),
-        cwd: z.string().default("."),
-        timeoutMs: z.number().int().min(1000).max(300_000).default(120_000),
-        maxOutputBytes: z.number().int().min(1024).optional(),
-        maxOutputChars: z.number().int().min(1).optional(),
-        workspaceId: z.string().optional(),
-        service: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => commandResult(controller, await controller.exec(args), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxOutputBytes }),
-      (args) => classifyCommandRisk(args.cmd)
-    );
-
-    registerTool(
-      server,
-      audit,
-      "exec.start",
-      "Start a long-running command in a workspace container and write logs to the workspace runtime log directory. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        cmd: z.string().min(1),
-        cwd: z.string().default("."),
-        maxOutputBytes: z.number().int().min(1024).optional(),
-        workspaceId: z.string().optional(),
-        service: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.startProcess(args)),
-      (args) => classifyCommandRisk(args.cmd)
-    );
-
-    registerTool(
-      server,
-      audit,
-      "exec.list",
-      "List tracked long-running processes. Pass workspaceId explicitly or attach this MCP session first; set all to include every workspace.",
-      {
-        workspaceId: z.string().optional(),
-        all: z.boolean().default(false)
-      },
-      async (args) => json(await controller.listProcesses(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "exec.logs",
-      "Read logs for a tracked long-running process.",
-      {
-        processId: z.string().min(1),
-        workspaceId: z.string().optional(),
-        maxBytes: z.number().int().min(1).max(1_000_000).default(100_000)
-      },
-      async (args) => text(await controller.processLogs(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "exec.stop",
-      "Stop a tracked long-running process.",
-      {
-        processId: z.string().min(1),
-        workspaceId: z.string().optional()
-      },
-      async (args) => json(await controller.stopProcess(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "exec.cleanup",
-      "Reconcile and clean up tracked long-running processes for a workspace or a specific process id. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        workspaceId: z.string().optional(),
-        processId: z.string().min(1).optional()
-      },
-      async (args) => json(await controller.cleanupProcesses(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "service.list",
-      "List services in a workspace. Pass workspaceId explicitly or attach this MCP session first.",
-      { workspaceId: z.string().optional() },
-      async (args) => json(await controller.listServices(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "service.logs",
-      "Read logs for a workspace service.",
-      {
-        workspaceId: z.string().optional(),
-        service: z.string().default("dev"),
-        tail: z.number().int().min(1).max(5000).default(200)
-      },
-      async (args) => text((await controller.serviceLogs(args)) || "No logs available for this service yet.")
-    );
-
-    registerTool(
-      server,
-      audit,
-      "service.start",
-      "Start a workspace service.",
-      {
-        workspaceId: z.string().optional(),
-        service: z.string().default("dev")
-      },
-      async (args) => json(await controller.startService(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "service.stop",
-      "Stop a workspace service.",
-      {
-        workspaceId: z.string().optional(),
-        service: z.string().default("dev")
-      },
-      async (args) => json(await controller.stopService(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "service.restart",
-      "Restart a workspace service.",
-      {
-        workspaceId: z.string().optional(),
-        service: z.string().default("dev")
-      },
-      async (args) => json(await controller.restartService(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "devserver.detect",
-      "Detect the likely active dev server, framework, mapped port, and reachable host URL.",
-      {
-        workspaceId: z.string().optional(),
-        timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
-      },
-      async (args) => json(await controller.detectDevServer(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "preview.list",
-      "List previews for a workspace. Pass workspaceId explicitly or attach this MCP session first.",
-      { workspaceId: z.string().optional() },
-      async (args) => json(await controller.listPreviews(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "port.status",
-      "Inspect the current runtime view of a container or host port, including preview and reachability details.",
-      {
-        workspaceId: z.string().optional(),
-        port: z.number().int().min(1).max(65535),
-        timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
-      },
-      async (args) => json(await controller.portStatus(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "preview.verify",
-      "Verify the current host URL and reachability for a workspace preview, by previewId or container port, using live service port mappings.",
-      {
-        workspaceId: z.string().optional(),
-        previewId: z.string().optional(),
-        port: z.number().int().min(1).max(65535).optional(),
-        timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
-      },
-      async (args) => json(await controller.verifyPreview(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "preview.open",
-      "Open a local preview URL for a published workspace port.",
-      {
-        workspaceId: z.string().optional(),
-        port: z.number().int().min(1).max(65535),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.openPreview(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "preview.close",
-      "Close preview tracking for a preview id or workspace port.",
-      {
-        workspaceId: z.string().optional(),
-        previewId: z.string().optional(),
-        port: z.number().int().min(1).max(65535).optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.closePreview(args)),
-      () => "medium"
-    );
-
-  }
 }

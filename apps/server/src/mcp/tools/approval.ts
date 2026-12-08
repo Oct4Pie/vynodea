@@ -18,8 +18,7 @@ export function registerApprovalTools(
   audit: AuditLogger,
   controller: RuntimeController,
   config: ReturnType<typeof loadConfig>,
-  requireScope: (scope: RuntimeScope) => void,
-  toolProfile: string
+  requireScope: (scope: RuntimeScope) => void
 ): void {
   registerTool(
     server,
@@ -100,54 +99,4 @@ export function registerApprovalTools(
     {},
     async () => runtimeStatus(config)
   );
-
-  if (toolProfile !== "compact") {
-    registerTool(server, audit, "approval.list", "List approval requests.", {}, async () => json(await controller.listApprovals()));
-
-    registerTool(
-      server,
-      audit,
-      "approval.status",
-      "Return the status of an approval request.",
-      { approvalId: z.string().min(1) },
-      async (args) => json(await controller.approvalStatus(args.approvalId))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "approval.respond",
-      "Approve or deny a pending approval. Only allowed if the user enabled agent responses, and requires the approval password.",
-      {
-        approvalId: z.string().min(1),
-        decision: z.enum(["approved", "denied"]),
-        password: z.string().min(1)
-      },
-      async (args) => json(await controller.respondApproval(args)),
-      () => "high"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "network.status",
-      "Return a workspace network policy and runtime status. Pass workspaceId explicitly or attach this MCP session first.",
-      { workspaceId: z.string().optional() },
-      async (args) => json(await controller.networkStatus(args.workspaceId))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "network.set_policy",
-      "Set a workspace network policy. Pass workspaceId explicitly or attach this MCP session first. The open policy is high risk and may require approval depending on the runtime approval policy.",
-      {
-        workspaceId: z.string().optional(),
-        policy: z.enum(["offline", "deps", "dev", "open"]),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.setNetworkPolicy(args)),
-      (args) => (args.policy === "open" ? "high" : "medium")
-    );
-  }
 }

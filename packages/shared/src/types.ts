@@ -232,7 +232,7 @@ export interface ManagedProcess {
   lifecycleNote?: string;
   runtimeOwned?: boolean;
   stopToolCall?: { tool: "exec_manage"; arguments: { action: "stop"; processId: string } };
-  logsToolCall?: { tool: "exec_manage"; arguments: { action: "logs"; processId: string } };
+  logsToolCall?: { tool: "exec_inspect"; arguments: { action: "logs"; processId: string } };
 }
 
 export interface Service {

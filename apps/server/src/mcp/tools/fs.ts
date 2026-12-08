@@ -9,7 +9,6 @@ import {
   registerTool,
   type ToolResult,
   json,
-  text,
   boundedText,
   attachedFileResult,
   diffResult,
@@ -21,8 +20,7 @@ export function registerFsTools(
   server: McpServer,
   audit: AuditLogger,
   controller: RuntimeController,
-  requireScope: (scope: RuntimeScope) => void,
-  toolProfile: string
+  requireScope: (scope: RuntimeScope) => void
 ): void {
   const readShape = {
     workspaceId: z.string().optional(),
@@ -74,10 +72,14 @@ export function registerFsTools(
     server,
     audit,
     "fs.manage",
-    "Read, search, attach, and edit files in a workspace. Pass workspaceId explicitly or attach this MCP session first. All paths are workspace-relative and are checked against traversal and symlink escapes. Prefer search/tree before reading many files; write/patch/apply_patch/replace_lines/patch_regex/insert_before/insert_after/move/delete return bounded diffs when they change files.",
+    "Write, patch, move and delete files in a workspace. Use fs_inspect to read, search, tree, stat or attach files. Pass workspaceId explicitly or attach this MCP session first. All paths are workspace-relative and are checked against traversal and symlink escapes. Every action returns a bounded diff of what changed.",
     {
-      action: z.enum(["tree", "read", "attach", "write", "patch", "apply_patch", "replace_lines", "patch_regex", "insert_before", "insert_after", "move", "delete", "stat", "search"]).describe("Filesystem operation to perform."),
-      ...readShape,
+      action: z.enum(["write", "patch", "apply_patch", "replace_lines", "patch_regex", "insert_before", "insert_after", "move", "delete"]).describe("Filesystem operation to perform."),
+      workspaceId: readShape.workspaceId,
+      path: readShape.path,
+      startLine: readShape.startLine,
+      endLine: readShape.endLine,
+      literal: readShape.literal,
       from: z.string().optional(),
       to: z.string().optional(),
       content: z.string().optional(),
@@ -92,12 +94,6 @@ export function registerFsTools(
     },
     async (args) => {
       switch (args.action) {
-        case "tree":
-        case "read":
-        case "attach":
-        case "stat":
-        case "search":
-          return readFs({ ...args, action: args.action });
         case "write":
           requireScope("fs:write");
           return json(diffResult("fs.write", required(args.path, "path"), await controller.writeFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), content: args.content ?? "" })));
@@ -128,156 +124,6 @@ export function registerFsTools(
       }
       throw new PolicyDeniedError(`Unsupported fs_manage action: ${args.action}`);
     },
-    (args) => (args.action === "delete" && args.recursive ? "high" : ["write", "patch", "apply_patch", "replace_lines", "patch_regex", "insert_before", "insert_after", "move", "delete"].includes(args.action) ? "medium" : "safe")
+    (args) => (args.action === "delete" && args.recursive ? "high" : "medium")
   );
-
-  if (toolProfile !== "compact") {
-    registerTool(
-      server,
-      audit,
-      "fs.tree",
-      "List files under a workspace. Pass workspaceId explicitly or attach this MCP session first. Paths are workspace-relative.",
-      {
-        path: z.string().optional(),
-        maxEntries: z.number().int().min(1).max(1000).default(200),
-        workspaceId: z.string().optional(),
-        includeIgnored: z.boolean().default(false)
-      },
-      async (args) => text((await controller.tree(args)).join("\n"))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "fs.read",
-      "Read a text file from a workspace. Pass workspaceId explicitly or attach this MCP session first. Path must be workspace-relative.",
-      {
-        path: z.string().min(1),
-        maxBytes: z.number().int().min(1).optional(),
-        startLine: z.number().int().min(1).optional(),
-        endLine: z.number().int().min(1).optional(),
-        maxOutputChars: z.number().int().min(1).optional(),
-        workspaceId: z.string().optional()
-      },
-      async (args) => boundedText(controller, await controller.readFile(args), { maxOutputChars: args.maxOutputChars, prefix: "fs-read" })
-    );
-
-    registerTool(
-      server,
-      audit,
-      "fs.attach",
-      "Attach a workspace file as content. Images and audio are returned inline when supported; other files are returned as embedded resources.",
-      {
-        path: z.string().min(1),
-        maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000),
-        workspaceId: z.string().optional()
-      },
-      async (args) => attachedFileResult(await controller.attachFile(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "fs.write",
-      "Atomically write a text file in a workspace and return the resulting diff. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        path: z.string().min(1),
-        content: z.string(),
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(diffResult("fs.write", args.path, await controller.writeFile(args))),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "fs.patch",
-      "Replace oldText with newText in a workspace file and return the resulting diff.",
-      {
-        path: z.string().min(1),
-        oldText: z.string().min(1),
-        newText: z.string(),
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(diffResult("fs.patch", args.path, await controller.patchFile(args))),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "fs.apply_patch",
-      "Apply a unified diff patch inside a workspace and return the resulting diff. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        patch: z.string().min(1),
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(diffResult("fs.apply_patch", "unified diff", await controller.applyPatch(args))),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "fs.move",
-      "Move or rename a workspace file or directory and return the resulting diff.",
-      {
-        from: z.string().min(1),
-        to: z.string().min(1),
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(diffResult("fs.move", `${args.from} -> ${args.to}`, await controller.moveFile(args))),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "fs.delete",
-      "Delete a workspace file. Recursive directory delete is high risk and may require approval depending on the runtime approval policy.",
-      {
-        path: z.string().min(1),
-        recursive: z.boolean().default(false),
-        workspaceId: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(diffResult("fs.delete", args.path, await controller.deleteFile(args))),
-      (args) => (args.recursive ? "high" : "medium")
-    );
-
-    registerTool(
-      server,
-      audit,
-      "fs.stat",
-      "Return metadata for a workspace path.",
-      {
-        path: z.string().min(1),
-        workspaceId: z.string().optional()
-      },
-      async (args) => json(await controller.statFile(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "fs.search",
-      "Search text in a workspace with ripgrep. Pass workspaceId explicitly or attach this MCP session first.",
-      {
-        query: z.string().min(1),
-        path: z.string().optional(),
-        maxResults: z.number().int().min(1).max(1000).default(100),
-        timeoutMs: z.number().int().min(100).max(60_000).default(10_000),
-        includeIgnored: z.boolean().default(false),
-        literal: z.boolean().default(true),
-        maxOutputChars: z.number().int().min(1).optional(),
-        workspaceId: z.string().optional()
-      },
-      async (args) => boundedText(controller, await controller.search(args), { maxOutputChars: args.maxOutputChars, prefix: "fs-search", extension: "json" })
-    );
-  }
 }

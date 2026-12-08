@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { AuditLogEntry, RiskLevel, ToolName } from "@vynodea/shared";
+import type { AuditLogEntry, RiskLevel } from "@vynodea/shared";
 import { z } from "zod";
 
 const riskLevelSchema = z.enum(["safe", "medium", "high", "blocked"]);
@@ -80,10 +80,4 @@ function hasErrorCode(error: unknown, code: string): boolean {
 export function hashArgs(args: unknown): string {
   const json = JSON.stringify(args ?? {});
   return `sha256:${crypto.createHash("sha256").update(json).digest("hex")}`;
-}
-
-export function riskForTool(tool: ToolName): RiskLevel {
-  if (tool.startsWith("exec.")) return "medium";
-  if (tool === "fs.write" || tool === "fs.patch" || tool === "fs.apply_patch") return "medium";
-  return "safe";
 }

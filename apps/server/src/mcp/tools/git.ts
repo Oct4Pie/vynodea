@@ -19,11 +19,10 @@ export function registerGitTools(
   server: McpServer,
   audit: AuditLogger,
   controller: RuntimeController,
-  requireScope: (scope: RuntimeScope) => void,
-  toolProfile: string
+  requireScope: (scope: RuntimeScope) => void
 ): void {
   const readShape = {
-    path: z.string().optional().describe("Optional workspace-relative path for diff or required path for restore."),
+    path: z.string().optional().describe("Optional workspace-relative path for diff."),
     ref: z.string().optional(),
     workspaceId: z.string().optional(),
     maxCount: z.number().int().min(1).max(100).optional(),
@@ -67,9 +66,9 @@ export function registerGitTools(
     server,
     audit,
     "git.manage",
-    "Inspect and make local git changes inside a workspace. Pass workspaceId explicitly or attach this MCP session first. Use status/diff/branch for read-only context and commit for local commits. Restore is destructive and high risk; push and remote-changing operations are intentionally not exposed here.",
+    "Make local git changes inside a workspace: checkout, commit, restore and stashes. Use git_inspect for status, diff and history. Pass workspaceId explicitly or attach this MCP session first. Restore, stash_pop and stash_drop are high risk; push and remote-changing operations are intentionally not exposed here.",
     {
-      action: z.enum(["status", "diff", "branch", "checkout", "commit", "restore", "stash", "stash_list", "stash_show", "stash_pop", "stash_drop", "log", "show"]).describe("Git operation to perform."),
+      action: z.enum(["checkout", "commit", "restore", "stash", "stash_pop", "stash_drop"]).describe("Git operation to perform."),
       branch: z.string().optional().describe("Local branch name for checkout."),
       create: z.boolean().default(false),
       message: z.string().optional(),
@@ -77,19 +76,13 @@ export function registerGitTools(
       staged: z.boolean().default(false),
       includeUntracked: z.boolean().default(false),
       forceRuntimeArtifacts: z.boolean().default(false),
-      ...readShape,
+      path: z.string().optional().describe("Workspace-relative path to restore."),
+      ref: z.string().optional().describe("Stash ref for stash_pop and stash_drop."),
+      workspaceId: z.string().optional(),
       approvalId: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
-        case "status":
-        case "diff":
-        case "branch":
-        case "log":
-        case "show":
-        case "stash_list":
-        case "stash_show":
-          return readGit({ ...args, action: args.action });
         case "checkout":
           requireScope("git:write");
           return text(await controller.gitCheckout({ workspaceId: args.workspaceId, branch: required(args.branch, "branch"), create: args.create }));
@@ -111,7 +104,7 @@ export function registerGitTools(
       }
       throw new PolicyDeniedError(`Unsupported git_manage action: ${args.action}`);
     },
-    (args) => (["restore", "stash_pop", "stash_drop"].includes(args.action) ? "high" : ["checkout", "commit", "stash"].includes(args.action) ? "medium" : "safe")
+    (args) => (["restore", "stash_pop", "stash_drop"].includes(args.action) ? "high" : "medium")
   );
 
   registerTool(
@@ -219,82 +212,4 @@ export function registerGitTools(
     },
     (args) => (args.action === "prepare_workspace" && args.runtimeProvider === "device" && args.deviceAccessMode === "full" ? "high" : ["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "delete_pr_draft"].includes(args.action) ? "medium" : "safe")
   );
-
-  if (toolProfile !== "compact") {
-    registerTool(
-      server,
-      audit,
-      "git.status",
-      "Return git status for a workspace. Pass workspaceId explicitly or attach this MCP session first.",
-      { workspaceId: z.string().optional() },
-      async (args) => text(await controller.gitStatus({ workspaceId: args.workspaceId }))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "git.diff",
-      "Return git diff for a workspace. Pass workspaceId explicitly or attach this MCP session first. Optional path limits the diff to one workspace-relative file or directory.",
-      {
-        workspaceId: z.string().optional(),
-        path: z.string().optional(),
-        maxOutputChars: z.number().int().min(1).optional()
-      },
-      async (args) => boundedText(controller, await controller.gitDiff(args.workspaceId ? await controller.status(args.workspaceId) : undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, prefix: "git-diff", extension: "diff" })
-    );
-
-    registerTool(
-      server,
-      audit,
-      "git.branch",
-      "Return the current branch and local branch list for a workspace. Pass workspaceId explicitly or attach this MCP session first.",
-      { workspaceId: z.string().optional() },
-      async (args) => json(await controller.gitBranch({ workspaceId: args.workspaceId }))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "git.checkout",
-      "Checkout an existing branch, or create and checkout a new local branch.",
-      {
-        workspaceId: z.string().optional(),
-        branch: z.string().min(1).max(200),
-        create: z.boolean().default(false),
-        approvalId: z.string().optional()
-      },
-      async (args) => text(await controller.gitCheckout(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "git.commit",
-      "Create a local git commit for workspace changes.",
-      {
-        workspaceId: z.string().optional(),
-        message: z.string().min(1).max(500),
-        paths: z.array(z.string().min(1)).max(100).optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => text(await controller.gitCommit(args)),
-      () => "medium"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "git.restore",
-      "Restore a workspace path from git. This is high risk because it discards changes.",
-      {
-        workspaceId: z.string().optional(),
-        path: z.string().min(1),
-        staged: z.boolean().default(false),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(diffResult("git.restore", args.path, await controller.gitRestore(args))),
-      () => "high"
-    );
-  }
 }

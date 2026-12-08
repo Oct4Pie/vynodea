@@ -16,8 +16,7 @@ export function registerSecretsTools(
   server: McpServer,
   audit: AuditLogger,
   controller: RuntimeController,
-  requireScope: (scope: RuntimeScope) => void,
-  toolProfile: string
+  requireScope: (scope: RuntimeScope) => void
 ): void {
   registerTool(
     server,
@@ -57,67 +56,4 @@ export function registerSecretsTools(
     },
     (args) => (args.action === "set" || args.action === "delete" ? "high" : args.action === "use" ? "medium" : "safe")
   );
-
-  if (toolProfile !== "compact") {
-    registerTool(
-      server,
-      audit,
-      "secrets.list",
-      "List secret names available to a workspace. Pass workspaceId explicitly or attach this MCP session first. Secret values are never returned.",
-      {
-        workspaceId: z.string().optional()
-      },
-      async (args) => json(await controller.listSecrets(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "secrets.set",
-      "Create or update a workspace secret. This is high risk and never returns the raw value.",
-      {
-        workspaceId: z.string().optional(),
-        name: z.string().min(1).max(64),
-        value: z.string().max(100_000),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.setSecret(args)),
-      () => "high"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "secrets.delete",
-      "Delete a workspace secret by name. Secret values are never returned.",
-      {
-        workspaceId: z.string().optional(),
-        name: z.string().min(1).max(64),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.deleteSecret(args)),
-      () => "high"
-    );
-
-    registerTool(
-      server,
-      audit,
-      "secrets.use",
-      "Run a command with a named workspace secret injected as an environment variable. Secret values are never returned.",
-      {
-        workspaceId: z.string().optional(),
-        name: z.string().min(1).max(64),
-        envName: z.string().min(1).max(64).optional(),
-        cmd: z.string().min(1),
-        cwd: z.string().optional(),
-        timeoutMs: z.number().int().min(1).max(3_600_000).default(120_000),
-        maxOutputBytes: z.number().int().min(1).optional(),
-        maxOutputChars: z.number().int().min(1).optional(),
-        service: z.string().optional(),
-        approvalId: z.string().optional()
-      },
-      async (args) => commandResult(controller, await controller.useSecret(args), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxOutputBytes }),
-      () => "medium"
-    );
-  }
 }

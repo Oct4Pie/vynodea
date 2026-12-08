@@ -15,8 +15,7 @@ export function registerTaskTools(
   server: McpServer,
   audit: AuditLogger,
   controller: RuntimeController,
-  requireScope: (scope: RuntimeScope) => void,
-  toolProfile: string
+  requireScope: (scope: RuntimeScope) => void
 ): void {
   registerTool(
     server,
@@ -72,72 +71,4 @@ export function registerTaskTools(
     },
     (args) => (args.action === "delete" ? "high" : "safe")
   );
-
-  if (toolProfile !== "compact") {
-    registerTool(
-      server,
-      audit,
-      "task.create",
-      "Create a new task in a workspace.",
-      {
-        workspaceId: z.string().min(1),
-        title: z.string().min(1).max(500),
-        description: z.string().max(5000).optional()
-      },
-      async (args) => json(await controller.taskCreate(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "task.list",
-      "List tasks in a workspace. Optionally filter by status.",
-      {
-        workspaceId: z.string().min(1),
-        status: z.enum(["todo", "in_progress", "done"]).optional()
-      },
-      async (args) => json(await controller.taskList(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "task.update",
-      "Update a task title, description, or status.",
-      {
-        workspaceId: z.string().min(1),
-        taskId: z.string().min(1),
-        title: z.string().min(1).max(500).optional(),
-        description: z.string().max(5000).optional(),
-        status: z.enum(["todo", "in_progress", "done"]).optional()
-      },
-      async (args) => json(await controller.taskUpdate(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "task.complete",
-      "Mark a task as done.",
-      {
-        workspaceId: z.string().min(1),
-        taskId: z.string().min(1)
-      },
-      async (args) => json(await controller.taskComplete(args))
-    );
-
-    registerTool(
-      server,
-      audit,
-      "task.delete",
-      "Delete a task from a workspace.",
-      {
-        workspaceId: z.string().min(1),
-        taskId: z.string().min(1),
-        approvalId: z.string().optional()
-      },
-      async (args) => json(await controller.taskDelete(args)),
-      () => "high"
-    );
-  }
 }

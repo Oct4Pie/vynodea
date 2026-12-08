@@ -189,7 +189,7 @@ export class BrowserSessionManager {
       await page.getByText(input.text, { exact: false }).first().click({ timeout });
       return this.state();
     }
-    throw new PolicyDeniedError("browser.click requires selector or text.");
+    throw new PolicyDeniedError("browser_manage click requires selector or text.");
   }
 
   async type(input: BrowserTypeInput): Promise<BrowserSessionState> {

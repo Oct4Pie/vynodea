@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createMcpServer } from "../apps/server/dist/mcp/toolRegistry.js";
 import { buildWorkspaceProfileUpdateInput } from "../apps/server/dist/runtime/workspaceProfileUpdate.js";
 import { setupPackagePresetMap } from "../apps/server/dist/runtime/setupPackages.js";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
@@ -85,49 +84,6 @@ function configFor(dataDir) {
     oauthBootstrapSecret: undefined
   };
 }
-
-test("MCP compact and full tool profiles", async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-mcp-test-"));
-  const config = configFor(dataDir);
-  const controller = new RuntimeController(config, new FakeProvider());
-
-  // Retrieve McpServer class dynamically from an instance to avoid direct imports
-  const tempServer = createMcpServer(controller);
-  const McpServerClass = tempServer.constructor;
-  const originalRegisterTool = McpServerClass.prototype.registerTool;
-
-  try {
-    process.env.VYNODEA_TOOL_PROFILE = "compact";
-    const compactTools = [];
-    McpServerClass.prototype.registerTool = function(name, extra, handler) {
-      compactTools.push(name);
-      return originalRegisterTool.call(this, name, extra, handler);
-    };
-
-    createMcpServer(controller);
-
-    process.env.VYNODEA_TOOL_PROFILE = "full";
-    const fullTools = [];
-    McpServerClass.prototype.registerTool = function(name, extra, handler) {
-      fullTools.push(name);
-      return originalRegisterTool.call(this, name, extra, handler);
-    };
-
-    createMcpServer(controller);
-
-    assert.ok(compactTools.length > 0, "Should register compact tools");
-    assert.ok(fullTools.length > compactTools.length, "Full profile should register more tools than compact profile");
-
-    // E.g. browser.click or browser.type is full-only
-    assert.ok(!compactTools.includes("browser_click"), "Compact tools should not contain advanced browser interactions");
-    assert.ok(fullTools.includes("browser_click"), "Full tools should contain advanced browser interactions");
-
-  } finally {
-    McpServerClass.prototype.registerTool = originalRegisterTool;
-    delete process.env.VYNODEA_TOOL_PROFILE;
-    await fs.rm(dataDir, { recursive: true, force: true });
-  }
-});
 
 test("GitHub status owns installed repository sync capability", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-github-status-test-"));

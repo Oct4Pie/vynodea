@@ -124,7 +124,7 @@ test("git diff maxBytes bounds text and structured output", async () => {
   await withClient(async ({ call }) => {
     const repoPath = await createWorkspace(call);
     await call("fs_manage", { action: "write", path: "big.txt", content: "line of text\n".repeat(100) });
-    const result = await call("git_manage", { action: "diff", maxBytes: 400 });
+    const result = await call("git_inspect", { action: "diff", maxBytes: 400 });
     const structured = result.structuredContent;
     assert.equal(structured.truncated, true);
     assert.ok(Buffer.byteLength(structured.text) <= 400);
@@ -280,8 +280,8 @@ test("default profile annotations", async () => {
       browser_manage: local,
       network_manage: local,
       approval_manage: local,
-      task_manage: local,
-      github_manage: [false, false, true]
+      task_manage: destructive,
+      github_manage: [false, true, true]
     });
   });
 });
@@ -305,6 +305,8 @@ test("inspect tools serve reads and reject writes", async () => {
 
     const write = await call("fs_inspect", { action: "write", path: "notes.txt", content: "x" });
     assert.equal(write.isError, true);
+    const managedRead = await call("fs_manage", { action: "read", path: "notes.txt" });
+    assert.equal(managedRead.isError, true);
   });
 });
 
@@ -327,11 +329,9 @@ test("default scopes allow file deletes and git branches, stash pop needs approv
   );
 });
 
-test("full profile preview_verify accepts previewId", async () => {
+test("preview_manage verify accepts previewId", async () => {
   const app = http.createServer((req, res) => res.end("ok"));
   await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
-  const previous = process.env.VYNODEA_TOOL_PROFILE;
-  process.env.VYNODEA_TOOL_PROFILE = "full";
   try {
     await withClient(async ({ call, provider }) => {
       await createWorkspace(call);
@@ -339,15 +339,13 @@ test("full profile preview_verify accepts previewId", async () => {
         { containerPort: 3000, host: "127.0.0.1", hostPort: app.address().port },
         { containerPort: 5173, host: "127.0.0.1", hostPort: 1 }
       ];
-      const opened = await call("preview_open", { port: 3000 });
-      const verified = await call("preview_verify", { previewId: opened.structuredContent.id });
+      const opened = await call("preview_manage", { action: "open", port: 3000 });
+      const verified = await call("preview_manage", { action: "verify", previewId: opened.structuredContent.id });
       assert.ok(!verified.isError, verified.content[0].text);
       assert.equal(verified.structuredContent.port, 3000);
       assert.equal(verified.structuredContent.status, "reachable");
     });
   } finally {
-    if (previous === undefined) delete process.env.VYNODEA_TOOL_PROFILE;
-    else process.env.VYNODEA_TOOL_PROFILE = previous;
     app.close();
   }
 });
