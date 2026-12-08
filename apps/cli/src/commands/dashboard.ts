@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import { loadConfig } from "@vynodea/server";
 import { startDashboardForCli, parseRequiredPortOption, hiddenOption } from "../shared.js";
-import { printPair, printNote, gray, print, brightCyan, style } from "../terminal.js";
+import { printPair, printNote, gray } from "../terminal.js";
 
 export function registerDashboardCommands(program: Command): void {
   program
@@ -43,24 +43,5 @@ Examples:
         process.once("SIGINT", shutdown);
         process.once("SIGTERM", shutdown);
       });
-    });
-
-  program
-    .command("advanced")
-    .description("List commands kept for scripts and power users")
-    .action(() => {
-      const rows: Array<[string, string]> = [
-        ["vynodea runtime ...", "Containers, services, setup scripts, exec, logs"],
-        ["vynodea git stash ...", "Stashes inside a workspace"],
-        ["vynodea workspace ...", "Old JSON-output workspace commands (snapshots, restore, storage)"],
-        ["vynodea github ...", "GitHub repo sources, PR drafts, publishing"],
-        ["vynodea secrets ...", "Workspace secrets"],
-        ["vynodea template list", "Workspace templates"],
-        ["vynodea mcp --stdio", "Run the MCP server over stdio"]
-      ];
-      const width = Math.max(...rows.map(([command]) => command.length));
-      for (const [command, what] of rows) print(`  ${style(command.padEnd(width), brightCyan)}  ${what}`);
-      print("");
-      printNote("Each one takes --help. Most of this is easier in `vynodea dashboard --open`.");
     });
 }

@@ -11,7 +11,7 @@ import { registerRuntimeCommands } from "./commands/runtime.js";
 import { registerSecretsCommands } from "./commands/secrets.js";
 import { printHome } from "./commands/status.js";
 import { registerTaskCommands } from "./commands/tasks.js";
-import { registerWorkspaceCommands, registerWorkspacesCommand } from "./commands/workspace.js";
+import { registerTemplateCommands, registerWorkspacesCommand } from "./commands/workspace.js";
 import { CliError, cliVersion } from "./shared.js";
 import { bold, brightRed, colorEnabled, reset } from "./terminal.js";
 
@@ -55,13 +55,13 @@ registerGitCommands(program);
 registerRuntimeCommands(program);
 registerSecretsCommands(program);
 registerWorkspacesCommand(program);
-registerWorkspaceCommands(program);
+registerTemplateCommands(program);
 registerTaskCommands(program);
 registerAuditCommand(program);
 
 program
-  .command("mcp", { hidden: true })
-  .description("Start the Model Context Protocol server.")
+  .command("mcp")
+  .description("Run the MCP server over stdio")
   .option("--stdio", "Use standard input/output transport")
   .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
   .action(async (options: { stdio?: boolean; runtimeLogLevel?: string }) => {
@@ -77,7 +77,7 @@ const helpGroups: Array<[string, string[]]> = [
   ["Getting started:", ["doctor", "onboard", "start", "status"]],
   ["Daily use:", ["approvals", "workspaces", "tasks", "audit", "dashboard"]],
   ["Remote access:", ["remote", "tunnel"]],
-  ["Advanced:", ["runtime", "git", "advanced"]]
+  ["Advanced:", ["runtime", "git", "github", "secrets", "template", "connect", "connection", "proxy", "mcp"]]
 ];
 const order = helpGroups.flatMap(([, names]) => names);
 const rank = (command: Command) => {

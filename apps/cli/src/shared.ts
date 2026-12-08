@@ -52,7 +52,6 @@ export type CloudStartCliOptions = {
 };
 
 export type LoginCliOptions = {
-  cloud?: boolean;
   controlUrl: string;
   profile: string;
   callbackPort?: string;
@@ -688,11 +687,9 @@ export async function loadCloudProfileIfPresent(profileName?: string): Promise<A
   }
 }
 
-export async function shouldUseCloudGithub(options: { cloud?: boolean; remote?: boolean; selfHosted?: boolean; profile?: string }): Promise<boolean> {
-  const wantsRemote = options.remote === true || options.cloud === true;
-  if (wantsRemote && options.selfHosted) throw new Error("Choose either --remote or --self-hosted, not both.");
-  if (options.selfHosted) return false;
-  return wantsRemote;
+export function shouldUseCloudGithub(options: { remote?: boolean; selfHosted?: boolean }): boolean {
+  if (options.remote && options.selfHosted) throw new Error("Choose either --remote or --self-hosted, not both.");
+  return options.remote === true;
 }
 
 export async function syncCloudGithubRepositories(profileName: string | undefined): Promise<void> {

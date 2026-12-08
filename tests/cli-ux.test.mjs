@@ -35,14 +35,21 @@ test("bare vynodea on a fresh home points at onboard and start", () => {
   assert.match(result.stdout, /vynodea start/u);
 });
 
-test("root help groups commands and hides compatibility aliases", () => {
+test("root help groups commands", () => {
   const { stdout } = run(["--help"]);
   assert.match(stdout, /Getting started:\n\s+doctor/u);
   assert.match(stdout, /Daily use:\n\s+approvals/u);
   assert.match(stdout, /Remote access:\n\s+remote/u);
   assert.match(stdout, /Advanced:\n\s+runtime\|rt/u);
-  assert.doesNotMatch(stdout, /^\s+(cloud|workspace|login|expose|proxy)\s/mu);
+  assert.match(stdout, /^\s+mcp\s/mu);
+  assert.doesNotMatch(stdout, /^\s+(cloud|workspace|login|expose|advanced)\s/mu);
   assert.doesNotMatch(stdout, /approvals \[options\]/u);
+});
+
+test("removed aliases are unknown commands", () => {
+  for (const args of [["cloud", "status"], ["expose", "cloudflare"], ["login"], ["remote", "start"], ["workspace", "list"]]) {
+    assert.equal(run(args).code, 1, args.join(" "));
+  }
 });
 
 test("approvals list, prefix match and password handling", async () => {

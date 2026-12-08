@@ -92,15 +92,11 @@ test("CLI help separates Vynodea Remote from user-owned Cloudflare tunnels", () 
   const rootHelp = execFileSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
   assert.match(rootHelp, /remote\s+Manage Vynodea Remote hosted access/u);
   assert.match(rootHelp, /tunnel\s+Expose the local runtime through a user-owned tunnel/u);
-  assert.doesNotMatch(rootHelp, /cloud\s+Manage/u);
-  assert.doesNotMatch(rootHelp, /login --cloud|start --cloud|doctor --cloud/u);
+  assert.doesNotMatch(rootHelp, /^\s+(cloud|expose|login|advanced)\s/mu);
 
   const remoteHelp = execFileSync(process.execPath, [cli, "remote", "--help"], { encoding: "utf8" });
   assert.match(remoteHelp, /connect\s+Start the local runtime and connect it/u);
   assert.match(remoteHelp, /not a Cloudflare account\s+login/u);
-
-  const cloudHelp = execFileSync(process.execPath, [cli, "cloud", "--help"], { encoding: "utf8" });
-  assert.match(cloudHelp, /Compatibility alias for `vynodea remote`/u);
 
   const tunnelHelp = execFileSync(process.execPath, [cli, "tunnel", "cloudflare", "--help"], { encoding: "utf8" });
   assert.match(tunnelHelp, /user-owned Cloudflare Tunnel/u);

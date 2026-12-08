@@ -3,7 +3,7 @@ import { Command } from "commander";
 import { createCliRuntimeController, resolveWorkspaceId } from "../shared.js";
 
 export function registerSecretsCommands(program: Command): void {
-  const secrets = program.command("secrets", { hidden: true }).description("Manage secrets for a workspace.");
+  const secrets = program.command("secrets").description("Manage workspace secrets");
 
   secrets
     .command("list")

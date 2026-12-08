@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Command, Option } from "commander";
+import { Command } from "commander";
 import {
   createCliRuntimeController,
   resolveWorkspaceId,
@@ -38,7 +38,6 @@ Examples:
 
   gitStashCli
     .command("push")
-    .alias("save")
     .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--message <message>", "Stash message")
     .option("--include-untracked", "Include untracked files")
@@ -100,19 +99,16 @@ Examples:
       process.stdout.write(await controller.gitStashDrop({ workspaceId, ref }));
     });
 
-  const github = program.command("github", { hidden: true }).description("Manage GitHub repositories linked to workspaces");
+  const github = program.command("github").description("Manage GitHub repo sources, PR drafts and publishing");
 
   github
     .command("connect")
     .description("Show the GitHub App connection flow")
     .option("--remote", "Use the GitHub App integration from a saved remote profile")
-    .addOption(new Option("--cloud", "Compatibility alias for --remote").hideHelp())
     .option("--self-hosted", "Use the GitHub App configured on this machine")
     .option("--profile <name>", "Local remote profile name")
-    .action(async (options: { cloud?: boolean; remote?: boolean; selfHosted?: boolean; profile?: string }) => {
-      const wantsRemote = options.remote === true || options.cloud === true;
-      if (wantsRemote && options.selfHosted) throw new Error("Choose either --remote or --self-hosted, not both.");
-      if (wantsRemote) {
+    .action(async (options: { remote?: boolean; selfHosted?: boolean; profile?: string }) => {
+      if (shouldUseCloudGithub(options)) {
         const profile = await loadCloudProfile(options.profile);
         const url = controlPlaneBrowserUrl(profile.controlUrl, "githubInstallStart");
         printSuccess("Use the GitHub App integration from the saved remote profile.");
@@ -126,14 +122,13 @@ Examples:
     });
 
   github
-    .command("sync", { hidden: true })
-    .description("Advanced: reconcile repositories from a connected GitHub App")
+    .command("sync")
+    .description("Import repositories from a connected GitHub App")
     .option("--remote", "Import repos from the GitHub App integration in a saved remote profile")
-    .addOption(new Option("--cloud", "Compatibility alias for --remote").hideHelp())
     .option("--self-hosted", "Import repos from the custom GitHub App configured on this machine")
     .option("--profile <name>", "Local remote profile name")
-    .action(async (options: { cloud?: boolean; remote?: boolean; selfHosted?: boolean; profile?: string }) => {
-      if (await shouldUseCloudGithub(options)) {
+    .action(async (options: { remote?: boolean; selfHosted?: boolean; profile?: string }) => {
+      if (shouldUseCloudGithub(options)) {
         const profile = await loadCloudProfile(options.profile);
         const repos = await fetchCloudGithubRepositories(profile);
         const controller = createCliRuntimeController();
@@ -196,41 +191,6 @@ Examples:
       );
     });
 
-  const githubRepo = github.command("repo", { hidden: true }).description("Compatibility aliases for GitHub repository sources");
-
-  githubRepo
-    .command("list")
-    .description("List GitHub repo sources")
-    .action(async () => {
-      const controller = createCliRuntimeController();
-      console.log(JSON.stringify(await controller.listGithubRepositories(), null, 2));
-    });
-
-  githubRepo
-    .command("add")
-    .argument("<fullName>", "GitHub repository full name, for example owner/repo")
-    .option("--clone-url <url>", "Clone URL. Defaults to https://github.com/<owner>/<repo>.git")
-    .option("--default-branch <branch>", "Default branch", "main")
-    .option("--target-branch <branch>", "Target branch for prepared workspaces")
-    .option("--installation-id <id>", "GitHub App installation id metadata")
-    .description("Add or update a repo source that can be turned into a workspace")
-    .action(async (fullName: string, options: { cloneUrl?: string; defaultBranch?: string; targetBranch?: string; installationId?: string }) => {
-      const controller = createCliRuntimeController();
-      console.log(
-        JSON.stringify(
-          await controller.addGithubRepository({
-            fullName,
-            cloneUrl: options.cloneUrl,
-            defaultBranch: options.defaultBranch,
-            targetBranch: options.targetBranch,
-            installationId: options.installationId
-          }),
-          null,
-          2
-        )
-      );
-    });
-
   github
     .command("prepare")
     .argument("<repo>", "Repo source id or owner/repo")
@@ -239,14 +199,13 @@ Examples:
     .option("--target-branch <branch>", "Target branch")
     .option("--auth-token <token>", "Short-lived app-layer token used for this clone only")
     .option("--remote", "Use a short-lived token from a saved remote profile")
-    .addOption(new Option("--cloud", "Compatibility alias for --remote").hideHelp())
     .option("--self-hosted", "Use custom self-hosted GitHub credentials on this machine")
     .option("--profile <name>", "Local remote profile name")
     .description("Create a workspace from a GitHub repo and remove remote references for safe use")
-    .action(async (repo: string, options: { workspace?: string; project?: string; targetBranch?: string; authToken?: string; cloud?: boolean; remote?: boolean; selfHosted?: boolean; profile?: string }) => {
+    .action(async (repo: string, options: { workspace?: string; project?: string; targetBranch?: string; authToken?: string; remote?: boolean; selfHosted?: boolean; profile?: string }) => {
       const controller = createCliRuntimeController();
       const isFullName = repo.includes("/");
-      const authToken = options.authToken ?? ((await shouldUseCloudGithub(options)) ? await cloudGithubTokenForRepo(controller, repo, options.profile, "clone") : undefined);
+      const authToken = options.authToken ?? (shouldUseCloudGithub(options) ? await cloudGithubTokenForRepo(controller, repo, options.profile, "clone") : undefined);
       console.log(
         JSON.stringify(
           await controller.prepareGithubWorkspace({
@@ -269,13 +228,12 @@ Examples:
     .option("--local-changes <mode>", "How to handle local changes: fail, stash, discard, or draft", "fail")
     .option("--auth-token <token>", "Short-lived app-layer token used for this fetch only")
     .option("--remote", "Use a short-lived token from a saved remote profile")
-    .addOption(new Option("--cloud", "Compatibility alias for --remote").hideHelp())
     .option("--self-hosted", "Use custom self-hosted GitHub credentials on this machine")
     .option("--profile <name>", "Local remote profile name")
     .description("Reset a GitHub-backed workspace to the latest source branch")
-    .action(async (options: { workspace?: string; localChanges: string; authToken?: string; cloud?: boolean; remote?: boolean; selfHosted?: boolean; profile?: string }) => {
+    .action(async (options: { workspace?: string; localChanges: string; authToken?: string; remote?: boolean; selfHosted?: boolean; profile?: string }) => {
       const controller = createCliRuntimeController();
-      const authToken = options.authToken ?? ((await shouldUseCloudGithub(options)) ? await cloudGithubTokenForWorkspace(controller, options.workspace, options.profile, "clone") : undefined);
+      const authToken = options.authToken ?? (shouldUseCloudGithub(options) ? await cloudGithubTokenForWorkspace(controller, options.workspace, options.profile, "clone") : undefined);
       console.log(JSON.stringify(await controller.refreshGithubWorkspace({ workspaceId: options.workspace, authToken, localChanges: parseLocalChangesMode(options.localChanges) }), null, 2));
     });
 
@@ -377,13 +335,12 @@ Examples:
     .option("--ready", "Create a normal PR instead of a GitHub draft PR")
     .option("--installation-token <token>", "Short-lived installation token for this publish only")
     .option("--remote", "Use a short-lived token from a saved remote profile")
-    .addOption(new Option("--cloud", "Compatibility alias for --remote").hideHelp())
     .option("--self-hosted", "Use custom self-hosted GitHub credentials on this machine")
     .option("--profile <name>", "Local remote profile name")
     .description("Publish a PR draft to GitHub using app credentials")
-    .action(async (draftId: string, options: { ready?: boolean; installationToken?: string; cloud?: boolean; remote?: boolean; selfHosted?: boolean; profile?: string }) => {
+    .action(async (draftId: string, options: { ready?: boolean; installationToken?: string; remote?: boolean; selfHosted?: boolean; profile?: string }) => {
       const controller = createCliRuntimeController();
-      const installationToken = options.installationToken ?? ((await shouldUseCloudGithub(options)) ? await cloudGithubTokenForPrDraft(controller, draftId, options.profile) : undefined);
+      const installationToken = options.installationToken ?? (shouldUseCloudGithub(options) ? await cloudGithubTokenForPrDraft(controller, draftId, options.profile) : undefined);
       console.log(
         JSON.stringify(
           await controller.publishPullRequestDraft({

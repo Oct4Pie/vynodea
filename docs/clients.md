@@ -51,7 +51,7 @@ Some clients can reach a localhost server but can't do the OAuth flow. Sign in o
 
 ```bash
 vynodea connect https://runtime.example.com/mcp
-vynodea proxy --local-port 3939
+vynodea proxy --port 3939
 ```
 
 Point the client at `http://127.0.0.1:3939/mcp`. The proxy only binds to loopback. Profiles are saved in `~/.vynodea/connections.json`.
