@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { relativeTime } from "@vynodea/shared";
 import { RotateCcw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +10,7 @@ import { useToast } from "@/components/ui/toast";
 import { DetailRow } from "@/components/workspace/DetailRow";
 import { SourceCard } from "@/components/workspace/SourceCard";
 import { api, apiJson } from "@/lib/api";
-import type { Workspace, WorkspaceAccess, WorkspaceProcess, WorkspaceService } from "@/lib/api";
+import type { Workspace, WorkspaceAccess, WorkspaceAgent, WorkspaceProcess, WorkspaceService } from "@/lib/api";
 import { AccessCard } from "@/components/workspace/AccessCard";
 
 interface OverviewTabProps {
@@ -81,6 +82,8 @@ export function OverviewTab({ ws, access, services, processes, onWorkspaceChange
 
       {ws.source && <SourceCard workspace={ws} onWorkspaceChanged={onWorkspaceChanged} />}
 
+      <AgentsCard workspaceId={ws.id} />
+
       <ConfirmDialog
         open={confirmRecreate}
         onOpenChange={setConfirmRecreate}
@@ -90,5 +93,36 @@ export function OverviewTab({ ws, access, services, processes, onWorkspaceChange
         onConfirm={recreate}
       />
     </div>
+  );
+}
+
+function AgentsCard({ workspaceId }: { workspaceId: string }) {
+  const [agents, setAgents] = useState<WorkspaceAgent[]>([]);
+
+  useEffect(() => {
+    const load = () => apiJson(api.api.workspaces[":id"].agents.$get({ param: { id: workspaceId } })).then(setAgents, () => setAgents([]));
+    void load();
+    const timer = setInterval(() => void load(), 15_000);
+    return () => clearInterval(timer);
+  }, [workspaceId]);
+
+  return (
+    <Card className="sm:col-span-2">
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm">Active agents</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        {agents.length === 0 && <p className="text-muted-foreground">No agent has used this workspace in the last 10 minutes.</p>}
+        {agents.map((agent) => (
+          <div key={agent.id} className="flex items-center justify-between gap-3 flex-wrap">
+            <span>
+              <span className="font-mono">{agent.id}</span> <span className="text-muted-foreground">{agent.client}</span>
+            </span>
+            <span className="text-muted-foreground">{agent.task ? agent.task.title : "no task"}</span>
+            <span className="text-xs text-muted-foreground">{relativeTime(agent.lastActive)}</span>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
   );
 }

@@ -924,6 +924,7 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.browserClose({ workspaceId: body.workspaceId }));
   })
 
+    .get("/workspaces/:id/agents", async (c) => c.json(await controller.listAgents({ workspaceId: c.req.param("id") })))
     .get("/workspaces/:id/tasks", zValidator("query", taskQuerySchema), async (c) => {
     const status = c.req.valid("query").status;
     return c.json(await controller.taskList({
