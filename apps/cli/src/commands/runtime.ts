@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { execa } from "execa";
 import fs from "node:fs/promises";
 import {
@@ -273,20 +273,20 @@ Examples:
     .command("set")
     .argument("<workspace>", "Workspace id, name, or slug")
     .option("--image <image>", "Container image override")
-    .option("--network <policy>", "Network policy: dev, open, deps, or offline")
+    .addOption(new Option("--network <policy>", "Network for commands").choices(["offline", "open"]))
     .option("--env <KEY=VALUE...>", "Runtime environment variables")
     .option("--preset <name...>", "Setup package presets")
     .option("--package <name...>", "Additional apt package names installed by the runtime setup step")
     .option("--setup-secret <name...>", "Secret names to inject into setup")
     .option("--approval-id <approvalId>", "Approval id for high-risk network changes")
     .option("--json", "Print JSON output")
-    .action(async (workspaceSelector: string | undefined, options: { image?: string; network?: string; env?: string[]; preset?: string[]; package?: string[]; setupSecret?: string[]; approvalId?: string; json?: boolean }) => {
+    .action(async (workspaceSelector: string | undefined, options: { image?: string; network?: "offline" | "open"; env?: string[]; preset?: string[]; package?: string[]; setupSecret?: string[]; approvalId?: string; json?: boolean }) => {
       const controller = createCliRuntimeController();
       const workspaceId = await resolveWorkspaceId(controller, workspaceSelector);
       const workspace = await controller.updateWorkspaceProfile({
         workspaceId,
         runtimeImage: options.image,
-        networkPolicy: parseNetworkPolicyOption(options.network),
+        networkPolicy: options.network,
         runtimeEnv: options.env ? parseCliEnv(options.env) : undefined,
         setupPackagePresets: options.preset,
         setupPackages: options.package,
@@ -428,7 +428,6 @@ Examples:
           ["Workspace", `${result.workspace.name} (${result.workspace.id})`],
           ["Status", result.workspace.status],
           ["Image", result.workspace.runtimeImage ?? "default"],
-          ["Network", result.workspace.networkPolicy],
           ["Setup", result.workspace.setupScriptEnabled ? "auto" : result.workspace.setupScript ? "manual" : "not configured"],
           ["Setup cache", `${result.workspace.setupCacheEnabled === false ? "disabled" : "enabled"} / ${result.workspace.setupCacheStatus ?? "empty"}`],
           ["Runtime profile", result.workspace.runtimeProfileStatus ?? "applied"]
@@ -548,13 +547,4 @@ Examples:
       }
       await execa("docker", ["exec", "-it", runtimeContainerName(workspace, options.service), "bash"], { stdio: "inherit" });
     });
-}
-
-function parseNetworkPolicyOption(value: string | undefined): "offline" | "deps" | "dev" | "open" | undefined {
-  if (value === undefined) return undefined;
-  const val = value.toLowerCase();
-  if (val === "offline" || val === "deps" || val === "dev" || val === "open") {
-    return val;
-  }
-  throw new Error(`Invalid network policy: "${value}". Supported policies: dev, open, deps, offline`);
 }

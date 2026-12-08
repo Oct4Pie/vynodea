@@ -52,8 +52,6 @@ Examples:
         ["Name", workspace.name],
         ["ID", workspace.id],
         ["Status", workspace.status],
-        ["Runtime", workspace.runtimeProvider],
-        ["Network", workspace.networkPolicy],
         ["Source", workspace.source ? `${workspace.source.fullName} (${workspace.source.workBranch})` : "-"],
         ["Files", workspace.repoPath],
         ...accessRows(workspace.access),
@@ -74,10 +72,14 @@ Examples:
     .description("Create a workspace")
     .option("--template <name>", "Start from a template (see `vynodea template list`)")
     .option("--project <name>", "Project name")
+    .option("--docker", "Run commands in a Docker container (default)")
+    .option("--machine", "Run commands on this machine")
+    .addOption(new Option("--mode <mode>", "What commands may do").choices(permissionModes).default("workspace-write"))
     .option("--json", "Print JSON")
-    .action(async (name: string, options: { template?: string; project?: string; json?: boolean }) => {
+    .action(async (name: string, options: { template?: string; project?: string; docker?: boolean; machine?: boolean; mode: PermissionMode; json?: boolean }) => {
       const controller = createCliRuntimeController();
-      const workspace = await controller.createWorkspace({ name, projectName: options.project, template: options.template });
+      const runtimeProvider = environment(options, "docker");
+      const workspace = await controller.createWorkspace({ name, projectName: options.project, template: options.template, runtimeProvider, permissionMode: options.mode });
       if (options.json) printJson(workspace);
       else printSuccess(`Created ${workspace.name} (${shortId(workspace.id)}) at ${workspace.repoPath}`);
     });
@@ -87,25 +89,27 @@ Examples:
     .option("--name <name>", "Workspace name (default: the folder name)")
     .addOption(new Option("--mode <mode>", "What commands may do").choices(permissionModes).default("workspace-write"))
     .addOption(new Option("--approvals <policy>", "When to ask you").choices(approvalModes).default("rules-only"))
-    .option("--network", "Let commands use the network")
+    .option("--network", "Let commands use the network (on by default with --docker)")
     .option("--docker", "Run commands in a Docker container with the folder mounted")
+    .option("--machine", "Run commands on this machine (default)")
     .option("--json", "Print JSON")
     .addHelpText(
       "after",
       `
 The folder is used as is: nothing is copied, and removing the workspace later keeps the folder.
 
-Modes:
+Modes, the same on this machine and in Docker:
   read-only        commands can read but not write
   workspace-write  commands can write only inside the folder and temp (default)
-  full-access      no OS sandbox; rules and approvals still apply
+  full-access      no OS sandbox or a relaxed container, network on; rules and approvals still apply
 
 Examples:
   vynodea ws open
   vynodea ws open ~/code/app --mode read-only
-  vynodea ws open ~/code/app --network`
+  vynodea ws open ~/code/app --network
+  vynodea ws open ~/code/app --docker --mode read-only`
     )
-    .action(async (folder: string | undefined, options: { name?: string; mode: PermissionMode; approvals: ApprovalMode; network?: boolean; docker?: boolean; json?: boolean }) => {
+    .action(async (folder: string | undefined, options: { name?: string; mode: PermissionMode; approvals: ApprovalMode; network?: boolean; docker?: boolean; machine?: boolean; json?: boolean }) => {
       const controller = createCliRuntimeController();
       const workspace = await controller.openFolder({
         path: folder ?? process.cwd(),
@@ -114,7 +118,7 @@ Examples:
         permissionMode: options.mode,
         approvalMode: options.approvals,
         network: options.network,
-        docker: options.docker
+        docker: environment(options, "device") === "docker"
       });
       if (options.json) {
         printJson(workspace);
@@ -161,7 +165,8 @@ Examples:
     .addHelpText(
       "after",
       `
-bypass means no OS sandbox and no approval prompts. Only your own deny rules still apply.
+Modes mean the same on this machine and in Docker. In Docker a change replaces the container; files and caches stay.
+bypass means full-access with no approval prompts. Only your own deny rules still apply.
 Only you can turn it on, here or in the dashboard; agents can't. It asks for the approval password.
 Any other mode turns bypass off.
 
@@ -184,10 +189,7 @@ Examples:
         throw new CliError(`Unknown mode: ${mode}`, "Use read-only, workspace-write, full-access or bypass.");
       }
       await controller.disableBypass({ workspaceId });
-      const workspace = await controller.status(workspaceId);
-      if (workspace.runtimeProvider === "device" && workspace.permissionMode !== mode) {
-        await controller.updateWorkspaceAccess({ workspaceId, permissionMode: mode as PermissionMode });
-      }
+      const workspace = await controller.updateWorkspaceAccess({ workspaceId, permissionMode: mode as PermissionMode });
       printSuccess(`${workspace.name} is now ${mode}.`);
     });
 
@@ -327,8 +329,8 @@ async function listWorkspaces(options: { json?: boolean }): Promise<void> {
       .map((workspace) => [
         workspace.name,
         workspace.status,
-        workspace.access?.mode ?? workspace.runtimeProvider,
-        workspace.networkPolicy,
+        workspace.access?.mode ?? "-",
+        workspace.access ? (workspace.access.network ? "on" : "off") : "-",
         ago(workspace.lastUsedAt),
         shortId(workspace.id)
       ])
@@ -338,13 +340,19 @@ async function listWorkspaces(options: { json?: boolean }): Promise<void> {
 const permissionModes: PermissionMode[] = ["read-only", "workspace-write", "full-access"];
 const approvalModes: ApprovalMode[] = ["rules-only", "ask-writes"];
 
+function environment(options: { docker?: boolean; machine?: boolean }, fallback: "docker" | "device"): "docker" | "device" {
+  if (options.docker && options.machine) throw new CliError("Pick one of --docker and --machine.");
+  return options.docker ? "docker" : options.machine ? "device" : fallback;
+}
+
 export function accessRows(access: WorkspaceAccess | undefined): Array<[string, string]> {
   if (!access) return [];
   return [
+    ["Environment", access.environment === "container" ? "Docker container" : "this machine"],
     ...(access.folder ? [["Folder", access.folder] as [string, string]] : []),
-    ["Mode", access.bypass ? `bypass: no sandbox, no approvals${access.bypassUntil ? ` until ${new Date(access.bypassUntil).toLocaleString()}` : ""}` : access.mode],
+    ["Mode", access.bypass ? `bypass: no approvals${access.bypassUntil ? ` until ${new Date(access.bypassUntil).toLocaleString()}` : ""}` : access.mode],
     ["Approvals", access.approvals],
-    ["Network", access.network && access.savedNetworkPolicy === "offline" ? "on (no sandbox; off in sandboxed modes)" : access.network ? "on" : "off"],
+    ["Network", access.network && access.savedNetworkPolicy === "offline" ? "on (always in full-access and bypass)" : access.network ? "on" : "off"],
     ["Sandbox", access.sandbox.enforced ? "on" : access.sandbox.available ? "off" : `unavailable: ${access.sandbox.detail}`],
     ["Readable", access.readableRoots.join(", ") || "-"],
     ["Command reads", access.commandReads],

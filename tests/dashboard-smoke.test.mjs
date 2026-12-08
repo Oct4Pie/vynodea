@@ -56,7 +56,7 @@ class FakeProvider {
   async getServiceLogs({ service }) {
     return `${service} log line\n`;
   }
-  async applyNetworkPolicy() {}
+  async applyAccess() {}
   async startService({ service }) {
     this.serviceCalls.push(`start:${service}`);
     this.serviceStatus = "running";

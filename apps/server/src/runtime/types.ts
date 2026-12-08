@@ -51,7 +51,7 @@ export interface RuntimeProvider {
   listServices(workspace: Workspace): Promise<Service[]>;
   startService(input: { workspace: Workspace; service: string }): Promise<void>;
   stopService(input: { workspace: Workspace; service: string }): Promise<void>;
-  applyNetworkPolicy(workspace: Workspace): Promise<void>;
+  applyAccess(workspace: Workspace): Promise<void>;
   getServiceLogs(input: { workspace: Workspace; service: string; tail?: number }): Promise<string>;
   restartService(input: { workspace: Workspace; service: string }): Promise<void>;
   exposePort(input: { workspace: Workspace; previewId: string; port: number }): Promise<Omit<Preview, "id" | "workspaceId" | "port" | "status" | "createdAt" | "closedAt">>;

@@ -532,7 +532,7 @@ function strictest(workspace: Workspace): Workspace {
     readableDirs: undefined,
     writableDirs: undefined,
     restrictReads: true,
-    networkPolicy: workspace.runtimeProvider === "device" ? "offline" : workspace.networkPolicy
+    networkPolicy: "offline"
   };
 }
 
@@ -767,7 +767,7 @@ function workspaceStatusValue(value: unknown): WorkspaceStatus {
 }
 
 function networkPolicyValue(value: unknown): Workspace["networkPolicy"] {
-  return workspaceNetworkPolicySchema.catch("dev").parse(stringValue(value));
+  return workspaceNetworkPolicySchema.catch("open").parse(stringValue(value));
 }
 
 function setupCacheStatusValue(value: unknown): Workspace["setupCacheStatus"] {

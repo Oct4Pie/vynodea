@@ -14,7 +14,7 @@ import type { RuntimeController } from "../runtime/runtimeController.js";
 import { ALL_SCOPES, DEFAULT_AI_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope, type ToolName } from "../policy/scopes.js";
 import { loadApprovalSettings } from "../policy/approvalSettings.js";
 import { currentActor, runAsAgent } from "../runtime/actorContext.js";
-import { bypassActive, effectiveMode, grantActive, runtimeBypassGrant } from "../policy/permissions.js";
+import { effectiveMode, grantActive, runtimeBypassGrant } from "../policy/permissions.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
 import { isDockerDaemonUnavailableMessage } from "../runtime/providers/docker/DockerProvider.js";
 import { clipText, type ClippedText, type KeptEnd, type Truncation } from "../runtime/helpers/text.js";
@@ -392,7 +392,7 @@ const policyHints: Array<{ pattern: RegExp; code: string; blockedBy: string; nex
     nextAction: "this path is off limits; use git_inspect for history and secrets_manage for secrets"
   },
   {
-    pattern: /^Network policy is/,
+    pattern: /needs the network, which is off/,
     code: "NETWORK_POLICY_BLOCKED",
     blockedBy: "vynodea_policy",
     nextAction: "check network_manage action=status; ask the user before changing it with network_manage action=set_policy"
@@ -851,7 +851,7 @@ export async function runtimeStatus(config: ReturnType<typeof loadConfig>, contr
     persistence: "sqlite",
     tmpExecution: canExecutePath("/tmp") ? "enabled" : "noexec",
     tmpExecutionHint: canExecutePath("/tmp") ? undefined : "/tmp appears to be mounted noexec. Use workspace-local scripts or direct node/corepack invocation.",
-    containerHardening: describeContainerHardening({ strictContainers: config.strictContainers }),
+    containerHardening: describeContainerHardening(),
     rootlessDockerRequired: config.requireRootlessDocker
   });
 }
@@ -954,7 +954,7 @@ async function decidedBy(controller: RuntimeController | undefined, workspaceId:
   const actor = currentActor();
   const state = controller && workspaceId ? await controller.store.read().catch(() => undefined) : undefined;
   const workspace = state?.workspaces.find((item) => item.id === workspaceId);
-  const mode = workspace && (workspace.runtimeProvider === "device" || bypassActive(workspace)) ? effectiveMode(workspace) : undefined;
+  const mode = workspace ? effectiveMode(workspace) : undefined;
   const bypass = Boolean(actor.bypass || mode === "bypass" || runtimeBypassGrant());
   return { rule: actor.matchedRule || undefined, bypass: bypass || undefined, mode };
 }

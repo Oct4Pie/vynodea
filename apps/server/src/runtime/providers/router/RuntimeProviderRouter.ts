@@ -120,8 +120,8 @@ export class RuntimeProviderRouter implements RuntimeProvider, RuntimeProviderRe
     return this.providerFor(input.workspace).stopService(input);
   }
 
-  applyNetworkPolicy(workspace: Workspace): Promise<void> {
-    return this.providerFor(workspace).applyNetworkPolicy(workspace);
+  applyAccess(workspace: Workspace): Promise<void> {
+    return this.providerFor(workspace).applyAccess(workspace);
   }
 
   getServiceLogs(input: { workspace: Workspace; service: string; tail?: number }): Promise<string> {

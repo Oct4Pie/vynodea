@@ -140,7 +140,7 @@ class FakeProvider {
     state.set(service, "stopped");
     this.serviceStates.set(workspace.id, state);
   }
-  async applyNetworkPolicy(workspace) {
+  async applyAccess(workspace) {
     this.appliedPolicies.push({ workspaceId: workspace.id, policy: workspace.networkPolicy });
   }
   async getServiceLogs(input) {
@@ -301,7 +301,7 @@ test("fs attach enforces size limits", async () => {
   });
 });
 
-test("network policy blocks offline network activity and dependency installation", async () => {
+test("offline refuses installs, previews and sidecars but not commands", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "offline" });
     await controller.setNetworkPolicy({ workspaceId: workspace.id, policy: "offline" });
@@ -311,29 +311,14 @@ test("network policy blocks offline network activity and dependency installation
       status: "running"
     });
 
-    await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "curl https://example.com" }), /offline/);
-    await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "npm install" }), /offline/);
-    await assert.rejects(() => controller.installDependencies({ workspaceId: workspace.id }), /offline/);
-    await assert.rejects(() => controller.openPreview({ workspaceId: workspace.id, port: 3000 }), /offline/);
+    await assert.rejects(() => controller.installDependencies({ workspaceId: workspace.id }), /network, which is off/);
+    await assert.rejects(() => controller.openPreview({ workspaceId: workspace.id, port: 3000 }), /network, which is off/);
+    await assert.rejects(() => controller.startService({ workspaceId: workspace.id, service: "postgres" }), /network, which is off/);
 
-    const safe = await controller.exec({ workspaceId: workspace.id, cmd: "ls" });
-    assert.equal(safe.exitCode, 0);
-  });
-});
-
-test("deps network policy allows dependency tools but blocks direct network commands", async () => {
-  await withController(async (controller) => {
-    const workspace = await controller.createWorkspace({ name: "deps-policy", template: "blank-fullstack" });
-    await controller.setNetworkPolicy({ workspaceId: workspace.id, policy: "deps" });
-
-    await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "wget https://example.com/file" }), /deps/);
-    await assert.rejects(() => controller.openPreview({ workspaceId: workspace.id, port: 3000 }), /deps/);
-    await assert.rejects(() => controller.startService({ workspaceId: workspace.id, service: "postgres" }), /sidecar services require dev or open policy/);
-    await assert.rejects(() => controller.restartService({ workspaceId: workspace.id, service: "redis" }), /sidecar services require dev or open policy/);
-
-    const result = await controller.installDependencies({ workspaceId: workspace.id, packageManager: "npm" });
-    assert.equal(result.exitCode, 0);
-    assert.match(result.stdout, /npm install/);
+    for (const cmd of ["cat go.mod", "go build ./...", "curl https://example.com"]) {
+      const result = await controller.exec({ workspaceId: workspace.id, cmd });
+      assert.equal(result.exitCode, 0, cmd);
+    }
   });
 });
 
@@ -350,6 +335,7 @@ test("open network policy requires approval and applies provider policy", async 
   await withController(
     async (controller, _config, provider) => {
       const workspace = await controller.createWorkspace({ name: "open-policy" });
+      await controller.setNetworkPolicy({ workspaceId: workspace.id, policy: "offline" });
       await assert.rejects(() => controller.setNetworkPolicy({ workspaceId: workspace.id, policy: "open" }), /Approval required/);
       const [approval] = await controller.listApprovals();
       await approve(controller, approval.id);
@@ -705,19 +691,19 @@ test("workspace runtime profile configures image network env presets and setup s
     const updated = await controller.updateWorkspaceProfile({
       workspaceId: workspace.id,
       runtimeImage: "node:22-bookworm",
-      networkPolicy: "deps",
+      networkPolicy: "offline",
       runtimeEnv: { FOO: "bar" },
       setupPackagePresets: ["git", "python"],
       setupPackages: ["ripgrep", "jq"],
       setupSecretNames: ["PRIVATE_TOKEN"]
     });
     assert.equal(updated.runtimeImage, "node:22-bookworm");
-    assert.equal(updated.networkPolicy, "deps");
+    assert.equal(updated.networkPolicy, "offline");
     assert.deepEqual(updated.runtimeEnv, { FOO: "bar" });
     assert.deepEqual(updated.setupPackagePresets, ["git", "python"]);
     assert.deepEqual(updated.setupPackages, ["ripgrep", "jq"]);
     assert.deepEqual(updated.setupSecretNames, ["PRIVATE_TOKEN"]);
-    assert.equal(provider.appliedPolicies.at(-1).policy, "deps");
+    assert.equal(provider.appliedPolicies.at(-1).policy, "offline");
 
     await controller.updateWorkspaceSetup({ workspaceId: workspace.id, script: "echo $PRIVATE_TOKEN", enabled: true });
     const result = await controller.startWorkspace(workspace.id);
@@ -1176,7 +1162,7 @@ test("device exec keeps the final newline", async () => {
   const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-device-"));
   try {
     const provider = new DeviceProvider({ dataDir: repoPath });
-    const workspace = { id: "ws_device", repoPath, rootPath: repoPath, runtimeProvider: "device", permissionMode: "full-access", networkPolicy: "dev" };
+    const workspace = { id: "ws_device", repoPath, rootPath: repoPath, runtimeProvider: "device", permissionMode: "full-access", networkPolicy: "open" };
     const short = await provider.exec({ workspaceId: workspace.id, cmd: "echo hi" }, workspace);
     assert.equal(short.stdout, "hi\n");
     const long = await provider.exec({ workspaceId: workspace.id, cmd: "head -c 2015 /dev/zero | tr '\\0' x; echo" }, workspace);

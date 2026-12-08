@@ -12,7 +12,7 @@ export const relativePathSchema = z.string().min(1).max(4096);
 export const auditResultSchema = z.enum(["success", "failed", "timed_out", "error", "denied"]);
 export type AuditResult = z.infer<typeof auditResultSchema>;
 
-export const workspaceNetworkPolicySchema = z.enum(["offline", "deps", "dev", "open"]);
+export const workspaceNetworkPolicySchema = z.enum(["offline", "open"]);
 export const runtimeProviderNameSchema = z.enum(["docker", "podman", "containerd", "device"]);
 export const permissionModeSchema = z.enum(["read-only", "workspace-write", "full-access"]);
 export const approvalModeSchema = z.enum(["rules-only", "ask-writes"]);

@@ -29,7 +29,6 @@ export interface RuntimeConfig {
   connectorToken?: string;
   workspaceQuotaBytes: number;
   snapshotRetentionCount: number;
-  strictContainers: boolean;
   requireRootlessDocker: boolean;
   logLevel: string;
   githubAppId?: string;
@@ -77,7 +76,6 @@ export function loadConfig(): RuntimeConfig {
     connectorToken: process.env.VYNODEA_CONNECTOR_TOKEN?.trim() || undefined,
     workspaceQuotaBytes: Number(process.env.VYNODEA_WORKSPACE_QUOTA_BYTES ?? "2147483648"),
     snapshotRetentionCount: Number(process.env.VYNODEA_SNAPSHOT_RETENTION ?? "5"),
-    strictContainers: process.env.VYNODEA_STRICT_CONTAINERS !== "false",
     requireRootlessDocker: process.env.VYNODEA_REQUIRE_ROOTLESS_DOCKER === "true",
     logLevel: process.env.VYNODEA_LOG_LEVEL ?? "info",
     githubAppId: process.env.VYNODEA_GITHUB_APP_ID,

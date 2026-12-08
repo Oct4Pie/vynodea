@@ -65,9 +65,8 @@ export class WorkspaceFolderManager {
     if (docker && process.platform === "darwin" && !isInside(folder, os.homedir())) {
       throw new PolicyDeniedError(`Docker on macOS only shares folders under ${os.homedir()}. Open ${folder} without Docker instead.`);
     }
-    const mode = docker ? undefined : input.permissionMode ?? "workspace-write";
-    if (mode && mode !== "full-access") await assertSandbox(mode);
-    if (mode === "full-access") assertNotRoot("full-access");
+    const mode = input.permissionMode ?? "workspace-write";
+    if (!docker) await assertModeRuns(mode);
     const approvals = input.approvalMode ?? "rules-only";
     const network = input.network ?? docker;
     const outside = !(await this.controller.permissions.insideAllowedRoot(folder));
@@ -76,7 +75,7 @@ export class WorkspaceFolderManager {
         approvalId: input.approvalId,
         action: "workspace.openFolder",
         risk: "high",
-        request: { path: folder, runtime: docker ? "docker" : "device", permissionMode: mode ?? null, approvalMode: approvals, network },
+        request: { path: folder, runtime: docker ? "docker" : "device", permissionMode: mode, approvalMode: approvals, network },
         reason: outside ? `Open ${folder}, which is outside the allowed folders` : `Open ${folder}`,
         force: true
       });
@@ -104,11 +103,10 @@ export class WorkspaceFolderManager {
       status: "created",
       createdAt: now,
       lastUsedAt: now,
-      networkPolicy: network ? "dev" : "offline",
+      networkPolicy: network ? "open" : "offline",
+      permissionMode: mode,
       approvalMode: approvals,
-      ...(docker
-        ? { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}`, setupCacheEnabled: false }
-        : { permissionMode: mode })
+      ...(docker ? { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}`, setupCacheEnabled: false } : {})
     };
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });
     try {
@@ -123,7 +121,7 @@ export class WorkspaceFolderManager {
     workspace.runtimeProfileAppliedFingerprint = runtimeProfileFingerprint(workspace);
     state.workspaces.push(workspace);
     await this.controller.store.write(state);
-    this.controller.logger.info("Folder opened", { workspaceId, folder, runtime: workspace.runtimeProvider, mode: mode ?? null });
+    this.controller.logger.info("Folder opened", { workspaceId, folder, runtime: workspace.runtimeProvider, mode });
     return this.controller.workspace.status(workspaceId);
   }
 
@@ -141,7 +139,7 @@ export class WorkspaceFolderManager {
       workspace.approvalMode = input.approvalMode;
     }
     if (input.network !== undefined && input.network !== (workspace.networkPolicy !== "offline")) {
-      const policy = input.network ? "dev" : "offline";
+      const policy = input.network ? "open" : "offline";
       if (input.network) {
         await this.controller.approval.gate({
           approvalId: input.approvalId,
@@ -153,7 +151,6 @@ export class WorkspaceFolderManager {
         });
       }
       workspace.networkPolicy = policy;
-      await this.controller.provider.applyNetworkPolicy(workspace);
     }
     if (input.readableDirs || input.writableDirs) {
       if (!workspace.folderPath) throw new PolicyDeniedError("Extra folders are only for opened folders.");
@@ -192,6 +189,7 @@ export class WorkspaceFolderManager {
     }
     workspace.lastUsedAt = new Date().toISOString();
     await this.controller.store.write(state);
+    await this.controller.provider.applyAccess(workspace);
     this.controller.logger.info("Workspace access updated", { workspaceId: workspace.id });
     return this.controller.workspace.status(workspace.id);
   }
@@ -236,9 +234,7 @@ export function assertAgentOutsideBypass(workspace: Workspace): void {
 
 export async function gatePermissionMode(controller: RuntimeController, workspace: Workspace, mode: PermissionMode, approvalId?: string): Promise<void> {
   if (String(mode) === "bypass") throw bypassUserOnly(workspace);
-  if (workspace.runtimeProvider !== "device") throw new PolicyDeniedError("Permission modes apply to on-device workspaces. Docker workspaces are isolated by the container.");
-  if (mode !== "full-access") await assertSandbox(mode);
-  else assertNotRoot("full-access");
+  if (workspace.runtimeProvider === "device") await assertModeRuns(mode);
   if (modeRank[mode] <= modeRank[permissionMode(workspace)]) return;
   await controller.approval.gate({
     approvalId,
@@ -264,7 +260,12 @@ export async function gateApprovalMode(controller: RuntimeController, workspace:
   });
 }
 
-async function assertSandbox(mode: PermissionMode): Promise<void> {
+// On the machine, full-access runs commands as this user, and the other modes need the OS sandbox.
+async function assertModeRuns(mode: PermissionMode): Promise<void> {
+  if (mode === "full-access") {
+    assertNotRoot("full-access");
+    return;
+  }
   const sandbox = await deviceSandboxAvailability();
   if (!sandbox.available) {
     throw new PolicyDeniedError(`${mode} needs an OS sandbox. ${sandbox.reason ?? ""} Use full-access or Docker.`.replace(/\s+/g, " "));

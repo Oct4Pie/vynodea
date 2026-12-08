@@ -8,6 +8,7 @@ import { RuntimeError, type ExecInput, type ExecResult, type Preview, type Runti
 import { buildDevContainerHardeningArgs, workspaceUserSpec } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
 import type { RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
+import { effectiveMode, networkOn, unsandboxed } from "../../../policy/permissions.js";
 
 const previewPorts = [3000, 3001, 4173, 4174, 5173, 5174, 8000, 8080];
 const workspaceRuntimeBin = "/workspace/repo/.runtime/bin";
@@ -41,11 +42,18 @@ function assertDockerAvailable(result: { exitCode?: number | null; stdout?: stri
   if (isDockerDaemonUnavailableMessage(message)) throw dockerUnavailableError(message);
 }
 
+// Mount, root filesystem and network are fixed when a container is made, so changing any of them needs a new one.
+function containerSpec(workspace: Workspace): string {
+  const mount = effectiveMode(workspace) === "read-only" ? "ro" : "rw";
+  return `${mount},${unsandboxed(workspace) ? "relaxed" : "strict"},${networkOn(workspace) ? "net" : "offline"}`;
+}
+
+function repoMount(workspace: Workspace): string[] {
+  return ["-v", `${workspace.repoPath}:/workspace/repo${effectiveMode(workspace) === "read-only" ? ":ro" : ""}`];
+}
+
 export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry {
-  constructor(
-    private readonly image: string,
-    private readonly options: { strictContainers: boolean } = { strictContainers: true }
-  ) {}
+  constructor(private readonly image: string) {}
 
   async runtimeCapabilities(): Promise<RuntimeProviderCapability[]> {
     const result = await execa("docker", ["info", "--format", "{{.ServerVersion}}"], { reject: false, timeout: 10_000 });
@@ -55,7 +63,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
         provider: "docker",
         location: "container",
         label: "Docker",
-        description: "Run workspaces in Docker containers with container hardening and Docker network policies.",
+        description: "Run commands in a hardened Docker container with the files mounted.",
         available,
         unavailableReason: available ? undefined : dockerCommandMessage(result) || "Docker daemon is unavailable.",
         capabilities: {
@@ -69,10 +77,8 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     ];
   }
 
-  async createWorkspace(workspace: Workspace): Promise<void> {
-    if (workspace.networkPolicy === "deps") await this.ensureNetwork(this.depsNetworkName(workspace));
-    else if (workspace.networkPolicy !== "offline") await this.ensureNetwork(this.workspaceNetworkName(workspace));
-  }
+  // Networks are made when a container first needs one.
+  async createWorkspace(): Promise<void> {}
 
   async destroyWorkspace(workspace: Workspace): Promise<void> {
     await this.stopWorkspace(workspace);
@@ -84,24 +90,43 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     }
     await execa("docker", ["rm", "-f", this.containerName(workspace)], { reject: false });
     await execa("docker", ["network", "rm", this.workspaceNetworkName(workspace)], { reject: false });
-    await execa("docker", ["network", "rm", this.depsNetworkName(workspace)], { reject: false });
   }
 
   async startWorkspace(workspace: Workspace): Promise<void> {
-    const targetNetwork = await this.targetNetwork(workspace);
-    const containerName = this.containerName(workspace, "dev");
-    const existing = await execa("docker", ["ps", "-a", "--filter", `name=^/${containerName}$`, "--format", "{{.Names}}"], { reject: false });
-    if (existing.stdout.trim() === containerName) {
-      await execa("docker", ["start", containerName]);
+    const dev = await this.inspectDev(workspace);
+    if (dev?.spec === containerSpec(workspace)) {
+      await execa("docker", ["start", this.containerName(workspace, "dev")]);
       await this.assertRepoMountVisible(workspace);
-      await this.applyNetworkPolicy(workspace);
-      await this.startDependentServices(workspace);
-      return;
+    } else {
+      await this.replaceDevContainer(workspace, await this.imageForWorkspace(workspace));
     }
+    await this.syncServices(workspace);
+  }
 
-    await this.runDevContainer(workspace, await this.imageForWorkspace(workspace), targetNetwork);
-    await this.applyNetworkPolicy(workspace);
-    await this.startDependentServices(workspace);
+  // The repo is a bind mount and caches are named volumes, so a new container keeps both.
+  async applyAccess(workspace: Workspace): Promise<void> {
+    const dev = await this.inspectDev(workspace);
+    if (dev && dev.spec !== containerSpec(workspace)) {
+      if (dev.running) await this.replaceDevContainer(workspace, await this.imageForWorkspace(workspace));
+      else await execa("docker", ["rm", "-f", this.containerName(workspace, "dev")], { reject: false });
+    }
+    await this.syncServices(workspace);
+  }
+
+  // Bypass can start or end without a settings change, so commands check the container first.
+  private async ensureCurrent(workspace: Workspace, service = "dev"): Promise<void> {
+    if (service !== "dev") return;
+    const dev = await this.inspectDev(workspace);
+    if (dev?.running && dev.spec !== containerSpec(workspace)) await this.applyAccess(workspace);
+  }
+
+  private async inspectDev(workspace: Workspace): Promise<{ running: boolean; spec: string } | undefined> {
+    const format = `{{.State.Running}} {{index .Config.Labels "vynodea.spec"}}`;
+    const result = await execa("docker", ["inspect", "-f", format, this.containerName(workspace, "dev")], { reject: false });
+    assertDockerAvailable(result);
+    if (result.exitCode !== 0) return undefined;
+    const [running, spec = ""] = result.stdout.trim().split(" ");
+    return { running: running === "true", spec };
   }
 
   // Docker Desktop and similar VMs mount an empty folder when the host path is not shared with the VM.
@@ -120,27 +145,27 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
   }
 
   async recreateWorkspace(workspace: Workspace): Promise<void> {
-    await execa("docker", ["rm", "-f", this.containerName(workspace, "dev")], { reject: false });
-    await this.runDevContainer(workspace, await this.imageForWorkspace(workspace), await this.targetNetwork(workspace));
-    await this.applyNetworkPolicy(workspace);
-    await this.startDependentServices(workspace);
+    await this.replaceDevContainer(workspace, await this.imageForWorkspace(workspace));
+    await this.syncServices(workspace);
   }
 
-  private async runDevContainer(workspace: Workspace, image: string, targetNetwork: string): Promise<void> {
+  private async replaceDevContainer(workspace: Workspace, image: string): Promise<void> {
+    await execa("docker", ["rm", "-f", this.containerName(workspace, "dev")], { reject: false });
     await execa("docker", [
       "run",
       "-d",
       "--name",
       this.containerName(workspace, "dev"),
+      "--label",
+      `vynodea.spec=${containerSpec(workspace)}`,
       "--network",
-      targetNetwork,
+      await this.targetNetwork(workspace),
       "--workdir",
       "/workspace/repo",
-      ...buildDevContainerHardeningArgs(this.options, workspaceUserSpec()),
+      ...buildDevContainerHardeningArgs({ strict: !unsandboxed(workspace) }, workspaceUserSpec()),
       ...workspaceEnvArgs(workspace),
       ...cacheArgs(),
-      "-v",
-      `${workspace.repoPath}:/workspace/repo`,
+      ...repoMount(workspace),
       ...previewPorts.flatMap((port) => ["-p", `127.0.0.1::${port}`]),
       image,
       "sleep",
@@ -163,6 +188,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
   }
 
   async exec(input: ExecInput, workspace: Workspace): Promise<ExecResult> {
+    await this.ensureCurrent(workspace, input.service);
     return this.execInContainer(input, workspace, { root: false });
   }
 
@@ -324,8 +350,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
         "root",
         ...workspaceEnvArgs(workspace),
         ...cacheArgs(),
-        "-v",
-        `${workspace.repoPath}:/workspace/repo`,
+        ...repoMount(workspace),
         image,
         "sleep",
         "infinity"
@@ -355,7 +380,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
         const commit = await execa("docker", ["commit", "--change", "WORKDIR /workspace/repo", "--change", `USER ${workspaceUserSpec()}`, setupName, cacheImage], { reject: false });
         stdout = [stdout, commit.stdout ? `Cached setup image: ${cacheImage}\n${commit.stdout}` : `Cached setup image: ${cacheImage}`].filter(Boolean).join("\n");
         if (commit.exitCode === 0) {
-          await this.recreateDevContainerFromImage(workspace, cacheImage);
+          await this.replaceDevContainer(workspace, cacheImage);
         } else {
           stderr = [stderr, commit.stderr || commit.stdout || `Failed to cache setup image: ${cacheImage}`].filter(Boolean).join("\n");
         }
@@ -399,13 +424,8 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     await execa("docker", ["exec", "-u", "root", setupName, "bash", "-lc", `chown -R ${workspaceUserSpec()} /workspace/repo /cache 2>/dev/null || true`], { reject: false });
   }
 
-  private async recreateDevContainerFromImage(workspace: Workspace, image: string): Promise<void> {
-    await execa("docker", ["rm", "-f", this.containerName(workspace, "dev")], { reject: false });
-    await this.runDevContainer(workspace, image, await this.targetNetwork(workspace));
-    await this.applyNetworkPolicy(workspace);
-  }
-
   async startProcess(input: ExecInput, workspace: Workspace, processId: string): Promise<RunningProcess> {
+    await this.ensureCurrent(workspace, input.service);
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
     const container = this.containerName(workspace, input.service ?? "dev");
     const pidFile = `/tmp/.vynodea-${processId}.pid`;
@@ -457,50 +477,6 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
   async stopService(input: { workspace: Workspace; service: string }): Promise<void> {
     const service = await this.resolveService(input.workspace, input.service);
     await execa("docker", ["stop", this.containerName(input.workspace, service.name)], { reject: false });
-  }
-
-  async applyNetworkPolicy(workspace: Workspace): Promise<void> {
-    const workspaceNetwork = this.workspaceNetworkName(workspace);
-    const depsNetwork = this.depsNetworkName(workspace);
-    if (workspace.networkPolicy === "offline") {
-      for (const service of await this.workspaceServices(workspace)) {
-        const containerName = this.containerName(workspace, service.name);
-        const exists = await execa("docker", ["inspect", containerName], { reject: false });
-        if (exists.exitCode !== 0) continue;
-        if (service.name !== "dev") await execa("docker", ["stop", containerName], { reject: false });
-        await this.disconnectFromNetwork(containerName, workspaceNetwork);
-        await this.disconnectFromNetwork(containerName, depsNetwork);
-      }
-      return;
-    }
-
-    if (workspace.networkPolicy === "deps") {
-      await this.ensureNetwork(depsNetwork);
-      for (const service of await this.workspaceServices(workspace)) {
-        const containerName = this.containerName(workspace, service.name);
-        const exists = await execa("docker", ["inspect", containerName], { reject: false });
-        if (exists.exitCode !== 0) continue;
-        if (service.name === "dev") {
-          await this.disconnectFromNetwork(containerName, workspaceNetwork);
-          await this.connectToNetwork(containerName, depsNetwork);
-          continue;
-        }
-        await execa("docker", ["stop", containerName], { reject: false });
-        await this.disconnectFromNetwork(containerName, workspaceNetwork);
-        await this.disconnectFromNetwork(containerName, depsNetwork);
-      }
-      return;
-    }
-
-    for (const service of await this.workspaceServices(workspace)) {
-      const containerName = this.containerName(workspace, service.name);
-      const exists = await execa("docker", ["inspect", containerName], { reject: false });
-      if (exists.exitCode !== 0) continue;
-      await this.ensureNetwork(workspaceNetwork);
-      await this.disconnectFromNetwork(containerName, depsNetwork);
-      await this.connectToNetwork(containerName, workspaceNetwork);
-    }
-    await this.startDependentServices(workspace);
   }
 
   async getServiceLogs(input: { workspace: Workspace; service: string; tail?: number }): Promise<string> {
@@ -556,10 +532,6 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     return workspace.networkName ?? `vynodea_${workspace.id}`;
   }
 
-  private depsNetworkName(workspace: Workspace): string {
-    return `${this.workspaceNetworkName(workspace)}_deps`;
-  }
-
   private async portMappings(workspace: Workspace, service = "dev"): Promise<Service["ports"]> {
     const result = await execa("docker", ["inspect", "-f", "{{json .NetworkSettings.Ports}}", this.containerName(workspace, service)], { reject: false });
     if (result.exitCode !== 0 || !result.stdout.trim()) return [];
@@ -597,11 +569,12 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     return result.stdout.trim() === "true" ? "running" : "stopped";
   }
 
-  private async startDependentServices(workspace: Workspace): Promise<void> {
-    if (workspace.networkPolicy === "offline" || workspace.networkPolicy === "deps") return;
+  // Sidecars share the workspace network, so they only run while it is on.
+  private async syncServices(workspace: Workspace): Promise<void> {
     for (const service of await this.workspaceServices(workspace)) {
-      if (service.name === "dev" || service.autoStart === false) continue;
-      await this.startService({ workspace, service: service.name });
+      if (service.name === "dev") continue;
+      if (!networkOn(workspace)) await execa("docker", ["stop", this.containerName(workspace, service.name)], { reject: false });
+      else if (service.autoStart !== false) await this.startService({ workspace, service: service.name });
     }
   }
 
@@ -637,18 +610,8 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     await execa("docker", ["network", "connect", networkName, containerName], { reject: false });
   }
 
-  private async disconnectFromNetwork(containerName: string, networkName: string): Promise<void> {
-    if (!(await this.isConnected(containerName, networkName))) return;
-    await execa("docker", ["network", "disconnect", networkName, containerName], { reject: false });
-  }
-
   private async targetNetwork(workspace: Workspace): Promise<string> {
-    if (workspace.networkPolicy === "offline") return "none";
-    if (workspace.networkPolicy === "deps") {
-      const networkName = this.depsNetworkName(workspace);
-      await this.ensureNetwork(networkName);
-      return networkName;
-    }
+    if (!networkOn(workspace)) return "none";
     const networkName = this.workspaceNetworkName(workspace);
     await this.ensureNetwork(networkName);
     return networkName;

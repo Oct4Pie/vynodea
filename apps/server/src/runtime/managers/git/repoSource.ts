@@ -280,10 +280,9 @@ export class RepoSourceManager {
       status: "created",
       createdAt: now,
       lastUsedAt: now,
-      networkPolicy: "dev",
-      ...(input.runtimeProvider === "device"
-        ? { permissionMode: input.permissionMode ?? "workspace-write" }
-        : { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}` })
+      networkPolicy: "open",
+      permissionMode: input.permissionMode ?? "workspace-write",
+      ...(input.runtimeProvider === "device" ? {} : { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}` })
     };
 
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });

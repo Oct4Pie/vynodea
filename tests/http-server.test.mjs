@@ -71,7 +71,7 @@ class FakeProvider {
   async getServiceLogs() {
     return "";
   }
-  async applyNetworkPolicy() {}
+  async applyAccess() {}
   async restartService() {}
   async exposePort() {
     return { host: "127.0.0.1", hostPort: 39000, url: "http://127.0.0.1:39000" };

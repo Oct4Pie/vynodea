@@ -50,7 +50,7 @@ class FakeProvider {
   async getServiceLogs() {
     return "";
   }
-  async applyNetworkPolicy() {}
+  async applyAccess() {}
   async restartService() {}
   async exposePort() {
     return { host: "127.0.0.1", hostPort: 39000, url: "http://127.0.0.1:39000" };
@@ -108,11 +108,11 @@ test("GitHub status owns installed repository sync capability", async () => {
 
 test("profile schema validation input building", () => {
   const valid = buildWorkspaceProfileUpdateInput({
-    networkPolicy: "dev",
+    networkPolicy: "open",
     runtimeImage: "node:22",
     setupPackages: ["git", "curl"]
   });
-  assert.equal(valid.networkPolicy, "dev");
+  assert.equal(valid.networkPolicy, "open");
   assert.equal(valid.runtimeImage, "node:22");
   assert.deepEqual(valid.setupPackages, ["git", "curl"]);
 

@@ -11,10 +11,7 @@ import {
   PolicyDeniedError
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
-import {
-  assertServiceAllowedByNetworkPolicy,
-  assertPreviewAllowedByNetworkPolicy
-} from "../../policy/networkPolicy.js";
+import { assertNetworkOn } from "../../policy/permissions.js";
 import {
   id,
   ensureRuntimeGitExcludes,
@@ -79,7 +76,7 @@ export class ServiceManager {
   async startService(input: { workspaceId?: string; service?: string }): Promise<Service[]> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
-    assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
+    if ((input.service ?? "dev") !== "dev") assertNetworkOn(workspace, "A sidecar service");
     if ((input.service ?? "dev") === "dev") {
       await ensureRuntimeGitExcludes(workspace);
       await ensurePackageManagerShims(workspace);
@@ -113,7 +110,7 @@ export class ServiceManager {
   async restartService(input: { workspaceId?: string; service?: string }): Promise<Service[]> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
-    assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
+    if ((input.service ?? "dev") !== "dev") assertNetworkOn(workspace, "A sidecar service");
     if ((input.service ?? "dev") === "dev") {
       await ensureRuntimeGitExcludes(workspace);
       await ensurePackageManagerShims(workspace);
@@ -149,7 +146,7 @@ export class ServiceManager {
     }
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
-    assertPreviewAllowedByNetworkPolicy(workspace.networkPolicy);
+    assertNetworkOn(workspace, "A preview");
     const running = await this.controller.provider.getWorkspaceStatus(workspace);
     if (running !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");

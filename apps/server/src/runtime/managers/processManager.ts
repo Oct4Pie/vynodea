@@ -16,9 +16,8 @@ import {
 import type { RuntimeController } from "../runtimeController.js";
 import type { RunningProcess } from "../types.js";
 import { currentActor } from "../actorContext.js";
-import { assertExecAllowedByNetworkPolicy } from "../../policy/networkPolicy.js";
 import { resolveWorkspacePath } from "../../policy/pathPolicy.js";
-import { bypassActive, effectiveMode, unsandboxed } from "../../policy/permissions.js";
+import { effectiveMode } from "../../policy/permissions.js";
 import type { ProviderExecInput } from "../types.js";
 import {
   id,
@@ -43,7 +42,6 @@ export class ProcessManager {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     const cmd = normalizePackageManagerCommand(input.cmd);
-    if (!osEnforcesNetwork(workspace)) assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
     await this.controller.permissions.gateCommand(workspace, { cmd, cwd: input.cwd ?? ".", action: "exec.run", approvalId: input.approvalId });
     await assertWorkspaceCwd(workspace.repoPath, input.cwd ?? ".");
     await ensureRuntimeGitExcludes(workspace);
@@ -53,7 +51,7 @@ export class ProcessManager {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
     await this.controller.workspace.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "exec", force: false });
-    if (effectiveMode(workspace) !== "read-only" || workspace.runtimeProvider !== "device") await this.controller.checkpoints.beforeWrite(workspace);
+    if (effectiveMode(workspace) !== "read-only") await this.controller.checkpoints.beforeWrite(workspace);
     this.controller.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd, cwd: input.cwd ?? "." });
     const result = await this.controller.provider.exec(await this.providerInput(workspace, { ...input, cmd }), workspace);
     this.controller.logger.info("Workspace command finished", { workspaceId: workspace.id, cmd, exitCode: result.exitCode, timedOut: result.timedOut });
@@ -64,7 +62,6 @@ export class ProcessManager {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     const cmd = normalizePackageManagerCommand(input.cmd);
-    if (!osEnforcesNetwork(workspace)) assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
     await this.controller.permissions.gateCommand(workspace, { cmd, cwd: input.cwd ?? ".", action: "exec.start", approvalId: input.approvalId });
     const cwd = input.cwd ?? ".";
     await assertWorkspaceCwd(workspace.repoPath, cwd);
@@ -75,7 +72,7 @@ export class ProcessManager {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
     await this.controller.workspace.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "process", force: false });
-    if (effectiveMode(workspace) !== "read-only" || workspace.runtimeProvider !== "device") await this.controller.checkpoints.beforeWrite(workspace);
+    if (effectiveMode(workspace) !== "read-only") await this.controller.checkpoints.beforeWrite(workspace);
 
     const processId = id("proc");
     const actor = currentActor();
@@ -362,7 +359,3 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
   });
 }
 
-// Seatbelt and bwrap handle network for sandboxed device commands; bypass skips the check entirely.
-function osEnforcesNetwork(workspace: Workspace): boolean {
-  return bypassActive(workspace) || (workspace.runtimeProvider === "device" && !unsandboxed(workspace));
-}

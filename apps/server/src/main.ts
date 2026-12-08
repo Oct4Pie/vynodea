@@ -20,7 +20,7 @@ export { completeOnboarding, loadApprovalSettings, onboardingState, updateApprov
 
 function createRuntimeProvider(config: RuntimeConfig): RuntimeProviderRouter {
   return new RuntimeProviderRouter({
-    docker: new DockerProvider(config.defaultImage, { strictContainers: config.strictContainers }),
+    docker: new DockerProvider(config.defaultImage),
     device: new DeviceProvider({ dataDir: config.dataDir })
   });
 }

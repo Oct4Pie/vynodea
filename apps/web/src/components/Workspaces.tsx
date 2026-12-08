@@ -19,37 +19,25 @@ interface WorkspacesProps {
   onRefresh: () => void;
 }
 
-type WorkspaceNetworkPolicy = Workspace["networkPolicy"];
 type WorkspaceRuntimeProvider = Workspace["runtimeProvider"];
 type WorkspacePermissionMode = NonNullable<Workspace["permissionMode"]>;
 
-function networkPolicyFromValue(value: string): WorkspaceNetworkPolicy {
-  switch (value) {
-    case "offline":
-      return "offline";
-    case "deps":
-      return "deps";
-    case "open":
-      return "open";
-    default:
-      return "dev";
-  }
+const PERMISSION_MODES: Array<{ value: WorkspacePermissionMode; label: string }> = [
+  { value: "read-only", label: "Read-only: commands can't write" },
+  { value: "workspace-write", label: "Workspace write: writes stay in the folder" },
+  { value: "full-access", label: "Full access: network on, no sandbox or a relaxed container" }
+];
+
+function permissionModeFromValue(value: string): WorkspacePermissionMode {
+  return PERMISSION_MODES.find((mode) => mode.value === value)?.value ?? "workspace-write";
 }
 
 function runtimeProviderFromValue(value: string, capabilities: RuntimeProviderCapability[]): WorkspaceRuntimeProvider | undefined {
   return capabilities.find((capability) => capability.provider === value)?.provider;
 }
 
-function permissionModeFromValue(value: string, capability: RuntimeProviderCapability | undefined): WorkspacePermissionMode | undefined {
-  return capability?.permissionModes?.find((mode) => mode.mode === value)?.mode;
-}
-
 function firstAvailableProvider(capabilities: RuntimeProviderCapability[]): RuntimeProviderCapability | undefined {
   return capabilities.find((capability) => capability.available);
-}
-
-function firstAvailableDeviceMode(capability: RuntimeProviderCapability | undefined): WorkspacePermissionMode | undefined {
-  return capability?.defaultPermissionMode ?? capability?.permissionModes?.find((mode) => mode.available)?.mode;
 }
 
 export function Workspaces({ workspaces, loading, onRefresh }: WorkspacesProps) {
@@ -164,10 +152,10 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
   const [selectedImage, setSelectedImage] = useState("");
   const [runtimeCapabilities, setRuntimeCapabilities] = useState<RuntimeProviderCapability[]>([]);
   const [runtimeProvider, setRuntimeProvider] = useState<WorkspaceRuntimeProvider | "">("");
-  const [permissionMode, setPermissionMode] = useState<WorkspacePermissionMode | "">("");
+  const [permissionMode, setPermissionMode] = useState<WorkspacePermissionMode>("workspace-write");
   const [packages, setPackages] = useState<SetupPackagePreset[]>([]);
   const [selectedPackagePreset, setSelectedPackagePreset] = useState("");
-  const [networkPolicy, setNetworkPolicy] = useState<WorkspaceNetworkPolicy>("dev");
+  const [network, setNetwork] = useState(true);
   const [setupScript, setSetupScript] = useState("");
   const [setupEnabled, setSetupEnabled] = useState(true);
   const [cacheEnabled, setCacheEnabled] = useState(true);
@@ -183,10 +171,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
         const capabilities = await apiJson(api.api["runtime-capabilities"].$get());
         setRuntimeCapabilities(capabilities);
         const provider = firstAvailableProvider(capabilities);
-        if (provider) {
-          setRuntimeProvider(provider.provider);
-          setPermissionMode(firstAvailableDeviceMode(provider) ?? "");
-        }
+        if (provider) setRuntimeProvider(provider.provider);
       } catch { /* */ }
       try { setPackages(await apiJson(api.api["setup-package-presets"].$get())); } catch { /* */ }
     })();
@@ -217,7 +202,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
             workspaceName: name,
             branch: selectedBranch || undefined,
             runtimeProvider: runtimeProviderPayload,
-            permissionMode: permissionModePayload
+            permissionMode
           }
         }));
         wsId = ws.id;
@@ -226,18 +211,18 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
           json: {
             name,
             runtimeProvider: runtimeProviderPayload,
-            permissionMode: permissionModePayload
+            permissionMode
           }
         }));
         wsId = ws.id;
       }
 
-      if ((!isDeviceRuntime && selectedImage) || networkPolicy !== "dev" || (!isDeviceRuntime && selectedPackagePreset)) {
+      if ((!isDeviceRuntime && selectedImage) || !network || (!isDeviceRuntime && selectedPackagePreset)) {
         await apiJson(api.api.workspaces[":id"].profile.$post({
           param: { id: wsId },
           json: {
             runtimeImage: !isDeviceRuntime ? selectedImage || undefined : undefined,
-            networkPolicy: networkPolicy !== "dev" ? networkPolicy : undefined,
+            networkPolicy: network ? undefined : "offline",
             setupPackagePresets: !isDeviceRuntime && selectedPackagePreset ? [selectedPackagePreset] : undefined
           }
         }));
@@ -261,11 +246,9 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 
   const selectedRepoData = repos.find(r => r.fullName === selectedRepo);
   const selectedRuntimeCapability = runtimeCapabilities.find((capability) => capability.provider === runtimeProvider);
-  const selectedDeviceModeCapability = selectedRuntimeCapability?.permissionModes?.find((mode) => mode.mode === permissionMode);
   const isDeviceRuntime = selectedRuntimeCapability?.location === "device";
   const supportsSetupCache = selectedRuntimeCapability?.capabilities.setupCache.supported === true;
   const runtimeProviderPayload = runtimeProvider || undefined;
-  const permissionModePayload = isDeviceRuntime ? permissionMode || undefined : undefined;
 
   return (
     <Card>
@@ -352,10 +335,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
                   value={runtimeProvider}
                   onChange={(e) => {
                     const provider = runtimeProviderFromValue(e.target.value, runtimeCapabilities);
-                    if (!provider) return;
-                    const capability = runtimeCapabilities.find((item) => item.provider === provider);
-                    setRuntimeProvider(provider);
-                    setPermissionMode(firstAvailableDeviceMode(capability) ?? "");
+                    if (provider) setRuntimeProvider(provider);
                   }}
                   className="rounded-md border bg-background px-3 py-1.5 text-sm max-w-xs w-full"
                 >
@@ -375,35 +355,21 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
               </div>
             )}
 
-            {isDeviceRuntime && selectedRuntimeCapability?.permissionModes && (
-              <div>
-                <label className="text-sm font-medium flex items-center gap-1.5">
-                  <Shield className="h-3.5 w-3.5" /> Permissions
-                </label>
-                <p className="text-xs text-muted-foreground mt-1 mb-2">What commands may do on this machine.</p>
-                <select
-                  value={permissionMode}
-                  onChange={(e) => {
-                    const mode = permissionModeFromValue(e.target.value, selectedRuntimeCapability);
-                    if (mode) setPermissionMode(mode);
-                  }}
-                  className="rounded-md border bg-background px-3 py-1.5 text-sm max-w-xs w-full"
-                >
-                  {selectedRuntimeCapability.permissionModes.map((mode) => (
-                    <option key={mode.mode} value={mode.mode} disabled={!mode.available}>
-                      {mode.label}{mode.available ? "" : " (unavailable)"}
-                    </option>
-                  ))}
-                </select>
-                {selectedDeviceModeCapability && (
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {selectedDeviceModeCapability.available
-                      ? selectedDeviceModeCapability.description
-                      : selectedDeviceModeCapability.unavailableReason ?? selectedDeviceModeCapability.description}
-                  </p>
-                )}
-              </div>
-            )}
+            <div>
+              <label className="text-sm font-medium flex items-center gap-1.5">
+                <Shield className="h-3.5 w-3.5" /> Mode
+              </label>
+              <p className="text-xs text-muted-foreground mt-1 mb-2">What commands may do. The same on this machine and in a container.</p>
+              <select
+                value={permissionMode}
+                onChange={(e) => setPermissionMode(permissionModeFromValue(e.target.value))}
+                className="rounded-md border bg-background px-3 py-1.5 text-sm max-w-xs w-full"
+              >
+                {PERMISSION_MODES.map((mode) => (
+                  <option key={mode.value} value={mode.value}>{mode.label}</option>
+                ))}
+              </select>
+            </div>
 
             {!isDeviceRuntime && (
             <div>
@@ -454,18 +420,16 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 
             <div>
               <label className="text-sm font-medium flex items-center gap-1.5">
-                <Globe className="h-3.5 w-3.5" /> Network policy
+                <Globe className="h-3.5 w-3.5" /> Network
               </label>
-              <p className="text-xs text-muted-foreground mt-1 mb-2">Control internet access for the workspace.</p>
+              <p className="text-xs text-muted-foreground mt-1 mb-2">Full access always has the network.</p>
               <select
-                value={networkPolicy}
-                onChange={(e) => setNetworkPolicy(networkPolicyFromValue(e.target.value))}
+                value={network ? "on" : "off"}
+                onChange={(e) => setNetwork(e.target.value === "on")}
                 className="rounded-md border bg-background px-3 py-1.5 text-sm max-w-xs w-full"
               >
-                <option value="dev">Dev: full internet access</option>
-                <option value="deps">Deps: only package registries</option>
-                <option value="open">Open: unrestricted</option>
-                <option value="offline">Offline: no internet</option>
+                <option value="on">On</option>
+                <option value="off">Off</option>
               </select>
             </div>
 
@@ -526,13 +490,14 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 function OpenFolderForm({ onOpened }: { onOpened: () => void }) {
   const { toast, toastError } = useToast();
   const [folder, setFolder] = useState("");
-  const [mode, setMode] = useState<"read-only" | "workspace-write" | "full-access">("workspace-write");
+  const [mode, setMode] = useState<WorkspacePermissionMode>("workspace-write");
+  const [docker, setDocker] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function open() {
     setBusy(true);
     try {
-      const ws = await apiJson(api.api.folders.open.$post({ json: { path: folder.trim(), permissionMode: mode } }));
+      const ws = await apiJson(api.api.folders.open.$post({ json: { path: folder.trim(), permissionMode: mode, docker } }));
       toast(`Opened ${ws.folderPath ?? folder}`, "success");
       onOpened();
     } catch (e) {
@@ -551,13 +516,23 @@ function OpenFolderForm({ onOpened }: { onOpened: () => void }) {
         <p className="text-muted-foreground">Agents work in the folder itself. Nothing is copied, and removing the workspace later keeps the folder.</p>
         <Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/Users/you/code/app" />
         <select
+          aria-label="Environment"
+          className="rounded-md border bg-background px-3 py-1.5 max-w-xs w-full"
+          value={docker ? "container" : "machine"}
+          onChange={(e) => setDocker(e.target.value === "container")}
+        >
+          <option value="machine">This machine</option>
+          <option value="container">Docker container</option>
+        </select>
+        <select
+          aria-label="Mode"
           className="rounded-md border bg-background px-3 py-1.5 max-w-xs w-full"
           value={mode}
-          onChange={(e) => setMode(e.target.value === "read-only" ? "read-only" : e.target.value === "full-access" ? "full-access" : "workspace-write")}
+          onChange={(e) => setMode(permissionModeFromValue(e.target.value))}
         >
-          <option value="read-only">Read-only: commands can&apos;t write</option>
-          <option value="workspace-write">Workspace write: writes stay in the folder</option>
-          <option value="full-access">Full access: no sandbox, approvals still apply</option>
+          {PERMISSION_MODES.map((item) => (
+            <option key={item.value} value={item.value}>{item.label}</option>
+          ))}
         </select>
         <div>
           <Button disabled={busy || !folder.trim()} onClick={() => void open()}>{busy ? "Opening..." : "Open folder"}</Button>

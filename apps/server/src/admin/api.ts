@@ -117,7 +117,7 @@ const updateProfileSchema = z.object({
   runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
   permissionMode: permissionModeSchema.optional(),
   runtimeImage: z.string().optional(),
-  networkPolicy: z.enum(["dev", "open", "deps", "offline"]).optional(),
+  networkPolicy: z.enum(["offline", "open"]).optional(),
   runtimeEnv: z.record(z.string(), z.string()).optional(),
   setupPackagePresets: z.array(z.string()).optional(),
   setupPackages: z.array(z.string()).optional(),

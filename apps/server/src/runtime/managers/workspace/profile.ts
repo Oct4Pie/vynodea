@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import {
   type ApprovalMode,
-  type NetworkPolicy,
   type PermissionMode,
-  type RiskLevel,
   PolicyDeniedError,
   type RuntimeProviderName,
   type Workspace,
@@ -35,6 +34,7 @@ import {
 } from "../../helpers/sharedHelpers.js";
 import { SETUP_PACKAGE_PRESETS, RUNTIME_IMAGE_PRESETS, SETUP_SCRIPT_TEMPLATES, setupPackagePresetMap } from "../../setupPackages.js";
 import { readFileTail, type Truncation } from "../../helpers/text.js";
+import { isInside } from "../../../policy/permissions.js";
 
 export interface WorkspaceLogInput {
   workspaceId?: string;
@@ -81,7 +81,7 @@ export class WorkspaceProfileManager {
       await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.setNetworkPolicy",
-        risk: networkPolicyChangeRisk(workspace.networkPolicy, input.policy),
+        risk: input.policy === "open" ? "medium" : "safe",
         workspaceId: workspace.id,
         request: { policy: input.policy },
         reason: `Change network policy to ${input.policy}`
@@ -89,8 +89,8 @@ export class WorkspaceProfileManager {
 
       workspace.networkPolicy = input.policy;
       workspace.lastUsedAt = new Date().toISOString();
-      await this.controller.provider.applyNetworkPolicy(workspace);
       await this.controller.store.write(state);
+      await this.controller.provider.applyAccess(workspace);
       this.controller.logger.info("Workspace network policy updated", {
         workspaceId: workspace.id,
         policy: input.policy
@@ -119,8 +119,8 @@ export class WorkspaceProfileManager {
     let providerChanged = false;
 
     if (input.runtimeProvider && workspace.runtimeProvider !== input.runtimeProvider) {
-      if (workspace.folderPath) {
-        throw new PolicyDeniedError("An opened folder keeps its runtime. Delete it here and open the folder again to switch.");
+      if (input.runtimeProvider === "docker" && workspace.folderPath && process.platform === "darwin" && !isInside(workspace.folderPath, os.homedir())) {
+        throw new PolicyDeniedError(`Docker on macOS only shares folders under ${os.homedir()}.`);
       }
       await this.controller.approval.gate({
         approvalId: input.approvalId,
@@ -140,8 +140,8 @@ export class WorkspaceProfileManager {
       workspace.runtimeProvider = input.runtimeProvider;
       providerChanged = true;
       changed = true;
+      if (input.permissionMode) workspace.permissionMode = input.permissionMode;
       if (workspace.runtimeProvider === "device") {
-        workspace.permissionMode = input.permissionMode ?? workspace.permissionMode ?? "workspace-write";
         workspace.containerName = undefined;
         workspace.networkName = undefined;
         workspace.setupCacheEnabled = false;
@@ -150,7 +150,6 @@ export class WorkspaceProfileManager {
         workspace.setupPackagePresets = [];
         workspace.setupPackages = [];
       } else {
-        workspace.permissionMode = undefined;
         workspace.containerName = workspace.containerName ?? `vynodea_${workspace.id}_dev`;
         workspace.networkName = workspace.networkName ?? `vynodea_${workspace.id}`;
         workspace.setupCacheEnabled = workspace.setupCacheEnabled !== false;
@@ -173,19 +172,19 @@ export class WorkspaceProfileManager {
       await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.setNetworkPolicy",
-        risk: networkPolicyChangeRisk(workspace.networkPolicy, input.networkPolicy),
+        risk: input.networkPolicy === "open" ? "medium" : "safe",
         workspaceId: workspace.id,
         request: { policy: input.networkPolicy },
         reason: `Change network policy to ${input.networkPolicy}`
       });
 
       workspace.networkPolicy = input.networkPolicy;
-      if (!providerChanged) await this.controller.provider.applyNetworkPolicy(workspace);
       changed = true;
     }
 
     if (providerChanged) {
       await this.controller.provider.createWorkspace(workspace);
+      if (workspace.status === "running") await this.controller.provider.startWorkspace(workspace);
       workspace.runtimeProfileAppliedFingerprint = runtimeProfileFingerprint(workspace);
     }
 
@@ -234,6 +233,7 @@ export class WorkspaceProfileManager {
       markSetupCacheStaleIfNeeded(workspace, "runtime profile changed");
       workspace.lastUsedAt = new Date().toISOString();
       await this.controller.store.write(state);
+      if (!providerChanged) await this.controller.provider.applyAccess(workspace);
       this.controller.logger.info("Workspace profile updated", { workspaceId: workspace.id });
     }
     return attachWorkspaceSource(workspace, state);
@@ -870,11 +870,4 @@ function setupPackageInstallScript(presets: string[], packages: string[]): strin
     `apt-get install -y --no-install-recommends ${uniquePackages.join(" ")}`,
     "rm -rf /var/lib/apt/lists/*"
   ].join("\n");
-}
-
-const networkPolicyOrder: Record<NetworkPolicy, number> = { offline: 0, deps: 1, dev: 2, open: 3 };
-
-function networkPolicyChangeRisk(from: NetworkPolicy, to: NetworkPolicy): RiskLevel {
-  if (networkPolicyOrder[to] <= networkPolicyOrder[from]) return "safe";
-  return to === "open" ? "high" : "medium";
 }

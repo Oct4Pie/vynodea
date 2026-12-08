@@ -41,7 +41,7 @@ class FakeProvider {
   async getServiceLogs() {
     return "";
   }
-  async applyNetworkPolicy() {}
+  async applyAccess() {}
   async exposePort({ port }) {
     const mapping = this.ports.find((item) => item.containerPort === port);
     return { host: mapping.host, hostPort: mapping.hostPort, url: `http://${mapping.host}:${mapping.hostPort}` };
@@ -427,7 +427,7 @@ test("path and policy errors name what to fix", async () => {
 
     const offline = await call("network_manage", { action: "set_policy", policy: "offline" });
     assert.ok(!offline.isError, offline.content[0].text);
-    const blocked = (await call("exec_manage", { action: "run", command: "curl example.com" })).structuredContent;
+    const blocked = (await call("preview_manage", { action: "open", port: 3000 })).structuredContent;
     assert.equal(blocked.code, "NETWORK_POLICY_BLOCKED");
     assert.match(blocked.nextAction, /network_manage/);
   });

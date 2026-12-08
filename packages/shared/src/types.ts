@@ -39,6 +39,7 @@ export interface WorkspaceCheckpoint {
 }
 
 export interface WorkspaceAccess {
+  environment: "container" | "machine";
   folder: string;
   opened: boolean;
   mode: PermissionMode | "bypass";
@@ -46,7 +47,7 @@ export interface WorkspaceAccess {
   bypassUntil?: string;
   bypassScope?: "workspace" | "runtime";
   approvals: ApprovalMode;
-  /** What commands get. Without the OS sandbox they always reach the network. */
+  /** What commands get. In full-access and bypass they always reach the network. */
   network: boolean;
   savedNetworkPolicy: NetworkPolicy;
   restrictReads: boolean;
@@ -69,7 +70,7 @@ export type ApprovalStatus = "pending" | "approved" | "denied" | "expired" | "us
 
 export type ManagedProcessStatus = "running" | "exited" | "stopped" | "error" | "unknown";
 
-export type NetworkPolicy = "offline" | "deps" | "dev" | "open";
+export type NetworkPolicy = "offline" | "open";
 
 export type WorkspaceSetupStatus = "not_configured" | "skipped" | "running" | "success" | "failed";
 export type WorkspaceRuntimeProfileStatus = "applied" | "recreate_required";
@@ -121,16 +122,6 @@ export interface RuntimeCapabilityFlag {
   detail?: string;
 }
 
-export interface PermissionModeCapability {
-  mode: PermissionMode;
-  label: string;
-  description: string;
-  available: boolean;
-  unavailableReason?: string;
-  filesystemIsolation: RuntimeCapabilityFlag;
-  networkIsolation: RuntimeCapabilityFlag;
-}
-
 export interface RuntimeProviderCapability {
   provider: RuntimeProviderName;
   location: RuntimeLocation;
@@ -138,8 +129,6 @@ export interface RuntimeProviderCapability {
   description: string;
   available: boolean;
   unavailableReason?: string;
-  defaultPermissionMode?: PermissionMode;
-  permissionModes?: PermissionModeCapability[];
   capabilities: {
     persistentServices: RuntimeCapabilityFlag;
     setupCache: RuntimeCapabilityFlag;

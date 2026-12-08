@@ -53,11 +53,11 @@ export function registerApprovalTools(
     server,
     audit,
     "network.manage",
-    "Inspect or update a workspace network policy. Pass workspaceId explicitly or attach this MCP session first. Policies are offline, deps, dev, and open; offline blocks outbound work, deps allows dependency installs, dev allows normal local development, and open is high risk. Prefer status before changing policy.",
+    "Inspect or set a workspace network policy: offline or open. In full-access and bypass commands always have the network. Pass workspaceId explicitly or attach this MCP session first.",
     {
       action: z.enum(["status", "set_policy"]).describe("Network policy operation to perform."),
       workspaceId: z.string().optional(),
-      policy: z.enum(["offline", "deps", "dev", "open"]).optional().describe("Target network policy for set_policy."),
+      policy: z.enum(["offline", "open"]).optional().describe("Target network policy for set_policy."),
       approvalId: z.string().optional()
     },
     async (args) => {
@@ -71,7 +71,7 @@ export function registerApprovalTools(
       }
       throw new PolicyDeniedError(`Unsupported network_manage action: ${args.action}`);
     },
-    (args) => (args.action === "set_policy" && args.policy === "open" ? "high" : args.action === "set_policy" ? "medium" : "safe"),
+    (args) => (args.action === "set_policy" && args.policy === "open" ? "high" : "safe"),
     { status: [], set_policy: ["policy", "approvalId"] }
   );
 

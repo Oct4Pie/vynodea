@@ -16,8 +16,13 @@ import type { Workspace, WorkspaceAccess, WorkspaceCheckpoint } from "@/lib/api"
 const MODES = [
   { value: "read-only", label: "Read-only: commands can't write" },
   { value: "workspace-write", label: "Workspace write: writes stay in the folder" },
-  { value: "full-access", label: "Full access: no sandbox, rules still apply" },
-  { value: "bypass", label: "Bypass: no sandbox, no approvals" }
+  { value: "full-access", label: "Full access: network on, no sandbox or a relaxed container" },
+  { value: "bypass", label: "Bypass: full access with no approvals" }
+] as const;
+
+const ENVIRONMENTS = [
+  { value: "machine", label: "This machine" },
+  { value: "container", label: "Docker container" }
 ] as const;
 
 const APPROVALS = [
@@ -87,6 +92,17 @@ export function AccessCard({ ws, access, onChanged }: { ws: Workspace; access: W
     }
   }
 
+  async function moveTo(environment: string) {
+    try {
+      const runtimeProvider = environment === "container" ? "docker" : "device";
+      await apiJson(api.api.workspaces[":id"].profile.$post({ param: { id: ws.id }, json: { runtimeProvider } }));
+      toast("Saved", "success");
+      onChanged();
+    } catch (e) {
+      toastError(e, "changing environment");
+    }
+  }
+
   async function restoreCheckpoint(checkpoint: WorkspaceCheckpoint) {
     try {
       const result = await apiJson(api.api.workspaces[":id"].checkpoints[":checkpointId"].restore.$post({ param: { id: ws.id, checkpointId: checkpoint.id } }));
@@ -111,7 +127,13 @@ export function AccessCard({ ws, access, onChanged }: { ws: Workspace; access: W
         <DetailRow label="Writable" value={access.writableRoots.join(", ") || "nothing"} mono />
         {access.readableRoots.length > 1 && <DetailRow label="Readable" value={access.readableRoots.join(", ")} mono />}
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className="grid gap-1">
+            <span className="text-muted-foreground">Environment</span>
+            <select className="rounded-md border bg-background px-2 py-1.5" value={access.environment} onChange={(e) => void moveTo(e.target.value)}>
+              {ENVIRONMENTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </label>
           <label className="grid gap-1">
             <span className="text-muted-foreground">Mode</span>
             <select
@@ -123,7 +145,7 @@ export function AccessCard({ ws, access, onChanged }: { ws: Workspace; access: W
                 else void update({ permissionMode: value });
               }}
             >
-              {MODES.filter((mode) => device || mode.value === "bypass" || mode.value === access.mode).map((mode) => (
+              {MODES.map((mode) => (
                 <option key={mode.value} value={mode.value}>{mode.label}</option>
               ))}
             </select>
@@ -143,7 +165,7 @@ export function AccessCard({ ws, access, onChanged }: { ws: Workspace; access: W
           </label>
         </div>
         {access.network && access.savedNetworkPolicy === "offline" && (
-          <p className="text-muted-foreground">Without the sandbox, commands reach the network anyway. The setting applies again in a sandboxed mode.</p>
+          <p className="text-muted-foreground">In full-access and bypass commands always have the network. The setting applies again in the other modes.</p>
         )}
         {device && (
           <label className="flex items-start gap-2">

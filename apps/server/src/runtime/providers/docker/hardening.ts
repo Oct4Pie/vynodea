@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { JsonObject } from "@vynodea/shared";
 
-export interface DockerHardeningOptions {
-  strictContainers: boolean;
-}
-
-export function buildDevContainerHardeningArgs(options: DockerHardeningOptions, user = "1000:1000"): string[] {
+// full-access and bypass drop strict: the root filesystem becomes writable and /tmp allows exec.
+export function buildDevContainerHardeningArgs(options: { strict: boolean }, user = "1000:1000"): string[] {
   const args = [
     "--user",
     user,
@@ -24,7 +21,7 @@ export function buildDevContainerHardeningArgs(options: DockerHardeningOptions, 
     "-e",
     "TMPDIR=/tmp"
   ];
-  if (options.strictContainers) {
+  if (options.strict) {
     args.push(
       "--read-only",
       "--tmpfs",
@@ -44,15 +41,14 @@ export function workspaceUserSpec(): string {
   return `${uid}:${gid || uid}`;
 }
 
-export function describeContainerHardening(options: DockerHardeningOptions): JsonObject {
+export function describeContainerHardening(): JsonObject {
   return {
-    strictContainers: options.strictContainers,
     nonRootUser: workspaceUserSpec(),
     nonRootUserSource: process.getuid?.() ? "host user" : "default",
     noNewPrivileges: true,
     capDropAll: true,
-    readOnlyRootfs: options.strictContainers,
-    tmpfs: options.strictContainers ? ["/tmp", "/home/vynodea"] : [],
+    readOnlyRootfs: "except in full-access and bypass",
+    tmpfs: ["/tmp", "/home/vynodea"],
     seccomp: "docker-default"
   };
 }

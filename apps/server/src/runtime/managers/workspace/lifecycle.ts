@@ -47,15 +47,16 @@ export class WorkspaceLifecycleManager {
   }
 
   async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; permissionMode?: PermissionMode; approvalId?: string }): Promise<Workspace> {
-    if (input.runtimeProvider === "device") {
-      const accessMode = input.permissionMode ?? "workspace-write";
-      if (accessMode === "full-access") assertNotRoot("full-access");
+    const device = input.runtimeProvider === "device";
+    const accessMode = input.permissionMode ?? "workspace-write";
+    if (device || accessMode === "full-access") {
+      if (device && accessMode === "full-access") assertNotRoot("full-access");
       await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.create",
         risk: accessMode === "full-access" ? "high" : "medium",
-        request: { name: input.name, projectName: input.projectName ?? null, runtimeProvider: "device", permissionMode: accessMode },
-        reason: `Create on-device workspace ${input.name} (${accessMode})`
+        request: { name: input.name, projectName: input.projectName ?? null, runtimeProvider: input.runtimeProvider ?? "docker", permissionMode: accessMode },
+        reason: `Create ${device ? "on-device " : ""}workspace ${input.name} (${accessMode})`
       });
     }
     const projectName = input.projectName ?? input.name;
@@ -132,10 +133,9 @@ export class WorkspaceLifecycleManager {
       status: "created",
       createdAt: now,
       lastUsedAt: now,
-      networkPolicy: "dev",
-      ...(input.runtimeProvider === "device"
-        ? { permissionMode: input.permissionMode ?? "workspace-write" }
-        : { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}` })
+      networkPolicy: "open",
+      permissionMode: input.permissionMode ?? "workspace-write",
+      ...(input.runtimeProvider === "device" ? {} : { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}` })
     };
 
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });

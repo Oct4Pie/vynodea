@@ -9,6 +9,7 @@ import {
   PolicyDeniedError,
   type ApprovalAction,
   type JsonObject,
+  type PermissionMode,
   type PermissionRule,
   type RuleEffect,
   type RuleTool,
@@ -17,7 +18,7 @@ import {
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
 import { noteBypass, noteMatchedRule } from "../actorContext.js";
-import { DEFAULT_RULES, SECRET_PATHS, approvalMode, bypassActive, effectiveMode, permissionMode, runtimeBypassGrant, unsandboxed, commandNamesDeniedPath, namesDataHome, decideCommand, decidePath, expandHome, isInside, parseRule, pathRuleRegex, type RuleMatch } from "../../policy/permissions.js";
+import { DEFAULT_RULES, SECRET_PATHS, approvalMode, bypassActive, effectiveMode, networkOn, permissionMode, runtimeBypassGrant, unsandboxed, commandNamesDeniedPath, namesDataHome, decideCommand, decidePath, expandHome, isInside, parseRule, pathRuleRegex, type RuleMatch } from "../../policy/permissions.js";
 import { policyKey, sealMatches, sealOf } from "../../policy/policySeal.js";
 import { resolveRootedPath } from "../../policy/pathPolicy.js";
 import { deviceSandboxAvailability, toolchainPaths } from "../providers/device/sandbox.js";
@@ -65,6 +66,13 @@ function ruleFrom(effect: RuleEffect, text: string, workspaceId?: string): Permi
 export function runtimeDir(workspace: Workspace, name: "device-home" | "tmp" | "tool-output" | "corepack"): string {
   return path.join(workspace.rootPath, ".runtime", name);
 }
+
+const CONTAINER_DETAIL: Record<PermissionMode | "bypass", string> = {
+  "read-only": "Container with the folder mounted read-only.",
+  "workspace-write": "Container with a read-only root filesystem. Commands can write the folder and temp.",
+  "full-access": "Container with a writable root filesystem. Rules and approvals still apply.",
+  bypass: "Bypass: container with a writable root filesystem, no approvals. Only your deny rules apply."
+};
 
 export class PermissionManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -233,7 +241,7 @@ export class PermissionManager {
   }
 
   assertWritable(workspace: Workspace): void {
-    if (effectiveMode(workspace) === "read-only" && workspace.runtimeProvider === "device") {
+    if (effectiveMode(workspace) === "read-only") {
       throw new PolicyDeniedError("This workspace is read-only. Switch it to workspace-write to edit files.");
     }
   }
@@ -345,11 +353,12 @@ export class PermissionManager {
     await this.controller.bypass.sweep(workspace);
     const mode = effectiveMode(workspace);
     const device = workspace.runtimeProvider === "device";
-    const sandbox = device ? await deviceSandboxAvailability() : { available: false, reason: "Commands run in a container." };
-    const enforced = device && !unsandboxed(workspace) && sandbox.available;
+    const sandbox = device ? await deviceSandboxAvailability() : { available: true, filesystemDetail: undefined, reason: undefined };
+    const enforced = !device || (!unsandboxed(workspace) && sandbox.available);
     const runtimeGrant = runtimeBypassGrant();
     const grant = workspace.bypassGrant ?? runtimeGrant;
     return {
+      environment: device ? "machine" : "container",
       folder: workspace.repoPath,
       opened: Boolean(workspace.folderPath),
       mode,
@@ -357,14 +366,14 @@ export class PermissionManager {
       bypassUntil: mode === "bypass" ? grant?.until : undefined,
       bypassScope: mode === "bypass" ? (workspace.bypassGrant ? "workspace" : "runtime") : undefined,
       approvals: approvalMode(workspace),
-      network: (device && unsandboxed(workspace)) || workspace.networkPolicy !== "offline",
+      network: networkOn(workspace),
       savedNetworkPolicy: workspace.networkPolicy,
       restrictReads: device && Boolean(workspace.restrictReads),
       sandbox: {
         available: sandbox.available,
         enforced,
         detail: !device
-          ? "Commands run in a container."
+          ? CONTAINER_DETAIL[mode]
           : mode === "bypass"
             ? "Bypass: no sandbox, no approvals. Only your deny rules apply."
             : mode === "full-access"
@@ -382,7 +391,7 @@ export class PermissionManager {
           : workspace.restrictReads
             ? "Only the folder, extra readable folders, temp and toolchain paths such as /usr and the Node install."
             : "Anywhere your user can read, except the secret paths and the Vynodea data folder.",
-      writableRoots: mode === "read-only" && device ? [] : this.writableRoots(workspace).filter((root) => root !== runtimeDir(workspace, "tool-output")),
+      writableRoots: mode === "read-only" ? [] : this.writableRoots(workspace).filter((root) => root !== runtimeDir(workspace, "tool-output")),
       allowedRoots: await this.allowedRoots()
     };
   }

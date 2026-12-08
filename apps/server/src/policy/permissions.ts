@@ -91,10 +91,19 @@ export function effectiveMode(workspace: Pick<Workspace, "permissionMode" | "byp
   return bypassActive(workspace) ? "bypass" : permissionMode(workspace);
 }
 
-// No OS sandbox: full-access and bypass both run commands as the user.
+// full-access and bypass: no OS sandbox on the machine, a relaxed container in Docker.
 export function unsandboxed(workspace: Pick<Workspace, "permissionMode" | "bypassGrant">): boolean {
   const mode = effectiveMode(workspace);
   return mode === "full-access" || mode === "bypass";
+}
+
+// On the machine and in Docker alike, full-access and bypass always have the network.
+export function networkOn(workspace: Pick<Workspace, "permissionMode" | "bypassGrant" | "networkPolicy">): boolean {
+  return unsandboxed(workspace) || workspace.networkPolicy !== "offline";
+}
+
+export function assertNetworkOn(workspace: Pick<Workspace, "permissionMode" | "bypassGrant" | "networkPolicy">, what: string): void {
+  if (!networkOn(workspace)) throw new PolicyDeniedError(`${what} needs the network, which is off for this workspace.`);
 }
 
 export function parseDuration(input: string): number {

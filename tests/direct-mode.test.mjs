@@ -48,7 +48,7 @@ class FakeProvider {
   async listServices() {
     return [];
   }
-  async applyNetworkPolicy() {}
+  async applyAccess() {}
 }
 
 async function setup({ onboard = true, provider = "device" } = {}) {

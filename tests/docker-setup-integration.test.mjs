@@ -17,7 +17,7 @@ test("Docker setup installs packages as root then runs user setup as workspace u
   }
 
   const dataDir = await fs.mkdtemp(path.join(await dockerVisibleTmp(), "vynodea-docker-setup-"));
-  const provider = new DockerProvider("debian:bookworm-slim", { strictContainers: false });
+  const provider = new DockerProvider("debian:bookworm-slim");
   const controller = new RuntimeController(configFor(dataDir), provider);
   let workspace;
   try {
@@ -65,7 +65,7 @@ test("Docker setup installs packages as root then runs user setup as workspace u
 
 test("Stopping a process kills its whole tree inside the container", { skip: !dockerAvailable() && "docker not available", timeout: 180_000 }, () => runAsOperator(async () => {
   const dataDir = await fs.mkdtemp(path.join(await dockerVisibleTmp(), "vynodea-docker-proc-"));
-  const provider = new DockerProvider("debian:bookworm-slim", { strictContainers: false });
+  const provider = new DockerProvider("debian:bookworm-slim");
   const controller = new RuntimeController(configFor(dataDir), provider);
   let workspace;
   try {
@@ -90,7 +90,7 @@ test("Stopping a process kills its whole tree inside the container", { skip: !do
 
 test("Exec timeouts answer soon after the timeout and still kill the command", { skip: !dockerAvailable() && "docker not available", timeout: 180_000 }, () => runAsOperator(async () => {
   const dataDir = await fs.mkdtemp(path.join(await dockerVisibleTmp(), "vynodea-docker-timeout-"));
-  const provider = new DockerProvider("debian:bookworm-slim", { strictContainers: false });
+  const provider = new DockerProvider("debian:bookworm-slim");
   const controller = new RuntimeController(configFor(dataDir), provider);
   let workspace;
   try {
@@ -496,7 +496,6 @@ function configFor(dataDir) {
     oauthIssuer: "http://127.0.0.1:3939",
     oauthJwksUri: "http://127.0.0.1:3939/oauth/jwks",
     mcpResource: "http://127.0.0.1:3939/mcp",
-    strictContainers: false,
     requireRootlessDocker: false,
     logLevel: "error",
     githubApiBaseUrl: "https://api.github.com",

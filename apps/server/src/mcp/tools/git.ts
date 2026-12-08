@@ -251,7 +251,7 @@ export function registerGitTools(
       }
       throw new PolicyDeniedError(`Unsupported github_manage action: ${args.action}`);
     },
-    (args) => (args.action === "prepare_workspace" && args.runtimeProvider === "device" && args.permissionMode === "full-access" ? "high" : "medium"),
+    (args) => (args.action === "prepare_workspace" && args.permissionMode === "full-access" ? "high" : "medium"),
     {
       add_repo: ["fullName", "cloneUrl", "defaultBranch", "targetBranch"],
       prepare_workspace: ["repoSourceId", "fullName", "workspaceName", "projectName", "targetBranch", "runtimeProvider", "permissionMode"],

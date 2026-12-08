@@ -81,7 +81,7 @@ export function registerWorkspaceTools(
     server,
     audit,
     "workspace.inspect",
-    "Read-only workspace information: list, attached, agents (agents active in the workspace in the last 10 minutes, with their task, recent files and processes), status, access (mode, folder, writable roots, sandbox, bypass), checkpoints, storage, snapshots, templates, setup and maintenance logs, setup_doctor, caches, runtime capabilities and presets. Clients that auto-approve read-only tools run this without asking. Use workspace_manage to create, attach, start, stop or change workspaces.",
+    "Read-only workspace information: list, attached, agents (agents active in the workspace in the last 10 minutes, with their task, recent files and processes), status, access (environment, mode, network, folder, writable roots, sandbox, bypass), checkpoints, storage, snapshots, templates, setup and maintenance logs, setup_doctor, caches, runtime capabilities and presets. Clients that auto-approve read-only tools run this without asking. Use workspace_manage to create, attach, start, stop or change workspaces.",
     { action: z.enum(readActions).describe("Read operation to perform."), ...readShape },
     readWorkspace,
     () => "safe",
@@ -111,7 +111,7 @@ export function registerWorkspaceTools(
     server,
     audit,
     "workspace.manage",
-    "Create, attach, detach, start, stop, recreate, archive, delete, snapshot and restore workspaces, and update a workspace profile. attach, open and create list other agents active in the workspace as otherAgents. open works in an existing folder on this machine, in place: pass an absolute path; folders outside the user's allowed folders need approval. update_access changes the permission mode, approval policy, network or extra folders of an opened folder. Opened folders get a checkpoint before the first write of each session; restore_checkpoint rolls the folder back. Use workspace_inspect for reads. Delete and restore are high risk and may require approval depending on the runtime approval policy.",
+    "Create, attach, detach, start, stop, recreate, archive, delete, snapshot and restore workspaces, and update a workspace profile. attach, open and create list other agents active in the workspace as otherAgents. open works in an existing folder in place, on this machine or with docker=true in a container: pass an absolute path; folders outside the user's allowed folders need approval. permissionMode (read-only, workspace-write, full-access) means the same on the machine and in a container. update_access changes the mode, approval policy, network or extra folders; in a container a mode or network change replaces the container and keeps the files. Opened folders get a checkpoint before the first write of each session; restore_checkpoint rolls the folder back. Use workspace_inspect for reads. Delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
       action: z.enum(["create", "open", "attach", "detach", "update_profile", "update_access", "start", "stop", "recreate", "runtime_prune_orphans", "archive", "delete", "snapshot", "restore", "checkpoint", "restore_checkpoint"]).describe("Workspace operation to perform."),
       path: z.string().min(1).optional().describe("open: absolute path of an existing folder."),
@@ -132,7 +132,7 @@ export function registerWorkspaceTools(
       permissionMode: z.enum(["read-only", "workspace-write", "full-access", "bypass"]).optional().describe("bypass is listed so asking for it gets a clear refusal: only the user can turn it on."),
       runtimeImage: z.string().optional(),
       runtimeEnv: z.record(z.string(), z.string()).optional(),
-      networkPolicy: z.enum(["offline", "deps", "dev", "open"]).optional(),
+      networkPolicy: z.enum(["offline", "open"]).optional(),
       setupPackagePresets: z.array(z.string()).optional(),
       setupPackages: z.array(z.string()).optional(),
       setupSecretNames: z.array(z.string()).optional(),
@@ -197,7 +197,7 @@ export function registerWorkspaceTools(
       }
       throw new PolicyDeniedError(`Unsupported workspace_manage action: ${args.action}`);
     },
-    (args) => (["delete", "restore", "restore_checkpoint", "open", "update_access"].includes(args.action) || (args.action === "create" && args.runtimeProvider === "device" && args.permissionMode === "full-access") || (args.action === "update_profile" && (args.networkPolicy === "open" || args.runtimeProvider || args.permissionMode === "full-access")) ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe"),
+    (args) => (["delete", "restore", "restore_checkpoint", "open", "update_access"].includes(args.action) || (args.action === "create" && args.permissionMode === "full-access") || (args.action === "update_profile" && (args.networkPolicy === "open" || args.runtimeProvider || args.permissionMode === "full-access")) ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe"),
     {
       create: ["name", "projectName", "template", "runtimeProvider", "permissionMode"],
       open: ["path", "name", "permissionMode", "approvalMode", "network", "docker", "approvalId"],

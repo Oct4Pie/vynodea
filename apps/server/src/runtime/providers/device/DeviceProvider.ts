@@ -31,43 +31,15 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
 
   async runtimeCapabilities(): Promise<RuntimeProviderCapability[]> {
     const sandbox = await deviceSandboxAvailability();
-    const sandboxFlag = (detail: string | undefined) => ({ supported: sandbox.available, detail: sandbox.available ? detail : sandbox.reason });
     return [
       {
         provider: "device",
         location: "device",
         label: "On device",
-        description: "Run commands on this machine, in a folder you open or a new one.",
+        description: sandbox.available
+          ? "Run commands on this machine, in a folder you open or a new one."
+          : `Run commands on this machine. Only full-access works here: ${sandbox.reason ?? "no OS sandbox."}`,
         available: true,
-        defaultPermissionMode: sandbox.available ? "workspace-write" : "full-access",
-        permissionModes: [
-          {
-            mode: "read-only",
-            label: "Read only",
-            description: "Read and search files. Commands run in the OS sandbox with no write access.",
-            available: sandbox.available,
-            unavailableReason: sandbox.reason,
-            filesystemIsolation: sandboxFlag(sandbox.filesystemDetail),
-            networkIsolation: sandboxFlag(sandbox.networkDetail)
-          },
-          {
-            mode: "workspace-write",
-            label: "Workspace write",
-            description: "Edit the folder and extra writable folders. Commands run in the OS sandbox; network is off unless turned on.",
-            available: sandbox.available,
-            unavailableReason: sandbox.reason,
-            filesystemIsolation: sandboxFlag(sandbox.filesystemDetail),
-            networkIsolation: sandboxFlag(sandbox.networkDetail)
-          },
-          {
-            mode: "full-access",
-            label: "Full access",
-            description: "No OS sandbox. Rules and approvals still apply.",
-            available: true,
-            filesystemIsolation: { supported: false, detail: "No OS filesystem sandbox." },
-            networkIsolation: { supported: false, detail: "No OS network sandbox." }
-          }
-        ],
         capabilities: {
           persistentServices: { supported: true, detail: "Processes run on the host and are tracked by Vynodea." },
           setupCache: { supported: false, detail: "Setup cache images require a container runtime." },
@@ -199,10 +171,8 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
     }
   }
 
-  async applyNetworkPolicy(): Promise<void> {
-    // Network policy is enforced before command execution. Device full/limited
-    // modes do not provide OS-level network filtering.
-  }
+  // The OS sandbox reads the mode and network setting at each command.
+  async applyAccess(): Promise<void> {}
 
   async getServiceLogs(): Promise<string> {
     return "On-device mode tracks logs for managed processes rather than a persistent dev service.";

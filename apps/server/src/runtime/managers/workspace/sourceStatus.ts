@@ -14,7 +14,7 @@ import {
   addCommand,
   runScriptCommand,
 } from "../../helpers/sharedHelpers.js";
-import { assertDependencyAllowedByNetworkPolicy } from "../../../policy/networkPolicy.js";
+import { assertNetworkOn } from "../../../policy/permissions.js";
 
 export class WorkspaceSourceStatusManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -134,7 +134,7 @@ export class WorkspaceSourceStatusManager {
   async installDependencies(input: { packageManager?: string; approvalId?: string; workspaceId?: string } = {}): Promise<ExecResult> {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
-    assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
+    assertNetworkOn(workspace, "Installing dependencies");
     const detected = await this.detectDependencies({ workspaceId: workspace.id });
     const packageManager = input.packageManager ?? detected.packageManager;
     const cmd = installCommand(packageManager);
@@ -150,7 +150,7 @@ export class WorkspaceSourceStatusManager {
   }): Promise<ExecResult> {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
-    assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
+    assertNetworkOn(workspace, "Adding a dependency");
     const detected = await this.detectDependencies({ workspaceId: workspace.id });
     const packageManager = input.packageManager ?? detected.packageManager;
     const cmd = addCommand(packageManager, input.name, input.dev ?? false);
@@ -166,7 +166,6 @@ export class WorkspaceSourceStatusManager {
   }): Promise<ExecResult> {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
-    assertDependencyAllowedByNetworkPolicy(workspace.networkPolicy);
     const script = input.script.trim();
     if (!/^[a-zA-Z0-9:_-]+$/.test(script)) throw new PolicyDeniedError("Script name contains unsupported characters.");
     const args = input.args ?? [];

@@ -86,7 +86,7 @@ class FakeProvider {
   async getServiceLogs({ service }) {
     return `${service} log line\n`;
   }
-  async applyNetworkPolicy() {}
+  async applyAccess() {}
   async startService({ service }) {
     this.serviceCalls.push(`start:${service}`);
     this.serviceStatus = "running";
@@ -240,7 +240,7 @@ test("dashboard serves static app and local admin endpoints", async () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         runtimeImage: "node:22-bookworm",
-        networkPolicy: "deps",
+        networkPolicy: "offline",
         runtimeEnv: { FOO: "bar" },
         setupPackagePresets: ["git"],
         setupPackages: ["ripgrep", "jq"],
@@ -248,7 +248,7 @@ test("dashboard serves static app and local admin endpoints", async () => {
       })
     }).then((response) => response.json());
     assert.equal(profile.runtimeImage, "node:22-bookworm");
-    assert.equal(profile.networkPolicy, "deps");
+    assert.equal(profile.networkPolicy, "offline");
     assert.deepEqual(profile.runtimeEnv, { FOO: "bar" });
     assert.deepEqual(profile.setupPackagePresets, ["git"]);
     assert.deepEqual(profile.setupPackages, ["ripgrep", "jq"]);
