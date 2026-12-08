@@ -176,6 +176,8 @@ export class PermissionManager {
   }
 
   async checkPath(workspace: Workspace, resolved: string, access: "read" | "write"): Promise<RuleMatch | undefined> {
+    // Saved tool output lives in the data folder, but the agent needs to read it back.
+    if (access === "read" && isInside(resolved, runtimeDir(workspace, "tool-output"))) return undefined;
     const folder = await fs.realpath(workspace.repoPath).catch(() => workspace.repoPath);
     return decidePath(await this.rulesFor(workspace), {
       path: resolved,

@@ -730,3 +730,14 @@ test("restrictReads limits what sandboxed commands can read", { skip: noSandbox 
     await cleanup();
   }
 });
+
+test("saved tool output can be read back in an opened folder", async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
+    const saved = await agent(() => controller.saveToolOutput({ workspaceId: ws.id, content: "full output\n", prefix: "test" }));
+    assert.match((await agent(() => controller.readFile({ workspaceId: ws.id, path: saved.path }))).text, /full output/);
+  } finally {
+    await cleanup();
+  }
+});
