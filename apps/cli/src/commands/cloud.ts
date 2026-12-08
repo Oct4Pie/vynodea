@@ -1,5 +1,5 @@
 import { Command, Option } from "commander";
-import { createRuntimeController, loadConfig, runHttpMcpServer } from "@vynodea/server";
+import { loadConfig, onboardingState, runHttpMcpServer } from "@vynodea/server";
 import {
   doctorCloudProfile,
   loadCloudProfile,
@@ -14,12 +14,25 @@ import {
 } from "../cloudflare.js";
 import { connectRemote, loadConnectionProfile, startProxy } from "../proxy.js";
 import { offerOnboarding } from "./approvals.js";
+import { clearRunningState, printStatus, writeRunningState } from "./status.js";
 import {
+  checkCommand,
+  checkDockerSecurity,
+  checkPlaywrightChromium,
+  checkPort,
+  checkRemote,
+  checkWritable,
+  CliError,
+  cliVersion,
   hiddenOption,
+  isDashboardHealthy,
+  loadCloudProfileIfPresent,
   parsePortOption,
   parsePositiveIntegerOption,
   parseRequiredPortOption,
+  printJson,
   closeHandles,
+  stdioCommand,
   waitForShutdown,
   startDashboardForCli,
   type DashboardCliHandle,
@@ -32,7 +45,6 @@ import {
   brightCyan,
   brightRed,
   brightWhite,
-  brightYellow,
   gray,
   bold,
   style,
@@ -45,8 +57,7 @@ import {
   printInfo,
   printWarning,
   printError,
-  printCheck,
-  separator
+  printCheck
 } from "../terminal.js";
 
 async function runCloudLogin(options: LoginCliOptions): Promise<void> {
@@ -85,19 +96,26 @@ async function runLocalStart(options: CloudStartCliOptions): Promise<void> {
     throw error;
   }
 
-  printSuccess(`MCP runtime listening locally at ${runtime.url}`);
+  writeRunningState({ mcpUrl: runtime.url, dashboardUrl: dashboard?.url });
+  printSuccess(`Runtime listening at ${runtime.url}`);
   if (dashboard) {
-    printInfo(dashboard.existing ? `Dashboard already running at ${dashboard.url}` : `Dashboard listening at ${dashboard.url}`);
+    printPair("Dashboard", dashboard.existing ? `${dashboard.url} (already running)` : dashboard.url);
     printPair("Sign in", dashboard.loginUrl);
-  } else {
-    printNote("Dashboard disabled.");
   }
   printPair("Runtime log", loadConfig().runtimeLogPath, gray);
-  printNote("Press Ctrl-C to stop it.");
+  print("");
+  printNote(`Point an HTTP client at ${runtime.url}, or a stdio client at \`${stdioCommandLine()}\`.`);
+  printNote("Answer agent requests with `vynodea approvals` in another terminal. Ctrl-C stops the runtime.");
 
   await waitForShutdown(async () => {
+    clearRunningState();
     await closeHandles(dashboard, runtime);
   });
+}
+
+function stdioCommandLine(): string {
+  const { command, args } = stdioCommand();
+  return [command, ...args].join(" ");
 }
 
 async function runCloudStart(options: CloudStartCliOptions): Promise<void> {
@@ -144,6 +162,7 @@ async function runCloudStart(options: CloudStartCliOptions): Promise<void> {
     throw error;
   }
 
+  writeRunningState({ mcpUrl: `${handle.localUrl}/mcp`, dashboardUrl: dashboard?.url, remoteUrl: `${handle.publicUrl}/mcp` });
   printSuccess(`MCP runtime listening locally at ${handle.localUrl}/mcp`);
   printPair("Remote MCP URL", `${handle.publicUrl}/mcp`, brightCyan);
   if (dashboard) {
@@ -165,7 +184,7 @@ async function runCloudStart(options: CloudStartCliOptions): Promise<void> {
     const firstProblem = readiness.checks.find((check) => check.level !== "ok");
     printWarning("Connector is still running locally, but the hosted route is not reachable yet.");
     if (firstProblem) {
-      printError(`${firstProblem.label}${firstProblem.detail ? ` — ${firstProblem.detail}` : ""}`);
+      printError(`${firstProblem.label}${firstProblem.detail ? `: ${firstProblem.detail}` : ""}`);
       if (firstProblem.fix) printNote(`Fix: ${firstProblem.fix}`);
     }
     printNote("If this repeats while Cloudflare WARP is enabled, allow outbound TCP 7844 to Cloudflare Tunnel or exclude the Tunnel destinations from WARP Split Tunnels.");
@@ -179,6 +198,7 @@ async function runCloudStart(options: CloudStartCliOptions): Promise<void> {
     process.exitCode = exitCode;
     process.off("SIGINT", onSigint);
     process.off("SIGTERM", onSigterm);
+    clearRunningState();
     await closeHandles(dashboard, handle);
   };
   const onSigint = () => void stop(0);
@@ -201,56 +221,111 @@ async function printCloudDoctor(input: { profile?: string; profileName?: string;
     localHost: input.localHost,
     localPort: input.localPort
   });
-  printHeader("Vynodea Remote Connector Check");
+  printHeader("Vynodea Remote check");
   for (const check of checks) {
     printCheck(check.level, check.label, check.detail, check.fix);
   }
-  separator();
+  print("");
   if (checks.some((check) => check.level === "fail")) {
-    printWarning("Remote connector is not fully ready yet. Start it with `vynodea remote connect`, then run `vynodea remote doctor` again.");
+    printWarning("Not ready. Fix the first failure above, then run `vynodea remote doctor` again.");
     process.exitCode = 1;
   } else {
-    printSuccess("Vynodea Remote connector looks ready.");
+    printSuccess("Vynodea Remote looks ready.");
   }
-  print("");
 }
 
-async function printLocalStatus(): Promise<void> {
-  const config = loadConfig();
-  const controller = createRuntimeController();
-  const [workspaces, approvals, githubRepos] = await Promise.all([
-    controller.listWorkspaces(),
-    controller.listApprovals(),
-    controller.listGithubRepositories()
-  ]);
-  printHeader("Local Runtime Status");
+async function printCloudStatus(profileName: string | undefined, options: { json?: boolean } = {}): Promise<void> {
+  const profile = profileName ? await loadCloudProfile(profileName) : await loadCloudProfileIfPresent();
+  if (options.json) {
+    printJson(profile ? { ...profile, connectorToken: "<redacted>" } : null);
+    return;
+  }
+  if (!profile) {
+    print("Not signed in to Vynodea Remote.");
+    print("");
+    print("Next:");
+    print(`  ${style("vynodea remote login", brightCyan)}  Sign in and get a public URL for this machine`);
+    return;
+  }
   printTable([
-    ["Data directory", config.dataDir],
-    ["Runtime log", config.runtimeLogPath],
-    ["Audit log", config.auditLogPath],
-    ["Dashboard", "http://127.0.0.1:3941"]
-  ]);
-  print("");
-  printPair("Workspaces", String(workspaces.length), brightWhite);
-  printPair("Pending approvals", String(approvals.filter((approval) => approval.status === "pending").length), brightYellow);
-  printPair("GitHub repo sources", String(githubRepos.length), brightWhite);
-  print("");
-}
-
-async function printCloudStatus(profileName?: string): Promise<void> {
-  const profile = await loadCloudProfile(profileName);
-  printHeader("Vynodea Remote Profile");
-  printTable([
-    ["Name", profile.name],
-    ["Control URL", profile.controlUrl],
-    ["Public URL", profile.publicUrl],
+    ["Profile", profile.name],
     ["MCP URL", profile.mcpUrl],
-    ["Register URL", profile.registerUrl],
-    ["Connector Token", "<redacted>"],
-    ["Created", profile.createdAt],
+    ["Public URL", profile.publicUrl],
+    ["Control URL", profile.controlUrl],
     ["Updated", profile.updatedAt]
   ]);
   print("");
+  printNote("Run `vynodea remote connect` to bring it online, or `vynodea remote doctor` to check the route.");
+}
+
+type DoctorCheck = { level: "ok" | "warn" | "fail"; label: string; detail?: string; fix?: string };
+
+async function printLocalDoctor(port: number): Promise<void> {
+  const config = loadConfig();
+  const withFix = (check: DoctorCheck, fix: string): DoctorCheck => {
+    if (check.level === "ok") return check;
+    return { ...check, detail: check.detail?.split("\n")[0], fix };
+  };
+  const onboarding = onboardingState(config);
+  const portCheck = await checkRuntimePort(port);
+  const checks: DoctorCheck[] = [
+    withFix(await checkCommand("node", ["--version"], "Node.js"), "Install Node 22 or newer."),
+    withFix(await checkCommand("docker", ["--version"], "Docker CLI"), "Install Docker Desktop, Colima or OrbStack."),
+    withFix(await checkCommand("docker", ["info", "--format", "{{.ServerVersion}}"], "Docker daemon"), "Start Docker, for example `colima start` or open Docker Desktop."),
+    await checkDockerSecurity(config.requireRootlessDocker),
+    await checkPlaywrightChromium(),
+    withFix(await checkWritable(config.dataDir, "Data directory"), "Set VYNODEA_HOME to a writable directory."),
+    portCheck,
+    onboarding.completed
+      ? { level: "ok", label: "Approval password", detail: "set" }
+      : { level: "warn", label: "Approval password", detail: "not set", fix: "Run `vynodea onboard`." }
+  ];
+
+  printHeader("This machine");
+  for (const check of checks) printCheck(check.level, check.label, check.detail, check.fix);
+
+  const { command, args } = stdioCommand();
+  printHeader("Client config");
+  printPair("HTTP", `http://127.0.0.1:${port}/mcp`);
+  printPair("stdio", [command, ...args].join(" "));
+  print("");
+
+  if (checks.some((check) => check.level === "fail")) {
+    printWarning("Fix the failures above, then run `vynodea doctor` again.");
+    process.exitCode = 1;
+  } else if (!onboarding.completed) {
+    printNote("Next: `vynodea onboard`, then `vynodea start`.");
+  } else if (portCheck.detail === runningDetail) {
+    printSuccess("Ready. The runtime is already running.");
+  } else {
+    printNote("Next: `vynodea start`.");
+  }
+}
+
+const runningDetail = "in use by a running Vynodea runtime";
+
+async function checkRuntimePort(port: number): Promise<DoctorCheck> {
+  const label = `Port ${port}`;
+  const check = await checkPort(port, label);
+  if (check.level === "ok") return check;
+  if (await isDashboardHealthy(`http://127.0.0.1:${port}`)) return { level: "ok", label, detail: runningDetail };
+  return { level: "fail", label, detail: "in use by another program", fix: "Free the port, or use `vynodea start --port <port>`." };
+}
+
+async function printRemoteDoctor(remote: string): Promise<void> {
+  if (!URL.canParse(remote)) {
+    throw new CliError(`"${remote}" is not a URL.`, "Pass the full MCP URL, for example https://alice-rt.vynodea.dev/mcp.");
+  }
+  const checks = await checkRemote(remote);
+  printHeader("Remote MCP check");
+  for (const check of checks) printCheck(check.level, check.label, check.detail);
+  print("");
+  if (checks.some((check) => check.level === "fail")) {
+    printWarning("Not ready. Fix the first failure above and run the check again.");
+    process.exitCode = 1;
+  } else {
+    printSuccess("Ready for remote MCP clients.");
+  }
 }
 
 interface CloudConnectCliOptions {
@@ -323,31 +398,38 @@ function registerCloudflareTunnelCommand(parent: Command, description: string): 
   parent
     .command("cloudflare")
     .description(description)
-    .option("--hostname <hostname>", "Public Cloudflare hostname, for example runtime.example.com")
-    .option("--bootstrap-secret <secret>", "Setup secret for local authentication mode")
-    .option("--auth <mode>", "Authentication mode: central or local. Defaults to local for user-owned tunnels and central for token mode")
-    .option("--central-issuer <url>", "Central authentication issuer URL", "https://vynodea.dev")
-    .option("--central-jwks-uri <url>", "Public key endpoint for central authentication. Defaults to <issuer>/oauth/jwks")
-    .addOption(new Option("--quick", "Advanced: use a random trycloudflare.com quick tunnel for temporary trials").hideHelp())
-    .addOption(new Option("--register <url>", "Advanced: Vynodea control plane URL for registering a quick tunnel").hideHelp())
-    .addOption(new Option("--connector-token <token>", "Advanced: connector token from your Vynodea connection bundle").hideHelp())
-    .option("--token <token>", "Cloudflare Tunnel token for bring-your-own tunnel mode")
-    .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
-    .option("--tunnel <nameOrUuid>", "Locally-managed Cloudflare Tunnel name or UUID")
-    .option("--project-local", "Create and reuse a project-local .cloudflared/ setup under the current working directory. This is the default when --hostname is provided without an existing tunnel/token/config.")
-    .option("--tunnel-name <name>", "Tunnel name to use when bootstrapping project-local Cloudflare config")
-    .option("--overwrite-dns", "Overwrite the Cloudflare DNS route during project-local bootstrap")
-    .option("--prune-stale", "Before creating a project-local tunnel, delete inactive Vynodea Cloudflare tunnels from this account")
-    .option("--prune-stale-days <days>", "Only prune inactive Vynodea tunnels older than this many days", "30")
-    .option("--config-path <path>", "Existing cloudflared config file to run instead of generating one")
-    .option("--credentials-file <path>", "Locally-managed Cloudflare Tunnel credentials JSON path")
-    .option("--public-url <url>", "Public runtime origin. Defaults to https://<hostname>")
-    .option("--local-host <host>", "Loopback bind host for the local runtime", "127.0.0.1")
-    .option("--local-port <port>", "Loopback bind port for the local runtime", "3939")
-    .option("--cloudflared-bin <path>", "cloudflared executable path", "cloudflared")
-    .option("--tunnel-protocol <protocol>", "cloudflared transport protocol: auto, http2, or quic. Defaults to http2 when Cloudflare WARP is detected")
-    .option("--log-level <level>", "cloudflared log level")
-    .option("--autoupdate", "Allow cloudflared to manage its own updates")
+    .option("--hostname <hostname>", "Public hostname, for example runtime.example.com")
+    .option("--bootstrap-secret <secret>", "Secret that protects the OAuth sign-in page")
+    .option("--tunnel <name>", "Use an existing tunnel (name or UUID)")
+    .option("--credentials-file <path>", "Credentials JSON for --tunnel")
+    .option("--config-path <path>", "Run your own cloudflared config as is")
+    .option("--token <token>", "Run a tunnel from a Cloudflare tunnel token")
+    .option("--prune-stale", "Delete inactive vynodea- tunnels before creating one")
+    .option("--prune-stale-days <days>", "Age for --prune-stale", "30")
+    .option("--tunnel-protocol <protocol>", "auto, http2 or quic (http2 when WARP is on)")
+    .option("--local-port <port>", "Local runtime port", "3939")
+    .addOption(hiddenOption("--auth <mode>", "Authentication mode: central or local"))
+    .addOption(hiddenOption("--central-issuer <url>", "Central authentication issuer URL", "https://vynodea.dev"))
+    .addOption(hiddenOption("--central-jwks-uri <url>", "Public key endpoint for central authentication"))
+    .addOption(new Option("--quick", "Use a random trycloudflare.com URL").hideHelp())
+    .addOption(hiddenOption("--register <url>", "Vynodea control plane URL for registering a quick tunnel"))
+    .addOption(hiddenOption("--connector-token <token>", "Connector token from your Vynodea connection bundle"))
+    .addOption(hiddenOption("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose"))
+    .addOption(new Option("--project-local", "Create and reuse .cloudflared/ in the current directory").hideHelp())
+    .addOption(hiddenOption("--tunnel-name <name>", "Tunnel name for a project-local setup"))
+    .addOption(new Option("--overwrite-dns", "Overwrite the DNS route during project-local setup").hideHelp())
+    .addOption(hiddenOption("--public-url <url>", "Public runtime origin. Defaults to https://<hostname>"))
+    .addOption(hiddenOption("--local-host <host>", "Local runtime bind host", "127.0.0.1"))
+    .addOption(hiddenOption("--cloudflared-bin <path>", "cloudflared executable path", "cloudflared"))
+    .addOption(hiddenOption("--log-level <level>", "cloudflared log level"))
+    .addOption(new Option("--autoupdate", "Let cloudflared update itself").hideHelp())
+    .addHelpText(
+      "after",
+      `
+Examples:
+  vynodea tunnel cloudflare --hostname runtime.example.com --bootstrap-secret <secret>
+  vynodea tunnel cloudflare --tunnel my-tunnel --credentials-file ~/.cloudflared/<id>.json`
+    )
     .action(runCloudflareTunnel);
 }
 
@@ -447,42 +529,42 @@ async function runCloudflareTunnel(options: CloudflareTunnelCliOptions): Promise
 }
 
 function registerRemoteCommandGroup(group: Command, options: { compatibilityAlias: boolean }): void {
-  group.showHelpAfterError();
-  group.showSuggestionAfterError();
+  const describe = (name: string, text: string) => (options.compatibilityAlias ? `Compatibility alias for \`vynodea remote ${name}\`.` : text);
 
   group
     .command("login")
-    .description(options.compatibilityAlias ? "Compatibility alias for `vynodea remote login`." : "Sign in to Vynodea Remote and save this machine's hosted access profile.")
+    .description(describe("login", "Sign in and get a public URL for this machine"))
     .option("--control-url <url>", "Vynodea control plane URL", "https://vynodea.dev")
-    .option("--profile <name>", "Local remote profile name", "default")
-    .option("--callback-port <port>", "Loopback setup callback port. Defaults to the first free port starting at 3950")
-    .option("--no-open", "Print the onboarding URL instead of opening a browser")
+    .option("--profile <name>", "Profile name", "default")
+    .addOption(hiddenOption("--callback-port <port>", "Loopback setup callback port. Defaults to the first free port starting at 3950"))
+    .option("--no-open", "Print the sign-in URL instead of opening a browser")
     .action(async (input: LoginCliOptions) => {
       await runCloudLogin({ ...input, cloud: true });
     });
 
   group
     .command("status")
-    .description(options.compatibilityAlias ? "Compatibility alias for `vynodea remote status`." : "Show the saved Vynodea Remote access profile.")
-    .option("--profile <name>", "Local remote profile name")
-    .action(async (input: { profile?: string }) => {
-      await printCloudStatus(input.profile);
+    .description(describe("status", "Show the saved profile and public URL"))
+    .option("--profile <name>", "Profile name")
+    .option("--json", "Print JSON")
+    .action(async (input: { profile?: string; json?: boolean }) => {
+      await printCloudStatus(input.profile, input);
     });
 
   group
     .command("current", { hidden: true })
     .description("Compatibility alias for `vynodea remote status`.")
-    .option("--profile <name>", "Local remote profile name")
+    .option("--profile <name>", "Profile name")
     .action(async (input: { profile?: string }) => {
       await printCloudStatus(input.profile);
     });
 
   group
     .command("doctor")
-    .description(options.compatibilityAlias ? "Compatibility alias for `vynodea remote doctor`." : "Check the saved Vynodea Remote profile and hosted route.")
-    .option("--profile <name>", "Local remote profile name")
-    .option("--host <host>", "Loopback host for the local runtime", "127.0.0.1")
-    .option("--port <port>", "Loopback port for the local runtime", "3939")
+    .description(describe("doctor", "Check the saved profile and the public route"))
+    .option("--profile <name>", "Profile name")
+    .addOption(hiddenOption("--host <host>", "Loopback host for the local runtime", "127.0.0.1"))
+    .option("--port <port>", "Local runtime port", "3939")
     .addOption(hiddenOption("--local-host <host>", "Compatibility alias for --host"))
     .addOption(hiddenOption("--local-port <port>", "Compatibility alias for --port"))
     .action(async (input: { profile?: string; host?: string; port?: string; localHost?: string; localPort?: string }) => {
@@ -493,58 +575,70 @@ function registerRemoteCommandGroup(group: Command, options: { compatibilityAlia
       });
     });
 
-  group
-    .command("connect")
-    .description(options.compatibilityAlias ? "Compatibility alias for `vynodea remote connect`." : "Start the local runtime and connect it to the saved Vynodea Remote URL.")
-    .option("--profile <name>", "Local remote profile name")
-    .option("--host <host>", "Loopback bind host for the local runtime", "127.0.0.1")
-    .option("--port <port>", "Loopback bind port for the local runtime", "3939")
-    .option("--cloudflared-bin <path>", "cloudflared executable path", "cloudflared")
-    .option("--tunnel-protocol <protocol>", "cloudflared transport protocol: auto, http2, or quic. Defaults to http2 when Cloudflare WARP is detected")
-    .option("--log-level <level>", "cloudflared log level")
-    .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
-    .option("--autoupdate", "Allow cloudflared to manage its own updates")
-    .option("--no-repair", "Do not open the browser to refresh a rejected saved connector token")
-    .option("--no-dashboard", "Do not start the local operator dashboard")
-    .option("--dashboard-host <host>", "Local dashboard bind host", "127.0.0.1")
-    .option("--dashboard-port <port>", "Local dashboard port", "3941")
-    .option("--dashboard-token <token>", "Dashboard access token required for remote/non-loopback access")
-    .option("--open-dashboard", "Open the local dashboard in the browser")
-    .action(async (input: CloudConnectCliOptions) => {
-      await runCloudConnect(input);
-    });
+  addConnectOptions(
+    group.command("connect").description(describe("connect", "Start the local runtime and connect it to Vynodea Remote")),
+    false
+  ).action(async (input: CloudConnectCliOptions) => {
+    await runCloudConnect(input);
+  });
 
-  group
-    .command("start", { hidden: true })
-    .description("Compatibility alias for `vynodea remote connect`.")
-    .option("--profile <name>", "Local remote profile name")
-    .option("--local-host <host>", "Loopback bind host for the local runtime", "127.0.0.1")
-    .option("--local-port <port>", "Loopback bind port for the local runtime", "3939")
-    .option("--cloudflared-bin <path>", "cloudflared executable path", "cloudflared")
-    .option("--tunnel-protocol <protocol>", "cloudflared transport protocol: auto, http2, or quic. Defaults to http2 when Cloudflare WARP is detected")
-    .option("--log-level <level>", "cloudflared log level")
-    .option("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose")
-    .option("--autoupdate", "Allow cloudflared to manage its own updates")
-    .option("--no-repair", "Do not open the browser to refresh a rejected saved connector token")
-    .option("--no-dashboard", "Do not start the local operator dashboard")
-    .option("--dashboard-host <host>", "Local dashboard bind host", "127.0.0.1")
-    .option("--dashboard-port <port>", "Local dashboard port", "3941")
-    .option("--dashboard-token <token>", "Dashboard access token required for remote/non-loopback access")
-    .option("--open-dashboard", "Open the local dashboard in the browser")
-    .action(async (input: CloudConnectCliOptions) => {
+  addConnectOptions(group.command("start", { hidden: true }).description("Compatibility alias for `vynodea remote connect`."), true).action(
+    async (input: CloudConnectCliOptions) => {
       await runCloudConnect(input);
-    });
+    }
+  );
+
+  if (!options.compatibilityAlias) {
+    group.addHelpText(
+      "after",
+      `
+Examples:
+  vynodea remote login
+  vynodea remote connect
+  vynodea remote doctor`
+    );
+  }
+}
+
+function addConnectOptions(command: Command, legacyHostFlags: boolean): Command {
+  if (legacyHostFlags) {
+    command
+      .addOption(hiddenOption("--local-host <host>", "Loopback bind host for the local runtime", "127.0.0.1"))
+      .addOption(hiddenOption("--local-port <port>", "Loopback bind port for the local runtime", "3939"));
+  } else {
+    command.addOption(hiddenOption("--host <host>", "Loopback bind host for the local runtime", "127.0.0.1")).option("--port <port>", "Local runtime port", "3939");
+  }
+  return command
+    .option("--profile <name>", "Profile name")
+    .option("--open-dashboard", "Open the dashboard in the browser")
+    .option("--no-dashboard", "Don't start the dashboard")
+    .addOption(hiddenOption("--cloudflared-bin <path>", "cloudflared executable path", "cloudflared"))
+    .addOption(hiddenOption("--tunnel-protocol <protocol>", "cloudflared transport protocol: auto, http2, or quic"))
+    .addOption(hiddenOption("--log-level <level>", "cloudflared log level"))
+    .addOption(hiddenOption("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose"))
+    .addOption(new Option("--autoupdate", "Let cloudflared update itself").hideHelp())
+    .addOption(new Option("--no-repair", "Don't open the browser to refresh a rejected connector token").hideHelp())
+    .addOption(hiddenOption("--dashboard-host <host>", "Dashboard bind host", "127.0.0.1"))
+    .addOption(hiddenOption("--dashboard-port <port>", "Dashboard port", "3941"))
+    .addOption(hiddenOption("--dashboard-token <token>", "Dashboard access token for non-loopback access"));
 }
 
 export function registerCloudCommands(program: Command): void {
   program
     .command("doctor")
-    .description("Check that this machine is ready to run Vynodea locally.")
+    .description("Check that Docker, Node and ports are ready")
     .addOption(new Option("--cloud", "Compatibility: use `vynodea remote doctor`.").hideHelp())
     .addOption(hiddenOption("--profile <name>", "Remote profile name"))
     .addOption(hiddenOption("--host <host>", "Loopback host for the local runtime", "127.0.0.1"))
     .addOption(hiddenOption("--port <port>", "Loopback port for the local runtime", "3939"))
-    .option("--remote <url>", "Check a remote HTTP endpoint instead of local prerequisites")
+    .option("--remote <url>", "Check a public MCP URL instead of this machine")
+    .addHelpText(
+      "after",
+      `
+Examples:
+  vynodea doctor
+  vynodea doctor --remote https://alice-rt.vynodea.dev/mcp`
+    )
     .action(async (options: { cloud?: boolean; profile?: string; host: string; port: string; remote?: string }) => {
       if (options.cloud && options.remote) {
         throw new Error("Choose either --cloud or --remote, not both.");
@@ -557,44 +651,8 @@ export function registerCloudCommands(program: Command): void {
         });
         return;
       }
-      if (options.remote) {
-        const checks = await import("../shared.js").then(m => m.checkRemote(options.remote!));
-        printHeader("Remote MCP Check");
-        for (const check of checks) {
-          printCheck(check.level, check.label, check.detail);
-        }
-        separator();
-        if (checks.some((check) => check.level === "fail")) process.exitCode = 1;
-        return;
-      }
-
-      const config = loadConfig();
-      printHeader("Local Prerequisites");
-      const shared = await import("../shared.js");
-      const checks = [
-        await shared.checkCommand("node", ["--version"], "Node.js"),
-        await shared.checkCommand("pnpm", ["--version"], "pnpm"),
-        await shared.checkPlaywrightChromium(),
-        await shared.checkCommand("docker", ["--version"], "Docker CLI"),
-        await shared.checkCommand("docker", ["info", "--format", "{{.ServerVersion}}"], "Docker daemon"),
-        await shared.checkDockerSecurity(config.requireRootlessDocker),
-        await shared.checkWritable(config.dataDir, "Runtime data directory"),
-        await shared.checkPort(3939, "Local proxy port 3939")
-      ];
-
-      for (const check of checks) {
-        printCheck(check.level, check.label, check.detail);
-      }
-      separator();
-      printNote("");
-      printHeader("MCP stdio config");
-      const { fileURLToPath } = await import("node:url");
-      printNote(`node ${fileURLToPath(import.meta.url)} mcp --stdio`);
-      printNote("");
-
-      if (checks.some((check) => check.level === "fail")) {
-        process.exitCode = 1;
-      }
+      if (options.remote) await printRemoteDoctor(options.remote);
+      else await printLocalDoctor(parseRequiredPortOption(options.port, "--port"));
     });
 
   program
@@ -611,36 +669,44 @@ export function registerCloudCommands(program: Command): void {
 
   program
     .command("status")
-    .description("Show local runtime status.")
+    .description("Show what is running and what needs attention")
+    .option("--json", "Print JSON")
     .addOption(new Option("--cloud", "Compatibility: use `vynodea remote status`.").hideHelp())
     .addOption(hiddenOption("--profile <name>", "Remote profile name"))
-    .action(async (options: { cloud?: boolean; profile?: string }) => {
+    .action(async (options: { cloud?: boolean; profile?: string; json?: boolean }) => {
       if (options.cloud) {
-        await printCloudStatus(options.profile);
+        await printCloudStatus(options.profile, options);
         return;
       }
-      await printLocalStatus();
+      await printStatus(cliVersion(), options);
     });
 
   program
     .command("start")
-    .description("Start the local workspace server and dashboard.")
+    .description("Start the runtime and dashboard on this machine")
     .addOption(new Option("--cloud", "Compatibility: use `vynodea remote connect`.").hideHelp())
-    .option("--open-dashboard", "Dashboard: open in the browser")
+    .option("--open-dashboard", "Open the dashboard in the browser")
+    .option("--no-dashboard", "Don't start the dashboard")
+    .option("--port <port>", "Runtime port", "3939")
+    .option("--dashboard-port <port>", "Dashboard port", "3941")
     .addOption(new Option("--stdio", "Use standard input/output transport instead of HTTP").hideHelp())
     .addOption(hiddenOption("--profile <name>", "Remote only: profile name"))
     .addOption(hiddenOption("--host <host>", "Loopback bind host for the local runtime", "127.0.0.1"))
-    .addOption(hiddenOption("--port <port>", "Loopback bind port for the local runtime", "3939"))
     .addOption(hiddenOption("--cloudflared-bin <path>", "Remote only: cloudflared executable path", "cloudflared"))
-    .addOption(hiddenOption("--tunnel-protocol <protocol>", "Remote only: cloudflared transport protocol: auto, http2, or quic. Defaults to http2 when Cloudflare WARP is detected"))
+    .addOption(hiddenOption("--tunnel-protocol <protocol>", "Remote only: cloudflared transport protocol: auto, http2, or quic"))
     .addOption(hiddenOption("--log-level <level>", "Remote only: cloudflared log level"))
     .addOption(hiddenOption("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose"))
     .addOption(new Option("--autoupdate", "Remote only: allow cloudflared to manage its own updates").hideHelp())
     .addOption(new Option("--no-repair", "Remote only: skip automatic token refresh when the saved connector token is rejected").hideHelp())
-    .addOption(new Option("--no-dashboard", "Dashboard: do not start the local operator dashboard").hideHelp())
     .addOption(hiddenOption("--dashboard-host <host>", "Dashboard: bind host", "127.0.0.1"))
-    .addOption(hiddenOption("--dashboard-port <port>", "Dashboard: port", "3941"))
     .addOption(hiddenOption("--dashboard-token <token>", "Dashboard: access token required for remote/non-loopback access"))
+    .addHelpText(
+      "after",
+      `
+Examples:
+  vynodea start --open-dashboard
+  vynodea start --no-dashboard --port 4000`
+    )
     .action(
       async (
         options: CloudStartCliOptions & {
@@ -727,14 +793,13 @@ export function registerCloudCommands(program: Command): void {
       });
     });
 
-  const tunnel = program.command("tunnel").description("Expose the local runtime through a user-owned tunnel provider.");
-  tunnel.showHelpAfterError();
-  tunnel.showSuggestionAfterError();
-  registerCloudflareTunnelCommand(tunnel, "Start the runtime through a user-owned Cloudflare Tunnel.");
+  const tunnel = program
+    .command("tunnel")
+    .summary("Expose the local runtime through a user-owned tunnel")
+    .description("Expose the local runtime through a user-owned tunnel, on your own domain.");
+  registerCloudflareTunnelCommand(tunnel, "Start the runtime behind a user-owned Cloudflare Tunnel");
 
   const expose = program.command("expose", { hidden: true }).description("Compatibility alias for `vynodea tunnel`.");
-  expose.showHelpAfterError();
-  expose.showSuggestionAfterError();
 
   expose
     .command("expose [provider]", { hidden: true })
@@ -752,7 +817,10 @@ export function registerCloudCommands(program: Command): void {
 
   registerCloudflareTunnelCommand(expose, "Compatibility alias for `vynodea tunnel cloudflare`.");
 
-  const remote = program.command("remote").description("Manage Vynodea Remote hosted access. This is not a Cloudflare account login.");
+  const remote = program
+    .command("remote")
+    .summary("Manage Vynodea Remote hosted access")
+    .description("Manage hosted access through vynodea.dev. This is not a Cloudflare account login.");
   registerRemoteCommandGroup(remote, { compatibilityAlias: false });
 
   const cloud = program.command("cloud", { hidden: true }).description("Compatibility alias for `vynodea remote`.");

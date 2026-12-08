@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+import fs from "node:fs";
+import path from "node:path";
+import { loadConfig, onboardingState } from "@vynodea/server";
+import { createCliRuntimeController, isDashboardHealthy, loadCloudProfileIfPresent, printJson } from "../shared.js";
+import { brightCyan, brightGreen, brightWhite, brightYellow, gray, print, style } from "../terminal.js";
+
+type RunningState = {
+  pid: number;
+  mcpUrl: string;
+  dashboardUrl?: string;
+  remoteUrl?: string;
+  startedAt: string;
+};
+
+export type StatusSummary = {
+  version: string;
+  onboarded: boolean;
+  runtime: { running: boolean; mcpUrl?: string; dashboardUrl?: string; pid?: number };
+  remote: { state: "not set up" | "signed in" | "connected"; mcpUrl?: string };
+  approvals: { pending: number };
+  workspaces: { total: number; running: number };
+  paths: { dataDir: string; runtimeLog: string; auditLog: string };
+};
+
+function runningStatePath(): string {
+  return path.join(loadConfig().dataDir, "running.json");
+}
+
+export function writeRunningState(state: Omit<RunningState, "pid" | "startedAt">): void {
+  const value: RunningState = { pid: process.pid, startedAt: new Date().toISOString(), ...state };
+  fs.writeFileSync(runningStatePath(), `${JSON.stringify(value, null, 2)}\n`);
+}
+
+export function clearRunningState(): void {
+  try {
+    const current = JSON.parse(fs.readFileSync(runningStatePath(), "utf8")) as RunningState;
+    if (current.pid === process.pid) fs.rmSync(runningStatePath(), { force: true });
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+async function readRunningState(): Promise<RunningState | undefined> {
+  let state: RunningState;
+  try {
+    state = JSON.parse(fs.readFileSync(runningStatePath(), "utf8")) as RunningState;
+  } catch {
+    return undefined;
+  }
+  try {
+    process.kill(state.pid, 0);
+  } catch {
+    return undefined;
+  }
+  const healthy = await isDashboardHealthy(new URL(state.mcpUrl).origin);
+  return healthy ? state : undefined;
+}
+
+export async function collectStatus(version: string): Promise<StatusSummary> {
+  const config = loadConfig();
+  const controller = createCliRuntimeController();
+  const [running, profile, approvals, workspaces] = await Promise.all([
+    readRunningState(),
+    loadCloudProfileIfPresent(),
+    controller.listApprovals(),
+    controller.listWorkspaces()
+  ]);
+  const remoteState = running?.remoteUrl ? "connected" : profile ? "signed in" : "not set up";
+  return {
+    version,
+    onboarded: onboardingState(config).completed,
+    runtime: running
+      ? { running: true, mcpUrl: running.mcpUrl, dashboardUrl: running.dashboardUrl, pid: running.pid }
+      : { running: false },
+    remote: { state: remoteState, mcpUrl: running?.remoteUrl ?? profile?.mcpUrl },
+    approvals: { pending: approvals.filter((approval) => approval.status === "pending").length },
+    workspaces: { total: workspaces.length, running: workspaces.filter((workspace) => workspace.status === "running").length },
+    paths: { dataDir: config.dataDir, runtimeLog: config.runtimeLogPath, auditLog: config.auditLogPath }
+  };
+}
+
+function row(label: string, value: string, color: string): void {
+  print(`  ${label.padEnd(13)}${style(value, color)}`);
+}
+
+function printSummary(status: StatusSummary): void {
+  const runtime = status.runtime.running ? `running at ${status.runtime.mcpUrl}` : "not running";
+  row("Runtime", runtime, status.runtime.running ? brightGreen : brightYellow);
+  if (status.runtime.dashboardUrl) row("Dashboard", status.runtime.dashboardUrl, brightWhite);
+  const remote = status.remote.state === "connected" ? `connected at ${status.remote.mcpUrl}` : status.remote.state;
+  row("Remote", remote, status.remote.state === "connected" ? brightGreen : gray);
+  row("Approvals", `${status.approvals.pending} pending`, status.approvals.pending ? brightYellow : gray);
+  row("Workspaces", `${status.workspaces.total} (${status.workspaces.running} running)`, brightWhite);
+}
+
+export function nextSteps(status: StatusSummary): Array<[string, string]> {
+  if (!status.onboarded) {
+    return [
+      ["vynodea doctor", "Check Docker and Node"],
+      ["vynodea onboard", "Set the approval password"],
+      ["vynodea start", "Start the runtime and dashboard"]
+    ];
+  }
+  const steps: Array<[string, string]> = [];
+  if (status.approvals.pending) {
+    steps.push(["vynodea approvals", `Review ${status.approvals.pending} pending request${status.approvals.pending === 1 ? "" : "s"}`]);
+  }
+  if (!status.runtime.running) steps.push(["vynodea start", "Start the runtime and dashboard"]);
+  else if (status.remote.state === "not set up") steps.push(["vynodea remote login", "Reach this machine from ChatGPT or claude.ai"]);
+  else if (status.remote.state === "signed in") steps.push(["vynodea remote connect", "Connect this machine to Vynodea Remote"]);
+  if (status.workspaces.total) steps.push(["vynodea ws", "List workspaces"]);
+  return steps.slice(0, 3);
+}
+
+function printNextSteps(steps: Array<[string, string]>): void {
+  print("");
+  print("Next:");
+  const width = Math.max(...steps.map(([command]) => command.length));
+  for (const [command, why] of steps) print(`  ${style(command.padEnd(width), brightCyan)}  ${why}`);
+}
+
+export async function printHome(version: string): Promise<void> {
+  const status = await collectStatus(version);
+  if (!status.onboarded) {
+    print(`Vynodea ${version} is not set up on this machine yet.`);
+  } else {
+    print(`Vynodea ${version}`);
+    print("");
+    printSummary(status);
+  }
+  printNextSteps([...nextSteps(status), ["vynodea --help", "See all commands"]]);
+}
+
+export async function printStatus(version: string, options: { json?: boolean }): Promise<void> {
+  const status = await collectStatus(version);
+  if (options.json) {
+    printJson(status);
+    return;
+  }
+  printSummary(status);
+  print("");
+  row("Data", status.paths.dataDir, gray);
+  row("Runtime log", status.paths.runtimeLog, gray);
+  row("Audit log", status.paths.auditLog, gray);
+  const steps = nextSteps(status);
+  if (steps.length) printNextSteps(steps);
+}

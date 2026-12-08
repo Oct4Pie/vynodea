@@ -17,6 +17,8 @@ Claude Desktop, Claude Code, Cursor and Gemini CLI can launch the runtime as a c
 }
 ```
 
+With the npm package installed globally, the command is `vynodea` with args `["mcp", "--stdio"]`. `vynodea doctor` prints the right one for your install.
+
 Stdio has no OAuth. The process runs with every scope because you started it yourself.
 
 ## Local HTTP

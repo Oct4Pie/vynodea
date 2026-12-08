@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+const cli = path.resolve("apps/cli/dist/index.js");
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "vynodea-cli-ux-"));
+process.env.VYNODEA_HOME = home;
+process.env.VYNODEA_LOG_LEVEL = "error";
+
+const server = await import("../apps/server/dist/main.js");
+const { describeApproval } = await import("../apps/cli/dist/commands/approvals.js");
+const { stdioCommand } = await import("../apps/cli/dist/shared.js");
+
+const password = "correct-horse";
+
+function run(args, options = {}) {
+  const result = spawnSync(process.execPath, [cli, ...args], {
+    encoding: "utf8",
+    input: options.input ?? "",
+    env: { ...process.env, VYNODEA_HOME: home, NO_COLOR: "", ...options.env }
+  });
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+test.after(() => fs.rmSync(home, { recursive: true, force: true }));
+
+test("bare vynodea on a fresh home points at onboard and start", () => {
+  const result = run([]);
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /not set up/u);
+  assert.match(result.stdout, /vynodea onboard/u);
+  assert.match(result.stdout, /vynodea start/u);
+});
+
+test("root help groups commands and hides compatibility aliases", () => {
+  const { stdout } = run(["--help"]);
+  assert.match(stdout, /Getting started:\n\s+doctor/u);
+  assert.match(stdout, /Daily use:\n\s+approvals/u);
+  assert.match(stdout, /Remote access:\n\s+remote/u);
+  assert.match(stdout, /Advanced:\n\s+runtime\|rt/u);
+  assert.doesNotMatch(stdout, /^\s+(cloud|workspace|login|expose|proxy)\s/mu);
+  assert.doesNotMatch(stdout, /approvals \[options\]/u);
+});
+
+test("approvals list, prefix match and password handling", async () => {
+  assert.equal(run(["onboard", "--preset", "recommended", "--password-stdin"], { input: `${password}\n` }).code, 0);
+  const controller = server.createRuntimeController();
+  const workspace = await controller.createWorkspace({ name: "demo" });
+  await assert.rejects(() => controller.setSecret({ workspaceId: workspace.id, name: "NPM_TOKEN", value: "x" }), /Approval required/u);
+
+  const pending = JSON.parse(run(["approvals", "list", "--json"]).stdout);
+  assert.equal(pending.length, 1);
+  const short = pending[0].id.slice("appr_".length, "appr_".length + 6);
+
+  const listed = run(["approvals"]);
+  assert.equal(listed.code, 0);
+  assert.match(listed.stdout, /demo\s+high\s+just now\s+Set secret NPM_TOKEN/u);
+  assert.doesNotMatch(listed.stdout, /\u001b\[/u);
+
+  const noTty = run(["approvals", "approve", short]);
+  assert.equal(noTty.code, 1);
+  assert.match(noTty.stderr, /No terminal to ask for the approval password\.\nPipe it in with --password-stdin/u);
+  assert.doesNotMatch(noTty.stderr, /\n\s+at /u);
+
+  const wrong = run(["approvals", "approve", short, "--password-stdin"], { input: "nope\n" });
+  assert.equal(wrong.code, 1);
+  assert.match(wrong.stderr, /Incorrect approval password/u);
+
+  const approved = run(["approvals", "approve", short, "--password-stdin"], { input: `${password}\n` });
+  assert.equal(approved.code, 0, approved.stderr);
+  assert.match(approved.stdout, /Approved/u);
+  const all = JSON.parse(run(["approvals", "list", "--all", "--json"]).stdout);
+  assert.equal(all[0].status, "approved");
+
+  await assert.rejects(() => controller.setSecret({ workspaceId: workspace.id, name: "OTHER", value: "x" }), /Approval required/u);
+  const ambiguous = run(["approvals", "show", "appr_"]);
+  assert.equal(ambiguous.code, 1);
+  assert.match(ambiguous.stderr, /matches 2 approvals/u);
+});
+
+test("tasks list hides done tasks and show accepts a prefix", async () => {
+  const controller = server.createRuntimeController();
+  const [workspace] = await controller.listWorkspaces();
+  const open = await controller.taskCreate({ workspaceId: workspace.id, title: "Add login page", description: "Email form" });
+  const done = await controller.taskCreate({ workspaceId: workspace.id, title: "Old chore" });
+  await controller.taskComplete({ workspaceId: workspace.id, taskId: done.id });
+
+  const listed = run(["tasks"]);
+  assert.match(listed.stdout, /todo\s+demo\s+just now\s+Add login page/u);
+  assert.doesNotMatch(listed.stdout, /Old chore/u);
+  assert.match(run(["tasks", "--all"]).stdout, /Old chore/u);
+
+  const shown = JSON.parse(run(["tasks", "show", open.id.slice(5, 9), "--json"]).stdout);
+  assert.equal(shown.title, "Add login page");
+});
+
+test("audit filters by workspace name and tool", async () => {
+  const controller = server.createRuntimeController();
+  const [workspace] = await controller.listWorkspaces();
+  const audit = new server.AuditLogger(server.loadConfig().auditLogPath);
+  await audit.record({ tool: "exec_manage", args: {}, workspaceId: workspace.id, risk: "medium", result: "success", clientId: "claude" });
+  await audit.record({ tool: "fs_manage", args: {}, workspaceId: workspace.id, risk: "safe", result: "success", clientId: "claude" });
+  await audit.record({ tool: "exec_manage", args: {}, risk: "high", result: "denied", clientId: "chatgpt" });
+
+  const entries = JSON.parse(run(["audit", "--workspace", "demo", "--tool", "exec", "--json"]).stdout);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].clientId, "claude");
+  assert.match(run(["audit", "--result", "denied"]).stdout, /exec_manage\s+-\s+high\s+denied\s+chatgpt/u);
+});
+
+test("workspace delete needs --yes outside a terminal", () => {
+  assert.equal(JSON.parse(run(["ws", "--json"]).stdout)[0].name, "demo");
+  const result = run(["ws", "delete", "demo"]);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /Pass --yes/u);
+});
+
+test("status --json reports pending approvals and runtime state", () => {
+  const status = JSON.parse(run(["status", "--json"]).stdout);
+  assert.equal(status.onboarded, true);
+  assert.equal(status.runtime.running, false);
+  assert.equal(status.approvals.pending, 1);
+  assert.equal(status.remote.state, "not set up");
+});
+
+test("errors are one line plus a fix, with the stack only on --verbose", () => {
+  const plain = run(["rt", "status", "nope"]);
+  assert.equal(plain.code, 1);
+  assert.equal(plain.stderr.trim(), 'Error: No workspace matches "nope".\nRun `vynodea ws` to see them.');
+  const verbose = run(["rt", "status", "nope", "--verbose"]);
+  assert.match(verbose.stderr, /\n\s+at findByPrefix/u);
+});
+
+test("stdio config points at the CLI entry", () => {
+  assert.deepEqual(stdioCommand("/usr/local/bin/vynodea"), { command: "vynodea", args: ["mcp", "--stdio"] });
+  const local = stdioCommand("/repo/apps/cli/dist/index.js");
+  assert.equal(local.command, "node");
+  assert.equal(local.args[0], path.resolve("apps/cli/dist/index.js"));
+});
+
+test("approval requests read as plain actions", () => {
+  assert.equal(describeApproval({ action: "exec.run", request: { cmd: "rm -rf build", cwd: "." }, reason: "" }), "Run: rm -rf build");
+  assert.equal(describeApproval({ action: "workspace.setNetworkPolicy", request: { policy: "open" }, reason: "" }), "Set network policy to open");
+});

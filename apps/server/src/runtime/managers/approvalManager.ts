@@ -42,7 +42,7 @@ export class ApprovalManager {
     const requestHash = hashRequest(input);
     if (!input.approvalId) {
       const approval = await this.create({ ...input, risk: input.risk, requestHash, clientId: actor.clientId, sessionId: actor.sessionId }, settings.policy.expiryMinutes);
-      const hint = settings.passwordSet ? "Approve it in the Vynodea dashboard or with `vynodea approvals approve`." : "Finish onboarding in the Vynodea dashboard to approve it.";
+      const hint = settings.passwordSet ? "Approve it in the Vynodea dashboard or with `vynodea approvals`." : "Finish onboarding in the Vynodea dashboard to approve it.";
       throw new PolicyDeniedError(`Approval required (${category}). approvalId=${approval.id}. ${hint} Then retry with the same arguments and approvalId.`);
     }
     await this.consume(input.approvalId, input.action, input.workspaceId, requestHash);
