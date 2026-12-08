@@ -70,7 +70,7 @@ Rules live in `$VYNODEA_HOME/permissions.json`, which you can also edit by hand:
 }
 ```
 
-The file is signed. After editing it, run `vynodea permissions reseal` (it asks for the approval password); until then the default rules apply.
+The file is signed. After editing it, run `vynodea permissions reseal` (it asks for the approval password if you set one); until then the default rules apply.
 
 `exec(...)` matches commands from their first word, with `*` matching anything. Commands are split with a small shell tokenizer, so every part of `a && b | c` is checked, and so is what runs inside `$(...)`, backticks, subshells and `sh -c`. `cat docker-compose.yml` is a `cat` command, not a `docker` one. `read(...)` and `write(...)` match paths; relative patterns are relative to the folder. deny beats ask, and ask beats allow. A command no rule matches runs. Approval cards and the audit log name the rule that decided.
 
@@ -99,13 +99,13 @@ vynodea ws mode app workspace-write   # back
 vynodea start --bypass --for 1h       # every workspace, until the runtime stops
 ```
 
-Only you can turn it on, from the CLI or the dashboard, with the approval password. MCP clients can't, even with an approval. If the runtime is reachable through Vynodea Remote, you are warned that anyone holding a connected client's token can then run any command on this machine, and asked again.
+Only you can turn it on, from the CLI or the dashboard, and it asks for the approval password if you set one. MCP clients can't, even with an approval. If the runtime is reachable through Vynodea Remote, you are warned that anyone holding a connected client's token can then run any command on this machine, and asked again.
 
 What still applies: your own deny rules (allow rules don't matter), the built-in deny rules unless you run `vynodea permissions keep-defaults off`, the audit log, checkpoints, and the folder limits of the file tools. Agents can't change any access setting while bypass is on, and get a `BYPASS_USER_ONLY` error naming the command that can. When `--for` runs out, the workspace goes back to its previous mode.
 
 Bypass shows as a red banner on the dashboard, a line in `vynodea`, `bypass: true` in workspace status, and in `runtime_status`, which lists every workspace in bypass and any runtime-wide bypass with their end times. Turning it on, off or letting it expire is logged, and every audit entry made during bypass carries `bypass: true`. Audit entries also record the mode in effect.
 
-`vynodea permissions lock-bypass` blocks every way of turning bypass on until `vynodea permissions unlock-bypass`; both need the password. Bypass and `full-access` are refused when Vynodea runs as root or under sudo, unless it is inside a container.
+`vynodea permissions lock-bypass` blocks every way of turning bypass on until `vynodea permissions unlock-bypass`; both ask for the approval password if you set one. Without a password, a command running as you outside the sandbox could run them too, so set one with `vynodea onboard` if you use bypass or `full-access`. Bypass and `full-access` are refused when Vynodea runs as root or under sudo, unless it is inside a container.
 
 ## Tampering
 

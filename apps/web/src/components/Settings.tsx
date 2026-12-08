@@ -309,6 +309,7 @@ function SecurityTab({ config }: { config: RuntimeConfig | null }) {
   const [policy, setPolicy] = useState<ApprovalPolicy | null>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [removePassword, setRemovePassword] = useState(false);
   const [saving, setSaving] = useState(false);
   const { toast, toastError } = useToast();
 
@@ -320,11 +321,12 @@ function SecurityTab({ config }: { config: RuntimeConfig | null }) {
     if (!policy) return;
     setSaving(true);
     try {
-      const next = await apiJson(api.api.approvals.policy.$put({ json: { currentPassword, newPassword: newPassword || undefined, policy } }));
+      const next = await apiJson(api.api.approvals.policy.$put({ json: { currentPassword: currentPassword || undefined, newPassword: newPassword || undefined, removePassword: removePassword || undefined, policy } }));
       setState(next);
       setPolicy(next.policy);
       setCurrentPassword("");
       setNewPassword("");
+      setRemovePassword(false);
       toast("Approval settings saved.", "success");
     } catch (e) {
       toastError(e, "approval settings");
@@ -333,7 +335,8 @@ function SecurityTab({ config }: { config: RuntimeConfig | null }) {
     }
   }
 
-  const changed = Boolean(state && policy && (JSON.stringify(state.policy) !== JSON.stringify(policy) || newPassword));
+  const changed = Boolean(state && policy && (JSON.stringify(state.policy) !== JSON.stringify(policy) || newPassword || removePassword));
+  const passwordSet = Boolean(state?.passwordSet);
 
   return <div className="space-y-6">
     <div><h3 className="text-lg font-semibold">Security</h3><p className="text-sm text-muted-foreground">Dashboard access and approval rules for agents.</p></div>
@@ -356,18 +359,29 @@ function SecurityTab({ config }: { config: RuntimeConfig | null }) {
       <CardContent className="space-y-4">
         {!policy ? <Skeleton className="h-40 w-full" /> : <ApprovalPolicyForm value={policy} onChange={setPolicy} />}
         <Separator />
+        <p className="text-sm text-muted-foreground">An approval password protects approving requests, bypass and its lock, resealing rules, and changing these settings.</p>
         <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1">
-            <label htmlFor="sec-current" className="text-sm font-medium">Current approval password</label>
-            <Input id="sec-current" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="sec-new" className="text-sm font-medium">New password (optional)</label>
-            <Input id="sec-new" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-          </div>
+          {passwordSet && (
+            <div className="space-y-1">
+              <label htmlFor="sec-current" className="text-sm font-medium">Current approval password</label>
+              <Input id="sec-current" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
+            </div>
+          )}
+          {!removePassword && (
+            <div className="space-y-1">
+              <label htmlFor="sec-new" className="text-sm font-medium">{passwordSet ? "New password (optional)" : "Approval password (optional)"}</label>
+              <Input id="sec-new" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
+            </div>
+          )}
         </div>
+        {passwordSet && (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4 accent-primary" checked={removePassword} onChange={(e) => { setRemovePassword(e.target.checked); setNewPassword(""); }} />
+            Remove the approval password
+          </label>
+        )}
         <div className="flex justify-end">
-          <Button size="sm" onClick={() => void save()} disabled={saving || !changed || !currentPassword || (newPassword.length > 0 && newPassword.length < 8)}>{saving ? "Saving..." : "Save"}</Button>
+          <Button size="sm" onClick={() => void save()} disabled={saving || !changed || (passwordSet && !currentPassword) || (newPassword.length > 0 && newPassword.length < 8)}>{saving ? "Saving..." : "Save"}</Button>
         </div>
       </CardContent>
     </Card>

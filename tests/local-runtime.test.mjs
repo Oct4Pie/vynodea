@@ -1772,14 +1772,22 @@ test("approval policy categories block, allow, and ask as configured", async () 
   );
 });
 
-test("approvals are pending before onboarding and agents cannot approve by default", async () => {
+test("without a password the user answers approvals with none and agents cannot answer at all", async () => {
   await withController(
-    async (controller) => {
+    async (controller, config) => {
       const workspace = await controller.createWorkspace({ name: "fresh" });
-      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push" }), /Finish onboarding/);
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push" }), /Approve it in the Vynodea dashboard/);
       const [approval] = await controller.listApprovals();
       await assert.rejects(() => controller.respondApproval({ approvalId: approval.id, decision: "approved", password: "anything" }), /Agents cannot respond/);
-      await assert.rejects(() => approve(controller, approval.id), /Set an approval password/);
+
+      const state = completeOnboarding(config, { policy: { ...approvalPolicyPresets.recommended, agentsMayRespond: true } });
+      assert.equal(state.completed, true);
+      assert.equal(state.passwordSet, false);
+      await assert.rejects(() => controller.respondApproval({ approvalId: approval.id, decision: "approved" }), /Agents cannot respond/);
+      await assert.rejects(() => controller.respondApproval({ approvalId: approval.id, decision: "approved", password: "anything" }), /Agents cannot respond/);
+      const resolved = await runAsOperator(() => controller.respondApproval({ approvalId: approval.id, decision: "approved" }));
+      assert.equal(resolved.status, "approved");
+      assert.equal(resolved.resolvedBy, "operator");
     },
     { actor: "agent" }
   );
@@ -1792,6 +1800,7 @@ test("denied and wrong-password approvals cannot be used", async () => {
       await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push" }), /Approval required/);
       const [approval] = await controller.listApprovals();
       await assert.rejects(() => runAsOperator(() => controller.respondApproval({ approvalId: approval.id, decision: "approved", password: "wrong" })), /Incorrect approval password/);
+      await assert.rejects(() => runAsOperator(() => controller.respondApproval({ approvalId: approval.id, decision: "approved" })), /Incorrect approval password/);
       await approve(controller, approval.id, "denied");
       await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push", approvalId: approval.id }), /is denied/);
       await assert.rejects(() => approve(controller, approval.id), /is denied/);
@@ -1814,13 +1823,32 @@ test("agents may respond only when the policy allows it and with the password", 
   );
 });
 
+test("the approval password can be added later and removing it needs the current one", async () => {
+  const { updateApprovalPolicy } = await import("../apps/server/dist/policy/approvalSettings.js");
+  await withController(async (_controller, config) => {
+    const policy = approvalPolicyPresets.recommended;
+    assert.equal(completeOnboarding(config, { policy }).passwordSet, false);
+    assert.throws(() => updateApprovalPolicy(config, { newPassword: "short", policy }), /at least 8/);
+    assert.equal(updateApprovalPolicy(config, { newPassword: "first-password", policy }).passwordSet, true);
+    assert.throws(() => updateApprovalPolicy(config, { removePassword: true, policy }), /Incorrect/);
+    assert.throws(() => updateApprovalPolicy(config, { currentPassword: "wrong-password", removePassword: true, policy }), /Incorrect/);
+    const removed = updateApprovalPolicy(config, { currentPassword: "first-password", removePassword: true, policy });
+    assert.equal(removed.passwordSet, false);
+    assert.equal(removed.completed, true);
+    const raw = JSON.parse(await fs.readFile(config.approvalSecretPath, "utf8"));
+    assert.equal(raw.passwordHash, undefined);
+  });
+});
+
 test("approval settings require the current password to change", async () => {
   const { updateApprovalPolicy, onboardingState } = await import("../apps/server/dist/policy/approvalSettings.js");
   await withController(
     async (_controller, config) => {
       assert.equal(onboardingState(config).completed, true);
-      assert.throws(() => updateApprovalPolicy(config, { currentPassword: "wrong", policy: { ...approvalPolicyPresets.recommended, enabled: false } }), /incorrect/);
+      assert.throws(() => updateApprovalPolicy(config, { currentPassword: "wrong", policy: { ...approvalPolicyPresets.recommended, enabled: false } }), /Incorrect/);
       assert.throws(() => completeOnboarding(config, { password: "another-password", policy: approvalPolicyPresets.relaxed }), /incorrect/);
+      assert.throws(() => completeOnboarding(config, { policy: approvalPolicyPresets.relaxed }), /incorrect/);
+      assert.throws(() => updateApprovalPolicy(config, { policy: approvalPolicyPresets.relaxed }), /Incorrect/);
       const next = updateApprovalPolicy(config, { currentPassword: APPROVAL_PASSWORD, policy: approvalPolicyPresets.strict });
       assert.equal(next.policy.categories.host_access, "block");
       const raw = JSON.parse(await fs.readFile(config.approvalSecretPath, "utf8"));

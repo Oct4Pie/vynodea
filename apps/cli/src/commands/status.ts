@@ -132,14 +132,14 @@ function printFolders(status: StatusSummary): void {
 export function nextSteps(status: StatusSummary): Array<[string, string]> {
   if (!status.onboarded && status.problems.length) {
     return [
-      ["vynodea onboard", "Set the approval password and rules again"],
+      ["vynodea onboard", "Set the approval rules again"],
       ["vynodea permissions reseal", "Accept the current settings if you changed them yourself"]
     ];
   }
   if (!status.onboarded) {
     return [
       ["vynodea doctor", "Check Docker and Node"],
-      ["vynodea onboard", "Set the approval password"],
+      ["vynodea onboard", "Choose what needs approval"],
       ["vynodea start", "Start the runtime and dashboard"]
     ];
   }

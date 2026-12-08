@@ -2,8 +2,7 @@
 import path from "node:path";
 import { Command } from "commander";
 import { formatRule, parseRule } from "@vynodea/server";
-import { askHidden, readStdinLine } from "../prompts.js";
-import { CliError, createCliRuntimeController, findByPrefix, printColumnTable, printJson, resolveWorkspaceId } from "../shared.js";
+import { CliError, approvalPassword, createCliRuntimeController, findByPrefix, printColumnTable, printJson, resolveWorkspaceId } from "../shared.js";
 import { print, printNote, printSuccess } from "../terminal.js";
 
 export function registerPermissionCommands(program: Command): void {
@@ -88,7 +87,7 @@ Examples:
     .description("Stop anyone from turning on bypass until the lock is removed")
     .option("--password-stdin", "Read the approval password from stdin")
     .action(async (options: { passwordStdin?: boolean }) => {
-      const password = options.passwordStdin ? await readStdinLine() : await askHidden("Approval password");
+      const password = await approvalPassword(options.passwordStdin);
       const lock = await createCliRuntimeController().lockBypass({ password, source: "CLI" });
       printSuccess(`Bypass is locked (by ${lock.by}). Remove the lock with \`vynodea permissions unlock-bypass\`.`);
     });
@@ -98,7 +97,7 @@ Examples:
     .description("Remove the bypass lock")
     .option("--password-stdin", "Read the approval password from stdin")
     .action(async (options: { passwordStdin?: boolean }) => {
-      const password = options.passwordStdin ? await readStdinLine() : await askHidden("Approval password");
+      const password = await approvalPassword(options.passwordStdin);
       await createCliRuntimeController().unlockBypass({ password });
       printSuccess("Bypass lock removed.");
     });
@@ -115,7 +114,7 @@ Examples:
         return;
       }
       printNote("Check `vynodea permissions`, `vynodea allow` and `vynodea ws` first: resealing accepts them as they are.");
-      const password = options.passwordStdin ? await readStdinLine() : await askHidden("Approval password");
+      const password = await approvalPassword(options.passwordStdin);
       await controller.resealPolicy(password);
       printSuccess("Settings signed again.");
     });

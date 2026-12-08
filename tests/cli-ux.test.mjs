@@ -95,6 +95,30 @@ test("approvals list, prefix match and password handling", async () => {
   assert.match(ambiguous.stderr, /matches 2 approvals/u);
 });
 
+test("onboard --preset alone sets no password, and approvals then ask for none", async () => {
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "vynodea-cli-nopw-"));
+  const env = { VYNODEA_HOME: other };
+  try {
+    assert.match(run(["onboard", "--password-stdin"], { env, input: `${password}\n` }).stderr, /--password-stdin needs --preset/u);
+    const onboarded = run(["onboard", "--preset", "recommended"], { env });
+    assert.equal(onboarded.code, 0, onboarded.stderr);
+    assert.equal(JSON.parse(run(["status", "--json"], { env }).stdout).onboarded, true);
+
+    process.env.VYNODEA_HOME = other;
+    const controller = server.createRuntimeController();
+    await assert.rejects(() => controller.createWorkspace({ name: "host", runtimeProvider: "device", permissionMode: "full-access" }), /Approval required/u);
+    process.env.VYNODEA_HOME = home;
+
+    const [pending] = JSON.parse(run(["approvals", "list", "--json"], { env }).stdout);
+    const approved = run(["approvals", "approve", pending.id], { env });
+    assert.equal(approved.code, 0, approved.stderr);
+    assert.match(approved.stdout, /Approved/u);
+  } finally {
+    process.env.VYNODEA_HOME = home;
+    fs.rmSync(other, { recursive: true, force: true });
+  }
+});
+
 test("tasks list hides done tasks and show accepts a prefix", async () => {
   const controller = server.createRuntimeController();
   const [workspace] = await controller.listWorkspaces();

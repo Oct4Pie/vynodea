@@ -125,8 +125,6 @@ test("dashboard playwright smoke test", async (t) => {
 
     await page.goto(dashboardLoginUrl(config.dataDir, handle.url));
     await page.waitForSelector("text=Set up approvals", { timeout: 10000 });
-    await page.fill("#password", "smoke-approval-pw");
-    await page.fill("#repeat", "smoke-approval-pw");
     await page.click("button:has-text('Next')");
     await page.click("button:has-text('Strict')");
     await page.click("button:has-text('Next')");
@@ -135,7 +133,7 @@ test("dashboard playwright smoke test", async (t) => {
 
     await page.click("text=Approvals");
     await page.waitForSelector("text=git push origin main", { timeout: 10000 });
-    await page.fill("input[aria-label='Approval password']", "smoke-approval-pw");
+    assert.equal(await page.locator("input[aria-label='Approval password']").count(), 0);
     await page.click("button:has-text('Approve')");
     await page.waitForSelector("text=Nothing waiting for approval.", { timeout: 10000 });
     const [approval] = await controller.listApprovals();

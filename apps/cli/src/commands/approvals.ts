@@ -12,7 +12,7 @@ import {
   type ApprovalPreference
 } from "@vynodea/shared";
 import { ask, askHidden, choose, confirm, isInteractive, readStdinLine } from "../prompts.js";
-import { CliError, createCliRuntimeController, findByPrefix, printFittedTable, printJson } from "../shared.js";
+import { CliError, approvalPassword, createCliRuntimeController, findByPrefix, printFittedTable, printJson } from "../shared.js";
 import {
   ago,
   bold,
@@ -43,22 +43,21 @@ type Controller = ReturnType<typeof createCliRuntimeController>;
 export function registerApprovalCommands(program: Command): void {
   program
     .command("onboard")
-    .description("Set the approval password and what needs approval")
+    .description("Choose what needs approval and whether a password protects it")
     .addOption(new Option("--preset <preset>", "Use a preset without prompting").choices(presetNames))
-    .option("--password-stdin", "Read the password from stdin (with --preset)")
+    .option("--password-stdin", "Also set an approval password, read from stdin (with --preset)")
     .addHelpText(
       "after",
       `
 Examples:
   vynodea onboard
+  vynodea onboard --preset recommended
   echo "$PASSWORD" | vynodea onboard --preset recommended --password-stdin`
     )
     .action(async (options: { preset?: ApprovalPolicyPreset; passwordStdin?: boolean }) => {
       if (options.preset || options.passwordStdin) {
-        if (!options.preset || !options.passwordStdin) {
-          throw new CliError("Non-interactive onboarding needs both --preset and --password-stdin.");
-        }
-        const password = await readStdinLine();
+        if (!options.preset) throw new CliError("--password-stdin needs --preset.");
+        const password = options.passwordStdin ? await readStdinLine() : undefined;
         const state = completeOnboarding(loadConfig(), { password, currentPassword: password, policy: approvalPolicyPresets[options.preset] });
         printSuccess(`Approvals set up with the ${options.preset} preset.`);
         printPolicy(state.policy);
@@ -119,11 +118,10 @@ Examples:
       .option("--password-stdin", "Read the approval password from stdin")
       .option("--allow-root", decision === "approve" ? "For an open-folder request, also add the folder to the allowed roots" : "Ignored")
       .action(async (id: string, options: { passwordStdin?: boolean; allowRoot?: boolean }) => {
-        requireOnboarding();
         const controller = createCliRuntimeController();
         const pending = (await controller.listApprovals()).filter((item) => item.status === "pending");
         const approval = findByPrefix(pending, id, "pending approval", "vynodea approvals");
-        const password = options.passwordStdin ? await readStdinLine() : await promptPassword();
+        const password = await approvalPassword(options.passwordStdin);
         await answer(controller, approval, decision, password, decision === "approve" && options.allowRoot);
       });
   }
@@ -193,20 +191,7 @@ function workspaceLabel(workspaceId: string | undefined, names: Map<string, stri
   return names.get(workspaceId) ?? shortId(workspaceId);
 }
 
-function requireOnboarding(): void {
-  if (!onboardingState(loadConfig()).passwordSet) {
-    throw new CliError("No approval password is set yet.", "Run `vynodea onboard` first.");
-  }
-}
-
-async function promptPassword(): Promise<string> {
-  if (!isInteractive()) {
-    throw new CliError("No terminal to ask for the approval password.", "Pipe it in with --password-stdin.");
-  }
-  return askHidden("Approval password");
-}
-
-async function answer(controller: Controller, approval: Approval, decision: "approve" | "deny", password: string, allowRoot?: boolean): Promise<void> {
+async function answer(controller: Controller, approval: Approval, decision: "approve" | "deny", password: string | undefined, allowRoot?: boolean): Promise<void> {
   const result = await controller.respondApproval({
     approvalId: approval.id,
     decision: decision === "approve" ? "approved" : "denied",
@@ -222,7 +207,6 @@ async function answer(controller: Controller, approval: Approval, decision: "app
 }
 
 async function reviewApprovals(): Promise<void> {
-  requireOnboarding();
   const controller = createCliRuntimeController();
   let password: string | undefined;
   for (;;) {
@@ -250,7 +234,7 @@ async function reviewApprovals(): Promise<void> {
     print("");
     const choice = await choose("Approve, deny or skip?", ["a", "d", "s"] as const, "s");
     if (choice !== "s") {
-      password ??= await askHidden("Approval password");
+      password ??= await approvalPassword();
       try {
         const allowRoot = choice === "a" && approval.action === "workspace.openFolder"
           && await confirm(`Also allow agents to open folders under ${String(approval.request.path)}?`, false);
@@ -268,26 +252,35 @@ export async function offerOnboarding(): Promise<void> {
   const state = onboardingState(loadConfig());
   if (state.completed) return;
   if (!isInteractive()) {
-    printWarning("No approval password yet, so risky agent requests can't be approved. Run `vynodea onboard`.");
+    printNote("Approvals use the recommended rules. Run `vynodea onboard` to change them.");
     return;
   }
-  printNote("Approvals are on by default. Set a password now so you can approve agent requests.");
+  printNote("Approvals are on by default. Pick which actions need your approval.");
   if (await confirm("Set up approvals now?", true)) await runInteractiveOnboarding();
 }
 
 async function runInteractiveOnboarding(): Promise<void> {
   if (!isInteractive()) {
-    throw new CliError("Onboarding needs a terminal.", "Run `vynodea onboard` in a terminal, or pass --preset and --password-stdin.");
+    throw new CliError("Onboarding needs a terminal.", "Run `vynodea onboard` in a terminal, or pass --preset.");
   }
   const config = loadConfig();
   const state = onboardingState(config);
   printHeader("Approval setup");
-  printNote("Agents stop and wait when they try something risky. You answer with this password.");
+  printNote("Agents stop and wait when they try something risky. You approve or deny with `vynodea approvals` or in the dashboard.");
   print("");
   let currentPassword: string | undefined;
-  if (state.passwordSet) currentPassword = await askHidden("Current approval password");
-
-  const password = await newPassword(state.completed);
+  let password: string | undefined;
+  let removePassword = false;
+  if (state.passwordSet) {
+    currentPassword = await askHidden("Current approval password");
+    const change = await choose("Approval password: keep, change or remove?", ["keep", "change", "remove"] as const, "keep");
+    if (change === "change") password = await newPassword();
+    removePassword = change === "remove";
+  } else {
+    printNote("A password protects approving from the CLI, bypass and its lock, resealing rules, and changing approval settings.");
+    if (await confirm("Use an approval password?", false)) password = await newPassword();
+  }
+  const hasPassword = Boolean(password) || (state.passwordSet && !removePassword);
   print("");
   for (const name of [...presetNames, "custom"] as const) print(`  ${name.padEnd(12)} ${style(presetHelp[name], gray)}`);
   const preset = await choose("Preset", [...presetNames, "custom"] as const, "recommended");
@@ -302,7 +295,7 @@ async function runInteractiveOnboarding(): Promise<void> {
     }
     policy = { ...policy, categories };
   }
-  policy.agentsMayRespond = await confirm("Let agents approve requests over MCP if they know the password?", policy.agentsMayRespond);
+  policy.agentsMayRespond = hasPassword && await confirm("Let agents approve requests over MCP if they know the password?", policy.agentsMayRespond);
   const expiry = Number(await ask("Minutes an approval stays valid", String(policy.expiryMinutes)));
   if (Number.isInteger(expiry) && expiry >= 1 && expiry <= 1440) policy.expiryMinutes = expiry;
 
@@ -313,19 +306,18 @@ async function runInteractiveOnboarding(): Promise<void> {
     printInfo("Nothing saved.");
     return;
   }
-  if (state.completed && currentPassword) {
-    updateApprovalPolicy(config, { currentPassword, newPassword: password, policy });
+  if (state.completed) {
+    updateApprovalPolicy(config, { currentPassword, newPassword: password, removePassword, policy });
   } else {
-    completeOnboarding(config, { password: password ?? currentPassword ?? "", currentPassword, policy });
+    completeOnboarding(config, { password: removePassword ? undefined : password ?? currentPassword, currentPassword, policy });
   }
   printSuccess("Approval settings saved.");
   printNote("Next: `vynodea start` to run the runtime and dashboard.");
 }
 
-async function newPassword(optional: boolean): Promise<string | undefined> {
+async function newPassword(): Promise<string> {
   for (;;) {
-    const first = await askHidden(optional ? "New approval password (Enter to keep)" : "Approval password (8+ characters)");
-    if (!first && optional) return undefined;
+    const first = await askHidden("Approval password (8+ characters)");
     if (first.length < 8) {
       printWarning("Use at least 8 characters.");
       continue;

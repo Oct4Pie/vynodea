@@ -14,6 +14,7 @@ type Step = "password" | "policy" | "review";
 export function Onboarding({ state, onDone }: { state: OnboardingState; onDone: (next: OnboardingState) => void }) {
   const [step, setStep] = useState<Step>("password");
   const [currentPassword, setCurrentPassword] = useState("");
+  const [usePassword, setUsePassword] = useState(state.passwordSet);
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [policy, setPolicy] = useState<ApprovalPolicy>(state.policy);
@@ -21,13 +22,13 @@ export function Onboarding({ state, onDone }: { state: OnboardingState; onDone: 
   const [saving, setSaving] = useState(false);
 
   const passwordError = password.length > 0 && password.length < 8 ? "Use at least 8 characters." : repeat && repeat !== password ? "Passwords do not match." : "";
-  const passwordReady = password.length >= 8 && password === repeat && (!state.passwordSet || currentPassword.length > 0);
+  const passwordReady = (!usePassword || (password.length >= 8 && password === repeat)) && (!state.passwordSet || currentPassword.length > 0);
 
   async function save() {
     setSaving(true);
     setError("");
     try {
-      onDone(await apiJson(api.api.onboarding.$post({ json: { password, currentPassword: state.passwordSet ? currentPassword : undefined, policy } })));
+      onDone(await apiJson(api.api.onboarding.$post({ json: { password: usePassword ? password : undefined, currentPassword: state.passwordSet ? currentPassword : undefined, policy } })));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setStep("password");
@@ -40,7 +41,7 @@ export function Onboarding({ state, onDone }: { state: OnboardingState; onDone: 
     <FocusedPage
       wide
       title="Set up approvals"
-      description="Agents on this runtime stop and ask before risky actions. Pick a password for approving them and choose which actions need it."
+      description="Agents on this runtime stop and ask before risky actions. Choose which actions need your approval."
     >
       <div className="flex flex-col gap-6 rounded-xl border bg-card p-5 sm:p-6">
         <Stepper current={step} />
@@ -54,17 +55,28 @@ export function Onboarding({ state, onDone }: { state: OnboardingState; onDone: 
                 <Input id="current" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
               </div>
             )}
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="password">Approval password</Label>
-              <Input id="password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="repeat">Repeat password</Label>
-              <Input id="repeat" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
-            </div>
-            <p className={passwordError ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
-              {passwordError || "At least 8 characters. Agents never see it unless you give it to them."}
-            </p>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={usePassword} onChange={(e) => setUsePassword(e.target.checked)} />
+              <span>
+                Use an approval password
+                <span className="block text-xs text-muted-foreground">It protects approving requests, bypass and its lock, resealing rules, and changing approval settings. You can add one later in Settings.</span>
+              </span>
+            </label>
+            {usePassword && (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="password">Approval password</Label>
+                  <Input id="password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="repeat">Repeat password</Label>
+                  <Input id="repeat" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+                </div>
+                <p className={passwordError ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+                  {passwordError || "At least 8 characters. Agents never see it unless you give it to them."}
+                </p>
+              </>
+            )}
             <div className="flex justify-end"><Button type="submit" disabled={!passwordReady}>Next</Button></div>
           </form>
         )}

@@ -5,10 +5,11 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
-import { createRuntimeController, dashboardLoginUrl, loadConfig, runDashboardServer } from "@vynodea/server";
+import { createRuntimeController, dashboardLoginUrl, loadApprovalSettings, loadConfig, runDashboardServer } from "@vynodea/server";
 import { callRoute, cloudProfileSlug, connectorRoutes, formatBytes, type CloudProfile, type ConnectorGithubRepository, type GithubTokenPurpose, type JsonObject } from "@vynodea/shared";
 import { loadCloudProfile, startCloudLogin, type CloudDoctorCheck } from "./cloudProfile.js";
 import { loadConnectionProfile } from "./proxy.js";
+import { askHidden, isInteractive, readStdinLine } from "./prompts.js";
 import {
   bold,
   dim,
@@ -74,6 +75,14 @@ export function hiddenOption(flags: string, description: string, defaultValue?: 
 export function createCliRuntimeController(): ReturnType<typeof createRuntimeController> {
   process.env.VYNODEA_LOG_LEVEL ??= "error";
   return createRuntimeController();
+}
+
+// Asks for the approval password only when one is set.
+export async function approvalPassword(fromStdin?: boolean): Promise<string | undefined> {
+  if (fromStdin) return readStdinLine();
+  if (!loadApprovalSettings(loadConfig()).passwordSet) return undefined;
+  if (!isInteractive()) throw new CliError("No terminal to ask for the approval password.", "Pipe it in with --password-stdin.");
+  return askHidden("Approval password");
 }
 
 export async function resolveWorkspaceId(controller: ReturnType<typeof createRuntimeController>, selector: string | undefined): Promise<string> {

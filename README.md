@@ -16,7 +16,9 @@ node apps/cli/dist/index.js start --open-dashboard
 
 The CLI is also on npm as `@vynodea/cli` (`npm install -g @vynodea/cli`, then `vynodea start --open-dashboard`). The examples below use `vynodea`.
 
-The first run asks for an approval password and an Ask, Allow or Block rule for each gated category: commands an ask rule stops, recursive deletes, discarding git changes, running a workspace on the host, loosening network policy, deleting workspaces, restoring snapshots and changing secrets. You can also do this with `vynodea onboard`. Approvals show up in the dashboard, and `vynodea approvals` lists them in the terminal and lets you approve or deny each one.
+The first run asks for an Ask, Allow or Block rule for each gated category: commands an ask rule stops, recursive deletes, discarding git changes, running a workspace on the host, loosening network policy, deleting workspaces, restoring snapshots and changing secrets. You can also do this with `vynodea onboard`. Approvals show up in the dashboard, and `vynodea approvals` lists them in the terminal and lets you approve or deny each one.
+
+Onboarding also asks whether to use an approval password, off by default. It protects approving from the CLI, bypass and its lock, resealing rules, and changing approval settings. Without one, anything running as you outside the sandbox (in `full-access` or bypass) could answer approvals with the CLI, so it is worth turning on if you use those modes; sandboxed commands can't see the data folder. Add, change or remove it later with `vynodea onboard` or in the dashboard settings.
 
 The runtime listens on `127.0.0.1:3939` and the dashboard on `127.0.0.1:3941`. `vynodea doctor` checks that Node, Docker and the rest of the local setup are ready.
 

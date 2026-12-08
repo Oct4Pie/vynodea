@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The approval password is optional and off by default. Onboarding asks whether to use one, `vynodea onboard --preset <name>` works without one, and with none set, approving, bypass, its lock, reseal and approval settings ask for no password. Add, change or remove it later with `vynodea onboard` or in the dashboard settings.
 - Gemini CLI is gone from the dashboard, vynodea.dev and the docs. Antigravity (`agy`) replaces it.
 
 ## Unreleased

@@ -133,7 +133,7 @@ export class RuntimeController {
     return this.workspace.folder.restoreCheckpoint(input);
   }
 
-  async enableBypass(input: { workspaceId?: string; forMs?: number; password: string }): Promise<Workspace> {
+  async enableBypass(input: { workspaceId?: string; forMs?: number; password?: string }): Promise<Workspace> {
     return this.bypass.enable(input);
   }
 
@@ -141,7 +141,7 @@ export class RuntimeController {
     return this.bypass.disable(input);
   }
 
-  async enableRuntimeBypass(input: { forMs?: number; password: string }): Promise<BypassGrant> {
+  async enableRuntimeBypass(input: { forMs?: number; password?: string }): Promise<BypassGrant> {
     return this.bypass.enableRuntime(input);
   }
 
@@ -149,7 +149,7 @@ export class RuntimeController {
     return this.bypass.integrity();
   }
 
-  async resealPolicy(password: string): Promise<void> {
+  async resealPolicy(password?: string): Promise<void> {
     return this.bypass.reseal(password);
   }
 
@@ -157,11 +157,11 @@ export class RuntimeController {
     return this.bypass.lockState();
   }
 
-  async lockBypass(input: { password: string; source: string }): Promise<BypassLock> {
+  async lockBypass(input: { password?: string; source: string }): Promise<BypassLock> {
     return this.bypass.lock(input);
   }
 
-  async unlockBypass(input: { password: string }): Promise<void> {
+  async unlockBypass(input: { password?: string }): Promise<void> {
     return this.bypass.unlock(input);
   }
 
@@ -607,7 +607,7 @@ export class RuntimeController {
     return this.approval.approvalStatus(approvalId);
   }
 
-  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; password: string; allowRoot?: boolean }): Promise<Approval> {
+  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; password?: string; allowRoot?: boolean }): Promise<Approval> {
     return this.approval.respondApproval(input);
   }
 

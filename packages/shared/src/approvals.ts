@@ -149,19 +149,20 @@ export const onboardingStateSchema = z.object({
 export type OnboardingState = z.infer<typeof onboardingStateSchema>;
 
 export const completeOnboardingSchema = z.object({
-  password: z.string().min(8).max(256),
+  password: z.string().min(8).max(256).optional(),
   currentPassword: z.string().optional(),
   policy: approvalPolicySchema
 });
 
 export const updateApprovalPolicySchema = z.object({
-  currentPassword: z.string().min(1),
+  currentPassword: z.string().optional(),
   newPassword: z.string().min(8).max(256).optional(),
+  removePassword: z.boolean().optional(),
   policy: approvalPolicySchema
 });
 
 export const approvalResponseSchema = z.object({
-  password: z.string().min(1),
+  password: z.string().optional(),
   allowRoot: z.boolean().optional()
 });
 
