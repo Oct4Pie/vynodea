@@ -1,0 +1,546 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { DatabaseSync } from "node:sqlite";
+import { Client } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js";
+import { InMemoryTransport } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js";
+import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
+import { DeviceProvider } from "../apps/server/dist/runtime/providers/device/DeviceProvider.js";
+import { RuntimeProviderRouter } from "../apps/server/dist/runtime/providers/router/RuntimeProviderRouter.js";
+import { runAsAgent, runAsOperator } from "../apps/server/dist/runtime/actorContext.js";
+import { completeOnboarding, loadApprovalSettings } from "../apps/server/dist/policy/approvalSettings.js";
+import { createMcpServer } from "../apps/server/dist/mcp/toolRegistry.js";
+import {
+  DEFAULT_RULES,
+  decideCommand,
+  decidePath,
+  parseRule,
+  setRuntimeBypass
+} from "../apps/server/dist/policy/permissions.js";
+import { approvalPolicyPresets } from "../packages/shared/dist/index.js";
+
+const PASSWORD = "approval-password";
+const darwin = process.platform === "darwin";
+const noSandbox = darwin ? false : "needs macOS sandbox-exec";
+const testRoot = path.resolve(".test-tmp");
+
+class FakeProvider {
+  async createWorkspace() {}
+  async destroyWorkspace() {}
+  async startWorkspace() {}
+  async recreateWorkspace() {}
+  async stopWorkspace() {}
+  async getWorkspaceStatus() {
+    return "running";
+  }
+  async exec() {
+    return { exitCode: 0, stdout: "", stderr: "", timedOut: false, risk: "safe" };
+  }
+  async setupExec() {
+    return { exitCode: 0, stdout: "", stderr: "", timedOut: false, risk: "safe" };
+  }
+  async listSetupCaches() {
+    return [];
+  }
+  async listServices() {
+    return [];
+  }
+  async applyNetworkPolicy() {}
+}
+
+async function setup({ onboard = true, provider = "device" } = {}) {
+  await fs.mkdir(testRoot, { recursive: true });
+  const base = await fs.realpath(await fs.mkdtemp(path.join(testRoot, "direct-")));
+  const dataDir = path.join(base, "data");
+  const config = {
+    dataDir,
+    dbPath: path.join(dataDir, "runtime.sqlite"),
+    auditLogPath: path.join(dataDir, "audit.log"),
+    runtimeLogPath: path.join(dataDir, "runtime.log"),
+    secretsPath: path.join(dataDir, "secrets.json"),
+    workspaceRoot: path.join(dataDir, "workspaces"),
+    templatesDir: path.resolve("templates"),
+    defaultImage: "fake",
+    workspaceQuotaBytes: 2_147_483_648,
+    snapshotRetentionCount: 5,
+    approvalSecretPath: path.join(dataDir, "approval.json")
+  };
+  if (onboard) completeOnboarding(config, { password: PASSWORD, policy: approvalPolicyPresets.recommended });
+  const runtime = provider === "device" ? new RuntimeProviderRouter({ device: new DeviceProvider({ dataDir }) }) : new FakeProvider();
+  const controller = new RuntimeController(config, runtime);
+  const folder = path.join(base, "project");
+  await fs.mkdir(folder);
+  await fs.writeFile(path.join(folder, "a.txt"), "hello\n");
+  const cleanup = async () => {
+    setRuntimeBypass(undefined);
+    await fs.rm(base, { recursive: true, force: true });
+  };
+  return { base, config, controller, folder, cleanup };
+}
+
+const operator = (fn) => runAsOperator(fn);
+const agent = (fn) => runAsAgent({ clientId: "test", sessionId: "s1" }, fn);
+const mode = darwin ? "workspace-write" : "full-access";
+
+async function auditEntries(config) {
+  const raw = await fs.readFile(config.auditLogPath, "utf8").catch(() => "");
+  return raw.trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+}
+
+function approvalIdFrom(error) {
+  return /approvalId=([\w-]+)/.exec(error.message)?.[1];
+}
+
+function git(cwd, ...args) {
+  return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd, encoding: "utf8" });
+}
+
+test("file tools stay inside the folder and reject symlink escapes", async () => {
+  const { base, controller, folder, cleanup } = await setup();
+  try {
+    const outside = path.join(base, "outside");
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(outside, "secret.txt"), "nope");
+    await fs.symlink(path.join(outside, "secret.txt"), path.join(folder, "link.txt"));
+    await fs.symlink(outside, path.join(folder, "linkdir"));
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
+    assert.equal(ws.folderPath, folder);
+    assert.equal((await agent(() => controller.readFile({ workspaceId: ws.id, path: "a.txt" }))).text, "hello\n");
+    assert.equal((await agent(() => controller.readFile({ workspaceId: ws.id, path: path.join(folder, "a.txt") }))).text, "hello\n");
+    for (const input of ["../outside/secret.txt", path.join(outside, "secret.txt"), "link.txt", "linkdir/secret.txt"]) {
+      await assert.rejects(agent(() => controller.readFile({ workspaceId: ws.id, path: input })), /outside|leaves|escape|workspace/i, input);
+    }
+    await assert.rejects(agent(() => controller.writeFile({ workspaceId: ws.id, path: "linkdir/new.txt", content: "x" })), /leaves|outside|workspace/i);
+    await assert.rejects(fs.access(path.join(outside, "new.txt")));
+
+    // An extra readable folder can be read but not written.
+    await operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, readableDirs: [outside] }));
+    assert.equal((await agent(() => controller.readFile({ workspaceId: ws.id, path: path.join(outside, "secret.txt") }))).text, "nope");
+    await assert.rejects(agent(() => controller.writeFile({ workspaceId: ws.id, path: path.join(outside, "w.txt"), content: "x" })));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("secret paths are denied by default", async () => {
+  const { config, controller, folder, cleanup } = await setup();
+  try {
+    const rules = DEFAULT_RULES.map((rule, index) => ({ ...rule, id: String(index) }));
+    const check = (target) => decidePath(rules, { path: target, access: "read", folder, dataDir: config.dataDir, secretDefaults: true });
+    assert.equal(check(path.join(os.homedir(), ".ssh", "id_rsa"))?.effect, "deny");
+    assert.equal(check(path.join(os.homedir(), ".aws", "credentials"))?.effect, "deny");
+    assert.equal(check(path.join(folder, ".env"))?.effect, "deny");
+    assert.equal(check(path.join(folder, "sub", ".env.local"))?.effect, "deny");
+    assert.equal(check(path.join(folder, ".env.example")), undefined);
+    assert.equal(check(path.join(config.dataDir, "approval.json"))?.effect, "deny");
+    // An explicit allow rule opens one up.
+    assert.equal(decidePath([...rules, { id: "x", effect: "allow", tool: "read", pattern: ".env" }], { path: path.join(folder, ".env"), access: "read", folder, dataDir: config.dataDir, secretDefaults: true })?.effect, "allow");
+
+    await fs.writeFile(path.join(folder, ".env"), "TOKEN=1\n");
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
+    await assert.rejects(agent(() => controller.readFile({ workspaceId: ws.id, path: ".env" })), /denied/);
+    const found = JSON.parse(await agent(() => controller.search({ workspaceId: ws.id, query: "TOKEN" })));
+    assert.deepEqual(found, []);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("rules: deny beats ask beats allow, and every command segment counts", () => {
+  const rules = [
+    ...DEFAULT_RULES.map((rule, index) => ({ ...rule, id: `d${index}`, builtIn: true })),
+    { id: "a", ...parseRule("allow", "exec(npm test*)") },
+    { id: "b", ...parseRule("ask", "exec(npm test --watch*)") },
+    { id: "c", ...parseRule("deny", "exec(npm test --watch --ci*)") }
+  ];
+  assert.equal(decideCommand(rules, "npm test").match?.effect, "allow");
+  assert.equal(decideCommand(rules, "npm test --watch").match?.effect, "ask");
+  assert.equal(decideCommand(rules, "npm test --watch --ci").match?.effect, "deny");
+  assert.equal(decideCommand(rules, "npm test && sudo rm -rf /").match?.effect, "deny");
+  assert.equal(decideCommand(rules, "echo $(sudo id)").match?.effect, "deny");
+  assert.equal(decideCommand(rules, "git push --force origin main").match?.effect, "deny");
+  assert.equal(decideCommand(rules, "git push origin main -f").match?.effect, "deny");
+  assert.equal(decideCommand(rules, "git push origin main").match?.effect, "ask");
+  assert.equal(decideCommand(rules, "rm -rf src").match?.effect, "ask");
+  assert.equal(decideCommand(rules, "rm -rf dist").match?.effect, "allow");
+  assert.equal(decideCommand(rules, "rm -rf dist src").match?.effect, "ask");
+  assert.equal(decideCommand(rules, "ls -la").match, undefined);
+  assert.equal(decideCommand(rules, "chmod -R 777 x").risk, "high");
+  assert.match(decideCommand(rules, "git push").match?.rule, /ask exec\(git push\*\)/);
+  assert.throws(() => parseRule("maybe", "exec(ls)"), /allow, ask or deny/);
+  assert.throws(() => parseRule("deny", "ls"), /exec\(npm test\*\)/);
+});
+
+test("launching agent CLIs in their own bypass modes asks", async () => {
+  const rules = DEFAULT_RULES.map((rule, index) => ({ ...rule, id: `d${index}`, builtIn: true }));
+  for (const command of [
+    "claude --dangerously-skip-permissions",
+    "claude -p 'fix it' --dangerously-skip-permissions",
+    "claude --permission-mode bypassPermissions",
+    "codex --dangerously-bypass-approvals-and-sandbox exec 'x'",
+    "codex -s danger-full-access",
+    "codex exec --sandbox danger-full-access 'x'",
+    "agy --dangerously-skip-permissions"
+  ]) {
+    assert.equal(decideCommand(rules, command).match?.effect, "ask", command);
+  }
+  assert.equal(decideCommand(rules, "claude --help").match, undefined);
+
+  const { controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: "full-access" }));
+    const gate = (cmd) => agent(() => controller.permissions.gateCommand(ws, { cmd, cwd: ".", action: "exec.run" }));
+    await assert.rejects(gate("claude --dangerously-skip-permissions"), /Approval required.*Rule: ask exec\(claude/s);
+    await operator(() => controller.enableBypass({ workspaceId: ws.id, password: PASSWORD }));
+    const bypassed = await operator(() => controller.status(ws.id));
+    await agent(() => controller.permissions.gateCommand(bypassed, { cmd: "claude --dangerously-skip-permissions", cwd: ".", action: "exec.run" }));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("workspace-write: writes stay in the folder and network is off", { skip: noSandbox }, async () => {
+  const { base, config, controller, folder, cleanup } = await setup();
+  try {
+    const outside = path.join(base, "outside");
+    await fs.mkdir(outside);
+    const ws = await operator(() => controller.openFolder({ path: folder }));
+    assert.equal(ws.access.mode, "workspace-write");
+    assert.equal(ws.access.sandbox.enforced, true);
+    assert.equal(ws.access.network, false);
+    const run = (cmd) => operator(() => controller.exec({ workspaceId: ws.id, cmd }));
+
+    assert.equal((await run("echo in > inside.txt && cat inside.txt")).stdout, "in\n");
+    const blocked = await run(`echo out > ${outside}/x.txt`);
+    assert.notEqual(blocked.exitCode, 0);
+    assert.match(blocked.stderr, /not permitted/);
+    await assert.rejects(fs.access(path.join(outside, "x.txt")));
+
+    // A child process, like a nested agent running its own commands, inherits the sandbox.
+    const nested = await run(`node -e "require('child_process').execSync('sh -c \\"echo out > ${outside}/nested.txt\\"', { stdio: 'inherit' })"`);
+    assert.notEqual(nested.exitCode, 0);
+    await assert.rejects(fs.access(path.join(outside, "nested.txt")));
+    assert.equal((await run(`node -e "require('child_process').execSync('echo ok > nested-in.txt')"`)).exitCode, 0);
+    await fs.access(path.join(folder, "nested-in.txt"));
+
+    // The data folder is hidden, so its settings can't be read or changed.
+    const data = await run(`cat ${config.dataDir}/approval.json; touch ${config.dataDir}/evil`);
+    assert.notEqual(data.exitCode, 0);
+    await assert.rejects(fs.access(path.join(config.dataDir, "evil")));
+
+    const net = await run(`node -e "require('net').connect(80,'1.1.1.1').on('connect',()=>process.exit(0)).on('error',e=>{console.log(e.code);process.exit(3)})"`);
+    assert.equal(net.exitCode, 3);
+    assert.match(net.stdout, /EPERM/);
+
+    await fs.writeFile(path.join(folder, ".env"), "TOKEN=1\n");
+    assert.notEqual((await run("cat .env")).exitCode, 0);
+
+    await operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, permissionMode: "read-only" }));
+    assert.notEqual((await run("echo x > ro.txt")).exitCode, 0);
+    await assert.rejects(fs.access(path.join(folder, "ro.txt")));
+    await assert.rejects(agent(() => controller.writeFile({ workspaceId: ws.id, path: "ro.txt", content: "x" })), /read-only/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a checkpoint is taken before the first write and restores tree and index", async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    git(folder, "init", "-q");
+    await fs.writeFile(path.join(folder, "tracked.txt"), "v1\n");
+    git(folder, "add", ".");
+    git(folder, "commit", "-qm", "init");
+    await fs.writeFile(path.join(folder, "tracked.txt"), "v2 staged\n");
+    git(folder, "add", "tracked.txt");
+    await fs.writeFile(path.join(folder, "tracked.txt"), "v3 unstaged\n");
+    await fs.writeFile(path.join(folder, "untracked.txt"), "loose\n");
+    const statusBefore = git(folder, "status", "--porcelain");
+    const indexBefore = git(folder, "diff", "--cached");
+    const stashBefore = git(folder, "stash", "list");
+
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
+    assert.deepEqual(await operator(() => controller.listCheckpoints({ workspaceId: ws.id })), []);
+    await agent(() => controller.writeFile({ workspaceId: ws.id, path: "a.txt", content: "changed\n" }));
+    const [checkpoint] = await operator(() => controller.listCheckpoints({ workspaceId: ws.id }));
+    assert.equal(checkpoint.kind, "git");
+    assert.match(checkpoint.ref, /^refs\/vynodea\/checkpoints\//);
+    // Taking it changed nothing but the agent's own write.
+    assert.equal(git(folder, "diff", "--cached"), indexBefore);
+    assert.equal(git(folder, "stash", "list"), stashBefore);
+    assert.equal(await fs.readFile(path.join(folder, "tracked.txt"), "utf8"), "v3 unstaged\n");
+
+    await agent(() => controller.writeFile({ workspaceId: ws.id, path: "b.txt", content: "new\n" }));
+    await agent(() => controller.deleteFile({ workspaceId: ws.id, path: "untracked.txt" }));
+    git(folder, "add", "-A");
+    assert.equal((await operator(() => controller.listCheckpoints({ workspaceId: ws.id }))).length, 1, "one per session");
+
+    await assert.rejects(agent(() => controller.restoreCheckpoint({ workspaceId: ws.id, checkpointId: checkpoint.id })), /Approval required/);
+    const restored = await operator(() => controller.restoreCheckpoint({ workspaceId: ws.id, checkpointId: checkpoint.id }));
+    assert.ok(restored.before);
+    assert.equal(git(folder, "status", "--porcelain"), statusBefore);
+    assert.equal(git(folder, "diff", "--cached"), indexBefore);
+    assert.equal(await fs.readFile(path.join(folder, "a.txt"), "utf8"), "hello\n");
+    assert.equal(await fs.readFile(path.join(folder, "untracked.txt"), "utf8"), "loose\n");
+    await assert.rejects(fs.access(path.join(folder, "b.txt")));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("non-git folders back up each file before its first write", async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
+    await agent(() => controller.writeFile({ workspaceId: ws.id, path: "a.txt", content: "one\n" }));
+    await agent(() => controller.writeFile({ workspaceId: ws.id, path: "a.txt", content: "two\n" }));
+    await agent(() => controller.writeFile({ workspaceId: ws.id, path: "new.txt", content: "x\n" }));
+    const [checkpoint] = await operator(() => controller.listCheckpoints({ workspaceId: ws.id }));
+    assert.equal(checkpoint.kind, "files");
+    await operator(() => controller.restoreCheckpoint({ workspaceId: ws.id, checkpointId: checkpoint.id }));
+    assert.equal(await fs.readFile(path.join(folder, "a.txt"), "utf8"), "hello\n");
+    await assert.rejects(fs.access(path.join(folder, "new.txt")));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("opening a folder outside the allowed roots needs approval", async () => {
+  const { base, controller, folder, cleanup } = await setup();
+  try {
+    let approvalId;
+    await assert.rejects(agent(() => controller.openFolder({ path: folder, permissionMode: mode })), (error) => {
+      approvalId = approvalIdFrom(error);
+      return /Approval required/.test(error.message);
+    });
+    const [approval] = await operator(() => controller.listApprovals());
+    assert.equal(approval.action, "workspace.openFolder");
+    assert.equal(approval.request.path, folder);
+    await assert.rejects(agent(() => controller.openFolder({ path: "relative/path" })), /absolute/);
+
+    await operator(() => controller.respondApproval({ approvalId, decision: "approved", password: PASSWORD, allowRoot: true }));
+    assert.deepEqual(await operator(() => controller.allowedRoots()), [folder]);
+    const ws = await agent(() => controller.openFolder({ path: folder, permissionMode: mode, approvalId }));
+    assert.equal(ws.folderPath, folder);
+
+    // Inside an allowed root, no approval is needed.
+    const allowed = path.join(base, "allowed");
+    const sibling = path.join(allowed, "sibling");
+    await fs.mkdir(sibling, { recursive: true });
+    await operator(() => controller.addAllowedRoot(allowed));
+    await assert.rejects(operator(() => controller.addAllowedRoot(base)), /data folder/);
+    await assert.rejects(operator(() => controller.addAllowedRoot(path.join(base, "data"))), /data folder/);
+    const opened = await agent(() => controller.openFolder({ path: sibling, permissionMode: mode }));
+    assert.equal(opened.folderPath, sibling);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("removing an opened folder keeps the folder", async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
+    await agent(() => controller.writeFile({ workspaceId: ws.id, path: "kept.txt", content: "x" }));
+    await operator(() => controller.deleteWorkspace({ workspaceId: ws.id }));
+    assert.equal(await fs.readFile(path.join(folder, "a.txt"), "utf8"), "hello\n");
+    assert.equal(await fs.readFile(path.join(folder, "kept.txt"), "utf8"), "x");
+    await assert.rejects(fs.access(ws.rootPath));
+    await assert.rejects(operator(() => controller.createSnapshot({ workspaceId: ws.id })));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("file tools never write into the data folder", async () => {
+  const { config, controller, folder, cleanup } = await setup();
+  try {
+    const target = path.join(config.dataDir, "approval.json");
+    assert.equal(decidePath([], { path: target, access: "write", folder, dataDir: config.dataDir, secretDefaults: false })?.rule, "always: write($VYNODEA_HOME/**)");
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: "full-access" }));
+    await operator(() => controller.enableBypass({ workspaceId: ws.id, password: PASSWORD }));
+    await assert.rejects(agent(() => controller.writeFile({ workspaceId: ws.id, path: target, content: "{}" })));
+    // Without a sandbox, a command naming the data folder is refused by the default rule.
+    await operator(() => controller.disableBypass({ workspaceId: ws.id }));
+    const plain = await operator(() => controller.status(ws.id));
+    await assert.rejects(
+      agent(() => controller.permissions.gateCommand(plain, { cmd: `rm -rf ${config.dataDir}`, cwd: ".", action: "exec.run" })),
+      /Blocked by rule deny write\(\$VYNODEA_HOME\/\*\*\)/
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+test("MCP clients can't turn on bypass", async () => {
+  const { config, controller, cleanup } = await setup({ provider: "fake" });
+  // The MCP server writes its audit log under VYNODEA_HOME.
+  const previousHome = process.env.VYNODEA_HOME;
+  process.env.VYNODEA_HOME = config.dataDir;
+  try {
+    const server = createMcpServer(controller, undefined, undefined, {});
+    const client = new Client({ name: "direct-mode-test", version: "0.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const call = (name, args) => client.callTool({ name, arguments: args });
+    try {
+      const created = await call("workspace_manage", { action: "create", name: "tools" });
+      assert.ok(!created.isError, created.content[0]?.text);
+      for (const action of ["update_access", "update_profile", "create"]) {
+        const result = await call("workspace_manage", { action, name: "x", permissionMode: "bypass" });
+        assert.equal(result.isError, true);
+        assert.equal(result.structuredContent.code, "INVALID_ARGUMENTS");
+      }
+      await assert.rejects(agent(() => controller.enableBypass({ workspaceId: created.structuredContent.id, password: PASSWORD })), /Only the user/);
+      await assert.rejects(agent(() => controller.enableRuntimeBypass({ password: PASSWORD })), /Only the user/);
+
+      // Without bypass a high-risk command asks; with it, nothing asks and the audit log says so.
+      const before = await call("exec_manage", { action: "run", command: "chmod -R 777 x" });
+      assert.equal(before.isError, true);
+      assert.match(before.content[0].text, /Approval required/);
+      const pending = (await operator(() => controller.listApprovals())).length;
+      await operator(() => controller.enableBypass({ workspaceId: created.structuredContent.id, password: PASSWORD }));
+      const status = await call("runtime_status", {});
+      assert.equal(JSON.parse(status.content[0].text).bypass, true);
+      const after = await call("exec_manage", { action: "run", command: "chmod -R 777 x" });
+      assert.ok(!after.isError, after.content[0]?.text);
+      assert.equal((await operator(() => controller.listApprovals())).length, pending);
+      await operator(() => controller.addRule({ ...parseRule("deny", "exec(chmod *)") }));
+      const denied = await call("exec_manage", { action: "run", command: "chmod -R 777 x" });
+      assert.equal(denied.isError, true);
+      assert.match(denied.content[0].text, /Blocked by rule deny exec\(chmod \*\)/);
+
+      const entries = await auditEntries(config);
+      const execs = entries.filter((entry) => entry.tool === "exec_manage");
+      assert.equal(execs.at(-2).bypass, true);
+      assert.equal(execs.at(-1).rule, "deny exec(chmod *)");
+      assert.ok(entries.some((entry) => entry.tool === "bypass_on"));
+    } finally {
+      await client.close();
+    }
+  } finally {
+    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = previousHome;
+    await cleanup();
+  }
+});
+
+test("bypass skips approvals, keeps deny rules and expires", async () => {
+  const { config, controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: "full-access" }));
+    const gate = async (cmd) => agent(async () => controller.permissions.gateCommand(await operator(() => controller.status(ws.id)), { cmd, cwd: ".", action: "exec.run" }));
+    await assert.rejects(gate("git push origin main"), /Approval required/);
+
+    await assert.rejects(operator(() => controller.enableBypass({ workspaceId: ws.id, password: "wrong-password" })), /Incorrect/);
+    await operator(() => controller.enableBypass({ workspaceId: ws.id, password: PASSWORD }));
+    const access = await operator(() => controller.workspaceAccess(ws.id));
+    assert.equal(access.mode, "bypass");
+    assert.equal(access.bypass, true);
+    assert.equal(access.sandbox.enforced, false);
+    await gate("git push origin main");
+    await gate("chmod -R 777 x");
+    // Built-in denies stay unless keepDefaultDenies is off; the user's own deny rules always stay.
+    await assert.rejects(gate("sudo ls"), /Blocked by rule deny exec\(sudo \*\)/);
+    await operator(() => controller.addRule({ ...parseRule("deny", "exec(npm publish*)") }));
+    await operator(() => controller.addRule({ ...parseRule("allow", "exec(npm publish --dry-run*)") }));
+    await assert.rejects(gate("npm publish --dry-run"), /Blocked by rule deny exec\(npm publish\*\)/);
+    await operator(() => controller.setKeepDefaultDenies(false));
+    await gate("sudo ls");
+    await assert.rejects(gate("npm publish"), /Blocked/);
+    await operator(() => controller.setKeepDefaultDenies(true));
+
+    // Settings that outlive bypass still ask, even during it.
+    await assert.rejects(agent(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, approvalMode: "rules-only" })), /Approval required/);
+
+    await operator(() => controller.enableBypass({ workspaceId: ws.id, forMs: 1, password: PASSWORD }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal((await operator(() => controller.workspaceAccess(ws.id))).mode, "full-access");
+    await assert.rejects(gate("git push origin main"), /Approval required/);
+    const tools = (await auditEntries(config)).map((entry) => entry.tool);
+    assert.ok(tools.includes("bypass_on"));
+    assert.ok(tools.includes("bypass_expired"));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the bypass lock blocks every way of turning bypass on", async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
+    await assert.rejects(operator(() => controller.lockBypass({ password: "wrong-password", source: "CLI" })), /Incorrect/);
+    const lock = await operator(() => controller.lockBypass({ password: PASSWORD, source: "CLI" }));
+    assert.match(lock.by, /\(CLI\)$/);
+    const message = /Bypass is locked by .*\(CLI\).*vynodea permissions unlock-bypass/s;
+    await assert.rejects(operator(() => controller.enableBypass({ workspaceId: ws.id, password: PASSWORD })), message);
+    await assert.rejects(operator(() => controller.enableRuntimeBypass({ password: PASSWORD })), message);
+    await assert.rejects(agent(() => controller.unlockBypass({ password: PASSWORD })), /Only the user/);
+    await operator(() => controller.unlockBypass({ password: PASSWORD }));
+    await operator(() => controller.enableBypass({ workspaceId: ws.id, password: PASSWORD }));
+  } finally {
+    await cleanup();
+  }
+});
+
+test("bypass and full-access are refused under sudo", async () => {
+  const { controller, folder, cleanup } = await setup();
+  const previous = process.env.SUDO_USER;
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
+    process.env.SUDO_USER = "someone";
+    await assert.rejects(operator(() => controller.enableBypass({ workspaceId: ws.id, password: PASSWORD })), /root or under sudo/);
+    await assert.rejects(operator(() => controller.enableRuntimeBypass({ password: PASSWORD })), /root or under sudo/);
+    await assert.rejects(operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, permissionMode: "full-access" })), /root or under sudo/);
+    const other = path.join(folder, "..", "other");
+    await fs.mkdir(other);
+    await assert.rejects(operator(() => controller.openFolder({ path: other, permissionMode: "full-access" })), /root or under sudo/);
+  } finally {
+    if (previous === undefined) delete process.env.SUDO_USER;
+    else process.env.SUDO_USER = previous;
+    await cleanup();
+  }
+});
+
+test("settings changed outside Vynodea fall back to the strictest mode", async () => {
+  const { config, controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
+    assert.equal((await operator(() => controller.policyIntegrity())).ok, true);
+
+    // An agent with an unsandboxed shell edits the database to give itself bypass.
+    const db = new DatabaseSync(config.dbPath);
+    db.prepare("update workspaces set device_access_mode = 'full-access', bypass_json = ? where id = ?").run(JSON.stringify({ since: new Date().toISOString() }), ws.id);
+    db.close();
+
+    const integrity = await operator(() => controller.policyIntegrity());
+    assert.equal(integrity.ok, false);
+    assert.match(integrity.problems[0], /changed outside Vynodea/);
+    const access = await operator(() => controller.workspaceAccess(ws.id));
+    assert.equal(access.mode, "read-only");
+    assert.equal(access.bypass, false);
+    await assert.rejects(operator(() => controller.enableBypass({ workspaceId: ws.id, password: PASSWORD })), /locked/);
+    assert.ok((await auditEntries(config)).some((entry) => entry.tool === "policy_tampered"));
+
+    await assert.rejects(operator(() => controller.resealPolicy("wrong-password")), /Incorrect/);
+    await operator(() => controller.resealPolicy(PASSWORD));
+    assert.equal((await operator(() => controller.policyIntegrity())).ok, true);
+
+    // The approval settings file is signed too.
+    const file = config.approvalSecretPath;
+    const stored = JSON.parse(await fs.readFile(file, "utf8"));
+    assert.ok(stored.seal);
+    await fs.writeFile(file, JSON.stringify({ ...stored, policy: { ...stored.policy, enabled: false } }));
+    const settings = loadApprovalSettings(config);
+    assert.equal(settings.tampered, true);
+    assert.equal(settings.policy.enabled, true);
+    assert.equal(settings.passwordSet, false);
+    assert.equal((await operator(() => controller.policyIntegrity())).ok, false);
+  } finally {
+    await cleanup();
+  }
+});
