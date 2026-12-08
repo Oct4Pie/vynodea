@@ -109,7 +109,7 @@ export function registerWorkspaceTools(
     {
       action: z.enum(["create", "open", "attach", "update_profile", "update_access", "start", "stop", "recreate", "runtime_prune_orphans", "archive", "delete", "snapshot", "restore", "checkpoint", "restore_checkpoint"]).describe("Workspace operation to perform."),
       path: z.string().min(1).optional().describe("open: absolute path of an existing folder."),
-      approvalMode: z.enum(["ask-risky", "ask-writes", "rules-only"]).optional().describe("When to ask the user: ask-risky (default), ask-writes or rules-only."),
+      approvalMode: z.enum(["rules-only", "ask-writes"]).optional().describe("When to ask the user: rules-only (default) or ask-writes, where every edit and command asks."),
       network: z.boolean().optional().describe("open, update_access: let commands use the network."),
       docker: z.boolean().optional().describe("open: run commands in a container with the folder mounted."),
       readableDirs: z.array(z.string()).optional().describe("update_access: extra absolute folders agents may read. Replaces the list."),

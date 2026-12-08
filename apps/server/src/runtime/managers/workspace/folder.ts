@@ -18,7 +18,7 @@ import { canonicalDirectory } from "../permissionManager.js";
 import { deviceSandboxAvailability } from "../../providers/device/sandbox.js";
 
 const modeRank: Record<PermissionMode, number> = { "read-only": 0, "workspace-write": 1, "full-access": 2 };
-const approvalRank: Record<ApprovalMode, number> = { "ask-writes": 0, "ask-risky": 1, "rules-only": 2 };
+const approvalRank: Record<ApprovalMode, number> = { "ask-writes": 0, "rules-only": 1 };
 
 export interface OpenFolderInput {
   path: string;
@@ -68,10 +68,10 @@ export class WorkspaceFolderManager {
     const mode = docker ? undefined : input.permissionMode ?? "workspace-write";
     if (mode && mode !== "full-access") await assertSandbox(mode);
     if (mode === "full-access") assertNotRoot("full-access");
-    const approvals = input.approvalMode ?? "ask-risky";
+    const approvals = input.approvalMode ?? "rules-only";
     const network = input.network ?? docker;
     const outside = !(await this.controller.permissions.insideAllowedRoot(folder));
-    if (outside || mode === "full-access" || approvals === "rules-only" || (network && !docker)) {
+    if (outside || mode === "full-access" || (network && !docker)) {
       await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.openFolder",

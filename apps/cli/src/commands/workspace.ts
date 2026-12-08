@@ -81,7 +81,7 @@ Examples:
     .description("Let agents work in an existing folder, in place")
     .option("--name <name>", "Workspace name (default: the folder name)")
     .addOption(new Option("--mode <mode>", "What commands may do").choices(permissionModes).default("workspace-write"))
-    .addOption(new Option("--approvals <policy>", "When to ask you").choices(approvalModes).default("ask-risky"))
+    .addOption(new Option("--approvals <policy>", "When to ask you").choices(approvalModes).default("rules-only"))
     .option("--network", "Let commands use the network")
     .option("--docker", "Run commands in a Docker container with the folder mounted")
     .option("--json", "Print JSON")
@@ -331,7 +331,7 @@ async function listWorkspaces(options: { json?: boolean }): Promise<void> {
 }
 
 const permissionModes: PermissionMode[] = ["read-only", "workspace-write", "full-access"];
-const approvalModes: ApprovalMode[] = ["ask-risky", "ask-writes", "rules-only"];
+const approvalModes: ApprovalMode[] = ["rules-only", "ask-writes"];
 
 export function accessRows(access: WorkspaceAccess | undefined): Array<[string, string]> {
   if (!access) return [];

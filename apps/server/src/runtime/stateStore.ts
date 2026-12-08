@@ -17,7 +17,6 @@ import type {
   Project,
   PermissionMode,
   PullRequestDraft,
-  RiskLevel,
   RuntimeProviderName,
   RuntimeState,
   Workspace,
@@ -27,14 +26,12 @@ import type {
 import { z } from "zod";
 import { addedColumns, sqliteSchema } from "../db/schema.js";
 import { policyKey, sealMatches, sealOf } from "../policy/policySeal.js";
-import { DEFAULT_RULES } from "../policy/permissions.js";
 
 type Database = import("node:sqlite").DatabaseSync;
 
 const workspaceStatusSchema = z.enum(["created", "running", "stopped", "error"]);
 const setupCacheStatusSchema = z.enum(["empty", "ready", "failed", "stale"]);
 const workspaceSetupStatusSchema = z.enum(["not_configured", "skipped", "running", "success", "failed"]);
-const riskLevelSchema = z.enum(["safe", "medium", "high", "blocked"]);
 const approvalRiskSchema = z.enum(["medium", "high", "blocked"]);
 const approvalStatusSchema = z.enum(["pending", "approved", "denied", "expired", "used"]);
 const managedProcessStatusSchema = z.enum(["running", "exited", "stopped", "error", "unknown"]);
@@ -48,7 +45,7 @@ const dbRowSchema = z.object({}).catchall(dbScalarSchema);
 const settingRowSchema = z.object({ value: z.string().optional() });
 
 // Settings that decide what agents may do. They are signed, so an edit made outside Vynodea is noticed.
-export const POLICY_SETTING_KEYS = ["allowed_roots", "permission_rules", "keep_default_denies", "bypass_lock"] as const;
+export const POLICY_SETTING_KEYS = ["allowed_roots", "keep_default_denies", "bypass_lock"] as const;
 const SEAL_KEY = "policy_seal";
 
 export class StateStore {
@@ -243,7 +240,7 @@ export class StateStore {
           processRecord.cmd,
           processRecord.cwd,
           processRecord.status,
-          processRecord.risk,
+          "safe", // The risk column predates rule-only command checks and is not null.
           processRecord.startedAt,
           processRecord.endedAt ?? null,
           processRecord.exitCode ?? null,
@@ -414,7 +411,6 @@ function isPolicyKey(key: string): key is (typeof POLICY_SETTING_KEYS)[number] {
 
 const STRICT_SETTINGS: Record<(typeof POLICY_SETTING_KEYS)[number], string> = {
   allowed_roots: "[]",
-  permission_rules: JSON.stringify(DEFAULT_RULES.map((rule, index) => ({ ...rule, id: `rule_default_${index}`, builtIn: true }))),
   keep_default_denies: "true",
   bypass_lock: JSON.stringify({ by: "Vynodea", at: new Date(0).toISOString(), reason: "Policy settings were changed outside Vynodea." })
 };
@@ -534,7 +530,6 @@ function processFromRow(row: unknown): ManagedProcess {
     cmd: stringValue(record.cmd),
     cwd: stringValue(record.cwd),
     status: managedProcessStatusValue(record.status),
-    risk: riskLevelValue(record.risk),
     startedAt: stringValue(record.started_at),
     endedAt: nullableString(record.ended_at),
     exitCode: typeof record.exit_code === "number" ? record.exit_code : null,
@@ -673,11 +668,6 @@ function setupCacheStatusValue(value: unknown): Workspace["setupCacheStatus"] {
 function workspaceSetupStatusValue(value: unknown): WorkspaceSetupStatus | undefined {
   const parsed = workspaceSetupStatusSchema.safeParse(nullableString(value));
   return parsed.success ? parsed.data : undefined;
-}
-
-
-function riskLevelValue(value: unknown): RiskLevel {
-  return riskLevelSchema.catch("safe").parse(stringValue(value));
 }
 
 function approvalRiskValue(value: unknown): Approval["risk"] {

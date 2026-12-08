@@ -129,7 +129,6 @@ export function PolicySummary({ policy }: { policy: ApprovalPolicy }) {
   return (
     <dl className="grid grid-cols-[auto_1fr] gap-x-8 gap-y-2.5 rounded-lg border bg-code p-4 text-sm">
       <dt className="text-muted-foreground">Approvals</dt><dd>{policy.enabled ? "On" : "Off"}</dd>
-      <dt className="text-muted-foreground">Commands ask at</dt><dd className="capitalize">{policy.commandThreshold}</dd>
       <dt className="text-muted-foreground">Categories</dt><dd>{counts.ask ?? 0} ask, {counts.allow ?? 0} allow, {counts.block ?? 0} block</dd>
       <dt className="text-muted-foreground">Agents may approve</dt><dd>{policy.agentsMayRespond ? "Yes" : "No"}</dd>
       <dt className="text-muted-foreground">Approval lifetime</dt><dd>{policy.expiryMinutes} minutes</dd>

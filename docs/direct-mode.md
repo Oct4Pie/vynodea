@@ -21,18 +21,20 @@ The OS sandbox limits writes, not reads, so sandboxed commands can still read fi
 
 ## Modes
 
-| Mode | Commands | Approvals |
+| Mode | Commands | What asks |
 | --- | --- | --- |
-| `read-only` | OS sandbox, no writes | as set |
-| `workspace-write` (default) | OS sandbox, writes only to the folder, extra writable folders and temp, network off unless turned on | as set |
-| `full-access` | no OS sandbox | as set, plus rules |
+| `read-only` | OS sandbox, no writes | rules |
+| `workspace-write` (default) | OS sandbox, writes only to the folder, extra writable folders and temp, network off unless turned on | rules |
+| `full-access` | no OS sandbox | rules |
 | `bypass` | no OS sandbox | none; only deny rules |
 
 Without the sandbox, commands reach the network whatever the network setting says. `workspace_inspect access` then reports `network: true` and keeps the setting in `savedNetworkPolicy`. Commands run with `/bin/sh -c`, which reads no profile or rc file; `PATH` is the runtime's own plus `/etc/paths`.
 
 The sandbox is `sandbox-exec` on macOS and bubblewrap on Linux. Child processes inherit it, so an agent that starts another agent (say `claude --dangerously-skip-permissions`) stays inside the outer folder's limits. Without a sandbox on the machine, only `full-access` and Docker are available. Switching to `full-access` needs an approval when an agent asks.
 
-The approval policy is per workspace: `ask-risky` (default; the risk check and rules decide), `ask-writes` (every edit and command asks) or `rules-only` (only rules ask).
+Vynodea doesn't judge commands. The mode is the safety decision: sandboxed modes keep commands inside the folder, and giving an agent `full-access` is your call. Within a mode, only rules decide. A classifier or a local approval model may come later.
+
+The approval policy is per workspace: `rules-only` (default; only rules ask) or `ask-writes` (every edit and command asks).
 
 Change both with `vynodea ws access <ws> --mode <mode> --approvals <policy> --network on`, or from the Access card on the workspace page.
 
@@ -44,9 +46,22 @@ vynodea permissions add allow "exec(npm test*)"
 vynodea permissions add deny "write(**/migrations/**)" --workspace app
 ```
 
-`exec(...)` matches commands, with `*` matching anything; every part of `a && b | c` is checked. `read(...)` and `write(...)` match paths; relative patterns are relative to the folder. deny beats ask, and ask beats allow. A command without a matching rule goes to the risk check. Approval cards and the audit log name the rule that decided.
+Rules live in `$VYNODEA_HOME/permissions.json`, which you can also edit by hand:
 
-Built-in rules: deny `sudo` and `git push --force`, deny reads and writes under `$VYNODEA_HOME`, ask before `git push` and `rm -rf` (cleaning build output such as `dist` or `node_modules` is allowed), and ask before starting an agent CLI in its own no-approval mode (`claude --dangerously-skip-permissions`, `claude --permission-mode bypassPermissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `codex -s danger-full-access`, `agy --dangerously-skip-permissions`).
+```json
+{
+  "deny": ["exec(sudo *)", "write(**/migrations/**)"],
+  "ask": ["exec(git push*)"],
+  "allow": ["exec(npm test*)"],
+  "workspaces": { "ws_1a2b": { "deny": ["exec(make deploy*)"] } }
+}
+```
+
+The file is signed. After editing it, run `vynodea permissions reseal` (it asks for the approval password); until then the default rules apply.
+
+`exec(...)` matches commands from their first word, with `*` matching anything. Commands are split with a small shell tokenizer, so every part of `a && b | c` is checked, and so is what runs inside `$(...)`, backticks, subshells and `sh -c`. `cat docker-compose.yml` is a `cat` command, not a `docker` one. `read(...)` and `write(...)` match paths; relative patterns are relative to the folder. deny beats ask, and ask beats allow. A command no rule matches runs. Approval cards and the audit log name the rule that decided.
+
+Default rules: deny `sudo` and `git push --force`, deny reads and writes under `$VYNODEA_HOME`, ask before `git push` and `rm -rf` (cleaning build output such as `dist` or `node_modules` is allowed), and ask before starting an agent CLI in its own no-approval mode (`claude --dangerously-skip-permissions`, `claude --permission-mode bypassPermissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `codex -s danger-full-access`, `agy --dangerously-skip-permissions`).
 
 Without a sandbox, path rules can only be checked against the command text. A command run by a plain reader such as `cat`, `grep` or `ls` only meets read rules; anything else meets write rules too. The data folder is always off limits. This catches `cat ~/.vynodea/approval.json` but not a determined workaround.
 
@@ -81,7 +96,7 @@ Bypass shows as a red banner on the dashboard, a line in `vynodea`, `bypass: tru
 
 ## Tampering
 
-Modes, rules, allowed folders, the bypass lock and the approval settings are signed with a key in the data folder. If they change outside Vynodea, the runtime ignores them: every workspace becomes read-only with bypass locked, approvals fall back to the strict preset, and the dashboard and `vynodea` show a warning. After checking, run `vynodea onboard` (for approval settings) and `vynodea permissions reseal`.
+Modes, rules, allowed folders, the bypass lock and the approval settings are signed with a key in the data folder. If they change outside Vynodea, the runtime ignores them: every workspace becomes read-only with bypass locked, approvals fall back to the strict preset, and the dashboard and `vynodea` show a warning. After checking, run `vynodea onboard` (for approval settings) and `vynodea permissions reseal`. A hand edit to `permissions.json` only resets the rules to the defaults until you reseal.
 
 Sandboxed commands can't see the data folder at all. In `full-access` and bypass they run as your user and could read the key, so the signature catches mistakes and simple attempts, not a determined agent with an unsandboxed shell.
 

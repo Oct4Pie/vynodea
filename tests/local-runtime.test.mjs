@@ -847,22 +847,22 @@ test("setup package presets and runtime orphan resources are explicit controller
   });
 });
 
-test("configured approval risk threshold gates commands", async () => {
+test("ask rules gate commands and each approval is used once", async () => {
   await withController(
     async (controller) => {
-      const workspace = await controller.createWorkspace({ name: "risk-threshold" });
-      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard" }), /Approval required \(Commands\)/);
+      const workspace = await controller.createWorkspace({ name: "ask-rule" });
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push" }), /Approval required \(Commands\)/);
       const [approval] = await controller.listApprovals();
       await approve(controller, approval.id);
-      const result = await controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard", approvalId: approval.id });
+      const result = await controller.exec({ workspaceId: workspace.id, cmd: "git push", approvalId: approval.id });
       assert.equal(result.exitCode, 0);
-      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard", approvalId: approval.id }), /is used/);
-      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo git reset --hard", approvalId: "appr_missing" }), /not found/);
-      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo docker ps" }), /Approval required/);
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push", approvalId: approval.id }), /is used/);
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push", approvalId: "appr_missing" }), /not found/);
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push origin main" }), /Approval required/);
       const pending = (await controller.listApprovals()).find((item) => item.status === "pending");
       await approve(controller, pending.id);
-      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo docker ps -a", approvalId: pending.id }), /different request/);
-      assert.equal((await controller.exec({ workspaceId: workspace.id, cmd: "echo safe" })).exitCode, 0);
+      await assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push origin dev", approvalId: pending.id }), /different request/);
+      assert.equal((await controller.exec({ workspaceId: workspace.id, cmd: "echo docker ps" })).exitCode, 0);
     },
     { actor: "agent", approvals: true }
   );
@@ -959,7 +959,7 @@ test("sqlite state persists across controller instances", async () => {
   await withController(async (controller, config) => {
     const workspace = await controller.createWorkspace({ name: "persisted" });
     await controller.writeFile({ workspaceId: workspace.id, path: "package.json", content: "{}\n" });
-    await runAsAgent({}, () => assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "echo git push" }), /Approval required/));
+    await runAsAgent({}, () => assert.rejects(() => controller.exec({ workspaceId: workspace.id, cmd: "git push" }), /Approval required/));
 
     const restarted = new RuntimeController(config, new FakeProvider());
     assert.equal((await restarted.listWorkspaces()).length, 1);
@@ -1830,7 +1830,7 @@ test("approval settings require the current password to change", async () => {
       assert.throws(() => updateApprovalPolicy(config, { currentPassword: "wrong", policy: { ...approvalPolicyPresets.recommended, enabled: false } }), /incorrect/);
       assert.throws(() => completeOnboarding(config, { password: "another-password", policy: approvalPolicyPresets.relaxed }), /incorrect/);
       const next = updateApprovalPolicy(config, { currentPassword: APPROVAL_PASSWORD, policy: approvalPolicyPresets.strict });
-      assert.equal(next.policy.commandThreshold, "medium");
+      assert.equal(next.policy.categories.host_access, "block");
       const raw = JSON.parse(await fs.readFile(config.approvalSecretPath, "utf8"));
       assert.match(raw.passwordHash, /^scrypt\$/);
       assert.doesNotMatch(JSON.stringify(raw), new RegExp(APPROVAL_PASSWORD));

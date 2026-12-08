@@ -2,8 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PolicyDeniedError, type ApprovalMode, type BypassGrant, type PermissionMode, type PermissionRule, type RiskLevel, type RuleEffect, type RuleTool, type Workspace } from "@vynodea/shared";
-import { classifyCommandRisk } from "./riskClassifier.js";
+import { PolicyDeniedError, type ApprovalMode, type BypassGrant, type PermissionMode, type PermissionRule, type RuleEffect, type RuleTool, type Workspace } from "@vynodea/shared";
 
 export const DEFAULT_RULES: Array<Omit<PermissionRule, "id" | "builtIn">> = [
   { effect: "deny", tool: "exec", pattern: "sudo *" },
@@ -50,11 +49,6 @@ export interface RuleMatch {
 }
 
 export const DATA_FOLDER_DENIED = "Commands can't read or write the Vynodea data folder.";
-
-export interface CommandDecision {
-  match?: RuleMatch;
-  risk: RiskLevel;
-}
 
 export function permissionMode(workspace: Pick<Workspace, "permissionMode">): PermissionMode {
   return workspace.permissionMode ?? "workspace-write";
@@ -111,7 +105,7 @@ export function parseDuration(input: string): number {
 }
 
 export function approvalMode(workspace: Pick<Workspace, "approvalMode">): ApprovalMode {
-  return workspace.approvalMode ?? "ask-risky";
+  return workspace.approvalMode ?? "rules-only";
 }
 
 export function formatRule(rule: Pick<PermissionRule, "effect" | "tool" | "pattern">): string {
@@ -130,28 +124,22 @@ export function parseRule(effect: string, text: string): Omit<PermissionRule, "i
   return { effect, tool, pattern: match[2].trim() };
 }
 
-export function decideCommand(rules: PermissionRule[], command: string): CommandDecision {
+// Every part of a compound command needs its own allow; any deny or ask wins.
+export function decideCommand(rules: PermissionRule[], command: string): RuleMatch | undefined {
   const execRules = rules.filter((rule) => rule.tool === "exec");
-  const segments = splitCommand(command);
   let strongest: RuleMatch | undefined;
   let allowed: RuleMatch | undefined;
-  const unmatched: string[] = [];
-  for (const segment of segments) {
+  let unmatched = false;
+  for (const segment of splitCommand(command)) {
     const match = strongestMatch(execRules.filter((rule) => commandPattern(rule.pattern).test(segment)));
     const effective = match?.effect === "ask" && isBuildCleanup(segment) && askRuleIsRm(match.rule)
       ? { effect: "allow" as const, rule: "build output cleanup" }
       : match;
-    if (!effective) {
-      unmatched.push(segment);
-      continue;
-    }
-    if (effective.effect === "allow") allowed ??= effective;
+    if (!effective) unmatched = true;
+    else if (effective.effect === "allow") allowed ??= effective;
     else if (!strongest || precedence[effective.effect] > precedence[strongest.effect]) strongest = effective;
   }
-  if (strongest) return { match: strongest, risk: strongest.effect === "deny" ? "blocked" : "high" };
-  if (!unmatched.length && allowed) return { match: allowed, risk: "safe" };
-  const risk = unmatched.length === segments.length ? classifyCommandRisk(command) : maxRisk(unmatched.map(classifyCommandRisk));
-  return { risk };
+  return strongest ?? (unmatched ? undefined : allowed);
 }
 
 export function decidePath(
@@ -271,42 +259,123 @@ export function isInside(child: string, parent: string): boolean {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
+const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time", "env", "command", "exec", "nohup"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+
+// Splits on ; & | && || and newlines, and also returns what runs inside $(...), backticks,
+// subshells and `sh -c`. Quotes are removed, so a rule sees the words the shell runs.
 export function splitCommand(command: string): string[] {
   const segments: string[] = [];
-  const nested = [...command.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)].map((match) => match[1] ?? match[2] ?? "");
-  let current = "";
-  let quote: string | undefined;
-  for (let index = 0; index < command.length; index += 1) {
-    const char = command[index] ?? "";
-    if (quote) {
-      if (char === quote) quote = undefined;
-      current += char;
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-      current += char;
-      continue;
-    }
-    if (char === ";" || char === "\n" || char === "|" || char === "&") {
-      segments.push(current);
-      current = "";
-      if ((char === "|" || char === "&") && command[index + 1] === char) index += 1;
-      continue;
-    }
-    current += char;
-  }
-  segments.push(current);
-  return [...segments, ...nested.flatMap(splitCommand)].map(normalizeSegment).filter(Boolean);
-}
+  let index = 0;
 
-function normalizeSegment(segment: string): string {
-  let value = segment.trim().replace(/\s+/g, " ").replace(/^[({]\s*/, "").replace(/\s*[)}]$/, "");
-  for (;;) {
-    const next = value.replace(/^(env\s+)?[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|'[^']*'|\S*)\s+/, "");
-    if (next === value) return value;
-    value = next;
+  const nested = (close: string, skip: number): string => {
+    const start = index;
+    index += skip;
+    parse(close);
+    return command.slice(start, index);
+  };
+
+  const doubleQuoted = (): string => {
+    let out = "";
+    index += 1;
+    while (index < command.length && command[index] !== '"') {
+      const char = command[index] ?? "";
+      const next = command[index + 1] ?? "";
+      if (char === "\\" && "$`\"\\\n".includes(next)) {
+        if (next !== "\n") out += next;
+        index += 2;
+      } else if (char === "$" && next === "(") {
+        out += nested(")", 2);
+      } else if (char === "`") {
+        out += nested("`", 1);
+      } else {
+        out += char;
+        index += 1;
+      }
+    }
+    index += 1;
+    return out;
+  };
+
+  const finish = (words: string[]): void => {
+    let start = 0;
+    while (start < words.length && (KEYWORDS.has(words[start] ?? "") || /^[A-Za-z_]\w*=/.test(words[start] ?? ""))) start += 1;
+    const argv = words.slice(start);
+    if (!argv.length) return;
+    segments.push(argv.join(" "));
+    const flag = argv.findIndex((word) => /^-[a-z]*c$/.test(word));
+    const script = argv[flag + 1];
+    if (SHELLS.has(path.basename(argv[0] ?? "")) && flag > 0 && script !== undefined) segments.push(...splitCommand(script));
+  };
+
+  function parse(close?: string): void {
+    let words: string[] = [];
+    let word: string | undefined;
+    const endWord = () => {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    };
+    const endSegment = () => {
+      endWord();
+      finish(words);
+      words = [];
+    };
+    while (index < command.length) {
+      const char = command[index] ?? "";
+      const next = command[index + 1] ?? "";
+      if (char === close) {
+        index += 1;
+        break;
+      }
+      if (char === "\\") {
+        if (next !== "\n") word = (word ?? "") + next;
+        index += 2;
+      } else if (char === "'") {
+        const end = command.indexOf("'", index + 1);
+        const stop = end < 0 ? command.length : end;
+        word = (word ?? "") + command.slice(index + 1, stop);
+        index = stop + 1;
+      } else if (char === '"') {
+        word = (word ?? "") + doubleQuoted();
+      } else if (char === "`") {
+        word = (word ?? "") + nested("`", 1);
+      } else if ((char === "$" || char === "<" || char === ">") && next === "(") {
+        word = (word ?? "") + nested(")", 2);
+      } else if (char === "(" || char === ")") {
+        endSegment();
+        index += 1;
+        if (char === "(") parse(")");
+      } else if (char === "#" && word === undefined) {
+        const end = command.indexOf("\n", index);
+        index = end < 0 ? command.length : end;
+      } else if (char === "&" && next === ">") {
+        endWord();
+        const op = command.startsWith("&>>", index) ? "&>>" : "&>";
+        words.push(op);
+        index += op.length;
+      } else if (char === "<" || char === ">") {
+        // A file descriptor number belongs to the redirect, as in 2>&1.
+        if (word !== undefined && /^\d+$/.test(word)) word = undefined;
+        endWord();
+        const op = /^(<<<|<<-?|<>|<&|<|>>|>&|>\||>)/.exec(command.slice(index))?.[0] ?? char;
+        words.push(op);
+        index += op.length;
+      } else if (char === " " || char === "\t") {
+        endWord();
+        index += 1;
+      } else if (";&|\n".includes(char)) {
+        endSegment();
+        index += 1;
+      } else {
+        word = (word ?? "") + char;
+        index += 1;
+      }
+    }
+    endSegment();
   }
+
+  parse();
+  return segments;
 }
 
 function commandPattern(pattern: string): RegExp {
@@ -380,11 +449,6 @@ function isBuildCleanup(segment: string): boolean {
   });
 }
 
-const riskRank: Record<RiskLevel, number> = { safe: 0, medium: 1, high: 2, blocked: 3 };
-
-function maxRisk(levels: RiskLevel[]): RiskLevel {
-  return levels.reduce<RiskLevel>((current, level) => (riskRank[level] > riskRank[current] ? level : current), "safe");
-}
 
 function escapeRegex(value: string): string {
   return value.replace(/[.+?^${}()|[\]\\]/g, "\\$&");

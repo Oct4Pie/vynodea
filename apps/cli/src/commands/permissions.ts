@@ -48,7 +48,9 @@ Examples:
       "after",
       `
 Rules look like exec(npm test*), read(~/.ssh/**) or write(**/.env*).
-deny beats ask, and ask beats allow. Without a matching rule, the risk check decides.
+deny beats ask, and ask beats allow. A command no rule matches runs.
+Rules live in $VYNODEA_HOME/permissions.json. After editing it by hand, run
+vynodea permissions reseal.
 
 Examples:
   vynodea permissions
@@ -152,7 +154,7 @@ async function listRules(options: { json?: boolean }): Promise<void> {
     return;
   }
   if (!rules.length) {
-    print("No rules. The risk check decides what needs approval.");
+    print("No rules. Every command runs without asking.");
     return;
   }
   const names = new Map(workspaces.map((workspace) => [workspace.id, workspace.name]));

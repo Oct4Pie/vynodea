@@ -89,7 +89,7 @@ export function PermissionSettings() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Rules</CardTitle>
-          <CardDescription>deny beats ask, and ask beats allow. Without a matching rule, the risk check decides. In bypass only deny rules apply.</CardDescription>
+          <CardDescription>deny beats ask, and ask beats allow. A command no rule matches runs. In bypass only deny rules apply.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
           <ul className="divide-y rounded-md border">

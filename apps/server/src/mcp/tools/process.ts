@@ -5,7 +5,6 @@ import { AuditLogger } from "../../audit/auditLogger.js";
 import { RuntimeController } from "../../runtime/runtimeController.js";
 import { RuntimeScope } from "../../policy/scopes.js";
 import { PolicyDeniedError } from "@vynodea/shared";
-import { classifyCommandRisk } from "../../policy/riskClassifier.js";
 import {
   registerTool,
   type ToolResult,
@@ -54,7 +53,7 @@ export function registerProcessTools(
     server,
     audit,
     "exec.manage",
-    "Run commands or manage tracked long-running processes inside the workspace container. Use run for bounded commands like tests and builds, start and stop for dev servers, and exec_inspect to list processes or read their logs. Commands are policy-checked, timed, audited, and high-risk commands require approval.",
+    "Run commands or manage tracked long-running processes inside the workspace container. Use run for bounded commands like tests and builds, start and stop for dev servers, and exec_inspect to list processes or read their logs. Commands are checked against permission rules, timed and audited; an ask rule needs approval.",
     {
       action: z.enum(["run", "start", "stop", "cleanup"]).describe("Command/process operation to perform."),
       command: z.string().optional().describe("Shell command to run inside the workspace service container."),
@@ -86,7 +85,7 @@ export function registerProcessTools(
       }
       throw new PolicyDeniedError(`Unsupported exec_manage action: ${args.action}`);
     },
-    (args) => (args.action === "run" || args.action === "start" ? classifyCommandRisk(args.command ?? "") : "safe"),
+    undefined,
     {
       run: ["command", "cwd", "timeoutMs", "service", "approvalId", "maxBytes", "maxChars"],
       start: ["command", "cwd", "service", "approvalId"],

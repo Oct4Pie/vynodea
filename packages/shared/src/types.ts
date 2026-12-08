@@ -6,7 +6,7 @@ export type RuntimeProviderName = "docker" | "podman" | "containerd" | "device";
 
 export type PermissionMode = "read-only" | "workspace-write" | "full-access";
 
-export type ApprovalMode = "ask-risky" | "ask-writes" | "rules-only";
+export type ApprovalMode = "rules-only" | "ask-writes";
 
 // Bypass is not a stored mode: it sits on top of the stored one, so turning it off or letting it expire restores that mode.
 export interface BypassGrant {
@@ -256,7 +256,6 @@ export interface ExecResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
-  risk: RiskLevel;
 }
 
 export interface Approval {
@@ -284,7 +283,6 @@ export interface ManagedProcess {
   cmd: string;
   cwd: string;
   status: ManagedProcessStatus;
-  risk: RiskLevel;
   startedAt: string;
   endedAt?: string;
   exitCode?: number | null;

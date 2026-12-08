@@ -83,6 +83,8 @@ export class BypassManager {
     if (this.controller.store.policyTampered()) {
       problems.push("Permission settings were changed outside Vynodea. Every workspace is read-only with bypass off until you check them and run `vynodea permissions reseal`.");
     }
+    const rules = await this.controller.permissions.rulesProblem();
+    if (rules) problems.push(rules);
     if (loadApprovalSettings(this.controller.config).tampered) {
       problems.push("Approval settings were changed outside Vynodea. The strict preset applies and nobody can answer approvals until you run `vynodea onboard` again.");
     }
@@ -98,6 +100,7 @@ export class BypassManager {
   async reseal(password: string): Promise<void> {
     this.assertOperator();
     if (!verifyApprovalPassword(this.controller.config, password)) throw new PolicyDeniedError("Incorrect approval password.");
+    await this.controller.permissions.resealRules();
     await this.controller.store.reseal();
     this.reported.clear();
     await this.record("policy_resealed", undefined, {});

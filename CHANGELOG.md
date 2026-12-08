@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Commands are decided by permission rules only, kept in `$VYNODEA_HOME/permissions.json`. The risk classifier, the command risk threshold and the `ask-risky` approval mode are gone. Rules match each part of a compound command from its first word, so `cat docker-compose.yml` no longer trips a docker rule.
 - Approvals are on by default. First run sets an approval password and an Ask, Allow or Block rule per category (`vynodea onboard`). Each approval covers one exact request.
 - Added `vynodea approvals list|approve|deny` and an approvals inbox in the dashboard.
 - `vynodea` with no arguments shows what is running and what to do next. `vynodea approvals` lets you pick requests from a list in a terminal, and ids can be shortened to a unique prefix.

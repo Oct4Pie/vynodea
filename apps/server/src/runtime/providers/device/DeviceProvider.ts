@@ -16,7 +16,6 @@ import {
   type Workspace,
   type WorkspaceStatus
 } from "@vynodea/shared";
-import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import type { ProviderExecInput, RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SandboxPolicy, SetupExecInput } from "../../types.js";
 import { assertNotRoot, effectiveMode, permissionMode, unsandboxed } from "../../../policy/permissions.js";
 import { bubblewrapArgs, deviceSandboxAvailability, macosSeatbeltProfile, toolchainPaths } from "./sandbox.js";
@@ -127,7 +126,6 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
       stdout: result.stdout,
       stderr: result.stderr,
       timedOut: result.timedOut,
-      risk: classifyCommandRisk(input.cmd)
     };
   }
 

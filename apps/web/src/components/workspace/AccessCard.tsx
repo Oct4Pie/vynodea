@@ -16,14 +16,13 @@ import type { Workspace, WorkspaceAccess, WorkspaceCheckpoint } from "@/lib/api"
 const MODES = [
   { value: "read-only", label: "Read-only: commands can't write" },
   { value: "workspace-write", label: "Workspace write: writes stay in the folder" },
-  { value: "full-access", label: "Full access: no sandbox, approvals still apply" },
+  { value: "full-access", label: "Full access: no sandbox, rules still apply" },
   { value: "bypass", label: "Bypass: no sandbox, no approvals" }
 ] as const;
 
 const APPROVALS = [
-  { value: "ask-risky", label: "Ask for risky actions" },
-  { value: "ask-writes", label: "Ask for every edit and command" },
-  { value: "rules-only", label: "Only ask when a rule says so" }
+  { value: "rules-only", label: "Only ask when a rule says so" },
+  { value: "ask-writes", label: "Ask for every edit and command" }
 ] as const;
 
 type Mode = (typeof MODES)[number]["value"];

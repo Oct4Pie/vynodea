@@ -9,7 +9,6 @@ import {
   PolicyDeniedError,
   approvalPolicyPresets,
   approvalPolicySchema,
-  commandThresholdSchema,
   type ApprovalPolicy,
   type OnboardingState
 } from "@vynodea/shared";
@@ -34,7 +33,6 @@ export interface ApprovalSettings {
   policy: ApprovalPolicy;
   passwordSet: boolean;
   onboardedAt?: string;
-  envManaged: { password: boolean; threshold: boolean };
   // The file didn't match its signature, so the strict preset applies and nobody can answer approvals until `vynodea onboard`.
   tampered: boolean;
 }
@@ -47,18 +45,10 @@ export function approvalSettingsPath(config: ApprovalSettingsConfig): string {
 
 export function loadApprovalSettings(config: ApprovalSettingsConfig): ApprovalSettings {
   const stored = readStored(config);
-  let policy = stored.policy;
-  const envThreshold = process.env.VYNODEA_APPROVAL_RISK_THRESHOLD;
-  if (envThreshold) {
-    policy = envThreshold === "never"
-      ? { ...policy, enabled: false }
-      : { ...policy, enabled: true, commandThreshold: commandThresholdSchema.parse(envThreshold) };
-  }
   return {
-    policy,
+    policy: stored.policy,
     passwordSet: Boolean(process.env.VYNODEA_APPROVAL_SECRET || stored.passwordHash),
     onboardedAt: stored.onboardedAt,
-    envManaged: { password: Boolean(process.env.VYNODEA_APPROVAL_SECRET), threshold: Boolean(envThreshold) },
     tampered: Boolean(stored.tampered)
   };
 }
@@ -126,10 +116,12 @@ function readStored(config: ApprovalSettingsConfig): StoredSettings {
   }
   const cached = cache.get(file);
   if (cached && cached.mtimeMs === stat.mtimeMs) return cached.settings;
-  const parsed = storedSettingsSchema.safeParse(JSON.parse(fs.readFileSync(file, "utf8")));
+  const raw: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+  const parsed = storedSettingsSchema.safeParse(raw);
   if (!parsed.success) throw new Error(`Unreadable approval settings at ${file}.`);
-  const { seal, ...body } = parsed.data;
-  const settings: StoredSettings = sealMatches(key, body, seal)
+  // The seal covers the file as written, so files with fields that were since removed still verify.
+  const { seal: _seal, ...body } = Object(raw);
+  const settings: StoredSettings = sealMatches(key, body, parsed.data.seal)
     ? parsed.data
     : { version: 2, policy: approvalPolicyPresets.strict, updatedAt: parsed.data.updatedAt, tampered: true };
   cache.set(file, { mtimeMs: fs.statSync(file).mtimeMs, settings });

@@ -374,7 +374,7 @@ test("dashboard onboarding sets the approval password and policy, then approves 
 
     const done = await post("/api/onboarding", { password: "new-approval-password", policy: approvalPolicyPresets.strict }).then((r) => r.json());
     assert.equal(done.completed, true);
-    assert.equal(done.policy.commandThreshold, "medium");
+    assert.equal(done.policy.categories.host_access, "block");
     const persisted = JSON.parse(await fs.readFile(path.join(dataDir, "approval.json"), "utf8"));
     assert.match(persisted.passwordHash, /^scrypt\$/);
 
@@ -383,7 +383,7 @@ test("dashboard onboarding sets the approval password and policy, then approves 
     const wrongPolicy = await post("/api/approvals/policy", { currentPassword: "nope", policy: approvalPolicyPresets.relaxed }, "PUT");
     assert.equal(wrongPolicy.status, 403);
     const policy = await post("/api/approvals/policy", { currentPassword: "new-approval-password", policy: approvalPolicyPresets.recommended }, "PUT").then((r) => r.json());
-    assert.equal(policy.policy.commandThreshold, "high");
+    assert.equal(policy.policy.categories.host_access, "ask");
 
     const wrong = await post(`/api/approvals/${approval.id}/approve`, { password: "wrong" });
     assert.equal(wrong.status, 403);

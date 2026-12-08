@@ -3,22 +3,15 @@ import {
   APPROVAL_CATEGORIES,
   approvalCategoryLabels,
   approvalPolicyPresets,
-  commandThresholdSchema,
   type ApprovalPolicy,
   type ApprovalPolicyPreset,
-  type ApprovalPreference,
-  type CommandThreshold
+  type ApprovalPreference
 } from "@vynodea/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 const preferences: ApprovalPreference[] = ["ask", "allow", "block"];
-const thresholdLabels: Record<CommandThreshold, string> = {
-  medium: "Medium and above (installs, high-risk, blocked)",
-  high: "High and above (rm -rf, git push, curl | sh, blocked)",
-  blocked: "Only blocked patterns (docker, sudo, mount)"
-};
 
 export function presetFor(policy: ApprovalPolicy): ApprovalPolicyPreset | "custom" {
   const match = (Object.keys(approvalPolicyPresets) as ApprovalPolicyPreset[]).find((name) => JSON.stringify(approvalPolicyPresets[name]) === JSON.stringify(policy));
@@ -45,13 +38,6 @@ export function ApprovalPolicyForm({ value, onChange, disabled }: { value: Appro
         <input type="checkbox" className="size-4 accent-primary" checked={value.enabled} disabled={disabled} onChange={(e) => onChange({ ...value, enabled: e.target.checked })} />
         Require approval for the actions below
       </label>
-
-      <div className="space-y-2">
-        <label htmlFor="command-threshold" className="text-sm font-medium">Commands that need approval</label>
-        <select id="command-threshold" value={value.commandThreshold} disabled={disabled || !value.enabled} onChange={(e) => onChange({ ...value, commandThreshold: commandThresholdSchema.parse(e.target.value) })} className="h-10 w-full rounded-lg border border-input bg-card px-3 text-sm">
-          {commandThresholdSchema.options.map((option) => <option key={option} value={option}>{thresholdLabels[option]}</option>)}
-        </select>
-      </div>
 
       <div className="divide-y rounded-lg border">
         {APPROVAL_CATEGORIES.map((category) => (

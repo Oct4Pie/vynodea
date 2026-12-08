@@ -5,7 +5,6 @@ import fs from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { execa } from "execa";
 import { RuntimeError, type ExecInput, type ExecResult, type Preview, type RuntimeProviderCapability, type RuntimeOrphanResource, type Service, type SetupCacheEntry, type Workspace, type WorkspaceStatus } from "@vynodea/shared";
-import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import { buildDevContainerHardeningArgs, workspaceUserSpec } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
 import type { RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
@@ -274,7 +273,6 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
   }
 
   private async execInContainer(input: ExecInput, workspace: Workspace, options: { root: boolean }): Promise<ExecResult> {
-    const risk = classifyCommandRisk(input.cmd);
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
     const container = this.containerName(workspace, input.service ?? "dev");
     const pidFile = `/tmp/.vynodea-exec-${crypto.randomUUID()}.pid`;
@@ -297,12 +295,10 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
       stdout: result.stdout,
       stderr: result.stderr,
       timedOut: result.timedOut,
-      risk
     };
   }
 
   private async execInSetupContainer(input: SetupExecInput, workspace: Workspace): Promise<ExecResult> {
-    const risk = classifyCommandRisk(input.cmd);
     const timeoutMs = input.timeoutMs ?? 120_000;
     const maxOutputBytes = input.maxOutputBytes;
     const setupName = `${this.containerName(workspace, "dev")}_setup_${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
@@ -370,7 +366,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     } finally {
       await execa("docker", ["rm", "-f", setupName], { reject: false });
     }
-    return { exitCode, stdout, stderr, timedOut, risk };
+    return { exitCode, stdout, stderr, timedOut };
   }
 
   private async execSetupStep(input: {

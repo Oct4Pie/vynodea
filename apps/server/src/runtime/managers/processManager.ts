@@ -43,7 +43,7 @@ export class ProcessManager {
     const workspace = this.findWorkspace(state, input.workspaceId);
     const cmd = normalizePackageManagerCommand(input.cmd);
     if (!osEnforcesNetwork(workspace)) assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
-    const risk = await this.controller.permissions.gateCommand(workspace, { cmd, cwd: input.cwd ?? ".", action: "exec.run", approvalId: input.approvalId });
+    await this.controller.permissions.gateCommand(workspace, { cmd, cwd: input.cwd ?? ".", action: "exec.run", approvalId: input.approvalId });
     await assertWorkspaceCwd(workspace.repoPath, input.cwd ?? ".");
     await ensureRuntimeGitExcludes(workspace);
     await ensurePackageManagerShims(workspace);
@@ -53,9 +53,9 @@ export class ProcessManager {
     }
     await this.controller.workspace.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "exec", force: false });
     if (effectiveMode(workspace) !== "read-only" || workspace.runtimeProvider !== "device") await this.controller.checkpoints.beforeWrite(workspace);
-    this.controller.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd, cwd: input.cwd ?? ".", risk });
+    this.controller.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd, cwd: input.cwd ?? "." });
     const result = await this.controller.provider.exec(await this.providerInput(workspace, { ...input, cmd }), workspace);
-    this.controller.logger.info("Workspace command finished", { workspaceId: workspace.id, cmd, exitCode: result.exitCode, timedOut: result.timedOut, risk });
+    this.controller.logger.info("Workspace command finished", { workspaceId: workspace.id, cmd, exitCode: result.exitCode, timedOut: result.timedOut });
     return result;
   }
 
@@ -64,7 +64,7 @@ export class ProcessManager {
     const workspace = this.findWorkspace(state, input.workspaceId);
     const cmd = normalizePackageManagerCommand(input.cmd);
     if (!osEnforcesNetwork(workspace)) assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
-    const risk = await this.controller.permissions.gateCommand(workspace, { cmd, cwd: input.cwd ?? ".", action: "exec.start", approvalId: input.approvalId });
+    await this.controller.permissions.gateCommand(workspace, { cmd, cwd: input.cwd ?? ".", action: "exec.start", approvalId: input.approvalId });
     const cwd = input.cwd ?? ".";
     await assertWorkspaceCwd(workspace.repoPath, cwd);
     await ensureRuntimeGitExcludes(workspace);
@@ -92,7 +92,6 @@ export class ProcessManager {
       cmd,
       cwd,
       status: "running",
-      risk,
       startedAt: new Date().toISOString(),
       logPath,
       ...processHints(cmd),
@@ -101,7 +100,7 @@ export class ProcessManager {
       logsToolCall: { tool: "exec_inspect", arguments: { action: "logs", processId } }
     };
     await this.upsertProcess(record);
-    this.controller.logger.info("Workspace process started", { workspaceId: workspace.id, processId, cmd, risk });
+    this.controller.logger.info("Workspace process started", { workspaceId: workspace.id, processId, cmd });
 
     child.on("exit", (code) => {
       void this.markProcessExited(processId, code).finally(() => {

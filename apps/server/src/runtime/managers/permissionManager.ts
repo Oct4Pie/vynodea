@@ -10,7 +10,6 @@ import {
   type ApprovalAction,
   type JsonObject,
   type PermissionRule,
-  type RiskLevel,
   type RuleEffect,
   type RuleTool,
   type Workspace,
@@ -18,23 +17,50 @@ import {
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
 import { noteBypass, noteMatchedRule } from "../actorContext.js";
-import { DEFAULT_RULES, SECRET_PATHS, approvalMode, bypassActive, effectiveMode, permissionMode, runtimeBypassGrant, unsandboxed, commandNamesDeniedPath, namesDataHome, decideCommand, decidePath, expandHome, isInside, pathRuleRegex, type RuleMatch } from "../../policy/permissions.js";
+import { DEFAULT_RULES, SECRET_PATHS, approvalMode, bypassActive, effectiveMode, permissionMode, runtimeBypassGrant, unsandboxed, commandNamesDeniedPath, namesDataHome, decideCommand, decidePath, expandHome, isInside, parseRule, pathRuleRegex, type RuleMatch } from "../../policy/permissions.js";
+import { policyKey, sealMatches, sealOf } from "../../policy/policySeal.js";
 import { resolveRootedPath } from "../../policy/pathPolicy.js";
-import { id } from "../helpers/sharedHelpers.js";
 import { deviceSandboxAvailability, toolchainPaths } from "../providers/device/sandbox.js";
 import type { SandboxPolicy } from "../types.js";
 
 const ROOTS_KEY = "allowed_roots";
-const RULES_KEY = "permission_rules";
 
-const ruleSchema = z.object({
-  id: z.string(),
-  effect: z.enum(["allow", "ask", "deny"]),
-  tool: z.enum(["exec", "read", "write"]),
-  pattern: z.string(),
-  workspaceId: z.string().optional(),
-  builtIn: z.boolean().optional()
+const RULES_TAMPERED = "permissions.json was changed outside Vynodea, so the default rules apply. If you edited it, run `vynodea permissions reseal`.";
+
+const ruleListsSchema = z.object({
+  allow: z.array(z.string()).default([]),
+  ask: z.array(z.string()).default([]),
+  deny: z.array(z.string()).default([])
 });
+
+const rulesFileSchema = ruleListsSchema.extend({
+  workspaces: z.record(z.string(), ruleListsSchema).default({}),
+  seal: z.string().optional()
+});
+
+type RulesFile = z.infer<typeof rulesFileSchema>;
+
+function defaultRulesFile(): RulesFile {
+  const file: RulesFile = { allow: [], ask: [], deny: [], workspaces: {} };
+  for (const rule of DEFAULT_RULES) file[rule.effect].push(`${rule.tool}(${rule.pattern})`);
+  return file;
+}
+
+function rulesFromFile(file: RulesFile): PermissionRule[] {
+  const effects = ["deny", "ask", "allow"] as const;
+  return [
+    ...effects.flatMap((effect) => file[effect].map((text) => ruleFrom(effect, text))),
+    ...Object.entries(file.workspaces).flatMap(([workspaceId, lists]) => effects.flatMap((effect) => lists[effect].map((text) => ruleFrom(effect, text, workspaceId))))
+  ];
+}
+
+// Ids come from the rule itself, so rules added by hand get stable ids too.
+function ruleFrom(effect: RuleEffect, text: string, workspaceId?: string): PermissionRule {
+  const { tool, pattern } = parseRule(effect, text);
+  const id = `rule_${crypto.createHash("sha256").update(`${workspaceId ?? ""}\n${effect}\n${text}`).digest("hex").slice(0, 10)}`;
+  const builtIn = !workspaceId && DEFAULT_RULES.some((rule) => rule.effect === effect && rule.tool === tool && rule.pattern === pattern);
+  return { id, effect, tool, pattern, workspaceId, builtIn };
+}
 
 export function runtimeDir(workspace: Workspace, name: "device-home" | "tmp" | "tool-output" | "corepack"): string {
   return path.join(workspace.rootPath, ".runtime", name);
@@ -72,12 +98,92 @@ export class PermissionManager {
     return (await this.allowedRoots()).some((root) => isInside(folder, root));
   }
 
+  private rulesFile(): string {
+    return path.join(this.controller.config.dataDir, "permissions.json");
+  }
+
+  // A file that fails its signature or doesn't parse counts as tampered, and the default rules apply.
+  private async loadRules(): Promise<{ file: RulesFile; tampered: boolean; error?: string }> {
+    let raw: string;
+    try {
+      raw = await fs.readFile(this.rulesFile(), "utf8");
+    } catch {
+      const file = defaultRulesFile();
+      await this.writeRules(file);
+      return { file, tampered: false };
+    }
+    try {
+      const value: unknown = JSON.parse(raw);
+      const file = rulesFileSchema.parse(value);
+      rulesFromFile(file);
+      const { seal, ...body } = Object(value);
+      return { file, tampered: !sealMatches(policyKey(this.controller.config.dataDir).key, body, typeof seal === "string" ? seal : undefined) };
+    } catch (error) {
+      return { file: defaultRulesFile(), tampered: true, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  private async writeRules(file: RulesFile): Promise<void> {
+    const target = this.rulesFile();
+    const { seal: _seal, ...body } = file;
+    const sealed = { ...body, seal: sealOf(policyKey(this.controller.config.dataDir).key, body) };
+    await fs.mkdir(path.dirname(target), { recursive: true });
+    const tmp = `${target}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, `${JSON.stringify(sealed, null, 2)}\n`, { mode: 0o600 });
+    await fs.rename(tmp, target);
+  }
+
+  private async editableRules(): Promise<RulesFile> {
+    const { file, tampered } = await this.loadRules();
+    if (tampered) throw new PolicyDeniedError(RULES_TAMPERED);
+    return file;
+  }
+
+  async rulesProblem(): Promise<string | undefined> {
+    const { tampered, error } = await this.loadRules();
+    if (!tampered) return undefined;
+    return error ? `${RULES_TAMPERED} It doesn't parse: ${error}` : RULES_TAMPERED;
+  }
+
+  async resealRules(): Promise<void> {
+    const { file, error } = await this.loadRules();
+    if (error) throw new PolicyDeniedError(`${this.rulesFile()} doesn't parse: ${error}`);
+    await this.writeRules(file);
+  }
+
   async listRules(): Promise<PermissionRule[]> {
-    const raw = await this.controller.store.getSetting(RULES_KEY);
-    if (raw !== undefined) return z.array(ruleSchema).catch([]).parse(JSON.parse(raw));
-    const seeded = DEFAULT_RULES.map((rule) => ({ ...rule, id: id("rule"), builtIn: true }));
-    await this.controller.store.setSetting(RULES_KEY, JSON.stringify(seeded));
-    return seeded;
+    const { file, tampered } = await this.loadRules();
+    return rulesFromFile(tampered ? defaultRulesFile() : file);
+  }
+
+  async addRule(input: { effect: RuleEffect; tool: RuleTool; pattern: string; workspaceId?: string }): Promise<PermissionRule> {
+    if (input.workspaceId) {
+      const state = await this.controller.store.read();
+      this.controller.workspace.findWorkspace(state, input.workspaceId);
+    }
+    const file = await this.editableRules();
+    const lists = input.workspaceId ? (file.workspaces[input.workspaceId] ??= { allow: [], ask: [], deny: [] }) : file;
+    const text = `${input.tool}(${input.pattern})`;
+    if (!lists[input.effect].includes(text)) lists[input.effect].push(text);
+    await this.writeRules(file);
+    return ruleFrom(input.effect, text, input.workspaceId);
+  }
+
+  async removeRule(ruleId: string): Promise<PermissionRule> {
+    const file = await this.editableRules();
+    const rule = rulesFromFile(file).find((item) => item.id === ruleId);
+    if (!rule) throw new NotFoundError(`Rule not found: ${ruleId}`);
+    const lists = rule.workspaceId ? file.workspaces[rule.workspaceId] : file;
+    if (lists) lists[rule.effect] = lists[rule.effect].filter((text) => text !== `${rule.tool}(${rule.pattern})`);
+    await this.writeRules(file);
+    return rule;
+  }
+
+  async removeWorkspaceRules(workspaceId: string): Promise<void> {
+    const { file, tampered } = await this.loadRules();
+    if (tampered || !file.workspaces[workspaceId]) return;
+    delete file.workspaces[workspaceId];
+    await this.writeRules(file);
   }
 
   // In bypass only deny rules apply, and the built-in ones only while keepDefaultDenies is on.
@@ -92,79 +198,50 @@ export class PermissionManager {
     return bypassActive(workspace) && !(await this.controller.bypass.keepDefaultDenies());
   }
 
-  async addRule(input: { effect: RuleEffect; tool: RuleTool; pattern: string; workspaceId?: string }): Promise<PermissionRule> {
-    if (input.workspaceId) {
-      const state = await this.controller.store.read();
-      this.controller.workspace.findWorkspace(state, input.workspaceId);
-    }
-    const rules = await this.listRules();
-    const existing = rules.find((rule) => rule.effect === input.effect && rule.tool === input.tool && rule.pattern === input.pattern && rule.workspaceId === input.workspaceId);
-    if (existing) return existing;
-    const rule: PermissionRule = { id: id("rule"), effect: input.effect, tool: input.tool, pattern: input.pattern, workspaceId: input.workspaceId };
-    await this.controller.store.setSetting(RULES_KEY, JSON.stringify([...rules, rule]));
-    return rule;
-  }
-
-  async removeRule(ruleId: string): Promise<PermissionRule> {
-    const rules = await this.listRules();
-    const rule = rules.find((item) => item.id === ruleId);
-    if (!rule) throw new NotFoundError(`Rule not found: ${ruleId}`);
-    await this.controller.store.setSetting(RULES_KEY, JSON.stringify(rules.filter((item) => item.id !== ruleId)));
-    return rule;
-  }
-
-  async removeWorkspaceRules(workspaceId: string): Promise<void> {
-    const rules = await this.listRules();
-    const next = rules.filter((rule) => rule.workspaceId !== workspaceId);
-    if (next.length !== rules.length) await this.controller.store.setSetting(RULES_KEY, JSON.stringify(next));
-  }
-
-  async gateCommand(workspace: Workspace, input: { cmd: string; cwd: string; action: Extract<ApprovalAction, "exec.run" | "exec.start">; approvalId?: string }): Promise<RiskLevel> {
+  // Vynodea doesn't judge commands: the mode and the OS sandbox are the boundary, and rules decide the rest.
+  async gateCommand(workspace: Workspace, input: { cmd: string; cwd: string; action: Extract<ApprovalAction, "exec.run" | "exec.start">; approvalId?: string }): Promise<void> {
     await this.controller.bypass.sweep(workspace);
     const rules = await this.rulesFor(workspace);
-    const decision = decideCommand(rules, input.cmd);
-    if (decision.match?.effect !== "deny" && workspace.runtimeProvider === "device" && unsandboxed(workspace)) {
+    let match = decideCommand(rules, input.cmd);
+    if (match?.effect !== "deny" && workspace.runtimeProvider === "device" && unsandboxed(workspace)) {
       const folder = await fs.realpath(workspace.repoPath).catch(() => workspace.repoPath);
       const own = [workspace.repoPath, folder, workspace.rootPath];
-      decision.match = commandNamesDeniedPath(rules, input.cmd, { folder, dataDir: this.controller.config.dataDir, own }) ?? decision.match;
+      match = commandNamesDeniedPath(rules, input.cmd, { folder, dataDir: this.controller.config.dataDir, own }) ?? match;
     }
-    const request = { cmd: input.cmd, cwd: input.cwd };
-    const mode = approvalMode(workspace);
-    if (decision.match?.effect === "deny") {
-      noteMatchedRule(decision.match.rule);
-      throw new PolicyDeniedError(decision.match.message ?? `Blocked by rule ${decision.match.rule}.`);
+    if (match?.effect === "deny") {
+      noteMatchedRule(match.rule);
+      throw new PolicyDeniedError(match.message ?? `Blocked by rule ${match.rule}.`);
     }
     if (bypassActive(workspace)) {
       noteBypass();
-      return decision.risk;
+      return;
     }
-    if (decision.match?.effect === "allow") {
-      noteMatchedRule(decision.match.rule);
-      return decision.risk;
+    if (match?.effect === "allow") {
+      noteMatchedRule(match.rule);
+      return;
     }
-    if (decision.match?.effect === "ask" || mode === "ask-writes") {
-      await this.controller.approval.gate({
-        approvalId: input.approvalId,
-        action: input.action,
-        risk: decision.risk === "safe" ? "medium" : decision.risk,
-        workspaceId: workspace.id,
-        request,
-        force: true,
-        rule: decision.match?.rule
-      });
-      return decision.risk;
+    if (match?.effect !== "ask" && approvalMode(workspace) !== "ask-writes") return;
+    await this.controller.approval.gate({
+      approvalId: input.approvalId,
+      action: input.action,
+      risk: match ? "high" : "medium",
+      workspaceId: workspace.id,
+      request: { cmd: input.cmd, cwd: input.cwd },
+      force: true,
+      rule: match?.rule
+    });
+  }
+
+  assertWritable(workspace: Workspace): void {
+    if (effectiveMode(workspace) === "read-only" && workspace.runtimeProvider === "device") {
+      throw new PolicyDeniedError("This workspace is read-only. Switch it to workspace-write to edit files.");
     }
-    if (mode === "rules-only") return decision.risk;
-    await this.controller.approval.gate({ approvalId: input.approvalId, action: input.action, risk: decision.risk, workspaceId: workspace.id, request });
-    return decision.risk;
   }
 
   // Resolves a file tool path and applies rules. Deny throws; ask returns the match so a
   // caller that touches several paths can ask once.
   async resolvePath(workspace: Workspace, inputPath: string, access: "read" | "write", options: { mustExist?: boolean } = {}): Promise<{ path: string; match?: RuleMatch }> {
-    if (access === "write" && effectiveMode(workspace) === "read-only" && workspace.runtimeProvider === "device") {
-      throw new PolicyDeniedError("This workspace is read-only. Switch it to workspace-write to edit files.");
-    }
+    if (access === "write") this.assertWritable(workspace);
     const roots = access === "write" ? this.writableRoots(workspace) : this.readableRoots(workspace);
     const resolved = await resolveRootedPath({ base: workspace.repoPath, roots, allowAbsolute: Boolean(workspace.folderPath) }, inputPath, options);
     const match = await this.checkPath(workspace, resolved, access);

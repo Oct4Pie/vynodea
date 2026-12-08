@@ -45,7 +45,7 @@ export type ApprovalAction = keyof typeof APPROVAL_ACTIONS;
 export const approvalActionSchema = z.enum(Object.keys(APPROVAL_ACTIONS) as [ApprovalAction, ...ApprovalAction[]]);
 
 export const approvalCategoryLabels: Record<ApprovalCategory, { label: string; description: string }> = {
-  commands: { label: "Commands", description: "Shell commands. The command risk level below decides which ones count." },
+  commands: { label: "Commands", description: "Commands that an ask rule, or a workspace set to ask-writes, stops." },
   file_access: { label: "File access", description: "Reads and edits that a rule or the workspace approval setting asks about." },
   file_delete: { label: "Recursive deletes", description: "Deleting directories inside a workspace." },
   git_discard: { label: "Discard git changes", description: "git restore, stash pop and stash drop." },
@@ -59,9 +59,6 @@ export const approvalCategoryLabels: Record<ApprovalCategory, { label: string; d
 export const approvalPreferenceSchema = z.enum(["ask", "allow", "block"]);
 export type ApprovalPreference = z.infer<typeof approvalPreferenceSchema>;
 
-export const commandThresholdSchema = z.enum(["medium", "high", "blocked"]);
-export type CommandThreshold = z.infer<typeof commandThresholdSchema>;
-
 // file_access was added later; settings saved before it existed still parse.
 export const approvalCategoriesSchema = z.object({
   ...(Object.fromEntries(APPROVAL_CATEGORIES.map((category) => [category, approvalPreferenceSchema])) as Record<ApprovalCategory, typeof approvalPreferenceSchema>),
@@ -70,7 +67,6 @@ export const approvalCategoriesSchema = z.object({
 
 export const approvalPolicySchema = z.object({
   enabled: z.boolean(),
-  commandThreshold: commandThresholdSchema,
   categories: approvalCategoriesSchema,
   agentsMayRespond: z.boolean(),
   expiryMinutes: z.number().int().min(1).max(1440)
@@ -81,7 +77,6 @@ export type ApprovalPolicy = z.infer<typeof approvalPolicySchema>;
 export const approvalPolicyPresets = {
   recommended: {
     enabled: true,
-    commandThreshold: "high",
     categories: {
       commands: "ask",
       file_access: "ask",
@@ -98,7 +93,6 @@ export const approvalPolicyPresets = {
   },
   strict: {
     enabled: true,
-    commandThreshold: "medium",
     categories: {
       commands: "ask",
       file_access: "ask",
@@ -115,7 +109,6 @@ export const approvalPolicyPresets = {
   },
   relaxed: {
     enabled: true,
-    commandThreshold: "blocked",
     categories: {
       commands: "ask",
       file_access: "ask",
@@ -138,12 +131,9 @@ export const DEFAULT_APPROVAL_POLICY: ApprovalPolicy = approvalPolicyPresets.rec
 
 export type ApprovalDecision = "allow" | "ask" | "deny";
 
-const riskRank: Record<RiskLevel, number> = { safe: 0, medium: 1, high: 2, blocked: 3 };
-
 export function decideApproval(policy: ApprovalPolicy, action: ApprovalAction, risk: RiskLevel): ApprovalDecision {
   if (!policy.enabled || risk === "safe") return "allow";
   const preference = policy.categories[APPROVAL_ACTIONS[action]];
-  if (APPROVAL_ACTIONS[action] === "commands" && riskRank[risk] < riskRank[policy.commandThreshold]) return "allow";
   if (preference === "allow") return "allow";
   if (preference === "block") return "deny";
   return "ask";

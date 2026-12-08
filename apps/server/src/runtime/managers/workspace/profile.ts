@@ -34,7 +34,6 @@ import {
   normalizeSetupScript,
 } from "../../helpers/sharedHelpers.js";
 import { SETUP_PACKAGE_PRESETS, RUNTIME_IMAGE_PRESETS, SETUP_SCRIPT_TEMPLATES, setupPackagePresetMap } from "../../setupPackages.js";
-import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import { readFileTail, type Truncation } from "../../helpers/text.js";
 
 export interface WorkspaceLogInput {
@@ -164,7 +163,7 @@ export class WorkspaceProfileManager {
       changed = true;
     }
 
-    if (input.approvalMode && (workspace.approvalMode ?? "ask-risky") !== input.approvalMode) {
+    if (input.approvalMode && (workspace.approvalMode ?? "rules-only") !== input.approvalMode) {
       await gateApprovalMode(this.controller, workspace, input.approvalMode, input.approvalId);
       workspace.approvalMode = input.approvalMode;
       changed = true;
@@ -564,7 +563,6 @@ export class WorkspaceProfileManager {
           : "No workspace setup script or package presets configured.",
         stderr: "",
         timedOut: false,
-        risk: "safe"
       };
     }
 
@@ -609,7 +607,6 @@ export class WorkspaceProfileManager {
         stdout: "",
         stderr: error instanceof Error ? error.message : String(error),
         timedOut: false,
-        risk: classifyCommandRisk(script)
       };
     }
 
@@ -680,7 +677,6 @@ export class WorkspaceProfileManager {
           : "No workspace maintenance script configured.",
         stderr: "",
         timedOut: false,
-        risk: "safe"
       };
     }
 
@@ -723,7 +719,6 @@ export class WorkspaceProfileManager {
         stdout: "",
         stderr: error instanceof Error ? error.message : String(error),
         timedOut: false,
-        risk: classifyCommandRisk(script)
       };
     }
 

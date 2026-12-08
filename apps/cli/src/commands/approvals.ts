@@ -5,13 +5,11 @@ import {
   APPROVAL_CATEGORIES,
   approvalCategoryLabels,
   approvalPolicyPresets,
-  commandThresholdSchema,
   describeApproval,
   type Approval,
   type ApprovalPolicy,
   type ApprovalPolicyPreset,
-  type ApprovalPreference,
-  type CommandThreshold
+  type ApprovalPreference
 } from "@vynodea/shared";
 import { ask, askHidden, choose, confirm, isInteractive, readStdinLine } from "../prompts.js";
 import { CliError, createCliRuntimeController, findByPrefix, printFittedTable, printJson } from "../shared.js";
@@ -34,9 +32,9 @@ import {
 const presetNames = Object.keys(approvalPolicyPresets) as ApprovalPolicyPreset[];
 
 const presetHelp: Record<ApprovalPolicyPreset | "custom", string> = {
-  recommended: "ask before high-risk commands and every risky category",
-  strict: "ask before medium-risk commands too, block host access",
-  relaxed: "ask only for blocked-level commands; allow deletes, git discards and restores",
+  recommended: "ask for every gated action",
+  strict: "ask for every gated action, block host access",
+  relaxed: "allow deletes, git discards and restores",
   custom: "pick each rule yourself"
 };
 
@@ -296,7 +294,6 @@ async function runInteractiveOnboarding(): Promise<void> {
   let policy: ApprovalPolicy = preset === "custom" ? { ...state.policy } : { ...approvalPolicyPresets[preset] };
 
   if (preset === "custom") {
-    policy.commandThreshold = await choose<CommandThreshold>("Ask for commands at or above risk", commandThresholdSchema.options, policy.commandThreshold);
     const categories = { ...policy.categories };
     for (const category of APPROVAL_CATEGORIES) {
       const { label, description } = approvalCategoryLabels[category];
@@ -341,7 +338,6 @@ async function newPassword(optional: boolean): Promise<string | undefined> {
 function printPolicy(policy: ApprovalPolicy): void {
   printTable([
     ["Approvals", policy.enabled ? "on" : "off"],
-    ["Commands ask at", `${policy.commandThreshold} risk`],
     ...APPROVAL_CATEGORIES.map((category): [string, string] => [approvalCategoryLabels[category].label, policy.categories[category]]),
     ["Agents may approve", policy.agentsMayRespond ? "yes" : "no"],
     ["Valid for", `${policy.expiryMinutes} min`]
