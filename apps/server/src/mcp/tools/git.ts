@@ -74,10 +74,10 @@ export function registerGitTools(
           return boundedText(controller, await controller.gitStashShow({ workspaceId: args.workspaceId, ref: args.ref }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-stash-show", extension: "diff" });
         case "stash_pop":
           requireScope("git:write");
-          return text(await controller.gitStashPop({ workspaceId: args.workspaceId, ref: args.ref }));
+          return text(await controller.gitStashPop({ workspaceId: args.workspaceId, ref: args.ref, approvalId: args.approvalId }));
         case "stash_drop":
           requireScope("git:write");
-          return text(await controller.gitStashDrop({ workspaceId: args.workspaceId, ref: args.ref }));
+          return text(await controller.gitStashDrop({ workspaceId: args.workspaceId, ref: args.ref, approvalId: args.approvalId }));
         case "log":
           requireScope("git:read");
           return json(await controller.gitLog({ workspaceId: args.workspaceId, maxCount: args.maxCount }));

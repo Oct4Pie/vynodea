@@ -268,11 +268,11 @@ export class GitManager {
     return this.command.gitStashShow(input);
   }
 
-  async gitStashPop(input: { ref?: string; workspaceId?: string } = {}) {
+  async gitStashPop(input: { ref?: string; approvalId?: string; workspaceId?: string } = {}) {
     return this.command.gitStashPop(input);
   }
 
-  async gitStashDrop(input: { ref?: string; workspaceId?: string } = {}) {
+  async gitStashDrop(input: { ref?: string; approvalId?: string; workspaceId?: string } = {}) {
     return this.command.gitStashDrop(input);
   }
 

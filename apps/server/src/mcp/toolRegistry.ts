@@ -11,7 +11,7 @@ import { AuditLogger, riskForTool } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
-import { ALL_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope, type ToolName } from "../policy/scopes.js";
+import { ALL_SCOPES, DEFAULT_AI_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope, type ToolName } from "../policy/scopes.js";
 import { loadApprovalSettings } from "../policy/approvalSettings.js";
 import { runAsAgent } from "../runtime/actorContext.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
@@ -208,7 +208,9 @@ function classifyToolError(error: unknown, message: string, tool: string, args: 
       code: "MISSING_SCOPE",
       blockedBy: "auth_scope",
       retryable: false,
-      nextAction: `this connection was not granted ${scope}; ask the user to reconnect the MCP client with ${scope} or do the step another way`,
+      nextAction: DEFAULT_AI_SCOPES.some((item) => item === scope)
+        ? `this connection was not granted ${scope}; ask the user to reconnect the MCP client and approve ${scope}`
+        : `${scope} is not offered to OAuth clients; ask the user to do this step in the Vynodea dashboard or CLI`,
       missingScope: scope
     };
   }

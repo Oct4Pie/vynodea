@@ -162,21 +162,23 @@ export class GitCommandManager {
     return limitBytes(result.stdout, input.maxBytes);
   }
 
-  async gitStashPop(input: { ref?: string; workspaceId?: string } = {}): Promise<string> {
+  async gitStashPop(input: { ref?: string; approvalId?: string; workspaceId?: string } = {}): Promise<string> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
+    await this.controller.approval.gate({ approvalId: input.approvalId, action: "git.stash_pop", risk: "high", workspaceId: workspace.id, request: { ref } });
     const result = await execa("git", ["stash", "pop", ref], { cwd: workspace.repoPath, reject: false });
     if (result.exitCode !== 0) throw gitFailure("git stash pop", result.stderr || result.stdout);
     return result.stdout || result.stderr;
   }
 
-  async gitStashDrop(input: { ref?: string; workspaceId?: string } = {}): Promise<string> {
+  async gitStashDrop(input: { ref?: string; approvalId?: string; workspaceId?: string } = {}): Promise<string> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
+    await this.controller.approval.gate({ approvalId: input.approvalId, action: "git.stash_drop", risk: "high", workspaceId: workspace.id, request: { ref } });
     const result = await execa("git", ["stash", "drop", ref], { cwd: workspace.repoPath, reject: false });
     if (result.exitCode !== 0) throw gitFailure("git stash drop", result.stderr || result.stdout);
     return result.stdout || result.stderr;

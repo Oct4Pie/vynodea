@@ -629,11 +629,11 @@ export class RuntimeController {
     return this.git.gitStashShow(input);
   }
 
-  async gitStashPop(input: { ref?: string; workspaceId?: string } = {}): Promise<string> {
+  async gitStashPop(input: { ref?: string; approvalId?: string; workspaceId?: string } = {}): Promise<string> {
     return this.git.gitStashPop(input);
   }
 
-  async gitStashDrop(input: { ref?: string; workspaceId?: string } = {}): Promise<string> {
+  async gitStashDrop(input: { ref?: string; approvalId?: string; workspaceId?: string } = {}): Promise<string> {
     return this.git.gitStashDrop(input);
   }
 

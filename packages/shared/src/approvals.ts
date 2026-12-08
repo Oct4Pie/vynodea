@@ -20,6 +20,8 @@ export const APPROVAL_ACTIONS = {
   "exec.start": "commands",
   "fs.delete": "file_delete",
   "git.restore": "git_discard",
+  "git.stash_pop": "git_discard",
+  "git.stash_drop": "git_discard",
   "workspace.create": "host_access",
   "workspace.setRuntimeProvider": "host_access",
   "workspace.setDeviceAccessMode": "host_access",
@@ -38,7 +40,7 @@ export const approvalActionSchema = z.enum(Object.keys(APPROVAL_ACTIONS) as [App
 export const approvalCategoryLabels: Record<ApprovalCategory, { label: string; description: string }> = {
   commands: { label: "Commands", description: "Shell commands. The command risk level below decides which ones count." },
   file_delete: { label: "Recursive deletes", description: "Deleting directories inside a workspace." },
-  git_discard: { label: "Discard git changes", description: "git restore of uncommitted work." },
+  git_discard: { label: "Discard git changes", description: "git restore, stash pop and stash drop." },
   host_access: { label: "Host access", description: "Running a workspace directly on this machine instead of in a container." },
   network: { label: "Network policy", description: "Loosening a workspace network policy." },
   workspace_delete: { label: "Delete workspaces", description: "Deleting or archiving a workspace." },
