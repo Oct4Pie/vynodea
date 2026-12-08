@@ -119,7 +119,7 @@ const guides: ClientGuide[] = [
       </>,
       <>
         For a client that can only reach localhost, sign in once and run a local proxy:
-        <CodeBlock code={`vynodea connect ${url}\nvynodea proxy --local-port 3939`} className="mt-2" />
+        <CodeBlock code={`vynodea connect ${url}\nvynodea proxy --port 3939`} className="mt-2" />
         Then point the client at http://127.0.0.1:3939/mcp.
       </>,
     ],
