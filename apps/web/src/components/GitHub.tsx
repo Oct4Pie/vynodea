@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState, useCallback } from "react";
+import { PageHeader } from "@/components/shared/Page";
 import { RefreshCw, Plus, Trash2, Globe, Settings, Check, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -79,7 +80,7 @@ export function GitHub() {
   if (loading) {
     return (
       <div className="space-y-6">
-        <div><h2 className="text-2xl font-bold">GitHub</h2></div>
+        <PageHeader title="GitHub" />
         {[1, 2, 3].map((i) => <Skeleton key={i} className="h-32 w-full" />)}
       </div>
     );
@@ -87,15 +88,15 @@ export function GitHub() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">GitHub</h2>
-          <p className="text-sm text-muted-foreground mt-1">Manage repositories, PR drafts, and GitHub App integration.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={load} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-        </Button>
-      </div>
+      <PageHeader
+        title="GitHub"
+        description="Repositories agents can clone, and the pull request drafts they write."
+        actions={
+          <Button variant="outline" size="icon" aria-label="Refresh" onClick={load} disabled={loading}>
+            <RefreshCw className={loading ? "animate-spin" : undefined} />
+          </Button>
+        }
+      />
 
       <Card>
         <CardHeader>
@@ -127,7 +128,7 @@ export function GitHub() {
             <div className="flex items-center gap-1.5">
               <span className="text-muted-foreground">GitHub PR creation:</span>
               {status?.createsRemotePr ? (
-                <Check className="h-4 w-4 text-emerald-500" />
+                <Check className="h-4 w-4 text-success" />
               ) : (
                 <X className="h-4 w-4 text-muted-foreground" />
               )}

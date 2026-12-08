@@ -98,7 +98,7 @@ export function FilesTab({ workspaceId }: FilesTabProps) {
               onClick={() => { void (file.isDirectory ? loadDir(file.path) : readFile(file.path)); }}
               className="flex items-center gap-2 w-full rounded-md px-3 py-1.5 text-sm hover:bg-accent transition-colors text-left"
             >
-              {file.isDirectory ? <FolderOpen className="h-4 w-4 text-amber-500 shrink-0" /> : <FileText className="h-4 w-4 text-muted-foreground shrink-0" />}
+              {file.isDirectory ? <FolderOpen className="h-4 w-4 text-warning shrink-0" /> : <FileText className="h-4 w-4 text-muted-foreground shrink-0" />}
               <span className={file.isDirectory ? "font-medium" : ""}>{file.name}</span>
               {!file.isDirectory && <span className="text-[10px] text-muted-foreground ml-auto">{formatSize(file.size)}</span>}
             </button>

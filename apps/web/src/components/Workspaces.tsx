@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState, useEffect } from "react";
+import { PageHeader } from "@/components/shared/Page";
 import { Boxes, Plus, RefreshCw, ChevronDown, ChevronRight, Image, Package, Settings, Globe, Monitor, Shield } from "lucide-react";
 import { GithubIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -10,13 +11,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { api, apiJson } from "@/lib/api";
 import type { GitHubRepo, RuntimeImagePreset, RuntimeProviderCapability, SetupPackagePreset, Workspace } from "@/lib/api";
-import type { Screen } from "@/App";
 
 interface WorkspacesProps {
   workspaces: Workspace[];
   loading: boolean;
   onRefresh: () => void;
-  onNavigate: (screen: Screen, id?: string) => void;
 }
 
 type WorkspaceNetworkPolicy = Workspace["networkPolicy"];
@@ -52,7 +51,7 @@ function firstAvailableDeviceMode(capability: RuntimeProviderCapability | undefi
   return capability?.defaultDeviceAccessMode ?? capability?.deviceAccessModes?.find((mode) => mode.available)?.mode;
 }
 
-export function Workspaces({ workspaces, loading, onRefresh, onNavigate }: WorkspacesProps) {
+export function Workspaces({ workspaces, loading, onRefresh }: WorkspacesProps) {
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
 
@@ -62,21 +61,21 @@ export function Workspaces({ workspaces, loading, onRefresh, onNavigate }: Works
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">Workspaces</h2>
-          <p className="text-sm text-muted-foreground mt-1">Create and manage project workspaces.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={onRefresh} disabled={loading}>
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </Button>
-          <Button size="sm" onClick={() => setShowCreate(!showCreate)}>
-            <Plus className="h-4 w-4 mr-1.5" />
-            {showCreate ? "Cancel" : "New workspace"}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Workspaces"
+        description="Create and manage project workspaces. Each one runs in its own container."
+        actions={
+          <>
+            <Button variant="outline" size="icon" aria-label="Refresh" onClick={onRefresh} disabled={loading}>
+              <RefreshCw className={loading ? "animate-spin" : undefined} />
+            </Button>
+            <Button onClick={() => setShowCreate(!showCreate)}>
+              <Plus />
+              {showCreate ? "Cancel" : "New workspace"}
+            </Button>
+          </>
+        }
+      />
 
       {showCreate && (
         <CreateWorkspaceForm onCreated={() => { setShowCreate(false); onRefresh(); }} />
@@ -110,11 +109,8 @@ export function Workspaces({ workspaces, loading, onRefresh, onNavigate }: Works
       ) : (
         <div className="space-y-2">
           {filtered.map((ws) => (
-            <Card
-              key={ws.id}
-              className="cursor-pointer hover:border-primary/30 transition-colors"
-              onClick={() => onNavigate("workspace-detail", ws.id)}
-            >
+            <a key={ws.id} href={`#workspace-detail/${ws.id}`} className="block rounded-xl">
+            <Card className="transition-colors hover:border-primary/40">
               <CardContent className="flex items-center justify-between p-4">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/10 shrink-0">
@@ -140,6 +136,7 @@ export function Workspaces({ workspaces, loading, onRefresh, onNavigate }: Works
                 </div>
               </CardContent>
             </Card>
+            </a>
           ))}
         </div>
       )}
@@ -285,7 +282,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
                 <GithubIcon className="h-3.5 w-3.5" /> Repository <span className="text-muted-foreground font-normal">(optional)</span>
               </label>
               <p className="text-xs text-muted-foreground mt-1 mb-2">Clone a GitHub repository into the workspace.</p>
-              <div className="grid grid-cols-2 gap-2 max-w-lg">
+              <div className="grid max-w-lg grid-cols-1 gap-2 sm:grid-cols-2">
                 <select
                   value={selectedRepo}
                   onChange={(e) => { setSelectedRepo(e.target.value); setSelectedBranch(""); }}
@@ -354,7 +351,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
                 >
                   {runtimeCapabilities.map((capability) => (
                     <option key={capability.provider} value={capability.provider} disabled={!capability.available}>
-                      {capability.label}{capability.available ? "" : " — unavailable"}
+                      {capability.label}{capability.available ? "" : " (unavailable)"}
                     </option>
                   ))}
                 </select>
@@ -384,7 +381,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
                 >
                   {selectedRuntimeCapability.deviceAccessModes.map((mode) => (
                     <option key={mode.mode} value={mode.mode} disabled={!mode.available}>
-                      {mode.label}{mode.available ? "" : " — unavailable"}
+                      {mode.label}{mode.available ? "" : " (unavailable)"}
                     </option>
                   ))}
                 </select>
@@ -455,10 +452,10 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
                 onChange={(e) => setNetworkPolicy(networkPolicyFromValue(e.target.value))}
                 className="rounded-md border bg-background px-3 py-1.5 text-sm max-w-xs w-full"
               >
-                <option value="dev">Dev — full internet access</option>
-                <option value="deps">Deps — only package registries</option>
-                <option value="open">Open — unrestricted</option>
-                <option value="offline">Offline — no internet</option>
+                <option value="dev">Dev: full internet access</option>
+                <option value="deps">Deps: only package registries</option>
+                <option value="open">Open: unrestricted</option>
+                <option value="offline">Offline: no internet</option>
               </select>
             </div>
 

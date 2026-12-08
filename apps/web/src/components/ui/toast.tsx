@@ -70,11 +70,11 @@ const iconMap: Record<ToastVariant, ReactNode> = {
   info:    <Info className="h-4 w-4" />,
 };
 
-const variantStyles: Record<ToastVariant, string> = {
-  success: "border-emerald-500/30 bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100",
-  error:   "border-destructive/30 bg-red-50 text-red-900 dark:bg-red-950 dark:text-red-100",
-  warning: "border-amber-500/30 bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-100",
-  info:    "border-primary/30 bg-primary/5 text-foreground",
+const iconStyles: Record<ToastVariant, string> = {
+  success: "text-success",
+  error: "text-destructive",
+  warning: "text-warning",
+  info: "text-primary",
 };
 
 function ToastContainer({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss: (id: string) => void }) {
@@ -85,14 +85,14 @@ function ToastContainer({ toasts, onDismiss }: { toasts: ToastItem[]; onDismiss:
       role="status"
       aria-live="polite"
       aria-atomic="false"
-      className="pointer-events-none fixed bottom-4 right-4 z-50 flex flex-col-reverse gap-2"
+      className="pointer-events-none fixed right-4 bottom-4 left-4 z-50 flex flex-col-reverse items-end gap-2"
     >
       {toasts.map((t) => (
         <div
           key={t.id}
-          className={`pointer-events-auto flex items-center gap-2.5 rounded-lg border px-3.5 py-2.5 text-sm shadow-lg animate-in slide-in-from-right-full fade-in duration-300 ${variantStyles[t.variant]}`}
+          className="pointer-events-auto flex w-full max-w-sm items-center gap-2.5 rounded-lg border bg-popover px-3.5 py-2.5 text-sm text-popover-foreground shadow-lg"
         >
-          <span className="shrink-0" aria-hidden="true">
+          <span className={`shrink-0 ${iconStyles[t.variant]}`} aria-hidden="true">
             {iconMap[t.variant]}
           </span>
           <span className="flex-1">{t.message}</span>

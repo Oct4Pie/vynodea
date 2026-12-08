@@ -21,10 +21,18 @@ test("Tailwind CSS entry point exists with @import tailwindcss", async () => {
   assert.ok(indexCss.includes("@custom-variant dark"), "dark: utilities should follow the .dark class set by the theme toggle");
 });
 
-test("Legacy stylesheet is gone", async () => {
+test("Legacy stylesheets are gone", async () => {
   await assert.rejects(() => readSource("apps/control-plane/src/frontend/styles.css"));
+  await assert.rejects(() => readSource("apps/web/styles.css"));
   const main = await readSource("apps/control-plane/src/frontend/main.tsx");
   assert.ok(!main.includes("styles.css"), "main.tsx should not import the old stylesheet");
+});
+
+test("Local dashboard dark mode follows the .dark class", async () => {
+  const css = await readSource("apps/web/src/index.css");
+  assert.ok(css.includes("@custom-variant dark"), "dark: utilities should follow the .dark class");
+  const app = await readSource("apps/web/src/App.tsx");
+  assert.ok(!app.includes("data-theme"), "the theme is applied as a class, not a data attribute");
 });
 
 test("Shadcn/ui Button component exists", async () => {

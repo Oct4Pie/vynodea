@@ -42,25 +42,25 @@ export function ApprovalPolicyForm({ value, onChange, disabled }: { value: Appro
       </div>
 
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={value.enabled} disabled={disabled} onChange={(e) => onChange({ ...value, enabled: e.target.checked })} />
+        <input type="checkbox" className="size-4 accent-primary" checked={value.enabled} disabled={disabled} onChange={(e) => onChange({ ...value, enabled: e.target.checked })} />
         Require approval for the actions below
       </label>
 
       <div className="space-y-2">
         <label htmlFor="command-threshold" className="text-sm font-medium">Commands that need approval</label>
-        <select id="command-threshold" value={value.commandThreshold} disabled={disabled || !value.enabled} onChange={(e) => onChange({ ...value, commandThreshold: commandThresholdSchema.parse(e.target.value) })} className="w-full rounded-md border bg-background px-3 py-1.5 text-sm">
+        <select id="command-threshold" value={value.commandThreshold} disabled={disabled || !value.enabled} onChange={(e) => onChange({ ...value, commandThreshold: commandThresholdSchema.parse(e.target.value) })} className="h-10 w-full rounded-lg border border-input bg-card px-3 text-sm">
           {commandThresholdSchema.options.map((option) => <option key={option} value={option}>{thresholdLabels[option]}</option>)}
         </select>
       </div>
 
-      <div className="divide-y rounded-md border">
+      <div className="divide-y rounded-lg border">
         {APPROVAL_CATEGORIES.map((category) => (
-          <div key={category} className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div key={category} className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             <div className="min-w-0">
               <div className="text-sm font-medium">{approvalCategoryLabels[category].label}</div>
               <div className="text-xs text-muted-foreground">{approvalCategoryLabels[category].description}</div>
             </div>
-            <div className="flex shrink-0 overflow-hidden rounded-md border" role="radiogroup" aria-label={approvalCategoryLabels[category].label}>
+            <div className="flex w-fit shrink-0 gap-0.5 rounded-lg border p-0.5" role="radiogroup" aria-label={approvalCategoryLabels[category].label}>
               {preferences.map((preference) => (
                 <button
                   key={preference}
@@ -69,7 +69,10 @@ export function ApprovalPolicyForm({ value, onChange, disabled }: { value: Appro
                   aria-checked={value.categories[category] === preference}
                   disabled={disabled || !value.enabled}
                   onClick={() => onChange({ ...value, categories: { ...value.categories, [category]: preference } })}
-                  className={cn("px-3 py-1 text-xs capitalize", value.categories[category] === preference ? "bg-primary text-primary-foreground" : "hover:bg-muted")}
+                  className={cn(
+                    "cursor-pointer rounded-md px-3 py-1 text-xs capitalize transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                    value.categories[category] === preference ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                  )}
                 >
                   {preference}
                 </button>
@@ -80,7 +83,7 @@ export function ApprovalPolicyForm({ value, onChange, disabled }: { value: Appro
       </div>
 
       <label className="flex items-start gap-2 text-sm">
-        <input type="checkbox" className="mt-1" checked={value.agentsMayRespond} disabled={disabled} onChange={(e) => onChange({ ...value, agentsMayRespond: e.target.checked })} />
+        <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={value.agentsMayRespond} disabled={disabled} onChange={(e) => onChange({ ...value, agentsMayRespond: e.target.checked })} />
         <span>
           Let agents answer approvals over MCP
           <span className="block text-xs text-muted-foreground">They still need the approval password. Leave off unless you pass the password to an agent on purpose.</span>

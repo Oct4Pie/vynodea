@@ -26,7 +26,7 @@ function localChangesFromValue(value: string): LocalChanges {
 }
 
 function shortSha(sha: string | undefined): string {
-  return sha ? sha.slice(0, 7) : "—";
+  return sha ? sha.slice(0, 7) : "-";
 }
 
 interface SourceCardProps {

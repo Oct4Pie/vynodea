@@ -33,7 +33,7 @@ export function DiffBlock({ diff, display }: DiffBlockProps) {
         ) : (
           <div key={index} className="grid grid-cols-2 border-b last:border-b-0">
             <pre className={`min-h-6 whitespace-pre-wrap px-3 py-1 border-r ${row.kind === "remove" ? "bg-destructive/10 text-destructive" : ""}`}>{row.left}</pre>
-            <pre className={`min-h-6 whitespace-pre-wrap px-3 py-1 ${row.kind === "add" ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : ""}`}>{row.right}</pre>
+            <pre className={`min-h-6 whitespace-pre-wrap px-3 py-1 ${row.kind === "add" ? "bg-success/10 text-success" : ""}`}>{row.right}</pre>
           </div>
         )
       ))}

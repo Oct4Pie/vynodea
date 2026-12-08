@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from "react";
-import { Shield } from "lucide-react";
+import { Check } from "lucide-react";
 import type { ApprovalPolicy, OnboardingState } from "@vynodea/shared";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Input, Label } from "@/components/ui/input";
+import { FocusedPage } from "@/components/shared/Page";
+import { cn } from "@/lib/utils";
 import { api, apiJson } from "@/lib/api";
 import { ApprovalPolicyForm } from "./ApprovalPolicyForm";
 
@@ -36,73 +37,97 @@ export function Onboarding({ state, onDone }: { state: OnboardingState; onDone: 
   }
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-10">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2"><Shield className="h-5 w-5" />Set up approvals</CardTitle>
-          <CardDescription>
-            Agents connected to this runtime ask before risky actions. Choose a password for approving requests and decide which actions need approval.
-          </CardDescription>
-          <ol className="flex gap-4 pt-2 text-xs text-muted-foreground">
-            {(["password", "policy", "review"] as const).map((item, index) => (
-              <li key={item} className={item === step ? "font-medium text-foreground" : undefined}>{index + 1}. {item === "password" ? "Password" : item === "policy" ? "Rules" : "Review"}</li>
-            ))}
-          </ol>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          {error && <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
+    <FocusedPage
+      wide
+      title="Set up approvals"
+      description="Agents on this runtime stop and ask before risky actions. Pick a password for approving them and choose which actions need it."
+    >
+      <div className="flex flex-col gap-6 rounded-xl border bg-card p-5 sm:p-6">
+        <Stepper current={step} />
+        {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">{error}</p>}
 
-          {step === "password" && (
-            <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (passwordReady) setStep("policy"); }}>
-              {state.passwordSet && (
-                <div className="space-y-1">
-                  <label htmlFor="current" className="text-sm font-medium">Current approval password</label>
-                  <Input id="current" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
-                </div>
-              )}
-              <div className="space-y-1">
-                <label htmlFor="password" className="text-sm font-medium">Approval password</label>
-                <Input id="password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        {step === "password" && (
+          <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); if (passwordReady) setStep("policy"); }}>
+            {state.passwordSet && (
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="current">Current approval password</Label>
+                <Input id="current" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
               </div>
-              <div className="space-y-1">
-                <label htmlFor="repeat" className="text-sm font-medium">Repeat password</label>
-                <Input id="repeat" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
-              </div>
-              {passwordError && <p className="text-xs text-destructive">{passwordError}</p>}
-              <p className="text-xs text-muted-foreground">Agents never see this password unless you give it to them.</p>
-              <div className="flex justify-end"><Button type="submit" disabled={!passwordReady}>Next</Button></div>
-            </form>
-          )}
+            )}
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="password">Approval password</Label>
+              <Input id="password" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="repeat">Repeat password</Label>
+              <Input id="repeat" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+            </div>
+            <p className={passwordError ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+              {passwordError || "At least 8 characters. Agents never see it unless you give it to them."}
+            </p>
+            <div className="flex justify-end"><Button type="submit" disabled={!passwordReady}>Next</Button></div>
+          </form>
+        )}
 
-          {step === "policy" && (
-            <>
-              <ApprovalPolicyForm value={policy} onChange={setPolicy} />
-              <div className="flex justify-between">
-                <Button variant="outline" onClick={() => setStep("password")}>Back</Button>
-                <Button onClick={() => setStep("review")}>Next</Button>
-              </div>
-            </>
-          )}
+        {step === "policy" && (
+          <>
+            <ApprovalPolicyForm value={policy} onChange={setPolicy} />
+            <div className="flex justify-between border-t pt-5">
+              <Button variant="outline" onClick={() => setStep("password")}>Back</Button>
+              <Button onClick={() => setStep("review")}>Next</Button>
+            </div>
+          </>
+        )}
 
-          {step === "review" && (
-            <>
-              <PolicySummary policy={policy} />
-              <div className="flex justify-between">
-                <Button variant="outline" onClick={() => setStep("policy")}>Back</Button>
-                <Button onClick={() => void save()} disabled={saving}>{saving ? "Saving..." : "Save and continue"}</Button>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+        {step === "review" && (
+          <>
+            <PolicySummary policy={policy} />
+            <p className="text-sm text-muted-foreground">You can change these later in Settings.</p>
+            <div className="flex justify-between border-t pt-5">
+              <Button variant="outline" onClick={() => setStep("policy")}>Back</Button>
+              <Button onClick={() => void save()} disabled={saving}>{saving ? "Saving..." : "Save and continue"}</Button>
+            </div>
+          </>
+        )}
+      </div>
+    </FocusedPage>
+  );
+}
+
+const steps: { id: Step; label: string }[] = [
+  { id: "password", label: "Password" },
+  { id: "policy", label: "Rules" },
+  { id: "review", label: "Review" },
+];
+
+function Stepper({ current }: { current: Step }) {
+  const index = steps.findIndex((item) => item.id === current);
+  return (
+    <ol className="flex flex-wrap items-center gap-2 text-sm">
+      {steps.map((item, i) => (
+        <li key={item.id} className="flex items-center gap-2" aria-current={i === index ? "step" : undefined}>
+          <span
+            className={cn(
+              "flex size-6 items-center justify-center rounded-full border text-xs font-medium",
+              i < index && "border-primary bg-primary text-primary-foreground",
+              i === index && "border-primary text-primary",
+              i > index && "text-muted-foreground"
+            )}
+          >
+            {i < index ? <Check className="size-3.5" /> : i + 1}
+          </span>
+          <span className={i === index ? "font-medium" : "text-muted-foreground"}>{item.label}</span>
+          {i < steps.length - 1 ? <span className="h-px w-3 bg-border sm:mx-1 sm:w-10" aria-hidden="true" /> : null}
+        </li>
+      ))}
+    </ol>
   );
 }
 
 export function PolicySummary({ policy }: { policy: ApprovalPolicy }) {
   const counts = Object.values(policy.categories).reduce<Record<string, number>>((acc, value) => ({ ...acc, [value]: (acc[value] ?? 0) + 1 }), {});
   return (
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+    <dl className="grid grid-cols-[auto_1fr] gap-x-8 gap-y-2.5 rounded-lg border bg-code p-4 text-sm">
       <dt className="text-muted-foreground">Approvals</dt><dd>{policy.enabled ? "On" : "Off"}</dd>
       <dt className="text-muted-foreground">Commands ask at</dt><dd className="capitalize">{policy.commandThreshold}</dd>
       <dt className="text-muted-foreground">Categories</dt><dd>{counts.ask ?? 0} ask, {counts.allow ?? 0} allow, {counts.block ?? 0} block</dd>

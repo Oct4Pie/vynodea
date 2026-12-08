@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from "react";
+import { PageHeader } from "@/components/shared/Page";
 import { ScrollText, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,22 +33,23 @@ export function Audit() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">Activity</h2>
-          <p className="text-sm text-muted-foreground">Audit log of all runtime actions.</p>
-        </div>
-        <Button variant="outline" size="sm" onClick={load} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-        </Button>
-      </div>
+      <PageHeader
+        title="Activity"
+        description="Every tool call agents made on this runtime, newest first."
+        actions={
+          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+            <RefreshCw className={loading ? "animate-spin" : undefined} />
+            Refresh
+          </Button>
+        }
+      />
 
-      <div className="flex gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row">
         <Input placeholder="Filter by tool..." value={toolFilter} onChange={(e) => setToolFilter(e.target.value)} className="max-w-xs" />
         <select
           value={resultFilter}
           onChange={(e) => setResultFilter(e.target.value)}
-          className="rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
+          className="h-10 rounded-lg border border-input bg-card px-3 text-sm"
         >
           <option value="">All results</option>
           <option value="success">Success</option>
