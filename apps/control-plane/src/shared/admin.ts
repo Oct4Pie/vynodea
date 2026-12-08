@@ -7,22 +7,26 @@ import type { AdminRuntime, AdminUser, ControlPlaneUser, ServiceSettings } from 
 const AUDIT_LOG_LIMIT = 50;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export const defaultServiceSettings: ServiceSettings = { signupsOpen: true, relayPaused: false };
+export const defaultServiceSettings: ServiceSettings = { signupsOpen: true, relayPaused: false, maxRuntimesPerUser: null };
 
-const settingKeys = { signupsOpen: "signups_open", relayPaused: "relay_paused" } as const;
+const settingKeys = { signupsOpen: "signups_open", relayPaused: "relay_paused", maxRuntimesPerUser: "max_runtimes_per_user" } as const;
 
 export function settingsFromRows(rows: Array<{ key: string; value: string }>): ServiceSettings {
-  const values = new Map(rows.map((row) => [row.key, row.value === "true"]));
+  const values = new Map(rows.map((row) => [row.key, row.value]));
+  const flag = (key: string, fallback: boolean) => (values.has(key) ? values.get(key) === "true" : fallback);
+  const limit = Number(values.get(settingKeys.maxRuntimesPerUser));
   return {
-    signupsOpen: values.get(settingKeys.signupsOpen) ?? defaultServiceSettings.signupsOpen,
-    relayPaused: values.get(settingKeys.relayPaused) ?? defaultServiceSettings.relayPaused
+    signupsOpen: flag(settingKeys.signupsOpen, defaultServiceSettings.signupsOpen),
+    relayPaused: flag(settingKeys.relayPaused, defaultServiceSettings.relayPaused),
+    maxRuntimesPerUser: Number.isInteger(limit) && limit > 0 ? limit : null
   };
 }
 
 export function settingsToRows(settings: ServiceSettings): Array<{ key: string; value: string }> {
   return [
     { key: settingKeys.signupsOpen, value: String(settings.signupsOpen) },
-    { key: settingKeys.relayPaused, value: String(settings.relayPaused) }
+    { key: settingKeys.relayPaused, value: String(settings.relayPaused) },
+    { key: settingKeys.maxRuntimesPerUser, value: settings.maxRuntimesPerUser === null ? "" : String(settings.maxRuntimesPerUser) }
   ];
 }
 

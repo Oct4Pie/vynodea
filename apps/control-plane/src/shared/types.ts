@@ -183,4 +183,5 @@ export interface ConnectionBundle {
 export interface ConnectorTargetUpdate {
   runtime: RuntimeRegistration;
   targetUrl: string;
+  targetChanged: boolean;
 }

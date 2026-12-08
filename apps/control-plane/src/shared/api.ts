@@ -311,7 +311,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const token = bearerToken(c);
       const body = await contractBody(c, connectorRoutes.target);
       const update = await deps.service.updateConnectorTarget({ slug, connectorToken: token, targetUrl: body.targetUrl });
-      await deps.afterConnectorTargetUpdated?.(update.runtime);
+      if (update.targetChanged) await deps.afterConnectorTargetUpdated?.(update.runtime);
       return c.json(routeResponse(connectorRoutes.target, { ok: true, targetUrl: update.targetUrl, runtime: connectorRuntimeView(update.runtime) }));
     })
     .get("/api/github/status", async (c) => {

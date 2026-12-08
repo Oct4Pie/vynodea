@@ -1048,7 +1048,7 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
 
   await Promise.all(ctx.promises);
   assert.ok(env.ARTIFACTS.objects.some((item) => item.key.endsWith("/reserved.json")));
-  assert.ok(env.ARTIFACTS.objects.some((item) => item.key.includes("/connected-")));
+  assert.ok(env.ARTIFACTS.objects.some((item) => item.key.endsWith("/connected.json")));
 });
 
 function configFor(dataDir, port) {

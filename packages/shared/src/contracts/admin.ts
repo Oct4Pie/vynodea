@@ -9,7 +9,9 @@ const okSchema = z.object({ ok: z.literal(true) });
 
 export const serviceSettingsSchema = z.object({
   signupsOpen: z.boolean(),
-  relayPaused: z.boolean()
+  relayPaused: z.boolean(),
+  // null means the deploy default (VYNODEA_MAX_RUNTIMES_PER_USER, 5 if unset).
+  maxRuntimesPerUser: z.number().int().min(1).max(100).nullable()
 });
 
 export const adminUserSchema = z.object({

@@ -216,7 +216,7 @@ const controlPlaneStateSchema: z.ZodType<ControlPlaneState> = z.object({
   mcpOAuthRefreshTokens: z.array(mcpOAuthRefreshTokenSchema).default([]),
   githubAppConnections: z.array(githubAppConnectionSchema).default([]),
   githubAppRepositories: z.array(githubAppRepositorySchema).default([]),
-  serviceSettings: z.object({ signupsOpen: z.boolean(), relayPaused: z.boolean() }).default(defaultServiceSettings),
+  serviceSettings: z.object({ signupsOpen: z.boolean(), relayPaused: z.boolean(), maxRuntimesPerUser: z.number().int().nullable().default(null) }).default(defaultServiceSettings),
   runtimeUsage: z.array(z.object({ runtimeId: z.string(), day: z.string(), requests: z.number() })).default([]),
   adminAuditLog: z.array(adminAuditEntrySchema).default([])
 });

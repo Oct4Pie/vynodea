@@ -303,7 +303,7 @@ test("admin routes answer 404 unless the caller is a listed admin with a verifie
   const overview = await (await adminGet(env, adminCookie, adminRoutes.overview.path)).json();
   assert.equal(overview.users, 2);
   assert.equal(overview.runtimes, 1);
-  assert.deepEqual(overview.settings, { signupsOpen: true, relayPaused: false });
+  assert.deepEqual(overview.settings, { signupsOpen: true, relayPaused: false, maxRuntimesPerUser: null });
 });
 
 test("suspension blocks sign-in, tokens, connectors and the relay until lifted", async (t) => {
@@ -360,10 +360,23 @@ test("a paused relay answers 503 for every runtime", async (t) => {
   assert.equal((await mcpPost(env, runtime)).status, 200);
 });
 
+test("admins can change the runtime limit per user", async () => {
+  const { env, adminCookie, userCookie } = await adminSetup();
+  const set = await adminPost(env, adminCookie, adminRoutes.updateSettings, undefined, { maxRuntimesPerUser: 1 });
+  assert.equal((await set.json()).maxRuntimesPerUser, 1);
+  await createRuntime(env, userCookie, "limit-one");
+  const blocked = await call(env, "/api/runtimes", postJson(userCookie, { slug: "limit-two" }));
+  assert.equal(blocked.status, 429);
+  assert.match((await blocked.json()).error, /Runtime limit reached \(1\/1\)/);
+
+  await adminPost(env, adminCookie, adminRoutes.updateSettings, undefined, { maxRuntimesPerUser: null });
+  await createRuntime(env, userCookie, "limit-two");
+});
+
 test("closed sign-ups block new accounts but not existing ones", async () => {
   const { env, adminCookie } = await adminSetup();
   const closed = await adminPost(env, adminCookie, adminRoutes.updateSettings, undefined, { signupsOpen: false });
-  assert.deepEqual(await closed.json(), { signupsOpen: false, relayPaused: false });
+  assert.deepEqual(await closed.json(), { signupsOpen: false, relayPaused: false, maxRuntimesPerUser: null });
 
   const blocked = await call(env, "/api/auth/signup", postJson("", { email: "late@example.com", password: PASSWORD }));
   assert.equal(blocked.status, 403);

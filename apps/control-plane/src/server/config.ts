@@ -24,7 +24,7 @@ export function loadControlPlaneConfig(): ControlPlaneConfig {
     rootDomain,
     runtimeSubdomain,
     runtimeLocalService: process.env.VYNODEA_CONTROL_PLANE_RUNTIME_SERVICE ?? "http://127.0.0.1:3939",
-    maxRuntimesPerUser: Number(process.env.VYNODEA_MAX_RUNTIMES_PER_USER ?? 3),
+    maxRuntimesPerUser: Number(process.env.VYNODEA_MAX_RUNTIMES_PER_USER ?? 5),
     maxRemoteRuntimes: parsePositiveInteger(process.env.VYNODEA_MAX_REMOTE_RUNTIMES, 1000),
     adminEmails: (process.env.VYNODEA_ADMIN_EMAILS ?? "")
       .split(",")

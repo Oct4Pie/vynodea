@@ -37,7 +37,7 @@ export function controlPlaneBrowserUrl(controlUrl: string, path: keyof typeof co
   return url.href;
 }
 
-export const CONNECTOR_HEARTBEAT_INTERVAL_MS = 30_000;
+export const CONNECTOR_HEARTBEAT_INTERVAL_MS = 60_000;
 export const CONNECTOR_STALE_AFTER_MS = CONNECTOR_HEARTBEAT_INTERVAL_MS * 3;
 
 export const runtimeStatusSchema = z.enum(["reserved", "connected", "error", "revoked"]);

@@ -94,7 +94,7 @@ export default {
           ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/reserved.json`, redactedRuntime(runtime)));
         },
         afterConnectorTargetUpdated(runtime) {
-          ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/connected-${Date.now()}.json`, redactedRuntime(runtime)));
+          ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/connected.json`, redactedRuntime(runtime)));
         }
       });
       return api.fetch(request);
@@ -152,7 +152,7 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     runtimeSubdomain: runtimeSubdomain(env),
     runtimeLocalService: runtimeLocalService(env),
     defaultUserId: "cloud-user",
-    maxRuntimesPerUser: 3,
+    maxRuntimesPerUser: 5,
     maxRemoteRuntimes: parsePositiveInteger(env.VYNODEA_MAX_REMOTE_RUNTIMES, 1000),
     adminEmails: parseEmailList(env.VYNODEA_ADMIN_EMAILS),
     mcpOAuth: {
@@ -312,6 +312,11 @@ async function proxyRuntimeRequest(input: {
     upstream = await fetch(target, { method, headers, body, redirect: "manual" });
   } catch {
     return runtimeJson({ error: "runtime_unreachable" }, 502);
+  }
+  // Cloudflare answers 530 when the quick tunnel behind the runtime is gone.
+  if (upstream.status === 530) {
+    if (upstream.body) void upstream.body.cancel().catch(() => undefined);
+    return runtimeJson({ error: "runtime_offline", message: "The runtime's tunnel is not reachable. Restart `vynodea remote connect` on that machine." }, 503);
   }
   return sanitizeRuntimeResponse(upstream, {
     publicUrl: live.publicUrl,

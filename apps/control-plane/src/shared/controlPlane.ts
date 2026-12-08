@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ConnectionBundle, ConnectorTargetUpdate, ControlPlaneRuntimeConfig, ControlPlaneSummary, RemoteCapacity, RuntimeRegistration } from "./types.js";
-import type { AuthRepository, RuntimeRepository } from "./repository.js";
+import type { AuthRepository, RuntimeRepository, ServiceRepository } from "./repository.js";
 import {
   CONNECTOR_STALE_AFTER_MS,
   connectorRoutes,
@@ -22,7 +22,7 @@ const legacyConnectorTokenHashesSchema = z.array(z.string());
 export class ControlPlaneService {
   constructor(
     private readonly config: ControlPlaneRuntimeConfig,
-    private readonly repository: RuntimeRepository & Pick<AuthRepository, "findUserById">
+    private readonly repository: RuntimeRepository & Pick<AuthRepository, "findUserById"> & Pick<ServiceRepository, "getServiceSettings">
   ) {}
 
   async summary(userId: string): Promise<ControlPlaneSummary> {
@@ -33,7 +33,7 @@ export class ControlPlaneService {
       runtimeDomain: runtimeBaseDomain,
       publicBaseUrl: this.config.publicBaseUrl,
       runtimeLocalService: this.config.runtimeLocalService,
-      maxRuntimesPerUser: this.config.maxRuntimesPerUser,
+      maxRuntimesPerUser: await this.runtimeLimit(),
       maxRemoteRuntimes: this.config.maxRemoteRuntimes,
       remoteCapacity: await this.remoteCapacity(),
       routing: {
@@ -89,8 +89,9 @@ export class ControlPlaneService {
       throw new HttpError(429, `${capacity.message} Try \`${capacity.fallbackCommand}\` for a short-lived URL, or \`vynodea tunnel cloudflare --hostname <hostname> --bootstrap-secret <secret>\` for a durable custom domain.`);
     }
     const activeForUser = (await this.repository.listRuntimesForUser(input.userId)).filter((runtime) => runtime.status !== "revoked").length;
-    if (activeForUser >= this.config.maxRuntimesPerUser) {
-      throw new HttpError(429, `Runtime limit reached (${activeForUser}/${this.config.maxRuntimesPerUser}). Delete or revoke an unused runtime before creating another.`);
+    const limit = await this.runtimeLimit();
+    if (activeForUser >= limit) {
+      throw new HttpError(429, `Runtime limit reached (${activeForUser}/${limit}). Delete or revoke an unused runtime before creating another.`);
     }
     const now = new Date().toISOString();
     const hostname = runtimeHostname(this.config.rootDomain, slug, this.config.runtimeSubdomain);
@@ -195,6 +196,10 @@ export class ControlPlaneService {
     };
   }
 
+  private async runtimeLimit(): Promise<number> {
+    return (await this.repository.getServiceSettings()).maxRuntimesPerUser ?? this.config.maxRuntimesPerUser;
+  }
+
   async updateConnectorTarget(input: { slug: string; connectorToken: string; targetUrl: string }): Promise<ConnectorTargetUpdate> {
     const runtime = await this.authenticateConnector({ slug: input.slug, connectorToken: input.connectorToken });
     const targetUrl = normalizeConnectorTargetUrl(input.targetUrl, this.config.testConnectorTargetOrigins);
@@ -213,7 +218,7 @@ export class ControlPlaneService {
       lastError: undefined
     };
     await this.repository.updateRuntime(next);
-    return { runtime: next, targetUrl };
+    return { runtime: next, targetUrl, targetChanged: runtime.targetUrl !== targetUrl || runtime.status !== "connected" };
   }
 
   async connectorRuntime(input: { slug: string; connectorToken: string }): Promise<ConnectorRuntime> {
