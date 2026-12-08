@@ -118,6 +118,14 @@ create table if not exists agents (
   files_json text not null default '[]'
 );
 
+create table if not exists apps (
+  client_id text primary key,
+  name text,
+  first_seen text not null,
+  last_seen text not null,
+  workspace_ids_json text
+);
+
 create table if not exists previews (
   id text primary key,
   workspace_id text not null,

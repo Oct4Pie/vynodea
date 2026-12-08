@@ -81,7 +81,7 @@ export class BypassManager {
     await this.controller.store.read();
     const problems: string[] = [];
     if (this.controller.store.policyTampered()) {
-      problems.push("Permission settings were changed outside Vynodea. Every workspace is read-only with bypass off until you check them and run `vynodea permissions reseal`.");
+      problems.push("Permission settings were changed outside Vynodea. Every workspace is read-only with bypass off, and apps connected over OAuth can't use any workspace, until you check them and run `vynodea permissions reseal`.");
     }
     const rules = await this.controller.permissions.rulesProblem();
     if (rules) problems.push(rules);

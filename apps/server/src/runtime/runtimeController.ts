@@ -53,6 +53,7 @@ import { PermissionManager } from "./managers/permissionManager.js";
 import { CheckpointManager } from "./managers/checkpointManager.js";
 import { BypassManager, type BypassLock } from "./managers/bypassManager.js";
 import { AgentManager } from "./managers/agentManager.js";
+import { AppManager } from "./managers/appManager.js";
 import { setDataHome } from "../policy/permissions.js";
 import type { AccessUpdate, OpenFolderInput } from "./managers/workspace/folder.js";
 import type { TemplateMetadata } from "./templateMetadata.js";
@@ -83,6 +84,7 @@ export class RuntimeController {
   public readonly checkpoints: CheckpointManager;
   public readonly bypass: BypassManager;
   public readonly agents: AgentManager;
+  public readonly apps: AppManager;
 
   constructor(
     public readonly config: RuntimeConfig,
@@ -107,6 +109,7 @@ export class RuntimeController {
     this.checkpoints = new CheckpointManager(this);
     this.bypass = new BypassManager(this);
     this.agents = new AgentManager(this);
+    this.apps = new AppManager(this);
   }
 
   async openFolder(input: OpenFolderInput): Promise<Workspace & { reused?: boolean }> {

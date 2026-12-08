@@ -89,7 +89,7 @@ export function registerApprovalTools(
     },
     async (args) => {
       requireScope("audit:read");
-      return json(await audit.list(args));
+      return json(await controller.apps.visible(await audit.list(args), (entry) => entry.workspaceId));
     }
   );
 

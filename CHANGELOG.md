@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New Apps page in the dashboard and `vynodea apps` to limit which workspaces each OAuth app can use, or block it. Apps can use every workspace until you change that. See [docs/clients.md](docs/clients.md).
 - Gemini CLI is gone from the dashboard, vynodea.dev and the docs. Antigravity (`agy`) replaces it.
 
 ## Unreleased

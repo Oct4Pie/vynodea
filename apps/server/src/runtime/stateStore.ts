@@ -62,6 +62,15 @@ export interface AgentRecord {
   files: Array<{ workspaceId: string; path: string; at: string }>;
 }
 
+export interface AppRecord {
+  clientId: string;
+  name?: string;
+  firstSeen: string;
+  lastSeen: string;
+  // null means every workspace.
+  workspaceIds: string[] | null;
+}
+
 export class StateStore {
   private db?: Database;
   private key?: Buffer;
@@ -134,6 +143,43 @@ export class StateStore {
   async listAgents(): Promise<AgentRecord[]> {
     const db = await this.open();
     return db.prepare("select * from agents order by started_at").all().map(agentFromRow);
+  }
+
+  async saveAppSeen(clientId: string, name: string | undefined, at: string): Promise<void> {
+    const db = await this.open();
+    db.prepare(
+      "insert into apps (client_id, name, first_seen, last_seen) values (?, ?, ?, ?) on conflict (client_id) do update set last_seen = excluded.last_seen, name = coalesce(excluded.name, apps.name)"
+    ).run(clientId, name ?? null, at, at);
+  }
+
+  // A changed seal means the limits can't be trusted, so every app is blocked until the user reseals.
+  async listApps(): Promise<AppRecord[]> {
+    const db = await this.open();
+    this.tampered = !this.sealValid(db);
+    const apps = db.prepare("select * from apps order by last_seen desc").all().map(appFromRow);
+    return this.tampered ? apps.map((app) => ({ ...app, workspaceIds: [] })) : apps;
+  }
+
+  async appWorkspaceIds(clientId: string): Promise<string[] | null> {
+    const db = await this.open();
+    if (!this.sealValid(db)) return [];
+    const row = db.prepare("select * from apps where client_id = ?").get(clientId);
+    return row ? appFromRow(row).workspaceIds : null;
+  }
+
+  async setAppWorkspaces(clientId: string, workspaceIds: string[] | null): Promise<void> {
+    await this.sealedChange((db) => {
+      db.prepare("update apps set workspace_ids_json = ? where client_id = ?").run(workspaceIds ? JSON.stringify(workspaceIds) : null, clientId);
+    });
+  }
+
+  async dropWorkspaceFromApps(workspaceId: string): Promise<void> {
+    await this.sealedChange((db) => {
+      const update = db.prepare("update apps set workspace_ids_json = ? where client_id = ?");
+      for (const app of db.prepare("select * from apps where workspace_ids_json is not null").all().map(appFromRow)) {
+        if (app.workspaceIds?.includes(workspaceId)) update.run(JSON.stringify(app.workspaceIds.filter((id) => id !== workspaceId)), app.clientId);
+      }
+    });
   }
 
   // Marks an approval used only if it is still approved, so two callers can't both spend it.
@@ -436,6 +482,20 @@ export class StateStore {
     return this.db;
   }
 
+  private async sealedChange(change: (db: Database) => void): Promise<void> {
+    const db = await this.open();
+    db.exec("begin immediate");
+    try {
+      const sealed = this.sealValid(db);
+      change(db);
+      if (sealed) this.writeSeal(db);
+      db.exec("commit");
+    } catch (error) {
+      db.exec("rollback");
+      throw error;
+    }
+  }
+
   private sealValid(db: Database): boolean {
     return Boolean(this.key && sealMatches(this.key, policyDigest(db), getSetting(db, SEAL_KEY)));
   }
@@ -493,6 +553,18 @@ function agentFromRow(row: unknown): AgentRecord {
   };
 }
 
+function appFromRow(row: unknown): AppRecord {
+  const record = dbRowSchema.parse(row);
+  const ids = nullableString(record.workspace_ids_json);
+  return {
+    clientId: stringValue(record.client_id),
+    name: nullableString(record.name),
+    firstSeen: stringValue(record.first_seen),
+    lastSeen: stringValue(record.last_seen),
+    workspaceIds: ids === undefined ? null : z.array(z.string()).catch([]).parse(JSON.parse(ids))
+  };
+}
+
 const agentFilesSchema = z.array(z.object({ workspaceId: z.string(), path: z.string(), at: z.string() }));
 
 async function importSqlite(): Promise<typeof import("node:sqlite")> {
@@ -505,7 +577,9 @@ function policyDigest(db: Database): unknown {
     `select id, runtime_provider, device_access_mode, approval_mode, folder_path, repo_path, root_path,
       readable_dirs_json, writable_dirs_json, bypass_json, restrict_reads, network_policy from workspaces order by id`
   ).all().map((row) => ({ ...row, restrict_reads: Reflect.get(row, "restrict_reads") ?? undefined }));
-  return { workspaces, settings: Object.fromEntries(POLICY_SETTING_KEYS.map((key) => [key, getSetting(db, key)])) };
+  // Only limited apps are signed, so a new app showing up doesn't change the seal.
+  const apps = db.prepare("select client_id, workspace_ids_json from apps where workspace_ids_json is not null order by client_id").all();
+  return { workspaces, settings: Object.fromEntries(POLICY_SETTING_KEYS.map((key) => [key, getSetting(db, key)])), ...(apps.length ? { apps } : {}) };
 }
 
 function hasPolicy(db: Database): boolean {

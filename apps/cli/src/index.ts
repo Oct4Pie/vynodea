@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Command } from "commander";
 import { runAsOperator } from "@vynodea/server";
+import { registerAppCommands } from "./commands/apps.js";
 import { registerApprovalCommands } from "./commands/approvals.js";
 import { registerAuditCommand } from "./commands/audit.js";
 import { registerCloudCommands } from "./commands/cloud.js";
@@ -49,6 +50,7 @@ Run \`vynodea\` with no arguments for a status summary and what to do next.
 Add --verbose to any command to see full error details.`
   );
 
+registerAppCommands(program);
 registerApprovalCommands(program);
 registerCloudCommands(program);
 registerDashboardCommands(program);
@@ -77,7 +79,7 @@ program
 
 const helpGroups: Array<[string, string[]]> = [
   ["Getting started:", ["doctor", "onboard", "start", "status"]],
-  ["Daily use:", ["approvals", "workspaces", "allow", "permissions", "tasks", "audit", "dashboard"]],
+  ["Daily use:", ["approvals", "workspaces", "apps", "allow", "permissions", "tasks", "audit", "dashboard"]],
   ["Remote access:", ["remote", "tunnel"]],
   ["Advanced:", ["runtime", "git", "github", "secrets", "template", "connect", "connection", "proxy", "mcp"]]
 ];
