@@ -480,6 +480,7 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
   });
 
   let discoveredUrl: string | undefined;
+  let rateLimited = false;
   let closing = false;
   let markConnected = () => {};
   const connected = new Promise<void>((resolve) => {
@@ -489,6 +490,7 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
     const text = chunk.toString();
     if (!closing) writeVisibleQuickTunnelLog(text);
     discoveredUrl ??= extractQuickTunnelUrl(text);
+    if (text.includes("status 429")) rateLimited = true;
     if (text.includes("Registered tunnel connection")) markConnected();
   };
   child.stdout?.on("data", relay);
@@ -500,6 +502,7 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
   } catch (error) {
     await stopChild(child);
     await fs.rm(quickHome, { recursive: true, force: true });
+    if (rateLimited) throw new Error("Cloudflare is limiting new quick tunnels from this network (HTTP 429)");
     throw error;
   }
   const exited = child.then((result) => {
@@ -530,7 +533,11 @@ function writeVisibleQuickTunnelLog(text: string): void {
   if (visible) process.stderr.write(visible);
 }
 
+// cloudflared is chatty at INF level; keep its warnings and errors, and everything when debugging.
 function isIgnorableQuickTunnelLogLine(line: string): boolean {
+  if (process.env.VYNODEA_LOG_LEVEL === "debug") return false;
+  if (/^\S+ INF /u.test(line)) return true;
+  if (/quick tunnel provisioning failed with status 429/u.test(line)) return true;
   return line.includes("Cannot determine default configuration path") || line.includes("Cannot determine default origin certificate path");
 }
 
@@ -796,7 +803,7 @@ async function waitForQuickTunnelUrl(
   await child.catch(() => undefined);
   const url = getUrl();
   if (url) return url;
-  throw new Error("cloudflared quick tunnel did not report a trycloudflare.com URL within 30 seconds.");
+  throw new Error("cloudflared did not report a trycloudflare.com URL within 30 seconds");
 }
 
 async function runCloudflaredCommand(input: { bin: string; args: string[]; stdio: "inherit" | "pipe" }): Promise<void> {
