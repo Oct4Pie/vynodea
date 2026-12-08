@@ -14,6 +14,7 @@ export { loadConfig } from "./config.js";
 export { startDashboardServer };
 export { dashboardLoginUrl } from "./admin/dashboardAuth.js";
 export { runAsOperator } from "./runtime/actorContext.js";
+export { AuditLogger } from "./audit/auditLogger.js";
 export { completeOnboarding, loadApprovalSettings, onboardingState, updateApprovalPolicy } from "./policy/approvalSettings.js";
 
 function createRuntimeProvider(config: RuntimeConfig): RuntimeProviderRouter {
