@@ -53,6 +53,7 @@ export class GitCommandManager {
   async gitCommitForWorkspace(workspaceId: string, message: string, paths?: string[], includeUntracked?: boolean, forceRuntimeArtifacts?: boolean): Promise<string> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, workspaceId);
+    this.controller.permissions.assertWritable(workspace);
     await this.controller.checkpoints.beforeWrite(workspace);
     await this.stageForCommit(workspace, { paths, includeUntracked, forceRuntimeArtifacts });
     const result = await execa("git", ["commit", "-m", message], { cwd: workspace.repoPath, env: gitIdentityEnv() });
@@ -89,6 +90,7 @@ export class GitCommandManager {
   async gitCheckout(input: { branch: string; create?: boolean; workspaceId?: string }): Promise<string> {
     assertSafeGitRef(input.branch);
     const workspace = await this.workspace(input.workspaceId);
+    this.controller.permissions.assertWritable(workspace);
     await this.controller.checkpoints.beforeWrite(workspace);
     const args = input.create ? ["checkout", "-b", input.branch] : ["checkout", input.branch];
     const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
@@ -98,6 +100,7 @@ export class GitCommandManager {
 
   async gitCommit(input: { message: string; paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean; workspaceId?: string }): Promise<string> {
     const workspace = await this.workspace(input.workspaceId);
+    this.controller.permissions.assertWritable(workspace);
     if (!input.message.trim()) throw new PolicyDeniedError("Please enter a commit message.");
     await this.controller.checkpoints.beforeWrite(workspace);
     const preflight = await this.stageForCommit(workspace, input);
@@ -141,6 +144,7 @@ export class GitCommandManager {
   async gitStash(input: { message?: string; includeUntracked?: boolean; workspaceId?: string } = {}): Promise<{ ref: string; message: string; stdout: string }> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
+    this.controller.permissions.assertWritable(workspace);
     await this.controller.checkpoints.beforeWrite(workspace);
     const message = input.message?.trim() || `vynodea stash ${new Date().toISOString()}`;
     const args = ["stash", "push", ...(input.includeUntracked ? ["-u"] : []), "-m", message];
@@ -170,6 +174,7 @@ export class GitCommandManager {
   async gitStashPop(input: { ref?: string; approvalId?: string; workspaceId?: string } = {}): Promise<string> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
+    this.controller.permissions.assertWritable(workspace);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     await this.controller.approval.gate({ approvalId: input.approvalId, action: "git.stash_pop", risk: "high", workspaceId: workspace.id, request: { ref } });
@@ -182,6 +187,7 @@ export class GitCommandManager {
   async gitStashDrop(input: { ref?: string; approvalId?: string; workspaceId?: string } = {}): Promise<string> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
+    this.controller.permissions.assertWritable(workspace);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     await this.controller.approval.gate({ approvalId: input.approvalId, action: "git.stash_drop", risk: "high", workspaceId: workspace.id, request: { ref } });
@@ -216,6 +222,7 @@ export class GitCommandManager {
 
   async gitRestore(input: { path: string; staged?: boolean; approvalId?: string; workspaceId?: string }): Promise<string> {
     const workspace = await this.workspace(input.workspaceId);
+    this.controller.permissions.assertWritable(workspace);
     await this.controller.workspaces.resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     await this.controller.approval.gate({
       approvalId: input.approvalId,

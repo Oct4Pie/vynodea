@@ -281,6 +281,21 @@ test("permissions.json can be edited by hand and resealed", async () => {
   }
 });
 
+test("git commit in a read-only workspace fails up front", { skip: noSandbox }, async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    git(folder, "init", "-q");
+    git(folder, "add", ".");
+    git(folder, "commit", "-qm", "init");
+    await fs.writeFile(path.join(folder, "a.txt"), "changed\n");
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: "read-only" }));
+    await assert.rejects(agent(() => controller.gitCommit({ workspaceId: ws.id, message: "x" })), /This workspace is read-only/);
+    assert.match(git(folder, "status", "--short"), /M a\.txt/);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("workspace-write: writes stay in the folder and network is off", { skip: noSandbox }, async () => {
   const { base, config, controller, folder, cleanup } = await setup();
   try {
