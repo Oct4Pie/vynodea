@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
-import type { RiskLevel } from "./types.js";
+import type { Approval, RiskLevel } from "./types.js";
 
 export const APPROVAL_CATEGORIES = [
   "commands",
@@ -158,3 +158,41 @@ export const updateApprovalPolicySchema = z.object({
 export const approvalResponseSchema = z.object({
   password: z.string().min(1)
 });
+
+// One plain line for what an approval would allow, shared by the CLI and the dashboard.
+export function describeApproval(approval: Pick<Approval, "action" | "request" | "reason">): string {
+  const value = (key: string) => {
+    const item = approval.request[key];
+    return typeof item === "string" ? item : JSON.stringify(item ?? "");
+  };
+  switch (approval.action) {
+    case "exec.run":
+      return `Run: ${value("cmd")}`;
+    case "exec.start":
+      return `Start process: ${value("cmd")}`;
+    case "fs.delete":
+      return `Delete ${value("path")} and everything in it`;
+    case "git.restore":
+      return `Discard changes to ${value("path")}`;
+    case "workspace.create":
+      return `Create workspace ${value("name")} on the host`;
+    case "workspace.setRuntimeProvider":
+      return `Move the workspace to the ${value("runtimeProvider")} runtime`;
+    case "workspace.setDeviceAccessMode":
+      return `Set host access to ${value("deviceAccessMode")}`;
+    case "workspace.setNetworkPolicy":
+      return `Set network policy to ${value("policy")}`;
+    case "workspace.deleteWorkspace":
+      return "Delete the workspace";
+    case "workspace.archiveWorkspace":
+      return "Archive the workspace";
+    case "workspace.restoreSnapshot":
+      return `Restore snapshot ${value("snapshotId")}`;
+    case "secrets.set":
+      return `Set secret ${value("name")}`;
+    case "secrets.delete":
+      return `Delete secret ${value("name")}`;
+    default:
+      return approval.reason;
+  }
+}
