@@ -16,7 +16,7 @@ test("Docker setup installs packages as root then runs user setup as workspace u
     mock = await setupMockDocker();
   }
 
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-docker-setup-"));
+  const dataDir = await fs.mkdtemp(path.join(await dockerVisibleTmp(), "vynodea-docker-setup-"));
   const provider = new DockerProvider("debian:bookworm-slim", { strictContainers: false });
   const controller = new RuntimeController(configFor(dataDir), provider);
   let workspace;
@@ -64,7 +64,7 @@ test("Docker setup installs packages as root then runs user setup as workspace u
 }));
 
 test("Stopping a process kills its whole tree inside the container", { skip: !dockerAvailable() && "docker not available", timeout: 180_000 }, () => runAsOperator(async () => {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-docker-proc-"));
+  const dataDir = await fs.mkdtemp(path.join(await dockerVisibleTmp(), "vynodea-docker-proc-"));
   const provider = new DockerProvider("debian:bookworm-slim", { strictContainers: false });
   const controller = new RuntimeController(configFor(dataDir), provider);
   let workspace;
@@ -474,4 +474,11 @@ function configFor(dataDir) {
     githubApiBaseUrl: "https://api.github.com",
     githubWebBaseUrl: "https://github.com"
   };
+}
+
+// Docker VMs (Docker Desktop, Colima) share the home folder but often not the system temp folder.
+async function dockerVisibleTmp() {
+  const dir = path.join(import.meta.dirname, "..", ".test-tmp");
+  await fs.mkdir(dir, { recursive: true });
+  return dir;
 }
