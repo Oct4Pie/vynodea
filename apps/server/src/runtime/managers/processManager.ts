@@ -99,8 +99,8 @@ export class ProcessManager {
       logPath,
       ...processHints(cmd),
       runtimeOwned: true,
-      stopToolCall: { tool: "exec.manage", arguments: { action: "stop", processId } },
-      logsToolCall: { tool: "exec.manage", arguments: { action: "logs", processId } }
+      stopToolCall: { tool: "exec_manage", arguments: { action: "stop", processId } },
+      logsToolCall: { tool: "exec_manage", arguments: { action: "logs", processId } }
     };
     await this.upsertProcess(record);
     this.controller.logger.info("Workspace process started", { workspaceId: workspace.id, processId, cmd, risk });

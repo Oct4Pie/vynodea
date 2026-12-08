@@ -190,7 +190,7 @@ export interface ExecInput {
 }
 
 export interface ExecResult {
-  exitCode: number;
+  exitCode: number | null;
   stdout: string;
   stderr: string;
   timedOut: boolean;
@@ -231,8 +231,8 @@ export interface ManagedProcess {
   startNote?: string;
   lifecycleNote?: string;
   runtimeOwned?: boolean;
-  stopToolCall?: { tool: "exec.manage"; arguments: { action: "stop"; processId: string } };
-  logsToolCall?: { tool: "exec.manage"; arguments: { action: "logs"; processId: string } };
+  stopToolCall?: { tool: "exec_manage"; arguments: { action: "stop"; processId: string } };
+  logsToolCall?: { tool: "exec_manage"; arguments: { action: "logs"; processId: string } };
 }
 
 export interface Service {

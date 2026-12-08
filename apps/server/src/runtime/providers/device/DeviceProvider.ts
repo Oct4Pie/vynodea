@@ -136,11 +136,10 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
       env: command.env,
       extendEnv: false,
       timeout: input.timeoutMs ?? 120_000,
-      ...(input.maxOutputBytes === undefined ? {} : { maxBuffer: input.maxOutputBytes }),
       reject: false
     });
     return {
-      exitCode: result.exitCode ?? 1,
+      exitCode: result.timedOut ? null : result.exitCode ?? null,
       stdout: result.stdout,
       stderr: result.stderr,
       timedOut: result.timedOut,

@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { Client } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js";
+import { InMemoryTransport } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js";
+import { createMcpServer } from "../apps/server/dist/mcp/toolRegistry.js";
+import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
+import { ALL_SCOPES } from "../packages/shared/dist/index.js";
+
+class FakeProvider {
+  ports = [];
+  execResult = () => ({ exitCode: 0, stdout: "", stderr: "", timedOut: false, risk: "safe" });
+  async createWorkspace() {}
+  async destroyWorkspace() {}
+  async startWorkspace() {}
+  async recreateWorkspace() {}
+  async stopWorkspace() {}
+  async getWorkspaceStatus() {
+    return "running";
+  }
+  async exec(input) {
+    return this.execResult(input);
+  }
+  async setupExec() {
+    return { exitCode: 0, stdout: "", stderr: "", timedOut: false, risk: "safe" };
+  }
+  async listSetupCaches() {
+    return [];
+  }
+  async listServices() {
+    return [{ name: "dev", image: "fake", status: "running", ports: this.ports }];
+  }
+  async getServiceLogs() {
+    return "";
+  }
+  async applyNetworkPolicy() {}
+  async exposePort({ port }) {
+    const mapping = this.ports.find((item) => item.containerPort === port);
+    return { host: mapping.host, hostPort: mapping.hostPort, url: `http://${mapping.host}:${mapping.hostPort}` };
+  }
+  async closePort() {}
+}
+
+async function withClient(fn, { scopes = [...ALL_SCOPES] } = {}) {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-mcp-tools-"));
+  const previousHome = process.env.VYNODEA_HOME;
+  process.env.VYNODEA_HOME = dataDir;
+  const config = {
+    dataDir,
+    statePath: path.join(dataDir, "state.json"),
+    dbPath: path.join(dataDir, "runtime.sqlite"),
+    auditLogPath: path.join(dataDir, "audit.log"),
+    secretsPath: path.join(dataDir, "secrets.json"),
+    workspaceRoot: path.join(dataDir, "workspaces"),
+    templatesDir: path.resolve("templates"),
+    defaultImage: "fake",
+    workspaceQuotaBytes: 2_147_483_648,
+    snapshotRetentionCount: 5
+  };
+  const provider = new FakeProvider();
+  const controller = new RuntimeController(config, provider);
+  const server = createMcpServer(controller, { scopes }, undefined, {});
+  const client = new Client({ name: "mcp-tools-test", version: "0.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  const call = (name, args) => client.callTool({ name, arguments: args });
+  try {
+    await fn({ call, provider, controller, dataDir });
+  } finally {
+    await client.close();
+    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = previousHome;
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+}
+
+async function createWorkspace(call) {
+  const created = await call("workspace_manage", { action: "create", name: "tools" });
+  assert.ok(!created.isError, created.content[0]?.text);
+  return created.structuredContent.repoPath;
+}
+
+test("exec timeout reports timed_out without an exit code", async () => {
+  await withClient(async ({ call, provider }) => {
+    await createWorkspace(call);
+    provider.execResult = () => ({ exitCode: null, stdout: "partial", stderr: "", timedOut: true, risk: "safe" });
+    const result = await call("exec_manage", { action: "run", cmd: "sleep 30", timeoutMs: 1000 });
+    assert.ok(!result.isError);
+    assert.equal(result.structuredContent.commandStatus, "timed_out");
+    assert.equal(result.structuredContent.exitCode, null);
+    assert.equal(result.structuredContent.timedOut, true);
+    assert.equal(result.structuredContent.failureKind, "timeout");
+
+    const audit = await call("audit_list", { tool: "exec_manage" });
+    const [entry] = JSON.parse(audit.content[0].text);
+    assert.equal(entry.result, "error");
+    assert.equal(entry.error, "Command timed out");
+  });
+});
+
+test("exec output limits cover text and structured content", async () => {
+  await withClient(async ({ call, provider }) => {
+    const repoPath = await createWorkspace(call);
+    const stdout = "x".repeat(1600);
+    provider.execResult = () => ({ exitCode: 0, stdout, stderr: "", timedOut: false, risk: "safe" });
+    const result = await call("exec_manage", { action: "run", cmd: "print", maxOutputBytes: 1024, maxOutputChars: 500 });
+    const structured = result.structuredContent;
+    assert.equal(structured.stdout.length, 500);
+    assert.equal(structured.stdoutTruncated, true);
+    assert.deepEqual(structured.truncation.stdout, { originalChars: 1600, keptChars: 500, originalBytes: 1600, keptBytes: 500 });
+    assert.equal(JSON.parse(result.content[0].text).stdout.length, 500);
+    assert.equal(await fs.readFile(path.join(repoPath, structured.stdoutSavedTo), "utf8"), stdout);
+
+    const bytesOnly = await call("exec_manage", { action: "run", cmd: "print", maxOutputBytes: 1024 });
+    assert.equal(bytesOnly.structuredContent.stdout.length, 1024);
+  });
+});
+
+test("git diff maxBytes bounds text and structured output", async () => {
+  await withClient(async ({ call }) => {
+    const repoPath = await createWorkspace(call);
+    await call("fs_manage", { action: "write", path: "big.txt", content: "line of text\n".repeat(100) });
+    const result = await call("git_manage", { action: "diff", maxBytes: 400 });
+    const structured = result.structuredContent;
+    assert.equal(structured.truncated, true);
+    assert.ok(Buffer.byteLength(structured.text) <= 400);
+    assert.equal(structured.keptBytes, Buffer.byteLength(structured.text));
+    assert.ok(structured.originalBytes > 1300);
+    assert.ok(result.content[0].text.startsWith(structured.text));
+    assert.ok(result.content[0].text.length < 600);
+    assert.equal((await fs.readFile(path.join(repoPath, structured.savedTo), "utf8")).length, structured.originalChars);
+  });
+});
+
+test("preview verify resolves previewId and port_status accepts unreachable ports", async () => {
+  const app = http.createServer((req, res) => res.end("ok"));
+  await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
+  try {
+    await withClient(async ({ call, provider }) => {
+      await createWorkspace(call);
+      provider.ports = [
+        { containerPort: 3000, host: "127.0.0.1", hostPort: app.address().port },
+        { containerPort: 5173, host: "127.0.0.1", hostPort: 1 }
+      ];
+      const opened = await call("preview_manage", { action: "open", port: 3000 });
+      const verified = await call("preview_manage", { action: "verify", previewId: opened.structuredContent.id });
+      assert.ok(!verified.isError, verified.content[0].text);
+      assert.equal(verified.structuredContent.port, 3000);
+      assert.equal(verified.structuredContent.status, "reachable");
+
+      const down = await call("preview_manage", { action: "port_status", port: 5173, timeoutMs: 500 });
+      assert.ok(!down.isError, down.content[0].text);
+      assert.equal(down.structuredContent.reachable, false);
+      assert.equal(down.structuredContent.httpStatus, null);
+
+      const unpublished = await call("preview_manage", { action: "verify", port: 8080 });
+      assert.equal(unpublished.structuredContent.status, "unpublished");
+      assert.equal(unpublished.structuredContent.url, null);
+    });
+  } finally {
+    app.close();
+  }
+});
+
+test("browser screenshot passes the output schema", async () => {
+  await withClient(async ({ call, controller }) => {
+    await createWorkspace(call);
+    let saved = false;
+    controller.browserScreenshot = async () => ({
+      url: "http://127.0.0.1:3000/",
+      runtimePath: ".runtime/browser/shot.png",
+      bytes: 4,
+      mimeType: "image/png",
+      ...(saved ? { path: "artifacts/shot.png", uri: "workspace://ws/repo/artifacts/shot.png" } : { data: "iVBO" })
+    });
+    const inline = await call("browser_manage", { action: "screenshot" });
+    assert.ok(!inline.isError, inline.content[0]?.text);
+    assert.equal(inline.content[0].type, "image");
+    assert.equal(inline.structuredContent.screenshotPath, ".runtime/browser/shot.png");
+    assert.equal(inline.structuredContent.data, undefined);
+
+    saved = true;
+    const toRepo = await call("browser_manage", { action: "screenshot", attach: false, saveToRepo: true });
+    assert.ok(!toRepo.isError, toRepo.content[0]?.text);
+    assert.equal(toRepo.structuredContent.screenshotPath, "artifacts/shot.png");
+
+    const byPublicName = await call("audit_list", { tool: "browser_manage" });
+    const byInternalName = await call("audit_list", { tool: "browser.manage" });
+    assert.equal(JSON.parse(byPublicName.content[0].text).length, 2);
+    assert.equal(JSON.parse(byInternalName.content[0].text).length, 2);
+  });
+});
+
+test("tool errors carry a code and a specific next action", async () => {
+  await withClient(async ({ call }) => {
+    await createWorkspace(call);
+    await call("fs_manage", { action: "write", path: "a.txt", content: "a\n" });
+
+    const missing = (await call("fs_manage", { action: "insert_after", path: "a.txt", content: "b" })).structuredContent;
+    assert.equal(missing.code, "MISSING_ARGUMENT");
+    assert.equal(missing.missingArgument, "pattern");
+    assert.equal(missing.blockedBy, "invalid_arguments");
+    assert.equal(missing.retryable, false);
+    assert.match(missing.nextAction, /fs_manage with action=insert_after/);
+    assert.equal(missing.tool, "fs_manage");
+
+    const browser = (await call("browser_manage", { action: "snapshot" })).structuredContent;
+    assert.equal(browser.code, "BROWSER_SESSION_REQUIRED");
+    assert.equal(browser.retryable, false);
+    assert.match(browser.nextAction, /browser_manage with action=open/);
+    assert.doesNotMatch(browser.message, /browser\.open/);
+
+    const approval = (await call("approval_manage", { action: "status", approvalId: "apr_missing" })).structuredContent;
+    assert.equal(approval.code, "APPROVAL_NOT_FOUND");
+    assert.equal(approval.retryable, false);
+    assert.match(approval.nextAction, /approval_manage with action=list/);
+
+    const workspace = (await call("workspace_manage", { action: "attach", workspace: "nope" })).structuredContent;
+    assert.equal(workspace.code, "WORKSPACE_NOT_FOUND");
+    assert.equal(workspace.blockedBy, "not_found");
+    assert.equal(workspace.retryable, false);
+  });
+
+  await withClient(
+    async ({ call }) => {
+      await createWorkspace(call);
+      const scope = (await call("git_manage", { action: "checkout", branch: "next" })).structuredContent;
+      assert.equal(scope.code, "MISSING_SCOPE");
+      assert.equal(scope.missingScope, "git:write");
+      assert.equal(scope.blockedBy, "auth_scope");
+    },
+    { scopes: ALL_SCOPES.filter((scope) => scope !== "git:write") }
+  );
+});
+
+test("slow tool calls do not block other calls in a session", async () => {
+  await withClient(async ({ call, provider }) => {
+    await createWorkspace(call);
+    provider.execResult = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      return { exitCode: 0, stdout: "", stderr: "", timedOut: false, risk: "safe" };
+    };
+    const order = [];
+    await Promise.all([
+      call("exec_manage", { action: "run", cmd: "slow" }).then(() => order.push("exec")),
+      call("runtime_status", {}).then(() => order.push("status"))
+    ]);
+    assert.deepEqual(order, ["status", "exec"]);
+  });
+});

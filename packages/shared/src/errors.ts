@@ -51,3 +51,10 @@ export class RateLimitError extends RuntimeError {
     this.name = "RateLimitError";
   }
 }
+
+export class MissingArgumentError extends RuntimeError {
+  constructor(readonly argument: string) {
+    super(`${argument} is required for this action.`, "MISSING_ARGUMENT", 400);
+    this.name = "MissingArgumentError";
+  }
+}

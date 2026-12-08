@@ -397,7 +397,7 @@ export class RuntimeController {
     return this.service.closePreview(input);
   }
 
-  async verifyPreview(input: { port?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
+  async verifyPreview(input: { port?: number; previewId?: string; timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.service.verifyPreview(input);
   }
 

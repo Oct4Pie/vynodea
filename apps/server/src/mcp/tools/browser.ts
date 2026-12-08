@@ -27,7 +27,7 @@ export function registerBrowserTools(
     {
       action: z.enum(["open", "navigate", "snapshot", "screenshot", "console", "network", "click", "type", "evaluate", "close"]).describe("Browser operation to perform."),
       url: z.string().url().optional().describe("Local preview URL to open or navigate to."),
-      previewId: z.string().optional().describe("Preview id returned by preview.manage open/list."),
+      previewId: z.string().optional().describe("Preview id returned by preview_manage open or list."),
       workspaceId: z.string().optional(),
       port: z.number().int().min(1).max(65535).optional(),
       width: z.number().int().min(320).max(3840).default(1280),
@@ -61,7 +61,7 @@ export function registerBrowserTools(
           return json(await controller.browserSnapshot({ workspaceId: args.workspaceId, maxTextBytes: args.maxTextBytes }));
         case "screenshot":
           requireScope("browser:read");
-          return screenshotResult(await controller.browserScreenshot(args), args.attach);
+          return screenshotResult(await controller.browserScreenshot(args));
         case "console":
           requireScope("browser:read");
           return json(await controller.browserConsole({ workspaceId: args.workspaceId, level: args.level, maxEntries: args.maxEntries }));
@@ -136,7 +136,7 @@ export function registerBrowserTools(
       server,
       audit,
       "browser.screenshot",
-      "Capture a PNG screenshot of the current browser page and optionally attach it as image content. Set saveToRepo to also copy it into the repo so fs.attach/read/stat and git tools can access it.",
+      "Capture a PNG screenshot of the current browser page and optionally attach it as image content. Set saveToRepo to also copy it into the repo so fs_attach/read/stat and git tools can access it.",
       {
         workspaceId: z.string().optional(),
         fullPage: z.boolean().default(false),
@@ -145,7 +145,7 @@ export function registerBrowserTools(
         saveToRepo: z.boolean().default(false),
         path: z.string().optional()
       },
-      async (args) => screenshotResult(await controller.browserScreenshot(args), args.attach ?? true)
+      async (args) => screenshotResult(await controller.browserScreenshot(args))
     );
 
     registerTool(
