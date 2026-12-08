@@ -113,7 +113,7 @@ const content: Record<LegalPage, ReactNode> = {
 
       <H2>Your account, runtimes and agents</H2>
       <p>
-        Keep your password safe. You are responsible for what happens under your account. Your runtime runs on your own machine, and you
+        You must be at least 13 years old to use Vynodea. Keep your password safe. You are responsible for what happens under your account. Your runtime runs on your own machine, and you
         are responsible for what it and the agents connected to it do, including actions they take on other systems. You must have the
         right to use the code, repositories and data you connect.
       </p>
@@ -160,7 +160,7 @@ const content: Record<LegalPage, ReactNode> = {
         <li>scan, probe or attack other systems or networks, including denial of service;</li>
         <li>mine cryptocurrency;</li>
         <li>store or send content that infringes someone else&apos;s copyright, trademark or other rights;</li>
-        <li>store or send content that sexually exploits or endangers minors. We report it to the authorities;</li>
+        <li>store or send content that sexually exploits or endangers minors;</li>
         <li>access, or try to access, other users&apos; runtimes, accounts or data.</li>
       </List>
 
@@ -191,7 +191,8 @@ const content: Record<LegalPage, ReactNode> = {
       <H2>What we do about it</H2>
       <p>
         Depending on what happened, we may disconnect a runtime, delete it, or suspend or delete the account. We usually explain why, but
-        we may act without notice when there is a risk of harm to others or to the service.
+        we may act without notice when there is a risk of harm to others or to the service. We report illegal activity and illegal
+        content to the authorities, and we give them the account and runtime details we have.
       </p>
     </>
   ),
@@ -243,13 +244,13 @@ const content: Record<LegalPage, ReactNode> = {
 
       <H2>Email, ads and tracking</H2>
       <p>
-        We use your email only for sign-in, verification, password resets and service notices. We don&apos;t sell or share your data, show
-        ads, or use analytics or tracking. The dashboard sets one session cookie and remembers your theme in your browser.
+        We use your email only for sign-in, verification, password resets and service notices. We don&apos;t sell your data, show ads, or use
+        analytics or tracking. We share it only when we report illegal activity to the authorities or the law requires it. The dashboard sets one session cookie and remembers your theme in your browser.
       </p>
 
       <H2>Deleting your account</H2>
       <p>
-        There is no delete button yet. Email <Mail /> from the address on the account and we will delete the account and its data. You can
+        There is no delete button yet. Email <Mail /> from the address on the account and we will delete the account and its data within 30 days. You can
         delete runtimes and disconnect apps from the dashboard at any time.
       </p>
 
