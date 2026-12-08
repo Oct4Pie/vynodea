@@ -403,6 +403,28 @@ test("sign-up records terms acceptance and older accounts can accept later", asy
   assert.equal(db.prepare("select terms_version from users").get().terms_version, TERMS_VERSION);
 });
 
+test("runtime health checks the machine, not just the heartbeat", async (t) => {
+  const { env, userCookie } = await adminSetup();
+  const { runtime } = await connectRuntime(t, env, userCookie, "gone");
+  assert.equal((await call(env, `${runtime.publicUrl}/health`)).status, 200);
+
+  const connectedFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname === "gone-tunnel.trycloudflare.com") return new Response("", { status: 530 });
+    return connectedFetch(input, init);
+  };
+  t.after(() => {
+    globalThis.fetch = connectedFetch;
+  });
+  const health = await call(env, `${runtime.publicUrl}/health`);
+  assert.equal(health.status, 503);
+  assert.equal((await health.json()).status, "unreachable");
+  const relay = await mcpPost(env, runtime);
+  assert.equal(relay.status, 503);
+  assert.equal((await relay.json()).error, "runtime_offline");
+});
+
 test("proxied MCP POSTs are counted per runtime per day", async (t) => {
   const { env, db, adminCookie, userCookie } = await adminSetup();
   const { runtime } = await connectRuntime(t, env, userCookie, "counted");
@@ -484,6 +506,7 @@ async function connectRuntime(t, env, cookie, slug) {
     if (url.origin !== target) return originalFetch(input, init);
     if (url.pathname === "/health") {
       const challenge = new Headers(init?.headers).get("x-vynodea-connector-challenge");
+      if (!challenge) return Response.json({ ok: true });
       return Response.json({ ok: true, challenge, proof: createHmac("sha256", bundle.connectorToken).update(challenge).digest("base64url") });
     }
     return Response.json({ jsonrpc: "2.0", id: 1, result: {} });

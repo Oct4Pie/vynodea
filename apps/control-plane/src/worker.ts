@@ -282,8 +282,10 @@ async function proxyRuntimeRequest(input: {
   }
   const live = withLiveness(runtime);
   if (requestUrl.pathname === runtimePaths.health) {
-    const ok = live.status === "connected";
-    return runtimeJson({ ok, status: live.status, publicUrl: live.publicUrl }, ok ? 200 : 503);
+    // The heartbeat only says the connector was alive recently; ask the machine itself.
+    const ok = live.status === "connected" && Boolean(live.targetUrl) && (await input.rateLimiters.runtimeMcp.limit(live.id)) && (await targetAnswers(live.targetUrl));
+    const status = ok || live.status !== "connected" ? live.status : "unreachable";
+    return runtimeJson({ ok, status, publicUrl: live.publicUrl }, ok ? 200 : 503);
   }
   if (live.status !== "connected" || !live.targetUrl) {
     return runtimeJson({ error: "runtime_not_connected", publicUrl: live.publicUrl }, 503);
@@ -324,6 +326,17 @@ async function proxyRuntimeRequest(input: {
       console.warn("[vynodea] runtime_response_blocked", JSON.stringify({ slug: live.slug, runtimeId: live.id, status: upstream.status, reason }));
     }
   });
+}
+
+async function targetAnswers(targetUrl: string | undefined): Promise<boolean> {
+  if (!targetUrl) return false;
+  try {
+    const response = await fetch(new URL(runtimePaths.health, targetUrl), { redirect: "manual", signal: AbortSignal.timeout(5_000) });
+    if (response.body) void response.body.cancel().catch(() => undefined);
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 function isAllowedRuntimePath(pathname: string): boolean {
