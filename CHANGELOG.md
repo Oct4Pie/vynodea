@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Gemini CLI is gone from the dashboard, vynodea.dev and the docs. Antigravity (`agy`) replaces it.
+- A new approval shows a desktop notification on macOS (osascript) and Linux (notify-send). Turn it off in the dashboard Settings or with `VYNODEA_NOTIFICATIONS=off`.
 
 ## Unreleased
 

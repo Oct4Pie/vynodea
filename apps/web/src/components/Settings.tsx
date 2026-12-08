@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import {
   Sun, Server, Cloud, Shield, Monitor, Key,
-  Package, Image, Boxes, HardDrive, Trash2, GitBranch, FileDiff
+  Package, Image, Boxes, HardDrive, Trash2, GitBranch, FileDiff, Bell
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -106,6 +106,7 @@ function Row({ label, value, mono, children }: { label: string; value?: string |
 function GeneralTab({ config, theme, onThemeChange }: { config: RuntimeConfig | null; theme: ThemeChoice; onThemeChange: (theme: ThemeChoice) => void }) {
   const [branchFormat, setBranchFormat] = useState("vynodea/{name}");
   const [diffDisplay, setDiffDisplay] = useState<DiffDisplay>("unified");
+  const [notifications, setNotifications] = useState(true);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -114,6 +115,7 @@ function GeneralTab({ config, theme, onThemeChange }: { config: RuntimeConfig | 
         const g = await apiJson(api.api.config.general.$get());
         if (g.branchFormat) setBranchFormat(g.branchFormat);
         if (g.diffDisplay) setDiffDisplay(g.diffDisplay);
+        setNotifications(g.notifications);
       } catch { /* */ }
     })();
   }, []);
@@ -126,11 +128,19 @@ function GeneralTab({ config, theme, onThemeChange }: { config: RuntimeConfig | 
     finally { setSaving(false); }
   }
 
+  async function saveNotifications(on: boolean) {
+    setNotifications(on);
+    try {
+      await apiJson(api.api.config.general.$post({ json: { notifications: on } }));
+    } catch { setNotifications(!on); }
+  }
+
   return <div className="space-y-6">
     <div><h3 className="text-lg font-semibold">General</h3><p className="text-sm text-muted-foreground">Appearance, runtime, and agent behavior settings.</p></div>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Sun className="h-4 w-4" />Appearance</CardTitle><CardDescription>System follows your operating system setting.</CardDescription></CardHeader><CardContent><div className="flex items-center justify-between gap-3"><label htmlFor="theme" className="text-sm">Theme</label><select id="theme" value={theme} onChange={(e) => onThemeChange(themeFromValue(e.target.value))} className="h-9 rounded-lg border border-input bg-card px-3 text-sm"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></div></CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><GitBranch className="h-4 w-4" />Branch format</CardTitle><CardDescription>Template for workspace branch names. Available variables: &#123;name&#125;, &#123;date&#125;, &#123;time&#125;.</CardDescription></CardHeader><CardContent className="space-y-3"><div className="flex gap-2"><Input value={branchFormat} onChange={e => setBranchFormat(e.target.value)} className="max-w-xs font-mono text-sm" placeholder="vynodea/{name}" /><Button size="sm" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button></div><p className="text-xs text-muted-foreground">Example: <code className="bg-muted px-1 rounded text-xs">vynodea/unit-tests</code></p></CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><FileDiff className="h-4 w-4" />Diff display</CardTitle><CardDescription>How diffs appear in the Git tab.</CardDescription></CardHeader><CardContent className="flex items-center gap-2"><select value={diffDisplay} onChange={e => setDiffDisplay(diffDisplayFromValue(e.target.value))} className="rounded-md border bg-background px-3 py-1.5 text-sm"><option value="unified">Unified</option><option value="split">Split</option></select><Button size="sm" variant="outline" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button></CardContent></Card>
+    <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Bell className="h-4 w-4" />Notifications</CardTitle></CardHeader><CardContent><label className="flex items-center gap-2 text-sm"><input type="checkbox" className="size-4 accent-primary" checked={notifications} onChange={(e) => void saveNotifications(e.target.checked)} />Desktop notifications when an agent waits for approval</label></CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Server className="h-4 w-4" />Runtime</CardTitle><CardDescription>Server bind address and public URL.</CardDescription></CardHeader><CardContent className="space-y-3"><Row label="Data directory" value={config?.dataDir} mono /><Row label="Listen address" value={`${config?.httpHost}:${config?.httpPort}`} mono /><Row label="Public URL" value={config?.publicUrl} mono /><Row label="OAuth"><Badge variant={config?.oauthEnabled ? "success" : "secondary"}>{config?.oauthEnabled ? `Enabled (${config?.oauthMode})` : "Disabled"}</Badge></Row></CardContent></Card>
   </div>;
 }
