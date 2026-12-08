@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   RuntimeError,
-  type ExecInput,
   type ExecResult,
   type Preview,
   type RuntimeOrphanResource,
@@ -12,7 +11,7 @@ import {
   type Workspace,
   type WorkspaceStatus
 } from "@vynodea/shared";
-import type { RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
+import type { ProviderExecInput, RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
 
 type ProviderMap = Partial<Record<RuntimeProviderName, RuntimeProvider>>;
 
@@ -61,7 +60,7 @@ export class RuntimeProviderRouter implements RuntimeProvider, RuntimeProviderRe
     return this.providerFor(workspace).getWorkspaceStatus(workspace);
   }
 
-  exec(input: ExecInput, workspace: Workspace): Promise<ExecResult> {
+  exec(input: ProviderExecInput, workspace: Workspace): Promise<ExecResult> {
     return this.providerFor(workspace).exec(input, workspace);
   }
 
@@ -105,7 +104,7 @@ export class RuntimeProviderRouter implements RuntimeProvider, RuntimeProviderRe
     return resources;
   }
 
-  startProcess(input: ExecInput, workspace: Workspace, processId: string): Promise<RunningProcess> {
+  startProcess(input: ProviderExecInput, workspace: Workspace, processId: string): Promise<RunningProcess> {
     return this.providerFor(workspace).startProcess(input, workspace, processId);
   }
 

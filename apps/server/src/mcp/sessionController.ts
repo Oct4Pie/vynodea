@@ -26,6 +26,7 @@ const objectWorkspaceInputMethods = new Set([
   "cleanupProcesses",
   "clearWorkspaceSetupCache",
   "closePreview",
+  "createCheckpoint",
   "createSnapshot",
   "deleteFile",
   "deleteSecret",
@@ -43,6 +44,7 @@ const objectWorkspaceInputMethods = new Set([
   "gitStashPop",
   "gitStashShow",
   "insertAround",
+  "listCheckpoints",
   "listPreviews",
   "listProcesses",
   "listPullRequestDrafts",
@@ -59,6 +61,7 @@ const objectWorkspaceInputMethods = new Set([
   "refreshGithubWorkspace",
   "replaceLines",
   "restartService",
+  "restoreCheckpoint",
   "restoreSnapshot",
   "runWorkspaceMaintenance",
   "runWorkspaceSetup",
@@ -81,6 +84,7 @@ const objectWorkspaceInputMethods = new Set([
   "taskList",
   "taskUpdate",
   "tree",
+  "updateWorkspaceAccess",
   "updateWorkspaceMaintenance",
   "updateWorkspaceProfile",
   "updateWorkspaceSetup",
@@ -94,6 +98,7 @@ const objectWorkspaceInputMethods = new Set([
 
 const scalarWorkspaceIdMethods = new Set([
   "networkStatus",
+  "workspaceAccess",
   "startWorkspace",
   "status",
   "stopWorkspace"
@@ -127,6 +132,13 @@ export function createSessionRuntimeController(controller: RuntimeController, se
       if (prop === "createWorkspace") {
         return async (input: { name: string; projectName?: string; template?: string }) => {
           const workspace = await controller.createWorkspace(input);
+          session.attachedWorkspaceId = workspace.id;
+          return { ...workspace, attached: true };
+        };
+      }
+      if (prop === "openFolder") {
+        return async (input: WorkspaceScopedInput) => {
+          const workspace = await callControllerMethod<Workspace>(original, "openFolder", input);
           session.attachedWorkspaceId = workspace.id;
           return { ...workspace, attached: true };
         };

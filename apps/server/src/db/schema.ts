@@ -38,6 +38,10 @@ create table if not exists workspaces (
   status text not null,
   network_policy text not null,
   device_access_mode text,
+  approval_mode text,
+  folder_path text,
+  readable_dirs_json text,
+  writable_dirs_json text,
   runtime_image text,
   runtime_env_json text,
   container_name text,
@@ -84,7 +88,8 @@ create table if not exists approvals (
   created_at text not null,
   resolved_at text,
   resolved_by text,
-  used_at text
+  used_at text,
+  rule text
 );
 
 create table if not exists processes (
@@ -203,3 +208,12 @@ create table if not exists oauth_model_indexes (
   primary key (kind, value, model, id)
 );
 `;
+
+// Columns added after the first release. create table if not exists skips them on old databases.
+export const addedColumns: Array<[table: string, column: string, type: string]> = [
+  ["workspaces", "approval_mode", "text"],
+  ["workspaces", "folder_path", "text"],
+  ["workspaces", "readable_dirs_json", "text"],
+  ["workspaces", "writable_dirs_json", "text"],
+  ["approvals", "rule", "text"]
+];

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
 import {
-  type DeviceAccessMode,
+  type PermissionMode,
   type GitHubRepoSource,
   type GitWorkspaceSource,
   type RuntimeProviderName,
@@ -69,7 +69,7 @@ export class RepoSourceManager {
   async refreshGithubWorkspace(input: { workspaceId?: string; authToken?: string; localChanges?: "fail" | "stash" | "discard" | "draft" } = {}): Promise<Workspace & { refreshed: boolean; sourceHeadSha: string; localChangesAction?: string; stashRef?: string; draftId?: string }> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
-    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
     if (!workspaceSource) throw new NotFoundError("This workspace is not linked to a GitHub repo. Link one in the GitHub screen first.");
     const source = state.githubRepoSources.find((item) => item.id === workspaceSource.repoSourceId);
@@ -117,8 +117,8 @@ export class RepoSourceManager {
       await execa("git", ["reset", "--hard", sourceHeadSha], { cwd: workspace.repoPath });
       await execa("git", ["update-ref", "-d", tempRef], { cwd: workspace.repoPath, reject: false });
       await this.controller.git.removeGitRemotesAndTrackingRefs(workspace.repoPath);
-      await ensureRuntimeGitExcludes(workspace.repoPath);
-      await ensurePackageManagerShims(workspace.repoPath);
+      await ensureRuntimeGitExcludes(workspace);
+      await ensurePackageManagerShims(workspace);
       refreshed = true;
     }
     const now = new Date().toISOString();
@@ -191,7 +191,7 @@ export class RepoSourceManager {
     targetBranch?: string;
     authToken?: string;
     runtimeProvider?: RuntimeProviderName;
-    deviceAccessMode?: DeviceAccessMode;
+    permissionMode?: PermissionMode;
   }): Promise<Workspace> {
     const state = await this.controller.store.read();
     const source = this.findGithubSource(state, input.repoSourceId, input.fullName);
@@ -216,7 +216,7 @@ export class RepoSourceManager {
       targetBranch,
       authToken: input.authToken,
       runtimeProvider: input.runtimeProvider ?? "docker",
-      deviceAccessMode: input.deviceAccessMode
+      permissionMode: input.permissionMode
     });
     this.controller.githubWorkspacePreparationLocks.set(lockKey, prepared);
     try {
@@ -235,7 +235,7 @@ export class RepoSourceManager {
     targetBranch: string;
     authToken?: string;
     runtimeProvider: RuntimeProviderName;
-    deviceAccessMode?: DeviceAccessMode;
+    permissionMode?: PermissionMode;
   }): Promise<Workspace> {
     const state = await this.controller.store.read();
     const source = this.findGithubSource(state, input.sourceId);
@@ -282,7 +282,7 @@ export class RepoSourceManager {
       lastUsedAt: now,
       networkPolicy: "dev",
       ...(input.runtimeProvider === "device"
-        ? { deviceAccessMode: input.deviceAccessMode ?? "sandboxed" }
+        ? { permissionMode: input.permissionMode ?? "workspace-write" }
         : { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}` })
     };
 

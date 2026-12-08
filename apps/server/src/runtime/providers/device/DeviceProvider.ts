@@ -7,8 +7,6 @@ import { execa } from "execa";
 import {
   PolicyDeniedError,
   RuntimeError,
-  type DeviceAccessMode,
-  type ExecInput,
   type ExecResult,
   type Preview,
   type RuntimeProviderCapability,
@@ -19,7 +17,9 @@ import {
   type WorkspaceStatus
 } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
-import type { RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
+import type { ProviderExecInput, RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SandboxPolicy, SetupExecInput } from "../../types.js";
+import { permissionMode } from "../../../policy/permissions.js";
+import { bubblewrapArgs, deviceSandboxAvailability, macosSeatbeltProfile } from "./sandbox.js";
 
 const workspaceRuntimeBin = ".runtime/bin";
 
@@ -32,61 +32,45 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
 
   async runtimeCapabilities(): Promise<RuntimeProviderCapability[]> {
     const sandbox = await deviceSandboxAvailability();
+    const sandboxFlag = (detail: string | undefined) => ({ supported: sandbox.available, detail: sandbox.available ? detail : sandbox.reason });
     return [
       {
         provider: "device",
         location: "device",
         label: "On device",
-        description: "Run commands directly on this machine in the workspace repository.",
+        description: "Run commands on this machine, in a folder you open or a new one.",
         available: true,
-        defaultDeviceAccessMode: sandbox.available ? "sandboxed" : "limited",
-        deviceAccessModes: [
+        defaultPermissionMode: sandbox.available ? "workspace-write" : "full-access",
+        permissionModes: [
           {
-            mode: "sandboxed",
-            label: "Sandboxed",
-            description: "Use the strongest platform sandbox available for this OS.",
+            mode: "read-only",
+            label: "Read only",
+            description: "Read and search files. Commands run in the OS sandbox with no write access.",
             available: sandbox.available,
             unavailableReason: sandbox.reason,
-            filesystemIsolation: {
-              supported: sandbox.available,
-              detail: sandbox.available ? sandbox.filesystemDetail : sandbox.reason
-            },
-            networkIsolation: {
-              supported: sandbox.available,
-              detail: sandbox.available ? sandbox.networkDetail : sandbox.reason
-            }
+            filesystemIsolation: sandboxFlag(sandbox.filesystemDetail),
+            networkIsolation: sandboxFlag(sandbox.networkDetail)
           },
           {
-            mode: "limited",
-            label: "Limited",
-            description: "Run on the host with workspace-scoped paths, risk approval, audit logging, and high-risk host commands blocked.",
-            available: true,
-            filesystemIsolation: {
-              supported: false,
-              detail: "No OS filesystem sandbox; workspace file tools remain path-scoped."
-            },
-            networkIsolation: {
-              supported: false,
-              detail: "Network policy is enforced by command policy, not OS packet filtering."
-            }
+            mode: "workspace-write",
+            label: "Workspace write",
+            description: "Edit the folder and extra writable folders. Commands run in the OS sandbox; network is off unless turned on.",
+            available: sandbox.available,
+            unavailableReason: sandbox.reason,
+            filesystemIsolation: sandboxFlag(sandbox.filesystemDetail),
+            networkIsolation: sandboxFlag(sandbox.networkDetail)
           },
           {
-            mode: "full",
+            mode: "full-access",
             label: "Full access",
-            description: "Run on the host without the limited-mode high-risk command block. Existing approval and audit policies still apply.",
+            description: "No OS sandbox. Rules and approvals still apply.",
             available: true,
-            filesystemIsolation: {
-              supported: false,
-              detail: "No OS filesystem sandbox."
-            },
-            networkIsolation: {
-              supported: false,
-              detail: "No OS network sandbox."
-            }
+            filesystemIsolation: { supported: false, detail: "No OS filesystem sandbox." },
+            networkIsolation: { supported: false, detail: "No OS network sandbox." }
           }
         ],
         capabilities: {
-          persistentServices: { supported: true, detail: "Processes run on the host and are tracked by mcp-dock." },
+          persistentServices: { supported: true, detail: "Processes run on the host and are tracked by Vynodea." },
           setupCache: { supported: false, detail: "Setup cache images require a container runtime." },
           sidecars: { supported: false, detail: "Template sidecars require a container runtime." },
           previews: { supported: true, detail: "Host processes can expose localhost ports directly." },
@@ -128,8 +112,7 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
     return workspace.status === "running" ? "running" : "stopped";
   }
 
-  async exec(input: ExecInput, workspace: Workspace): Promise<ExecResult> {
-    this.assertCommandAllowed(workspace, input.cmd);
+  async exec(input: ProviderExecInput, workspace: Workspace): Promise<ExecResult> {
     const command = await this.commandFor(input, workspace);
     const result = await execa(command.file, command.args, {
       cwd: command.cwd,
@@ -172,8 +155,7 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
     return [];
   }
 
-  async startProcess(input: ExecInput, workspace: Workspace): Promise<RunningProcess> {
-    this.assertCommandAllowed(workspace, input.cmd);
+  async startProcess(input: ProviderExecInput, workspace: Workspace): Promise<RunningProcess> {
     const command = await this.commandFor({ ...input, cmd: `exec ${input.cmd}` }, workspace);
     const child = spawn(command.file, command.args, {
       cwd: command.cwd,
@@ -246,32 +228,59 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
   }
 
   private async assertDeviceModeAvailable(workspace: Workspace): Promise<void> {
-    const mode = deviceAccessMode(workspace);
-    if (mode !== "sandboxed") return;
+    if (permissionMode(workspace) === "full-access") return;
     const availability = await deviceSandboxAvailability();
     if (!availability.available) {
       throw new RuntimeError(
-        `Sandboxed on-device mode is not available on this machine. ${availability.reason ?? "Choose limited or full on-device mode, or use the container runtime."}`,
+        `${permissionMode(workspace)} needs an OS sandbox, which this machine lacks. ${availability.reason ?? ""} Use full-access or a Docker workspace.`,
         "RUNTIME_POLICY",
         409
       );
     }
   }
 
-  private assertCommandAllowed(workspace: Workspace, command: string): void {
-    const mode = deviceAccessMode(workspace);
-    const risk = classifyCommandRisk(command);
-    if (mode === "limited" && (risk === "high" || risk === "blocked")) {
-      throw new PolicyDeniedError("On-device limited mode blocks high-risk host commands. Switch this workspace to full access to run this command.");
+  private async commandFor(input: ProviderExecInput, workspace: Workspace): Promise<DeviceCommand> {
+    const cwd = workspaceCwd(workspace, input.cwd);
+    const mode = permissionMode(workspace);
+    const policy = input.sandbox ?? await this.defaultPolicy(workspace);
+    const env = await deviceEnv(input, workspace, policy);
+    if (mode === "full-access") return hostShellCommand(input.cmd, cwd, env);
+    await this.assertDeviceModeAvailable(workspace);
+    if (process.platform === "darwin") {
+      return { file: "/usr/bin/sandbox-exec", args: ["-p", macosSeatbeltProfile(policy), "/bin/sh", ...unixShellArgs(input.cmd)], cwd, env };
     }
+    if (process.platform === "linux") {
+      return { file: "bwrap", args: await bubblewrapArgs(policy, cwd, input.cmd), cwd, env };
+    }
+    throw new RuntimeError("The OS sandbox is not supported on this platform.", "RUNTIME_POLICY", 409);
   }
 
-  private async commandFor(input: ExecInput, workspace: Workspace): Promise<DeviceCommand> {
-    const cwd = workspaceCwd(workspace, input.cwd);
-    const env = await deviceEnv(input, workspace);
-    const mode = deviceAccessMode(workspace);
-    if (mode === "sandboxed") return sandboxedCommand(input.cmd, workspace, cwd, env, this.dataDir);
-    return hostShellCommand(input.cmd, cwd, env);
+  // Used for setup scripts and other calls that come without a policy from the permission manager.
+  private async defaultPolicy(workspace: Workspace): Promise<SandboxPolicy> {
+    const home = path.join(workspace.rootPath, ".runtime", "device-home");
+    const tmp = path.join(workspace.rootPath, ".runtime", "tmp");
+    await fs.mkdir(home, { recursive: true });
+    await fs.mkdir(tmp, { recursive: true });
+    const real = (target: string) => fs.realpath(target).catch(() => target);
+    const folder = await real(workspace.repoPath);
+    const runtime = await Promise.all([home, tmp].map(real));
+    return {
+      folder,
+      readable: [folder],
+      writable: [
+        ...(permissionMode(workspace) === "read-only" ? [] : [workspace.folderPath ? folder : await real(workspace.rootPath)]),
+        ...await Promise.all(["/tmp", os.tmpdir()].map(real))
+      ],
+      runtime,
+      hidden: [this.dataDir, ...[".ssh", ".aws", ".gnupg", ".docker", ".kube", ".config/gh", ".netrc", "Library/Keychains"].map((item) => path.join(os.homedir(), item))],
+      denyEnvFiles: Boolean(workspace.folderPath),
+      allowRead: [],
+      denyRead: [],
+      denyWrite: [],
+      network: workspace.networkPolicy !== "offline",
+      home,
+      tmp
+    };
   }
 }
 
@@ -280,61 +289,6 @@ interface DeviceCommand {
   args: string[];
   cwd: string;
   env: Record<string, string>;
-}
-
-interface DeviceSandboxAvailability {
-  available: boolean;
-  reason?: string;
-  filesystemDetail?: string;
-  networkDetail?: string;
-}
-
-async function deviceSandboxAvailability(): Promise<DeviceSandboxAvailability> {
-  if (process.platform === "darwin") {
-    const available = await fileExecutable("/usr/bin/sandbox-exec");
-    return available
-      ? {
-          available: true,
-          filesystemDetail: "macOS Seatbelt restricts writes to the workspace and runtime temp paths.",
-          networkDetail: "macOS Seatbelt applies outbound network rules per command."
-        }
-      : { available: false, reason: "macOS sandbox-exec was not found." };
-  }
-  if (process.platform === "linux") {
-    const available = await commandAvailable("bwrap");
-    return available
-      ? {
-          available: true,
-          filesystemDetail: "bubblewrap bind-mounts the workspace and read-only system paths.",
-          networkDetail: "bubblewrap can unshare networking for offline workspaces."
-        }
-      : { available: false, reason: "bubblewrap (bwrap) is not installed." };
-  }
-  if (process.platform === "win32") {
-    return { available: false, reason: "Windows on-device sandboxing needs a dedicated helper; limited and full modes are available." };
-  }
-  return { available: false, reason: `Unsupported platform for sandboxed on-device mode: ${process.platform}.` };
-}
-
-async function sandboxedCommand(command: string, workspace: Workspace, cwd: string, env: Record<string, string>, dataDir: string): Promise<DeviceCommand> {
-  if (process.platform === "darwin") {
-    const networkAllowed = workspace.networkPolicy !== "offline";
-    return {
-      file: "/usr/bin/sandbox-exec",
-      args: ["-p", macosSeatbeltProfile(workspace, networkAllowed, dataDir), ...unixShellArgs(command)],
-      cwd,
-      env
-    };
-  }
-  if (process.platform === "linux") {
-    return {
-      file: "bwrap",
-      args: await bubblewrapArgs(command, workspace, cwd),
-      cwd,
-      env
-    };
-  }
-  throw new RuntimeError("Sandboxed on-device mode is not supported on this platform.", "RUNTIME_POLICY", 409);
 }
 
 function hostShellCommand(command: string, cwd: string, env: Record<string, string>): DeviceCommand {
@@ -358,86 +312,26 @@ function unixShellArgs(command: string): string[] {
   return ["-lc", command];
 }
 
-async function bubblewrapArgs(command: string, workspace: Workspace, cwd: string): Promise<string[]> {
-  const args = ["--die-with-parent", "--unshare-all"];
-  if (workspace.networkPolicy !== "offline") args.push("--share-net");
-  const rootBinds = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt"];
-  for (const bindPath of rootBinds) {
-    if (await pathExists(bindPath)) args.push("--ro-bind", bindPath, bindPath);
-  }
-  args.push(
-    "--dev",
-    "/dev",
-    "--proc",
-    "/proc",
-    "--tmpfs",
-    "/tmp",
-    "--bind",
-    workspace.rootPath,
-    workspace.rootPath,
-    "--chdir",
-    cwd,
-    "/bin/sh",
-    "-lc",
-    command
-  );
-  return args;
-}
-
-function macosSeatbeltProfile(workspace: Workspace, networkAllowed: boolean, dataDir: string): string {
-  const home = os.homedir();
-  const hiddenRoots = [dataDir, ...[".ssh", ".aws", ".gnupg", ".docker", ".kube", ".config/gh", ".netrc", "Library/Keychains"].map((item) => path.join(home, item))];
-  const writableRoots = [workspace.rootPath, os.tmpdir()];
-  const readableRoots = [
-    "/",
-    workspace.rootPath,
-    os.tmpdir(),
-    "/usr",
-    "/bin",
-    "/sbin",
-    "/Library",
-    "/System",
-    "/private",
-    "/dev",
-    "/etc",
-    "/opt"
-  ];
-  return [
-    "(version 1)",
-    "(deny default)",
-    `(allow file-read* ${readableRoots.map((item) => `(subpath ${seatbeltString(item)})`).join(" ")})`,
-    "(allow file-read-metadata)",
-    `(allow file-write* ${writableRoots.map((item) => `(subpath ${seatbeltString(item)})`).join(" ")} (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/null\"))`,
-    "(allow process-exec)",
-    "(allow process-fork)",
-    "(allow signal (target self))",
-    "(allow sysctl-read)",
-    "(allow file-ioctl (regex #\"^/dev/tty.*\"))",
-    `(deny file-read* file-write* ${hiddenRoots.map((item) => `(subpath ${seatbeltString(item)})`).join(" ")})`,
-    `(allow file-read* file-write* (subpath ${seatbeltString(workspace.rootPath)}))`,
-    networkAllowed ? "(allow network-outbound)" : "",
-    networkAllowed ? "(allow network-bind network-inbound (local ip \"localhost:*\"))" : ""
-  ].filter(Boolean).join("\n");
-}
-
-function seatbeltString(value: string): string {
-  return JSON.stringify(value);
-}
-
-async function deviceEnv(input: ExecInput, workspace: Workspace): Promise<Record<string, string>> {
-  const home = path.join(workspace.rootPath, ".runtime", "device-home");
+async function deviceEnv(input: ProviderExecInput, workspace: Workspace, policy: SandboxPolicy): Promise<Record<string, string>> {
+  const mode = permissionMode(workspace);
+  const opened = Boolean(workspace.folderPath);
+  const home = opened && mode === "full-access" ? os.homedir() : policy.home;
   await fs.mkdir(home, { recursive: true });
-  const pathValue = [path.join(workspace.repoPath, workspaceRuntimeBin), process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
+  await fs.mkdir(policy.tmp, { recursive: true });
+  const bin = opened ? [] : [path.join(workspace.repoPath, workspaceRuntimeBin)];
+  const gitConfig = path.join(os.homedir(), ".gitconfig");
+  const shareGitConfig = home !== os.homedir() && await fs.access(gitConfig).then(() => true, () => false);
   return {
     ...hostEnvAllowlist(),
     ...input.env,
-    PATH: pathValue,
+    PATH: [...bin, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
     HOME: home,
-    TMPDIR: os.tmpdir(),
-    COREPACK_HOME: path.join(workspace.repoPath, ".corepack"),
+    TMPDIR: policy.tmp,
+    ...(shareGitConfig ? { GIT_CONFIG_GLOBAL: gitConfig } : {}),
+    COREPACK_HOME: opened ? path.join(workspace.rootPath, ".runtime", "corepack") : path.join(workspace.repoPath, ".corepack"),
     COREPACK_ENABLE_DOWNLOAD_PROMPT: "0",
     VYNODEA_RUNTIME_PROVIDER: "device",
-    VYNODEA_DEVICE_ACCESS_MODE: deviceAccessMode(workspace)
+    VYNODEA_PERMISSION_MODE: mode
   };
 }
 
@@ -449,36 +343,6 @@ function workspaceCwd(workspace: Workspace, cwdInput: string | undefined): strin
     throw new PolicyDeniedError("cwd must stay inside the workspace repository.");
   }
   return resolved;
-}
-
-function deviceAccessMode(workspace: Workspace): DeviceAccessMode {
-  return workspace.deviceAccessMode ?? "sandboxed";
-}
-
-async function commandAvailable(command: string): Promise<boolean> {
-  const checker = process.platform === "win32"
-    ? execa("where.exe", [command], { reject: false })
-    : execa("command", ["-v", command], { shell: true, reject: false });
-  const result = await checker;
-  return result.exitCode === 0;
-}
-
-async function fileExecutable(filePath: string): Promise<boolean> {
-  try {
-    await fs.access(filePath, fs.constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function pathExists(filePath: string): Promise<boolean> {
-  try {
-    await fs.access(filePath);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {

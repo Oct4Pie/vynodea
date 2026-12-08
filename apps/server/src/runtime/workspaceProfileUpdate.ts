@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { deviceAccessModeSchema, runtimeProviderNameSchema, workspaceNetworkPolicySchema, workspaceProfileUpdateInputSchema } from "@vynodea/shared";
+import { approvalModeSchema, permissionModeSchema, runtimeProviderNameSchema, workspaceNetworkPolicySchema, workspaceProfileUpdateInputSchema } from "@vynodea/shared";
 import type { Workspace } from "@vynodea/shared";
 import type { z } from "zod";
 
@@ -22,9 +22,13 @@ export function buildWorkspaceProfileUpdateInput(input: unknown): WorkspaceProfi
   if (typeof runtimeProvider === "string") {
     cleaned.runtimeProvider = runtimeProviderNameSchema.parse(runtimeProvider);
   }
-  const deviceAccessMode = field(input, "deviceAccessMode");
-  if (typeof deviceAccessMode === "string") {
-    cleaned.deviceAccessMode = deviceAccessModeSchema.parse(deviceAccessMode);
+  const permissionMode = field(input, "permissionMode");
+  if (typeof permissionMode === "string") {
+    cleaned.permissionMode = permissionModeSchema.parse(permissionMode);
+  }
+  const approvalMode = field(input, "approvalMode");
+  if (typeof approvalMode === "string") {
+    cleaned.approvalMode = approvalModeSchema.parse(approvalMode);
   }
   const runtimeImage = field(input, "runtimeImage");
   if (typeof runtimeImage === "string") cleaned.runtimeImage = runtimeImage;
@@ -59,7 +63,8 @@ export function hasWorkspaceProfileUpdateFields(input: WorkspaceProfileUpdateInp
   return (
     input.runtimeImage !== undefined ||
     input.runtimeProvider !== undefined ||
-    input.deviceAccessMode !== undefined ||
+    input.permissionMode !== undefined ||
+    input.approvalMode !== undefined ||
     input.runtimeEnv !== undefined ||
     input.networkPolicy !== undefined ||
     input.setupPackagePresets !== undefined ||

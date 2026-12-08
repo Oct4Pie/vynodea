@@ -14,13 +14,15 @@ export type AuditResult = z.infer<typeof auditResultSchema>;
 
 export const workspaceNetworkPolicySchema = z.enum(["offline", "deps", "dev", "open"]);
 export const runtimeProviderNameSchema = z.enum(["docker", "podman", "containerd", "device"]);
-export const deviceAccessModeSchema = z.enum(["sandboxed", "limited", "full"]);
+export const permissionModeSchema = z.enum(["read-only", "workspace-write", "full-access"]);
+export const approvalModeSchema = z.enum(["ask-risky", "ask-writes", "rules-only"]);
 
 export const workspaceProfileUpdateInputSchema = z.object({
   workspaceId: z.string().optional(),
   approvalId: z.string().optional(),
   runtimeProvider: runtimeProviderNameSchema.optional(),
-  deviceAccessMode: deviceAccessModeSchema.optional(),
+  permissionMode: permissionModeSchema.optional(),
+  approvalMode: approvalModeSchema.optional(),
   runtimeImage: z.string().optional(),
   runtimeEnv: z.record(z.string(), z.string()).optional(),
   networkPolicy: workspaceNetworkPolicySchema.optional(),

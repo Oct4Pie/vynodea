@@ -219,7 +219,7 @@ export function withWorkspaceRuntimeState(workspace: Workspace): Workspace {
 export function runtimeProfileFingerprint(workspace: Workspace): string {
   return sha256Stable({
     runtimeProvider: workspace.runtimeProvider,
-    deviceAccessMode: workspace.deviceAccessMode ?? "",
+    permissionMode: workspace.permissionMode ?? "",
     runtimeImage: workspace.runtimeImage ?? "",
     runtimeEnv: sortRecord(workspace.runtimeEnv ?? {})
   });
@@ -259,7 +259,17 @@ function sortRecord(input: Record<string, string>): Record<string, string> {
 
 export const RUNTIME_ARTIFACT_PATHS = [".runtime", ".vynodea", ".npm-cache", ".pnpm-home", ".yarn-cache", ".pip-cache", ".uv-cache", ".cargo-home", ".go-cache"];
 
-export async function ensureRuntimeGitExcludes(repoPath: string): Promise<void> {
+// Opened folders belong to the user, so Vynodea never adds shims or git excludes to them.
+type RepoTarget = string | Pick<Workspace, "repoPath" | "folderPath">;
+
+function managedRepoPath(target: RepoTarget): string | undefined {
+  if (typeof target === "string") return target;
+  return target.folderPath ? undefined : target.repoPath;
+}
+
+export async function ensureRuntimeGitExcludes(target: RepoTarget): Promise<void> {
+  const repoPath = managedRepoPath(target);
+  if (!repoPath) return;
   const gitDir = path.join(repoPath, ".git");
   const gitDirExists = await fs.stat(gitDir).then((stat) => stat.isDirectory()).catch(() => false);
   if (!gitDirExists) return;
@@ -282,7 +292,9 @@ function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
-export async function ensurePackageManagerShims(repoPath: string): Promise<void> {
+export async function ensurePackageManagerShims(target: RepoTarget): Promise<void> {
+  const repoPath = managedRepoPath(target);
+  if (!repoPath) return;
   const binDir = path.join(repoPath, ".runtime", "bin");
   await fs.mkdir(binDir, { recursive: true });
   await writePnpmShim(path.join(binDir, "pnpm"));

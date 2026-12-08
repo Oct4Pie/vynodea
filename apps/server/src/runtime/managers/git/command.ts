@@ -33,7 +33,7 @@ export class GitCommandManager {
   async gitStatusForWorkspace(workspaceId: string): Promise<string> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, workspaceId);
-    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
     const result = await execa("git", ["status", "--short"], { cwd: workspace.repoPath, reject: false });
     return result.stdout;
   }
@@ -53,6 +53,7 @@ export class GitCommandManager {
   async gitCommitForWorkspace(workspaceId: string, message: string, paths?: string[], includeUntracked?: boolean, forceRuntimeArtifacts?: boolean): Promise<string> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, workspaceId);
+    await this.controller.checkpoints.beforeWrite(workspace);
     await this.stageForCommit(workspace, { paths, includeUntracked, forceRuntimeArtifacts });
     const result = await execa("git", ["commit", "-m", message], { cwd: workspace.repoPath, env: gitIdentityEnv() });
     return result.stdout;
@@ -66,7 +67,7 @@ export class GitCommandManager {
 
   async gitStatus(input: { workspaceId?: string } = {}): Promise<string> {
     const workspace = await this.workspace(input.workspaceId);
-    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
     const result = await execa("git", ["status", "--short"], { cwd: workspace.repoPath, reject: false });
     return result.stdout;
   }
@@ -88,6 +89,7 @@ export class GitCommandManager {
   async gitCheckout(input: { branch: string; create?: boolean; workspaceId?: string }): Promise<string> {
     assertSafeGitRef(input.branch);
     const workspace = await this.workspace(input.workspaceId);
+    await this.controller.checkpoints.beforeWrite(workspace);
     const args = input.create ? ["checkout", "-b", input.branch] : ["checkout", input.branch];
     const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
     if (result.exitCode !== 0) throw gitFailure("git checkout", result.stderr || result.stdout);
@@ -97,6 +99,7 @@ export class GitCommandManager {
   async gitCommit(input: { message: string; paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean; workspaceId?: string }): Promise<string> {
     const workspace = await this.workspace(input.workspaceId);
     if (!input.message.trim()) throw new PolicyDeniedError("Please enter a commit message.");
+    await this.controller.checkpoints.beforeWrite(workspace);
     const preflight = await this.stageForCommit(workspace, input);
     const result = await execa("git", ["commit", "-m", input.message], {
       cwd: workspace.repoPath,
@@ -108,7 +111,7 @@ export class GitCommandManager {
   }
 
   async stageForCommit(workspace: Workspace, input: { paths?: string[]; includeUntracked?: boolean; forceRuntimeArtifacts?: boolean }): Promise<{ staged: string[]; skipped: string[] }> {
-    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
     await execa("git", ["reset", "--quiet"], { cwd: workspace.repoPath, reject: false });
     const skipped = await this.runtimeArtifactPaths(workspace.repoPath);
     if (input.paths?.length) {
@@ -138,6 +141,7 @@ export class GitCommandManager {
   async gitStash(input: { message?: string; includeUntracked?: boolean; workspaceId?: string } = {}): Promise<{ ref: string; message: string; stdout: string }> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
+    await this.controller.checkpoints.beforeWrite(workspace);
     const message = input.message?.trim() || `vynodea stash ${new Date().toISOString()}`;
     const args = ["stash", "push", ...(input.includeUntracked ? ["-u"] : []), "-m", message];
     const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });
@@ -169,6 +173,7 @@ export class GitCommandManager {
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     await this.controller.approval.gate({ approvalId: input.approvalId, action: "git.stash_pop", risk: "high", workspaceId: workspace.id, request: { ref } });
+    await this.controller.checkpoints.beforeWrite(workspace);
     const result = await execa("git", ["stash", "pop", ref], { cwd: workspace.repoPath, reject: false });
     if (result.exitCode !== 0) throw gitFailure("git stash pop", result.stderr || result.stdout);
     return result.stdout || result.stderr;
@@ -180,6 +185,7 @@ export class GitCommandManager {
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
     await this.controller.approval.gate({ approvalId: input.approvalId, action: "git.stash_drop", risk: "high", workspaceId: workspace.id, request: { ref } });
+    await this.controller.checkpoints.beforeWrite(workspace);
     const result = await execa("git", ["stash", "drop", ref], { cwd: workspace.repoPath, reject: false });
     if (result.exitCode !== 0) throw gitFailure("git stash drop", result.stderr || result.stdout);
     return result.stdout || result.stderr;
@@ -218,6 +224,7 @@ export class GitCommandManager {
       workspaceId: workspace.id,
       request: { path: input.path, staged: input.staged ?? false }
     });
+    await this.controller.checkpoints.beforeWrite(workspace);
     const before = await this.gitDiff(workspace);
     const args = input.staged ? ["restore", "--staged", "--", input.path] : ["restore", "--", input.path];
     const result = await execa("git", args, { cwd: workspace.repoPath, reject: false });

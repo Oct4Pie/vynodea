@@ -40,7 +40,7 @@ export class PrDraftManager {
   }): Promise<PullRequestDraft & { diff: string; warnings: string[]; lifecycleStatus: "local_draft" | "published"; includedPaths?: string[]; excludedPaths: string[]; headSha: string }> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
-    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
     const repoSource = workspaceSource ? state.githubRepoSources.find((source) => source.id === workspaceSource.repoSourceId) : undefined;
     const title = input.title.trim();
@@ -108,7 +108,7 @@ export class PrDraftManager {
     if (!draft) throw new NotFoundError(`PR draft not found: ${input.draftId}`);
     const diff = await fs.readFile(draft.diffPath, "utf8").catch(() => "");
     const workspace = state.workspaces.find((item) => item.id === draft.workspaceId);
-    if (workspace) await ensureRuntimeGitExcludes(workspace.repoPath);
+    if (workspace) await ensureRuntimeGitExcludes(workspace);
     const excludedPaths = workspace ? await this.controller.git.runtimeArtifactStatusPaths(workspace.repoPath) : [];
     const headSha =
       draft.publishedHeadSha ??
@@ -136,7 +136,7 @@ export class PrDraftManager {
     if (!draft) throw new NotFoundError(`PR draft not found: ${input.draftId}`);
     if (draft.status === "published") throw new PolicyDeniedError("Published PR drafts cannot be updated from the workspace. Create a new draft for follow-up changes.");
     const workspace = this.findWorkspace(state, draft.workspaceId);
-    await ensureRuntimeGitExcludes(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
     if (input.title !== undefined) {
       const title = input.title.trim();
       if (!title) throw new PolicyDeniedError("PR draft title cannot be empty.");
@@ -197,6 +197,7 @@ export class PrDraftManager {
       };
     }
     const workspace = this.findWorkspace(state, draft.workspaceId);
+    if (workspace.folderPath) throw new PolicyDeniedError("Vynodea never pushes from an opened folder. Push it yourself.");
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === workspace.id);
     if (!workspaceSource) throw new PolicyDeniedError("Only workspaces linked to a GitHub repo can publish PR drafts.");
     const repoSource = state.githubRepoSources.find((source) => source.id === workspaceSource.repoSourceId);

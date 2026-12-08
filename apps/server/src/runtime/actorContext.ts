@@ -2,8 +2,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export type Actor =
-  | { kind: "agent"; clientId?: string; sessionId?: string }
-  | { kind: "operator" };
+  | { kind: "agent"; clientId?: string; sessionId?: string; matchedRule?: string }
+  | { kind: "operator"; matchedRule?: string };
 
 const storage = new AsyncLocalStorage<Actor>();
 
@@ -18,4 +18,10 @@ export function runAsOperator<T>(fn: () => T): T {
 
 export function runAsAgent<T>(actor: { clientId?: string; sessionId?: string }, fn: () => T): T {
   return storage.run({ kind: "agent", ...actor }, fn);
+}
+
+// The audit log records the last permission rule that decided the current call.
+export function noteMatchedRule(rule: string): void {
+  const actor = storage.getStore();
+  if (actor) actor.matchedRule = rule;
 }

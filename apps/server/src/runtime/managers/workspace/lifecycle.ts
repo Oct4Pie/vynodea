@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
 import {
-  type DeviceAccessMode,
+  type PermissionMode,
   NotFoundError,
   PolicyDeniedError,
   type RuntimeProviderName,
@@ -21,6 +21,7 @@ import {
   runtimeProfileFingerprint,
 } from "../../helpers/sharedHelpers.js";
 import { parseTemplateMetadata, writeWorkspaceTemplateMetadata, type TemplateMetadata } from "../../templateMetadata.js";
+import { isInside } from "../../../policy/permissions.js";
 
 export class WorkspaceLifecycleManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -45,14 +46,14 @@ export class WorkspaceLifecycleManager {
     };
   }
 
-  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; deviceAccessMode?: DeviceAccessMode; approvalId?: string }): Promise<Workspace> {
+  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; permissionMode?: PermissionMode; approvalId?: string }): Promise<Workspace> {
     if (input.runtimeProvider === "device") {
-      const accessMode = input.deviceAccessMode ?? "sandboxed";
+      const accessMode = input.permissionMode ?? "workspace-write";
       await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.create",
-        risk: accessMode === "full" ? "high" : "medium",
-        request: { name: input.name, projectName: input.projectName ?? null, runtimeProvider: "device", deviceAccessMode: accessMode },
+        risk: accessMode === "full-access" ? "high" : "medium",
+        request: { name: input.name, projectName: input.projectName ?? null, runtimeProvider: "device", permissionMode: accessMode },
         reason: `Create on-device workspace ${input.name} (${accessMode})`
       });
     }
@@ -68,7 +69,7 @@ export class WorkspaceLifecycleManager {
       projectName,
       template: input.template?.trim(),
       runtimeProvider: input.runtimeProvider ?? "docker",
-      deviceAccessMode: input.deviceAccessMode,
+      permissionMode: input.permissionMode,
       workspaceSlug,
       projectSlug
     });
@@ -87,7 +88,7 @@ export class WorkspaceLifecycleManager {
     projectName: string;
     template?: string;
     runtimeProvider: RuntimeProviderName;
-    deviceAccessMode?: DeviceAccessMode;
+    permissionMode?: PermissionMode;
     workspaceSlug: string;
     projectSlug: string;
   }): Promise<Workspace> {
@@ -132,7 +133,7 @@ export class WorkspaceLifecycleManager {
       lastUsedAt: now,
       networkPolicy: "dev",
       ...(input.runtimeProvider === "device"
-        ? { deviceAccessMode: input.deviceAccessMode ?? "sandboxed" }
+        ? { permissionMode: input.permissionMode ?? "workspace-write" }
         : { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}` })
     };
 
@@ -231,8 +232,8 @@ export class WorkspaceLifecycleManager {
   async startWorkspace(workspaceId?: string): Promise<Workspace> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, workspaceId);
-    await ensureRuntimeGitExcludes(workspace.repoPath);
-    await ensurePackageManagerShims(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
+    await ensurePackageManagerShims(workspace);
     try {
       await this.controller.provider.startWorkspace(workspace);
     } catch (error) {
@@ -288,7 +289,7 @@ export class WorkspaceLifecycleManager {
       workspace.status = providerStatus;
       await this.controller.store.write(state);
     }
-    return attachWorkspaceSource(workspace, state);
+    return { ...attachWorkspaceSource(workspace, state), access: await this.controller.permissions.access(workspace) };
   }
 
   async deleteWorkspace(input: {
@@ -303,12 +304,20 @@ export class WorkspaceLifecycleManager {
       risk: "high",
       workspaceId: workspace.id,
       request: {},
-      reason: `Delete workspace ${workspace.name}`
+      reason: workspace.folderPath ? `Remove ${workspace.name} from Vynodea (the folder stays)` : `Delete workspace ${workspace.name}`
     });
 
     await this.controller.process.reconcileProcessRecords(state, workspace.id);
     await this.controller.process.cleanupProcesses({ workspaceId: workspace.id });
     await this.controller.provider.destroyWorkspace(workspace);
+    if (workspace.folderPath) {
+      // rootPath only holds Vynodea's logs and checkpoints; the user's folder is never removed.
+      if (isInside(workspace.folderPath, workspace.rootPath) || !isInside(workspace.rootPath, this.controller.config.workspaceRoot)) {
+        throw new PolicyDeniedError("Refusing to delete: the workspace data folder overlaps the opened folder.");
+      }
+      await this.controller.checkpoints.removeAll(workspace);
+      await this.controller.permissions.removeWorkspaceRules(workspace.id);
+    }
     await fs.rm(workspace.rootPath, { recursive: true, force: true }).catch(() => undefined);
     await this.controller.secrets.deleteWorkspace(workspace.id);
 
@@ -350,8 +359,8 @@ export class WorkspaceLifecycleManager {
   async recreateWorkspace(input: { workspaceId?: string } = {}): Promise<Workspace> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
-    await ensureRuntimeGitExcludes(workspace.repoPath);
-    await ensurePackageManagerShims(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
+    await ensurePackageManagerShims(workspace);
     try {
       await this.controller.provider.recreateWorkspace(workspace);
     } catch (error) {

@@ -69,12 +69,12 @@ const createWorkspaceSchema = z.object({
   projectName: z.string().optional(),
   template: z.string().optional(),
   runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-  deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional()
+  permissionMode: z.enum(["read-only", "workspace-write", "full-access"]).optional()
 });
 
 const updateProfileSchema = z.object({
   runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-  deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
+  permissionMode: z.enum(["read-only", "workspace-write", "full-access"]).optional(),
   runtimeImage: z.string().optional(),
   networkPolicy: z.enum(["dev", "open", "deps", "offline"]).optional(),
   runtimeEnv: z.record(z.string(), z.string()).optional(),
@@ -146,7 +146,7 @@ const githubWorkspaceSchema = z.object({
   workspaceName: z.string().optional(),
   branch: z.string().optional(),
   runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-  deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional()
+  permissionMode: z.enum(["read-only", "workspace-write", "full-access"]).optional()
 });
 const workspaceSetupSchema = z.object({ script: z.string().optional(), enabled: z.boolean().optional(), cacheEnabled: z.boolean().optional() });
 const workspaceMaintenanceSchema = z.object({ script: z.string().optional(), enabled: z.boolean().optional(), failurePolicy: z.enum(["continue", "fail"]).optional() });
@@ -670,7 +670,7 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
       workspaceName: typeof body.workspaceName === "string" ? body.workspaceName : undefined,
       authToken,
       runtimeProvider: body.runtimeProvider,
-      deviceAccessMode: body.deviceAccessMode
+      permissionMode: body.permissionMode
     }));
   })
     .post("/github/workspaces/:id/refresh", zValidator("json", refreshGithubSchema), async (c) => {

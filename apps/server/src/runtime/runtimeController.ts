@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   type Approval,
-  type DeviceAccessMode,
+  type ApprovalMode,
+  type PermissionMode,
+  type PermissionRule,
+  type RuleEffect,
+  type RuleTool,
+  type WorkspaceAccess,
+  type WorkspaceCheckpoint,
   type GitHubRepoSource,
   type JsonObject,
   type ManagedProcess,
@@ -40,6 +46,9 @@ import { ApprovalManager } from "./managers/approvalManager.js";
 import { ServiceManager } from "./managers/serviceManager.js";
 import { BrowserManager } from "./managers/browserManager.js";
 import { TaskManager } from "./managers/taskManager.js";
+import { PermissionManager } from "./managers/permissionManager.js";
+import { CheckpointManager } from "./managers/checkpointManager.js";
+import type { AccessUpdate, OpenFolderInput } from "./managers/workspace/folder.js";
 import type { TemplateMetadata } from "./templateMetadata.js";
 import type { WorkspaceLog, WorkspaceLogInput } from "./managers/workspace/profile.js";
 import type { ClippedText } from "./helpers/text.js";
@@ -62,6 +71,8 @@ export class RuntimeController {
   public readonly service: ServiceManager;
   public readonly browserManager: BrowserManager;
   public readonly taskManager: TaskManager;
+  public readonly permissions: PermissionManager;
+  public readonly checkpoints: CheckpointManager;
 
   constructor(
     public readonly config: RuntimeConfig,
@@ -81,6 +92,56 @@ export class RuntimeController {
     this.service = new ServiceManager(this);
     this.browserManager = new BrowserManager(this);
     this.taskManager = new TaskManager(this);
+    this.permissions = new PermissionManager(this);
+    this.checkpoints = new CheckpointManager(this);
+  }
+
+  async openFolder(input: OpenFolderInput): Promise<Workspace & { reused?: boolean }> {
+    return this.workspace.folder.openFolder(input);
+  }
+
+  async updateWorkspaceAccess(input: AccessUpdate): Promise<Workspace> {
+    return this.workspace.folder.updateAccess(input);
+  }
+
+  async workspaceAccess(workspaceId?: string): Promise<WorkspaceAccess> {
+    return this.workspace.folder.access(workspaceId);
+  }
+
+  async listCheckpoints(input: { workspaceId?: string } = {}): Promise<WorkspaceCheckpoint[]> {
+    return this.workspace.folder.checkpoints(input);
+  }
+
+  async createCheckpoint(input: { workspaceId?: string } = {}): Promise<WorkspaceCheckpoint> {
+    return this.workspace.folder.createCheckpoint(input);
+  }
+
+  async restoreCheckpoint(input: { workspaceId?: string; checkpointId: string; approvalId?: string }): Promise<{ checkpoint: WorkspaceCheckpoint; restoredFiles: string[]; removedFiles: string[]; before?: string; note?: string }> {
+    return this.workspace.folder.restoreCheckpoint(input);
+  }
+
+  async allowedRoots(): Promise<string[]> {
+    return this.permissions.allowedRoots();
+  }
+
+  async addAllowedRoot(dir: string): Promise<string[]> {
+    return this.permissions.addAllowedRoot(dir);
+  }
+
+  async removeAllowedRoot(dir: string): Promise<string[]> {
+    return this.permissions.removeAllowedRoot(dir);
+  }
+
+  async listRules(): Promise<PermissionRule[]> {
+    return this.permissions.listRules();
+  }
+
+  async addRule(input: { effect: RuleEffect; tool: RuleTool; pattern: string; workspaceId?: string }): Promise<PermissionRule> {
+    return this.permissions.addRule(input);
+  }
+
+  async removeRule(ruleId: string): Promise<PermissionRule> {
+    return this.permissions.removeRule(ruleId);
   }
 
   async listWorkspaces(): Promise<Workspace[]> {
@@ -98,7 +159,7 @@ export class RuntimeController {
     return [];
   }
 
-  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; deviceAccessMode?: DeviceAccessMode; approvalId?: string }): Promise<Workspace> {
+  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; permissionMode?: PermissionMode; approvalMode?: ApprovalMode; approvalId?: string }): Promise<Workspace> {
     return this.workspace.createWorkspace(input);
   }
 
@@ -137,7 +198,8 @@ export class RuntimeController {
   async updateWorkspaceProfile(input: {
     workspaceId?: string;
     runtimeProvider?: RuntimeProviderName;
-    deviceAccessMode?: DeviceAccessMode;
+    permissionMode?: PermissionMode;
+    approvalMode?: ApprovalMode;
     runtimeImage?: string;
     runtimeEnv?: Record<string, string>;
     networkPolicy?: Workspace["networkPolicy"];
@@ -479,7 +541,7 @@ export class RuntimeController {
     return this.approval.approvalStatus(approvalId);
   }
 
-  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; password: string }): Promise<Approval> {
+  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; password: string; allowRoot?: boolean }): Promise<Approval> {
     return this.approval.respondApproval(input);
   }
 
@@ -520,7 +582,8 @@ export class RuntimeController {
     projectName?: string;
     authToken?: string;
     runtimeProvider?: RuntimeProviderName;
-    deviceAccessMode?: DeviceAccessMode;
+    permissionMode?: PermissionMode;
+    approvalMode?: ApprovalMode;
   }): Promise<Workspace> {
     return this.git.prepareGithubWorkspace(input);
   }

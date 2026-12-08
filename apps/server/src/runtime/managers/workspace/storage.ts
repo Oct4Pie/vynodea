@@ -43,6 +43,7 @@ export class WorkspaceStorageManager {
   async createSnapshot(input: { workspaceId?: string; label?: string } = {}): Promise<WorkspaceSnapshot> {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
+    assertNotFolder(workspace);
     const snapshotId = id("snap");
     const now = new Date().toISOString();
     const snapshotDir = snapshotDirectory(workspace, snapshotId);
@@ -74,6 +75,7 @@ export class WorkspaceStorageManager {
   }): Promise<{ workspace: Workspace; snapshot: WorkspaceSnapshot }> {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
+    assertNotFolder(workspace);
     const snapshots = await listWorkspaceSnapshots(workspace);
     const snapshot = input.snapshotId
       ? snapshots.find((item) => item.id === input.snapshotId)
@@ -133,8 +135,8 @@ export class WorkspaceStorageManager {
     }
     await this.controller.store.write(state);
 
-    await ensureRuntimeGitExcludes(workspace.repoPath);
-    await ensurePackageManagerShims(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
+    await ensurePackageManagerShims(workspace);
 
     await this.controller.service.syncPreviewMappings(state, workspace, { closeUnmapped: true });
     this.controller.logger.info("Workspace restored to snapshot", { workspaceId: workspace.id, snapshotId: snapshot.id });
@@ -143,6 +145,7 @@ export class WorkspaceStorageManager {
   }
 
   async assertWorkspaceQuota(workspace: Workspace): Promise<void> {
+    if (workspace.folderPath) return;
     const storage = await measureWorkspaceStorage(workspace, this.controller.config.workspaceQuotaBytes);
     if (storage.repoBytes > storage.quotaBytes) {
       throw new PolicyDeniedError(
@@ -166,5 +169,12 @@ function markWorkspaceProcessesStopped(state: RuntimeState, workspaceId: string)
     if (processRecord.workspaceId !== workspaceId || processRecord.status !== "running") continue;
     processRecord.status = "stopped";
     processRecord.endedAt = now;
+  }
+}
+
+// Snapshots copy and replace the whole repo, which is wrong for a folder the user owns.
+function assertNotFolder(workspace: Workspace): void {
+  if (workspace.folderPath) {
+    throw new PolicyDeniedError("Opened folders use checkpoints, not snapshots. List them with workspace checkpoints.");
   }
 }

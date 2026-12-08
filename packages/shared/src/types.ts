@@ -4,7 +4,44 @@ import type { AuditResult } from "./schemas.js";
 
 export type RuntimeProviderName = "docker" | "podman" | "containerd" | "device";
 
-export type DeviceAccessMode = "sandboxed" | "limited" | "full";
+export type PermissionMode = "read-only" | "workspace-write" | "full-access";
+
+export type ApprovalMode = "ask-risky" | "ask-writes" | "rules-only";
+
+export type RuleEffect = "allow" | "ask" | "deny";
+
+export type RuleTool = "exec" | "read" | "write";
+
+export interface PermissionRule {
+  id: string;
+  effect: RuleEffect;
+  tool: RuleTool;
+  pattern: string;
+  workspaceId?: string;
+}
+
+export interface WorkspaceCheckpoint {
+  id: string;
+  workspaceId: string;
+  kind: "git" | "files";
+  createdAt: string;
+  sessionId?: string;
+  ref?: string;
+  commit?: string;
+  files?: string[];
+}
+
+export interface WorkspaceAccess {
+  folder: string;
+  opened: boolean;
+  mode: PermissionMode;
+  approvals: ApprovalMode;
+  network: boolean;
+  sandbox: { available: boolean; enforced: boolean; detail: string };
+  readableRoots: string[];
+  writableRoots: string[];
+  allowedRoots: string[];
+}
 
 export type RuntimeLocation = "container" | "device";
 
@@ -69,8 +106,8 @@ export interface RuntimeCapabilityFlag {
   detail?: string;
 }
 
-export interface DeviceAccessModeCapability {
-  mode: DeviceAccessMode;
+export interface PermissionModeCapability {
+  mode: PermissionMode;
   label: string;
   description: string;
   available: boolean;
@@ -86,8 +123,8 @@ export interface RuntimeProviderCapability {
   description: string;
   available: boolean;
   unavailableReason?: string;
-  defaultDeviceAccessMode?: DeviceAccessMode;
-  deviceAccessModes?: DeviceAccessModeCapability[];
+  defaultPermissionMode?: PermissionMode;
+  permissionModes?: PermissionModeCapability[];
   capabilities: {
     persistentServices: RuntimeCapabilityFlag;
     setupCache: RuntimeCapabilityFlag;
@@ -136,7 +173,12 @@ export interface Workspace {
   createdAt: string;
   lastUsedAt: string;
   networkPolicy: NetworkPolicy;
-  deviceAccessMode?: DeviceAccessMode;
+  permissionMode?: PermissionMode;
+  approvalMode?: ApprovalMode;
+  folderPath?: string;
+  readableDirs?: string[];
+  writableDirs?: string[];
+  access?: WorkspaceAccess;
   runtimeImage?: string;
   runtimeEnv?: Record<string, string>;
   containerName?: string;
@@ -214,6 +256,7 @@ export interface Approval {
   resolvedAt?: string;
   resolvedBy?: "operator" | "agent";
   usedAt?: string;
+  rule?: string;
 }
 
 export interface ManagedProcess {
@@ -379,4 +422,5 @@ export interface AuditLogEntry {
   result: AuditResult;
   error?: string;
   approvalId?: string;
+  rule?: string;
 }

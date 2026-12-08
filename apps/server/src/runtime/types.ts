@@ -2,7 +2,25 @@
 import type { ChildProcess } from "node:child_process";
 import type { ExecInput, ExecResult, Preview, RuntimeOrphanResource, RuntimeProviderCapability, Service, SetupCacheEntry, Workspace, WorkspaceStatus } from "@vynodea/shared";
 
-export type SetupExecInput = ExecInput & {
+// What an on-device sandbox may touch. Paths are real paths; deny and allow lists are regexes.
+export interface SandboxPolicy {
+  folder: string;
+  readable: string[];
+  writable: string[];
+  runtime: string[];
+  hidden: string[];
+  denyEnvFiles: boolean;
+  allowRead: string[];
+  denyRead: string[];
+  denyWrite: string[];
+  network: boolean;
+  home: string;
+  tmp: string;
+}
+
+export type ProviderExecInput = ExecInput & { sandbox?: SandboxPolicy };
+
+export type SetupExecInput = ProviderExecInput & {
   packageInstallCmd?: string;
   userSetupCmd?: string;
 };
@@ -19,14 +37,14 @@ export interface RuntimeProvider {
   recreateWorkspace(workspace: Workspace): Promise<void>;
   stopWorkspace(workspace: Workspace): Promise<void>;
   getWorkspaceStatus(workspace: Workspace): Promise<WorkspaceStatus>;
-  exec(input: ExecInput, workspace: Workspace): Promise<ExecResult>;
+  exec(input: ProviderExecInput, workspace: Workspace): Promise<ExecResult>;
   setupExec(input: SetupExecInput, workspace: Workspace): Promise<ExecResult>;
   clearSetupCache(workspace: Workspace): Promise<void>;
   listSetupCaches(workspaces: Workspace[]): Promise<SetupCacheEntry[]>;
   pruneSetupCaches(input: { workspaces: Workspace[]; mode: "stale" | "all" }): Promise<SetupCacheEntry[]>;
   listOrphanResources(workspaces: Workspace[]): Promise<RuntimeOrphanResource[]>;
   pruneOrphanResources(workspaces: Workspace[]): Promise<RuntimeOrphanResource[]>;
-  startProcess(input: ExecInput, workspace: Workspace, processId: string): Promise<RunningProcess>;
+  startProcess(input: ProviderExecInput, workspace: Workspace, processId: string): Promise<RunningProcess>;
   listServices(workspace: Workspace): Promise<Service[]>;
   startService(input: { workspace: Workspace; service: string }): Promise<void>;
   stopService(input: { workspace: Workspace; service: string }): Promise<void>;

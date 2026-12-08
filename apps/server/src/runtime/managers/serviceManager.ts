@@ -81,8 +81,8 @@ export class ServiceManager {
     const workspace = this.findWorkspace(state, input.workspaceId);
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     if ((input.service ?? "dev") === "dev") {
-      await ensureRuntimeGitExcludes(workspace.repoPath);
-      await ensurePackageManagerShims(workspace.repoPath);
+      await ensureRuntimeGitExcludes(workspace);
+      await ensurePackageManagerShims(workspace);
     }
     await this.controller.provider.startService({ workspace, service: input.service ?? "dev" });
     if ((input.service ?? "dev") === "dev") {
@@ -115,8 +115,8 @@ export class ServiceManager {
     const workspace = this.findWorkspace(state, input.workspaceId);
     assertServiceAllowedByNetworkPolicy(workspace.networkPolicy, input.service ?? "dev");
     if ((input.service ?? "dev") === "dev") {
-      await ensureRuntimeGitExcludes(workspace.repoPath);
-      await ensurePackageManagerShims(workspace.repoPath);
+      await ensureRuntimeGitExcludes(workspace);
+      await ensurePackageManagerShims(workspace);
     }
     await this.controller.provider.restartService({ workspace, service: input.service ?? "dev" });
     if ((input.service ?? "dev") === "dev") {

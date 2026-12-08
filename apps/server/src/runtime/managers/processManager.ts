@@ -16,8 +16,9 @@ import {
 import type { RuntimeController } from "../runtimeController.js";
 import type { RunningProcess } from "../types.js";
 import { assertExecAllowedByNetworkPolicy } from "../../policy/networkPolicy.js";
-import { classifyCommandRisk } from "../../policy/riskClassifier.js";
 import { resolveWorkspacePath } from "../../policy/pathPolicy.js";
+import { permissionMode } from "../../policy/permissions.js";
+import type { ProviderExecInput } from "../types.js";
 import {
   id,
   commandEnv,
@@ -41,19 +42,19 @@ export class ProcessManager {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     const cmd = normalizePackageManagerCommand(input.cmd);
-    assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
-    const risk = classifyCommandRisk(cmd);
-    await this.controller.approval.gate({ approvalId: input.approvalId, action: "exec.run", risk, workspaceId: workspace.id, request: { cmd, cwd: input.cwd ?? "." } });
+    if (!osEnforcesNetwork(workspace)) assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
+    const risk = await this.controller.permissions.gateCommand(workspace, { cmd, cwd: input.cwd ?? ".", action: "exec.run", approvalId: input.approvalId });
     await assertWorkspaceCwd(workspace.repoPath, input.cwd ?? ".");
-    await ensureRuntimeGitExcludes(workspace.repoPath);
-    await ensurePackageManagerShims(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
+    await ensurePackageManagerShims(workspace);
     const status = await this.controller.provider.getWorkspaceStatus(workspace);
     if (status !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
     await this.controller.workspace.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "exec", force: false });
+    if (permissionMode(workspace) !== "read-only" || workspace.runtimeProvider !== "device") await this.controller.checkpoints.beforeWrite(workspace);
     this.controller.logger.debug("Executing workspace command", { workspaceId: workspace.id, cmd, cwd: input.cwd ?? ".", risk });
-    const result = await this.controller.provider.exec({ workspaceId: workspace.id, ...input, cmd, env: commandEnv({ ...workspace.runtimeEnv, ...input.env }) }, workspace);
+    const result = await this.controller.provider.exec(await this.providerInput(workspace, { ...input, cmd }), workspace);
     this.controller.logger.info("Workspace command finished", { workspaceId: workspace.id, cmd, exitCode: result.exitCode, timedOut: result.timedOut, risk });
     return result;
   }
@@ -62,24 +63,24 @@ export class ProcessManager {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     const cmd = normalizePackageManagerCommand(input.cmd);
-    assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
-    const risk = classifyCommandRisk(cmd);
-    await this.controller.approval.gate({ approvalId: input.approvalId, action: "exec.start", risk, workspaceId: workspace.id, request: { cmd, cwd: input.cwd ?? "." } });
+    if (!osEnforcesNetwork(workspace)) assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
+    const risk = await this.controller.permissions.gateCommand(workspace, { cmd, cwd: input.cwd ?? ".", action: "exec.start", approvalId: input.approvalId });
     const cwd = input.cwd ?? ".";
     await assertWorkspaceCwd(workspace.repoPath, cwd);
-    await ensureRuntimeGitExcludes(workspace.repoPath);
-    await ensurePackageManagerShims(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
+    await ensurePackageManagerShims(workspace);
     const status = await this.controller.provider.getWorkspaceStatus(workspace);
     if (status !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it first.");
     }
     await this.controller.workspace.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "process", force: false });
+    if (permissionMode(workspace) !== "read-only" || workspace.runtimeProvider !== "device") await this.controller.checkpoints.beforeWrite(workspace);
 
     const processId = id("proc");
     const logPath = path.join(workspace.rootPath, ".runtime", "logs", `${processId}.log`);
     await fs.mkdir(path.dirname(logPath), { recursive: true });
     const logStream = createWriteStream(logPath, { flags: "a" });
-    const running = await this.controller.provider.startProcess({ workspaceId: workspace.id, ...input, cmd, env: commandEnv({ ...workspace.runtimeEnv, ...input.env }) }, workspace, processId);
+    const running = await this.controller.provider.startProcess(await this.providerInput(workspace, { ...input, cmd }), workspace, processId);
     const { child } = running;
     child.stdout?.pipe(logStream, { end: false });
     child.stderr?.pipe(logStream, { end: false });
@@ -110,6 +111,13 @@ export class ProcessManager {
     });
 
     return record;
+  }
+
+  // Container paths in commandEnv mean nothing on the host, so device commands get only the workspace env.
+  private async providerInput(workspace: Workspace, input: Omit<ExecInput, "workspaceId"> & { workspaceId?: string }): Promise<ProviderExecInput> {
+    const env = { ...workspace.runtimeEnv, ...input.env };
+    if (workspace.runtimeProvider !== "device") return { ...input, workspaceId: workspace.id, env: commandEnv(env) };
+    return { ...input, workspaceId: workspace.id, env, sandbox: await this.controller.permissions.sandboxPolicy(workspace) };
   }
 
   async listProcesses(input: { workspaceId?: string; all?: boolean } = {}): Promise<ManagedProcess[]> {
@@ -338,4 +346,8 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
       resolve();
     });
   });
+}
+
+function osEnforcesNetwork(workspace: Workspace): boolean {
+  return workspace.runtimeProvider === "device" && permissionMode(workspace) !== "full-access";
 }

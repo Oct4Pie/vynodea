@@ -109,7 +109,7 @@ export function registerWorkspaceTools(
       label: z.string().min(1).max(120).optional(),
       workspaceId: z.string().optional(),
       runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-      deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
+      permissionMode: z.enum(["read-only", "workspace-write", "full-access"]).optional(),
       runtimeImage: z.string().optional(),
       runtimeEnv: z.record(z.string(), z.string()).optional(),
       networkPolicy: z.enum(["offline", "deps", "dev", "open"]).optional(),
@@ -122,7 +122,7 @@ export function registerWorkspaceTools(
       switch (args.action) {
         case "create":
           requireScope("workspace:create");
-          return json(await controller.createWorkspace({ name: required(args.name, "name"), projectName: args.projectName, template: args.template, runtimeProvider: args.runtimeProvider, deviceAccessMode: args.deviceAccessMode }));
+          return json(await controller.createWorkspace({ name: required(args.name, "name"), projectName: args.projectName, template: args.template, runtimeProvider: args.runtimeProvider, permissionMode: args.permissionMode }));
         case "attach":
           requireScope("workspace:attach");
           return json(await controller.attachWorkspace(required(args.workspace ?? args.workspaceId, "workspace")));
@@ -159,11 +159,11 @@ export function registerWorkspaceTools(
       }
       throw new PolicyDeniedError(`Unsupported workspace_manage action: ${args.action}`);
     },
-    (args) => (["delete", "restore"].includes(args.action) || (args.action === "create" && args.runtimeProvider === "device" && args.deviceAccessMode === "full") || (args.action === "update_profile" && (args.networkPolicy === "open" || args.runtimeProvider || args.deviceAccessMode === "full")) ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe"),
+    (args) => (["delete", "restore"].includes(args.action) || (args.action === "create" && args.runtimeProvider === "device" && args.permissionMode === "full-access") || (args.action === "update_profile" && (args.networkPolicy === "open" || args.runtimeProvider || args.permissionMode === "full-access")) ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe"),
     {
-      create: ["name", "projectName", "template", "runtimeProvider", "deviceAccessMode"],
+      create: ["name", "projectName", "template", "runtimeProvider", "permissionMode"],
       attach: ["workspace"],
-      update_profile: ["approvalId", "runtimeProvider", "deviceAccessMode", "runtimeImage", "runtimeEnv", "networkPolicy", "setupPackagePresets", "setupPackages", "setupSecretNames"],
+      update_profile: ["approvalId", "runtimeProvider", "permissionMode", "runtimeImage", "runtimeEnv", "networkPolicy", "setupPackagePresets", "setupPackages", "setupSecretNames"],
       start: [],
       stop: [],
       recreate: [],

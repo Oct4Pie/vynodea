@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  type DeviceAccessMode,
+  type PermissionMode,
   type GitHubRepoSource,
   type JsonObject,
   type RuntimeProviderName,
@@ -157,7 +157,7 @@ export class GitManager {
     targetBranch?: string;
     authToken?: string;
     runtimeProvider?: RuntimeProviderName;
-    deviceAccessMode?: DeviceAccessMode;
+    permissionMode?: PermissionMode;
   }) {
     return this.repoSource.prepareGithubWorkspace(input);
   }

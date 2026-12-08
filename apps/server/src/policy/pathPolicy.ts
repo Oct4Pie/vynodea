@@ -6,22 +6,45 @@ import { PolicyDeniedError } from "@vynodea/shared";
 const deniedSegments = new Set([".git/objects", ".runtime/secrets"]);
 
 export async function resolveWorkspacePath(repoPath: string, inputPath: string, options: { mustExist?: boolean } = {}): Promise<string> {
-  const normalized = normalizeWorkspaceRelativePath(inputPath);
+  return resolveRootedPath({ base: repoPath, roots: [repoPath] }, inputPath, options);
+}
 
-  const rootReal = await realpathOrSelf(repoPath);
-  const candidate = path.resolve(rootReal, normalized);
-  assertInsideWorkspace(candidate, rootReal);
+// Resolves a tool path inside one of the roots. Absolute paths are accepted only when
+// allowAbsolute is set (opened folders with extra directories). Symlinks are followed
+// before any directory is created, so a link can't be used to write outside the roots.
+export async function resolveRootedPath(
+  scope: { base: string; roots: string[]; allowAbsolute?: boolean },
+  inputPath: string,
+  options: { mustExist?: boolean } = {}
+): Promise<string> {
+  const baseReal = await realpathOrSelf(scope.base);
+  const rootsReal = await Promise.all(scope.roots.map(realpathOrSelf));
+  let candidate: string;
+  if (scope.allowAbsolute && path.isAbsolute(inputPath)) {
+    if (inputPath.includes("\0")) throw new PolicyDeniedError("Path is empty or invalid.");
+    candidate = path.resolve(inputPath);
+    const inBase = path.relative(baseReal, candidate);
+    if (inBase && !inBase.startsWith("..") && !path.isAbsolute(inBase)) normalizeWorkspaceRelativePath(inBase);
+  } else {
+    candidate = path.resolve(baseReal, normalizeWorkspaceRelativePath(inputPath));
+  }
+  assertInsideRoots(candidate, rootsReal);
 
   if (options.mustExist) {
     const candidateReal = await fs.realpath(candidate);
-    assertInsideWorkspace(candidateReal, rootReal);
+    assertInsideRoots(candidateReal, rootsReal);
     return candidateReal;
   }
 
-  await fs.mkdir(path.dirname(candidate), { recursive: true });
-  const parentReal = await fs.realpath(path.dirname(candidate));
-  assertInsideWorkspace(parentReal, rootReal);
-  return candidate;
+  const existing = await nearestExisting(candidate);
+  const existingReal = await fs.realpath(existing).catch(() => {
+    throw new PolicyDeniedError("Resolved path leaves the workspace.");
+  });
+  assertInsideRoots(existingReal, rootsReal);
+  const resolved = path.join(existingReal, path.relative(existing, candidate));
+  assertInsideRoots(resolved, rootsReal);
+  await fs.mkdir(path.dirname(resolved), { recursive: true });
+  return resolved;
 }
 
 export function normalizeWorkspaceRelativePath(inputPath: string): string {
@@ -47,11 +70,27 @@ export function normalizeWorkspaceRelativePath(inputPath: string): string {
 }
 
 export function assertInsideWorkspace(resolvedPath: string, workspaceRoot: string): void {
-  const relative = path.relative(workspaceRoot, resolvedPath);
-  if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) {
-    return;
+  assertInsideRoots(resolvedPath, [workspaceRoot]);
+}
+
+function assertInsideRoots(resolvedPath: string, roots: string[]): void {
+  for (const root of roots) {
+    const relative = path.relative(root, resolvedPath);
+    if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) return;
   }
   throw new PolicyDeniedError("Resolved path leaves the workspace.");
+}
+
+// Walks up with lstat so a dangling symlink counts as existing and gets resolved (and rejected).
+async function nearestExisting(target: string): Promise<string> {
+  let current = target;
+  for (;;) {
+    const stat = await fs.lstat(current).catch(() => undefined);
+    if (stat) return current;
+    const parent = path.dirname(current);
+    if (parent === current) return current;
+    current = parent;
+  }
 }
 
 async function realpathOrSelf(inputPath: string): Promise<string> {

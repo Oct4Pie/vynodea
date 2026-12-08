@@ -43,7 +43,7 @@ export function OverviewTab({ ws, services, processes, onWorkspaceChanged }: Ove
           <DetailRow label="ID" value={ws.id} mono />
           <DetailRow label="Root path" value={ws.rootPath} mono />
           <DetailRow label="Runtime" value={ws.runtimeProvider} />
-          {ws.deviceAccessMode && <DetailRow label="Device access" value={ws.deviceAccessMode} />}
+          {ws.access && <DetailRow label="Folder" value={ws.access.folder} mono />}
           {ws.runtimeImage && <DetailRow label="Image" value={ws.runtimeImage} mono />}
           {ws.networkPolicy && <DetailRow label="Network" value={ws.networkPolicy} />}
           <DetailRow label="Created" value={ws.createdAt ? new Date(ws.createdAt).toLocaleString() : "-"} />

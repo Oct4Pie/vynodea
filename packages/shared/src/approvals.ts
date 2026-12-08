@@ -4,6 +4,7 @@ import type { Approval, RiskLevel } from "./types.js";
 
 export const APPROVAL_CATEGORIES = [
   "commands",
+  "file_access",
   "file_delete",
   "git_discard",
   "host_access",
@@ -18,17 +19,23 @@ export type ApprovalCategory = (typeof APPROVAL_CATEGORIES)[number];
 export const APPROVAL_ACTIONS = {
   "exec.run": "commands",
   "exec.start": "commands",
+  "fs.read": "file_access",
+  "fs.write": "file_access",
   "fs.delete": "file_delete",
   "git.restore": "git_discard",
   "git.stash_pop": "git_discard",
   "git.stash_drop": "git_discard",
   "workspace.create": "host_access",
   "workspace.setRuntimeProvider": "host_access",
-  "workspace.setDeviceAccessMode": "host_access",
+  "workspace.openFolder": "host_access",
+  "workspace.setPermissionMode": "host_access",
+  "workspace.setApprovalMode": "host_access",
+  "workspace.setAccessDirs": "host_access",
   "workspace.setNetworkPolicy": "network",
   "workspace.deleteWorkspace": "workspace_delete",
   "workspace.archiveWorkspace": "workspace_delete",
   "workspace.restoreSnapshot": "snapshot_restore",
+  "workspace.restoreCheckpoint": "snapshot_restore",
   "secrets.set": "secrets",
   "secrets.delete": "secrets"
 } as const satisfies Record<string, ApprovalCategory>;
@@ -39,12 +46,13 @@ export const approvalActionSchema = z.enum(Object.keys(APPROVAL_ACTIONS) as [App
 
 export const approvalCategoryLabels: Record<ApprovalCategory, { label: string; description: string }> = {
   commands: { label: "Commands", description: "Shell commands. The command risk level below decides which ones count." },
+  file_access: { label: "File access", description: "Reads and edits that a rule or the workspace approval setting asks about." },
   file_delete: { label: "Recursive deletes", description: "Deleting directories inside a workspace." },
   git_discard: { label: "Discard git changes", description: "git restore, stash pop and stash drop." },
-  host_access: { label: "Host access", description: "Running a workspace directly on this machine instead of in a container." },
+  host_access: { label: "Host access", description: "Opening folders on this machine and changing what agents may do there." },
   network: { label: "Network policy", description: "Loosening a workspace network policy." },
   workspace_delete: { label: "Delete workspaces", description: "Deleting or archiving a workspace." },
-  snapshot_restore: { label: "Restore snapshots", description: "Replacing workspace files with a snapshot." },
+  snapshot_restore: { label: "Restore snapshots", description: "Replacing workspace files with a snapshot or checkpoint." },
   secrets: { label: "Secrets", description: "Setting or deleting workspace secrets." }
 };
 
@@ -54,9 +62,11 @@ export type ApprovalPreference = z.infer<typeof approvalPreferenceSchema>;
 export const commandThresholdSchema = z.enum(["medium", "high", "blocked"]);
 export type CommandThreshold = z.infer<typeof commandThresholdSchema>;
 
-export const approvalCategoriesSchema = z.object(
-  Object.fromEntries(APPROVAL_CATEGORIES.map((category) => [category, approvalPreferenceSchema])) as Record<ApprovalCategory, typeof approvalPreferenceSchema>
-);
+// file_access was added later; settings saved before it existed still parse.
+export const approvalCategoriesSchema = z.object({
+  ...(Object.fromEntries(APPROVAL_CATEGORIES.map((category) => [category, approvalPreferenceSchema])) as Record<ApprovalCategory, typeof approvalPreferenceSchema>),
+  file_access: approvalPreferenceSchema.default("ask")
+});
 
 export const approvalPolicySchema = z.object({
   enabled: z.boolean(),
@@ -74,6 +84,7 @@ export const approvalPolicyPresets = {
     commandThreshold: "high",
     categories: {
       commands: "ask",
+      file_access: "ask",
       file_delete: "ask",
       git_discard: "ask",
       host_access: "ask",
@@ -90,6 +101,7 @@ export const approvalPolicyPresets = {
     commandThreshold: "medium",
     categories: {
       commands: "ask",
+      file_access: "ask",
       file_delete: "ask",
       git_discard: "ask",
       host_access: "block",
@@ -106,6 +118,7 @@ export const approvalPolicyPresets = {
     commandThreshold: "blocked",
     categories: {
       commands: "ask",
+      file_access: "ask",
       file_delete: "allow",
       git_discard: "allow",
       host_access: "ask",
@@ -172,16 +185,28 @@ export function describeApproval(approval: Pick<Approval, "action" | "request" |
       return `Run: ${value("cmd")}`;
     case "exec.start":
       return `Start process: ${value("cmd")}`;
+    case "fs.read":
+      return `Read ${value("path")}`;
+    case "fs.write":
+      return `Edit ${value("path")}`;
     case "fs.delete":
       return `Delete ${value("path")} and everything in it`;
     case "git.restore":
       return `Discard changes to ${value("path")}`;
     case "workspace.create":
       return `Create workspace ${value("name")} on the host`;
+    case "workspace.openFolder":
+      return `Open folder ${value("path")}`;
+    case "workspace.setApprovalMode":
+      return `Set approvals to ${value("approvalMode")}`;
+    case "workspace.setAccessDirs":
+      return `Allow extra folders: ${[...stringList(approval.request.readableDirs), ...stringList(approval.request.writableDirs)].join(", ")}`;
+    case "workspace.restoreCheckpoint":
+      return `Restore checkpoint ${value("checkpointId")}`;
     case "workspace.setRuntimeProvider":
       return `Move the workspace to the ${value("runtimeProvider")} runtime`;
-    case "workspace.setDeviceAccessMode":
-      return `Set host access to ${value("deviceAccessMode")}`;
+    case "workspace.setPermissionMode":
+      return `Set mode to ${value("permissionMode")}`;
     case "workspace.setNetworkPolicy":
       return `Set network policy to ${value("policy")}`;
     case "workspace.deleteWorkspace":
@@ -197,4 +222,8 @@ export function describeApproval(approval: Pick<Approval, "action" | "request" |
     default:
       return approval.reason;
   }
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }

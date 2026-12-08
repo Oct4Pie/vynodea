@@ -13,7 +13,7 @@ import {
   PolicyDeniedError
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
-import { currentActor } from "../actorContext.js";
+import { currentActor, noteMatchedRule } from "../actorContext.js";
 import { loadApprovalSettings, verifyApprovalPassword } from "../../policy/approvalSettings.js";
 import { id } from "../helpers/sharedHelpers.js";
 
@@ -24,6 +24,9 @@ export interface ApprovalGate {
   workspaceId?: string;
   request: JsonObject;
   reason?: string;
+  // Set when a permission rule or the workspace approval mode asks. A blocked category still blocks.
+  force?: boolean;
+  rule?: string;
 }
 
 export class ApprovalManager {
@@ -31,9 +34,11 @@ export class ApprovalManager {
 
   async gate(input: ApprovalGate): Promise<void> {
     const actor = currentActor();
-    if (actor.kind === "operator" || input.risk === "safe") return;
+    if (input.rule) noteMatchedRule(input.rule);
+    if (actor.kind === "operator" || (input.risk === "safe" && !input.force)) return;
     const settings = loadApprovalSettings(this.controller.config);
-    const decision = decideApproval(settings.policy, input.action, input.risk);
+    const policyDecision = decideApproval(settings.policy, input.action, input.risk === "safe" ? "medium" : input.risk);
+    const decision = input.force && policyDecision === "allow" ? "ask" : policyDecision;
     if (decision === "allow") return;
     const category = approvalCategoryLabels[APPROVAL_ACTIONS[input.action]].label;
     if (decision === "deny") {
@@ -41,9 +46,11 @@ export class ApprovalManager {
     }
     const requestHash = hashRequest(input);
     if (!input.approvalId) {
-      const approval = await this.create({ ...input, risk: input.risk, requestHash, clientId: actor.clientId, sessionId: actor.sessionId }, settings.policy.expiryMinutes);
+      const risk = input.risk === "safe" ? "medium" : input.risk;
+      const approval = await this.create({ ...input, risk, requestHash, clientId: actor.clientId, sessionId: actor.sessionId }, settings.policy.expiryMinutes);
+      const ruleNote = input.rule ? ` Rule: ${input.rule}.` : "";
       const hint = settings.passwordSet ? "Approve it in the Vynodea dashboard or with `vynodea approvals`." : "Finish onboarding in the Vynodea dashboard to approve it.";
-      throw new PolicyDeniedError(`Approval required (${category}). approvalId=${approval.id}. ${hint} Then retry with the same arguments and approvalId.`);
+      throw new PolicyDeniedError(`Approval required (${category}). approvalId=${approval.id}.${ruleNote} ${hint} Then retry with the same arguments and approvalId.`);
     }
     await this.consume(input.approvalId, input.action, input.workspaceId, requestHash);
   }
@@ -60,7 +67,7 @@ export class ApprovalManager {
     return approval;
   }
 
-  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; password: string }): Promise<Approval> {
+  async respondApproval(input: { approvalId: string; decision: "approved" | "denied"; password: string; allowRoot?: boolean }): Promise<Approval> {
     const actor = currentActor();
     const settings = loadApprovalSettings(this.controller.config);
     if (actor.kind === "agent" && !settings.policy.agentsMayRespond) {
@@ -79,6 +86,10 @@ export class ApprovalManager {
     approval.resolvedBy = actor.kind;
     approval.expiresAt = new Date(now.getTime() + settings.policy.expiryMinutes * 60_000).toISOString();
     await this.controller.store.write(state);
+    const folder = approval.request.path;
+    if (input.allowRoot && approval.status === "approved" && approval.action === "workspace.openFolder" && typeof folder === "string") {
+      await this.controller.permissions.addAllowedRoot(folder);
+    }
     this.controller.logger.info("Approval resolved", { approvalId: approval.id, decision: approval.status, by: actor.kind });
     return approval;
   }
@@ -99,6 +110,7 @@ export class ApprovalManager {
       requestHash: input.requestHash,
       status: "pending",
       reason: input.reason ?? `${input.risk}-risk ${input.action}`,
+      rule: input.rule,
       createdAt: now.toISOString(),
       expiresAt: new Date(now.getTime() + expiryMinutes * 60_000).toISOString()
     };

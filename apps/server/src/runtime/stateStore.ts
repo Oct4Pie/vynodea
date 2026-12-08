@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { approvalActionSchema, deviceAccessModeSchema, runtimeProviderNameSchema, workspaceNetworkPolicySchema } from "@vynodea/shared";
+import { approvalActionSchema, approvalModeSchema, permissionModeSchema, runtimeProviderNameSchema, workspaceNetworkPolicySchema } from "@vynodea/shared";
 import type {
   Approval,
+  ApprovalMode,
   ApprovalStatus,
-  DeviceAccessMode,
   GitHubRepoSource,
   GitWorkspaceSource,
   JsonObject,
@@ -14,6 +14,7 @@ import type {
   ManagedProcessStatus,
   Preview,
   Project,
+  PermissionMode,
   PullRequestDraft,
   RiskLevel,
   RuntimeProviderName,
@@ -23,7 +24,7 @@ import type {
   WorkspaceStatus
 } from "@vynodea/shared";
 import { z } from "zod";
-import { sqliteSchema } from "../db/schema.js";
+import { addedColumns, sqliteSchema } from "../db/schema.js";
 
 type Database = import("node:sqlite").DatabaseSync;
 
@@ -107,7 +108,7 @@ export class StateStore {
       const insertWorkspace = db.prepare(
         `insert into workspaces (
           id, project_id, name, slug, runtime_provider, root_path, repo_path, status,
-          network_policy, device_access_mode, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
+          network_policy, device_access_mode, approval_mode, folder_path, readable_dirs_json, writable_dirs_json, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
           maintenance_script, maintenance_script_enabled, maintenance_failure_policy,
           setup_package_presets_json, setup_packages_json, setup_secret_names_json,
           setup_cache_enabled, setup_cache_image, setup_cache_created_at, setup_cache_status, setup_cache_stale_reason, setup_cache_fingerprint,
@@ -115,7 +116,7 @@ export class StateStore {
           setup_last_status, setup_last_run_at, setup_last_exit_code, setup_last_log_path,
           maintenance_last_status, maintenance_last_run_at, maintenance_last_exit_code, maintenance_last_log_path,
           created_at, last_used_at
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) values (${Array(43).fill("?").join(", ")})`
       );
       for (const workspace of state.workspaces) {
         insertWorkspace.run(
@@ -128,7 +129,11 @@ export class StateStore {
           workspace.repoPath,
           workspace.status,
           workspace.networkPolicy,
-          workspace.deviceAccessMode ?? null,
+          workspace.permissionMode ?? null,
+          workspace.approvalMode ?? null,
+          workspace.folderPath ?? null,
+          workspace.readableDirs?.length ? JSON.stringify(workspace.readableDirs) : null,
+          workspace.writableDirs?.length ? JSON.stringify(workspace.writableDirs) : null,
           workspace.runtimeImage ?? null,
           JSON.stringify(workspace.runtimeEnv ?? {}),
           workspace.containerName ?? null,
@@ -164,8 +169,8 @@ export class StateStore {
       const insertApproval = db.prepare(
         `insert into approvals (
           id, client_id, session_id, workspace_id, action, risk, request_json, request_hash, status, reason,
-          expires_at, created_at, resolved_at, resolved_by, used_at
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          expires_at, created_at, resolved_at, resolved_by, used_at, rule
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const approval of state.approvals) {
         insertApproval.run(
@@ -183,7 +188,8 @@ export class StateStore {
           approval.createdAt,
           approval.resolvedAt ?? null,
           approval.resolvedBy ?? null,
-          approval.usedAt ?? null
+          approval.usedAt ?? null,
+          approval.rule ?? null
         );
       }
 
@@ -322,6 +328,10 @@ export class StateStore {
     this.db.exec("pragma journal_mode = wal");
     this.db.exec("pragma foreign_keys = on");
     this.db.exec(sqliteSchema);
+    for (const [table, column, type] of addedColumns) {
+      const columns = this.db.prepare(`pragma table_info(${table})`).all().map((row) => String(Reflect.get(Object(row), "name")));
+      if (!columns.includes(column)) this.db.exec(`alter table ${table} add column ${column} ${type}`);
+    }
     return this.db;
   }
 
@@ -360,7 +370,11 @@ function workspaceFromRow(row: unknown): Workspace {
     repoPath: stringValue(record.repo_path),
     status: workspaceStatusValue(record.status),
     networkPolicy: networkPolicyValue(record.network_policy),
-    deviceAccessMode: deviceAccessModeValue(record.device_access_mode),
+    permissionMode: permissionModeValue(record.device_access_mode),
+    approvalMode: approvalModeValue(record.approval_mode),
+    folderPath: nullableString(record.folder_path),
+    readableDirs: optionalStringArray(nullableString(record.readable_dirs_json)),
+    writableDirs: optionalStringArray(nullableString(record.writable_dirs_json)),
     runtimeImage: nullableString(record.runtime_image),
     runtimeEnv: parseStringRecord(nullableString(record.runtime_env_json)),
     containerName: nullableString(record.container_name),
@@ -414,7 +428,8 @@ function approvalFromRow(row: unknown): Approval[] {
     createdAt: stringValue(record.created_at),
     resolvedAt: nullableString(record.resolved_at),
     resolvedBy: resolvedBy.success ? resolvedBy.data : undefined,
-    usedAt: nullableString(record.used_at)
+    usedAt: nullableString(record.used_at),
+    rule: nullableString(record.rule)
   }];
 }
 
@@ -535,8 +550,17 @@ function runtimeProviderValue(value: unknown): RuntimeProviderName {
   return runtimeProviderNameSchema.catch("docker").parse(stringValue(value));
 }
 
-function deviceAccessModeValue(value: unknown): DeviceAccessMode | undefined {
-  const parsed = deviceAccessModeSchema.safeParse(nullableString(value));
+const legacyPermissionModes: Record<string, PermissionMode> = { sandboxed: "workspace-write", limited: "workspace-write", full: "full-access" };
+
+function permissionModeValue(value: unknown): PermissionMode | undefined {
+  const raw = nullableString(value);
+  if (raw && Object.hasOwn(legacyPermissionModes, raw)) return legacyPermissionModes[raw];
+  const parsed = permissionModeSchema.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function approvalModeValue(value: unknown): ApprovalMode | undefined {
+  const parsed = approvalModeSchema.safeParse(nullableString(value));
   return parsed.success ? parsed.data : undefined;
 }
 
@@ -602,6 +626,11 @@ function parseJsonObject(raw: string): JsonObject {
   } catch {
     return {};
   }
+}
+
+function optionalStringArray(raw: string | undefined): string[] | undefined {
+  const values = parseStringArray(raw);
+  return values.length ? values : undefined;
 }
 
 function parseStringArray(raw: string | undefined): string[] {

@@ -29,11 +29,11 @@ class FakeProvider {
   devHostPort = 39000;
 
   async createWorkspace(workspace) {
-    this.createdWorkspaces.push({ id: workspace.id, runtimeProvider: workspace.runtimeProvider, deviceAccessMode: workspace.deviceAccessMode });
+    this.createdWorkspaces.push({ id: workspace.id, runtimeProvider: workspace.runtimeProvider, permissionMode: workspace.permissionMode });
     this.serviceStates.set(workspace.id, new Map([["dev", "running"]]));
   }
   async destroyWorkspace(workspace) {
-    this.destroyedWorkspaces.push({ id: workspace.id, runtimeProvider: workspace.runtimeProvider, deviceAccessMode: workspace.deviceAccessMode });
+    this.destroyedWorkspaces.push({ id: workspace.id, runtimeProvider: workspace.runtimeProvider, permissionMode: workspace.permissionMode });
   }
   async startWorkspace() {}
   async recreateWorkspace(workspace) {
@@ -754,12 +754,12 @@ test("workspace runtime profile configures image network env presets and setup s
 test("workspaces can be created in on-device mode with explicit access", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({
-      name: "device-limited",
+      name: "device-read-only",
       runtimeProvider: "device",
-      deviceAccessMode: "limited"
+      permissionMode: "read-only"
     });
     assert.equal(workspace.runtimeProvider, "device");
-    assert.equal(workspace.deviceAccessMode, "limited");
+    assert.equal(workspace.permissionMode, "read-only");
     assert.equal(workspace.containerName, undefined);
     assert.equal(workspace.networkName, undefined);
 
@@ -784,10 +784,10 @@ test("runtime profile can switch a workspace from container to on-device", async
     const updated = await controller.updateWorkspaceProfile({
       workspaceId: workspace.id,
       runtimeProvider: "device",
-      deviceAccessMode: "full"
+      permissionMode: "full-access"
     });
     assert.equal(updated.runtimeProvider, "device");
-    assert.equal(updated.deviceAccessMode, "full");
+    assert.equal(updated.permissionMode, "full-access");
     assert.equal(updated.containerName, undefined);
     assert.equal(updated.networkName, undefined);
     assert.equal(updated.setupCacheEnabled, false);
@@ -1170,7 +1170,7 @@ test("device exec keeps the final newline", async () => {
   const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-device-"));
   try {
     const provider = new DeviceProvider({ dataDir: repoPath });
-    const workspace = { id: "ws_device", repoPath, rootPath: repoPath, runtimeProvider: "device", deviceAccessMode: "full", networkPolicy: "dev" };
+    const workspace = { id: "ws_device", repoPath, rootPath: repoPath, runtimeProvider: "device", permissionMode: "full-access", networkPolicy: "dev" };
     const short = await provider.exec({ workspaceId: workspace.id, cmd: "echo hi" }, workspace);
     assert.equal(short.stdout, "hi\n");
     const long = await provider.exec({ workspaceId: workspace.id, cmd: "head -c 2015 /dev/zero | tr '\\0' x; echo" }, workspace);
@@ -1773,7 +1773,7 @@ test("approval policy categories block, allow, and ask as configured", async () 
       await controller.gitCommit({ workspaceId: workspace.id, message: "initial", includeUntracked: true });
       await controller.writeFile({ workspaceId: workspace.id, path: "one.txt", content: "two\n" });
       await controller.gitRestore({ workspaceId: workspace.id, path: "one.txt" });
-      await assert.rejects(() => controller.createWorkspace({ name: "host", runtimeProvider: "device", deviceAccessMode: "full" }), /Approval required \(Host access\)/);
+      await assert.rejects(() => controller.createWorkspace({ name: "host", runtimeProvider: "device", permissionMode: "full-access" }), /Approval required \(Host access\)/);
       assert.equal((await controller.listApprovals()).length, 1);
     },
     { actor: "agent", approvals: policy }

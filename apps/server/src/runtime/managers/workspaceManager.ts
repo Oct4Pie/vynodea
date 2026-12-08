@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  type DeviceAccessMode,
+  type ApprovalMode,
+  type PermissionMode,
   type Workspace,
   type WorkspaceSetupDoctor,
   type WorkspaceSourceStatus,
@@ -21,6 +22,7 @@ import { WorkspaceLifecycleManager } from "./workspace/lifecycle.js";
 import { WorkspaceSourceStatusManager } from "./workspace/sourceStatus.js";
 import { WorkspaceProfileManager, type WorkspaceLog, type WorkspaceLogInput } from "./workspace/profile.js";
 import { WorkspaceStorageManager } from "./workspace/storage.js";
+import { WorkspaceFolderManager } from "./workspace/folder.js";
 import {
   slugify,
   attachWorkspaceSource,
@@ -33,12 +35,14 @@ export class WorkspaceManager {
   public readonly sourceStatusManager: WorkspaceSourceStatusManager;
   public readonly profile: WorkspaceProfileManager;
   public readonly storage: WorkspaceStorageManager;
+  public readonly folder: WorkspaceFolderManager;
 
   constructor(controller: RuntimeController) {
     this.lifecycle = new WorkspaceLifecycleManager(controller);
     this.sourceStatusManager = new WorkspaceSourceStatusManager(controller);
     this.profile = new WorkspaceProfileManager(controller);
     this.storage = new WorkspaceStorageManager(controller);
+    this.folder = new WorkspaceFolderManager(controller);
   }
 
   findWorkspace(state: RuntimeState, workspaceId?: string): Workspace {
@@ -75,7 +79,7 @@ export class WorkspaceManager {
     return this.lifecycle.workspaceAttachmentStatus();
   }
 
-  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; deviceAccessMode?: DeviceAccessMode }): Promise<Workspace> {
+  async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; permissionMode?: PermissionMode; approvalMode?: ApprovalMode }): Promise<Workspace> {
     return this.lifecycle.createWorkspace(input);
   }
 
@@ -173,7 +177,8 @@ export class WorkspaceManager {
     workspaceId?: string;
     runtimeImage?: string;
     runtimeProvider?: RuntimeProviderName;
-    deviceAccessMode?: DeviceAccessMode;
+    permissionMode?: PermissionMode;
+    approvalMode?: ApprovalMode;
     runtimeEnv?: Record<string, string>;
     networkPolicy?: Workspace["networkPolicy"];
     setupPackagePresets?: string[];

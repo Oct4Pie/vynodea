@@ -2,8 +2,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
-  type DeviceAccessMode,
+  type ApprovalMode,
   type NetworkPolicy,
+  type PermissionMode,
   type RiskLevel,
   PolicyDeniedError,
   type RuntimeProviderName,
@@ -48,6 +49,7 @@ export interface WorkspaceLog {
   content: string;
   truncation?: Truncation;
 }
+import { gateApprovalMode, gatePermissionMode } from "./folder.js";
 
 const WORKSPACE_SETUP_TIMEOUT_MS = 900_000;
 const WORKSPACE_SETUP_MAX_OUTPUT_BYTES = 1_000_000;
@@ -100,7 +102,8 @@ export class WorkspaceProfileManager {
   async updateWorkspaceProfile(input: {
     workspaceId?: string;
     runtimeProvider?: RuntimeProviderName;
-    deviceAccessMode?: DeviceAccessMode;
+    permissionMode?: PermissionMode;
+    approvalMode?: ApprovalMode;
     runtimeImage?: string;
     runtimeEnv?: Record<string, string>;
     networkPolicy?: Workspace["networkPolicy"];
@@ -115,6 +118,9 @@ export class WorkspaceProfileManager {
     let providerChanged = false;
 
     if (input.runtimeProvider && workspace.runtimeProvider !== input.runtimeProvider) {
+      if (workspace.folderPath) {
+        throw new PolicyDeniedError("An opened folder keeps its runtime. Delete it here and open the folder again to switch.");
+      }
       await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.setRuntimeProvider",
@@ -134,7 +140,7 @@ export class WorkspaceProfileManager {
       providerChanged = true;
       changed = true;
       if (workspace.runtimeProvider === "device") {
-        workspace.deviceAccessMode = input.deviceAccessMode ?? workspace.deviceAccessMode ?? "sandboxed";
+        workspace.permissionMode = input.permissionMode ?? workspace.permissionMode ?? "workspace-write";
         workspace.containerName = undefined;
         workspace.networkName = undefined;
         workspace.setupCacheEnabled = false;
@@ -143,27 +149,22 @@ export class WorkspaceProfileManager {
         workspace.setupPackagePresets = [];
         workspace.setupPackages = [];
       } else {
-        workspace.deviceAccessMode = undefined;
+        workspace.permissionMode = undefined;
         workspace.containerName = workspace.containerName ?? `vynodea_${workspace.id}_dev`;
         workspace.networkName = workspace.networkName ?? `vynodea_${workspace.id}`;
         workspace.setupCacheEnabled = workspace.setupCacheEnabled !== false;
       }
     }
 
-    if (input.deviceAccessMode && workspace.runtimeProvider !== "device") {
-      throw new PolicyDeniedError("deviceAccessMode can only be set for on-device workspaces.");
+    if (input.permissionMode && !providerChanged && workspace.permissionMode !== input.permissionMode) {
+      await gatePermissionMode(this.controller, workspace, input.permissionMode, input.approvalId);
+      workspace.permissionMode = input.permissionMode;
+      changed = true;
     }
 
-    if (input.deviceAccessMode && workspace.runtimeProvider === "device" && workspace.deviceAccessMode !== input.deviceAccessMode) {
-      await this.controller.approval.gate({
-        approvalId: input.approvalId,
-        action: "workspace.setDeviceAccessMode",
-        risk: input.deviceAccessMode === "full" ? "high" : "medium",
-        workspaceId: workspace.id,
-        request: { deviceAccessMode: input.deviceAccessMode },
-        reason: `Change on-device access mode to ${input.deviceAccessMode}`
-      });
-      workspace.deviceAccessMode = input.deviceAccessMode;
+    if (input.approvalMode && (workspace.approvalMode ?? "ask-risky") !== input.approvalMode) {
+      await gateApprovalMode(this.controller, workspace, input.approvalMode, input.approvalId);
+      workspace.approvalMode = input.approvalMode;
       changed = true;
     }
 
@@ -565,8 +566,8 @@ export class WorkspaceProfileManager {
       };
     }
 
-    await ensureRuntimeGitExcludes(workspace.repoPath);
-    await ensurePackageManagerShims(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
+    await ensurePackageManagerShims(workspace);
     const running = await this.controller.provider.getWorkspaceStatus(workspace);
     if (running !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it before running setup.");
@@ -681,8 +682,8 @@ export class WorkspaceProfileManager {
       };
     }
 
-    await ensureRuntimeGitExcludes(workspace.repoPath);
-    await ensurePackageManagerShims(workspace.repoPath);
+    await ensureRuntimeGitExcludes(workspace);
+    await ensurePackageManagerShims(workspace);
     const running = await this.controller.provider.getWorkspaceStatus(workspace);
     if (running !== "running") {
       throw new PolicyDeniedError("Workspace is not running. Start it before running maintenance.");

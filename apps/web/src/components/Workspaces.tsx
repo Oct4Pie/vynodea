@@ -20,7 +20,7 @@ interface WorkspacesProps {
 
 type WorkspaceNetworkPolicy = Workspace["networkPolicy"];
 type WorkspaceRuntimeProvider = Workspace["runtimeProvider"];
-type WorkspaceDeviceAccessMode = NonNullable<Workspace["deviceAccessMode"]>;
+type WorkspacePermissionMode = NonNullable<Workspace["permissionMode"]>;
 
 function networkPolicyFromValue(value: string): WorkspaceNetworkPolicy {
   switch (value) {
@@ -39,16 +39,16 @@ function runtimeProviderFromValue(value: string, capabilities: RuntimeProviderCa
   return capabilities.find((capability) => capability.provider === value)?.provider;
 }
 
-function deviceAccessModeFromValue(value: string, capability: RuntimeProviderCapability | undefined): WorkspaceDeviceAccessMode | undefined {
-  return capability?.deviceAccessModes?.find((mode) => mode.mode === value)?.mode;
+function permissionModeFromValue(value: string, capability: RuntimeProviderCapability | undefined): WorkspacePermissionMode | undefined {
+  return capability?.permissionModes?.find((mode) => mode.mode === value)?.mode;
 }
 
 function firstAvailableProvider(capabilities: RuntimeProviderCapability[]): RuntimeProviderCapability | undefined {
   return capabilities.find((capability) => capability.available);
 }
 
-function firstAvailableDeviceMode(capability: RuntimeProviderCapability | undefined): WorkspaceDeviceAccessMode | undefined {
-  return capability?.defaultDeviceAccessMode ?? capability?.deviceAccessModes?.find((mode) => mode.available)?.mode;
+function firstAvailableDeviceMode(capability: RuntimeProviderCapability | undefined): WorkspacePermissionMode | undefined {
+  return capability?.defaultPermissionMode ?? capability?.permissionModes?.find((mode) => mode.available)?.mode;
 }
 
 export function Workspaces({ workspaces, loading, onRefresh }: WorkspacesProps) {
@@ -154,7 +154,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
   const [selectedImage, setSelectedImage] = useState("");
   const [runtimeCapabilities, setRuntimeCapabilities] = useState<RuntimeProviderCapability[]>([]);
   const [runtimeProvider, setRuntimeProvider] = useState<WorkspaceRuntimeProvider | "">("");
-  const [deviceAccessMode, setDeviceAccessMode] = useState<WorkspaceDeviceAccessMode | "">("");
+  const [permissionMode, setPermissionMode] = useState<WorkspacePermissionMode | "">("");
   const [packages, setPackages] = useState<SetupPackagePreset[]>([]);
   const [selectedPackagePreset, setSelectedPackagePreset] = useState("");
   const [networkPolicy, setNetworkPolicy] = useState<WorkspaceNetworkPolicy>("dev");
@@ -175,7 +175,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
         const provider = firstAvailableProvider(capabilities);
         if (provider) {
           setRuntimeProvider(provider.provider);
-          setDeviceAccessMode(firstAvailableDeviceMode(provider) ?? "");
+          setPermissionMode(firstAvailableDeviceMode(provider) ?? "");
         }
       } catch { /* */ }
       try { setPackages(await apiJson(api.api["setup-package-presets"].$get())); } catch { /* */ }
@@ -207,7 +207,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
             workspaceName: name,
             branch: selectedBranch || undefined,
             runtimeProvider: runtimeProviderPayload,
-            deviceAccessMode: deviceAccessModePayload
+            permissionMode: permissionModePayload
           }
         }));
         wsId = ws.id;
@@ -216,7 +216,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
           json: {
             name,
             runtimeProvider: runtimeProviderPayload,
-            deviceAccessMode: deviceAccessModePayload
+            permissionMode: permissionModePayload
           }
         }));
         wsId = ws.id;
@@ -251,11 +251,11 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
 
   const selectedRepoData = repos.find(r => r.fullName === selectedRepo);
   const selectedRuntimeCapability = runtimeCapabilities.find((capability) => capability.provider === runtimeProvider);
-  const selectedDeviceModeCapability = selectedRuntimeCapability?.deviceAccessModes?.find((mode) => mode.mode === deviceAccessMode);
+  const selectedDeviceModeCapability = selectedRuntimeCapability?.permissionModes?.find((mode) => mode.mode === permissionMode);
   const isDeviceRuntime = selectedRuntimeCapability?.location === "device";
   const supportsSetupCache = selectedRuntimeCapability?.capabilities.setupCache.supported === true;
   const runtimeProviderPayload = runtimeProvider || undefined;
-  const deviceAccessModePayload = isDeviceRuntime ? deviceAccessMode || undefined : undefined;
+  const permissionModePayload = isDeviceRuntime ? permissionMode || undefined : undefined;
 
   return (
     <Card>
@@ -345,7 +345,7 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
                     if (!provider) return;
                     const capability = runtimeCapabilities.find((item) => item.provider === provider);
                     setRuntimeProvider(provider);
-                    setDeviceAccessMode(firstAvailableDeviceMode(capability) ?? "");
+                    setPermissionMode(firstAvailableDeviceMode(capability) ?? "");
                   }}
                   className="rounded-md border bg-background px-3 py-1.5 text-sm max-w-xs w-full"
                 >
@@ -365,21 +365,21 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
               </div>
             )}
 
-            {isDeviceRuntime && selectedRuntimeCapability?.deviceAccessModes && (
+            {isDeviceRuntime && selectedRuntimeCapability?.permissionModes && (
               <div>
                 <label className="text-sm font-medium flex items-center gap-1.5">
-                  <Shield className="h-3.5 w-3.5" /> Device access
+                  <Shield className="h-3.5 w-3.5" /> Permissions
                 </label>
-                <p className="text-xs text-muted-foreground mt-1 mb-2">Select how much host access this workspace receives.</p>
+                <p className="text-xs text-muted-foreground mt-1 mb-2">What commands may do on this machine.</p>
                 <select
-                  value={deviceAccessMode}
+                  value={permissionMode}
                   onChange={(e) => {
-                    const mode = deviceAccessModeFromValue(e.target.value, selectedRuntimeCapability);
-                    if (mode) setDeviceAccessMode(mode);
+                    const mode = permissionModeFromValue(e.target.value, selectedRuntimeCapability);
+                    if (mode) setPermissionMode(mode);
                   }}
                   className="rounded-md border bg-background px-3 py-1.5 text-sm max-w-xs w-full"
                 >
-                  {selectedRuntimeCapability.deviceAccessModes.map((mode) => (
+                  {selectedRuntimeCapability.permissionModes.map((mode) => (
                     <option key={mode.mode} value={mode.mode} disabled={!mode.available}>
                       {mode.label}{mode.available ? "" : " (unavailable)"}
                     </option>

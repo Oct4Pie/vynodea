@@ -183,7 +183,7 @@ export function registerGitTools(
       workspaceName: z.string().max(100).optional(),
       projectName: z.string().max(100).optional(),
       runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-      deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
+      permissionMode: z.enum(["read-only", "workspace-write", "full-access"]).optional(),
       title: z.string().min(1).optional(),
       description: z.string().optional(),
       branchName: z.string().max(160).optional().describe("Suggested PR branch name. The runtime normalizes it to vynodea/*."),
@@ -216,7 +216,7 @@ export function registerGitTools(
               projectName: args.projectName,
               targetBranch: args.targetBranch,
               runtimeProvider: args.runtimeProvider,
-              deviceAccessMode: args.deviceAccessMode
+              permissionMode: args.permissionMode
             })
           );
         case "refresh_workspace":
@@ -251,10 +251,10 @@ export function registerGitTools(
       }
       throw new PolicyDeniedError(`Unsupported github_manage action: ${args.action}`);
     },
-    (args) => (args.action === "prepare_workspace" && args.runtimeProvider === "device" && args.deviceAccessMode === "full" ? "high" : "medium"),
+    (args) => (args.action === "prepare_workspace" && args.runtimeProvider === "device" && args.permissionMode === "full-access" ? "high" : "medium"),
     {
       add_repo: ["fullName", "cloneUrl", "defaultBranch", "targetBranch"],
-      prepare_workspace: ["repoSourceId", "fullName", "workspaceName", "projectName", "targetBranch", "runtimeProvider", "deviceAccessMode"],
+      prepare_workspace: ["repoSourceId", "fullName", "workspaceName", "projectName", "targetBranch", "runtimeProvider", "permissionMode"],
       refresh_workspace: ["localChanges"],
       draft_pr: ["title", "description", "branchName", "targetBranch", "sourceRepo", "paths"],
       update_pr_draft: ["draftId", "title", "description", "branchName", "targetBranch", "paths"],
