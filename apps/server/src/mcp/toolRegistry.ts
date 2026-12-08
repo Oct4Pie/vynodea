@@ -6,7 +6,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { z } from "zod";
-import { MissingArgumentError, NotFoundError, PolicyDeniedError, RuntimeError, type AuditResult, type JsonObject, type JsonValue, type RiskLevel } from "@vynodea/shared";
+import { MissingArgumentError, NotFoundError, PolicyDeniedError, RuntimeError, type AuditResult, type JsonObject, type JsonValue, type PermissionMode, type RiskLevel } from "@vynodea/shared";
 import { AuditLogger } from "../audit/auditLogger.js";
 import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
@@ -14,7 +14,7 @@ import type { RuntimeController } from "../runtime/runtimeController.js";
 import { ALL_SCOPES, DEFAULT_AI_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope, type ToolName } from "../policy/scopes.js";
 import { loadApprovalSettings } from "../policy/approvalSettings.js";
 import { currentActor, runAsAgent } from "../runtime/actorContext.js";
-import { runtimeBypassGrant } from "../policy/permissions.js";
+import { bypassActive, effectiveMode, grantActive, runtimeBypassGrant } from "../policy/permissions.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
 import { isDockerDaemonUnavailableMessage } from "../runtime/providers/docker/DockerProvider.js";
 import { clipText, type ClippedText, type KeptEnd, type Truncation } from "../runtime/helpers/text.js";
@@ -156,14 +156,14 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
           risk: computedRisk,
           result: normalized.auditResult ?? "success",
           error: normalized.auditError,
-          ...decidedBy()
+          ...(await decidedBy(controller, workspaceId))
         });
         logger?.debug("MCP tool success", { tool: name, risk: computedRisk });
         return outputSchema ? ensureStructuredContent(normalized.toolResult) : normalized.toolResult;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const envelope = toolErrorEnvelope(error, name, args);
-        await audit.record({ tool: publicName, args, workspaceId, risk: computedRisk, result: "error", error: message, ...decidedBy() });
+        await audit.record({ tool: publicName, args, workspaceId, risk: computedRisk, result: "error", error: message, ...(await decidedBy(controller, workspaceId)) });
         logger?.warn("MCP tool error", { tool: name, risk: computedRisk, message, blockedBy: envelope.blockedBy });
         return {
           isError: true,
@@ -398,6 +398,14 @@ function classifyToolError(error: unknown, message: string, tool: string, args: 
       retryable: false,
       nextAction: `call ${call} again and include ${argument}`,
       missingArgument: argument
+    };
+  }
+  if (error instanceof RuntimeError && error.code === "BYPASS_USER_ONLY") {
+    return {
+      code: "BYPASS_USER_ONLY",
+      blockedBy: "vynodea_policy",
+      retryable: false,
+      nextAction: "keep working in the current mode; if it needs to change, ask the user to do it"
     };
   }
   const scope = /requires scope: (\S+)/.exec(message)?.[1];
@@ -762,10 +770,15 @@ export async function runtimeStatus(config: ReturnType<typeof loadConfig>, contr
   const approvals = loadApprovalSettings(config);
   const access = await controller?.workspaceAccess().catch(() => undefined);
   const runtimeBypass = runtimeBypassGrant();
+  const workspaces = (await controller?.store.read())?.workspaces ?? [];
+  const bypassWorkspaces = workspaces
+    .filter((workspace) => grantActive(workspace.bypassGrant))
+    .map((workspace) => ({ id: workspace.id, name: workspace.name, folder: workspace.repoPath, until: workspace.bypassGrant?.until ?? null }));
   return json({
-    // True means nobody reviews what agents do here: no sandbox and no approval prompts.
-    bypass: Boolean(runtimeBypass || access?.bypass),
-    bypassUntil: runtimeBypass?.until ?? access?.bypassUntil,
+    // True when any workspace, or the whole runtime, runs with no sandbox and no approval prompts.
+    bypass: Boolean(runtimeBypass || bypassWorkspaces.length),
+    bypassRuntime: runtimeBypass ? { since: runtimeBypass.since, until: runtimeBypass.until ?? null } : null,
+    bypassWorkspaces,
     workspace: access,
     policyIntegrity: await controller?.policyIntegrity(),
     approvals: approvals.policy.enabled ? "enabled" : "disabled",
@@ -878,7 +891,12 @@ export function requiredNumber(value: number | undefined | null, name: string): 
   return value;
 }
 
-function decidedBy(): { rule?: string; bypass?: boolean } {
+// Bypass and mode are read when the entry is written, so a denial during bypass is marked too.
+async function decidedBy(controller: RuntimeController | undefined, workspaceId: string | undefined): Promise<{ rule?: string; bypass?: boolean; mode?: PermissionMode | "bypass" }> {
   const actor = currentActor();
-  return { rule: actor.matchedRule || undefined, bypass: actor.bypass };
+  const state = controller && workspaceId ? await controller.store.read().catch(() => undefined) : undefined;
+  const workspace = state?.workspaces.find((item) => item.id === workspaceId);
+  const mode = workspace && (workspace.runtimeProvider === "device" || bypassActive(workspace)) ? effectiveMode(workspace) : undefined;
+  const bypass = Boolean(actor.bypass || mode === "bypass" || runtimeBypassGrant());
+  return { rule: actor.matchedRule || undefined, bypass: bypass || undefined, mode };
 }

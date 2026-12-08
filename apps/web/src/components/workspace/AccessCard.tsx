@@ -77,7 +77,7 @@ export function AccessCard({ ws, access, onChanged }: { ws: Workspace; access: W
   if (!access) return null;
   const device = ws.runtimeProvider === "device";
 
-  async function update(body: { permissionMode?: Exclude<Mode, "bypass">; approvalMode?: Approvals; network?: boolean }) {
+  async function update(body: { permissionMode?: Exclude<Mode, "bypass">; approvalMode?: Approvals; network?: boolean; restrictReads?: boolean }) {
     try {
       if (access?.bypass && body.permissionMode) await apiJson(api.api.workspaces[":id"].bypass.$delete({ param: { id: ws.id } }));
       await apiJson(api.api.workspaces[":id"].access.$post({ param: { id: ws.id }, json: body }));
@@ -137,12 +137,24 @@ export function AccessCard({ ws, access, onChanged }: { ws: Workspace; access: W
           </label>
           <label className="grid gap-1">
             <span className="text-muted-foreground">Network</span>
-            <select className="rounded-md border bg-background px-2 py-1.5" value={access.network ? "on" : "off"} onChange={(e) => void update({ network: e.target.value === "on" })}>
+            <select className="rounded-md border bg-background px-2 py-1.5" value={access.savedNetworkPolicy === "offline" ? "off" : "on"} onChange={(e) => void update({ network: e.target.value === "on" })}>
               <option value="off">Off</option>
               <option value="on">On</option>
             </select>
           </label>
         </div>
+        {access.network && access.savedNetworkPolicy === "offline" && (
+          <p className="text-muted-foreground">Without the sandbox, commands reach the network anyway. The setting applies again in a sandboxed mode.</p>
+        )}
+        {device && (
+          <label className="flex items-start gap-2">
+            <input type="checkbox" className="mt-1" checked={access.restrictReads} onChange={(e) => void update({ restrictReads: e.target.checked })} />
+            <span>
+              Limit what commands can read
+              <span className="block text-muted-foreground">{access.commandReads}</span>
+            </span>
+          </label>
+        )}
 
         {ws.folderPath && (
           <div className="space-y-2 pt-2">

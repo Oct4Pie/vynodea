@@ -18,7 +18,8 @@ const auditLogEntrySchema = z.object({
   error: z.string().optional(),
   approvalId: z.string().optional(),
   rule: z.string().optional(),
-  bypass: z.boolean().optional()
+  bypass: z.boolean().optional(),
+  mode: z.enum(["read-only", "workspace-write", "full-access", "bypass"]).optional()
 });
 
 export class AuditLogger {
@@ -38,7 +39,8 @@ export class AuditLogger {
       error: input.error,
       approvalId: input.approvalId,
       rule: input.rule,
-      bypass: input.bypass
+      bypass: input.bypass,
+      mode: input.mode
     };
     await fs.appendFile(this.auditLogPath, `${JSON.stringify(entry)}\n`, "utf8");
   }

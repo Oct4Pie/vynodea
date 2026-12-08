@@ -88,6 +88,7 @@ export function Audit() {
                     </Badge>
                     <span className="font-mono font-medium">{entry.tool}</span>
                     {entry.bypass && <Badge variant="destructive" className="shrink-0">bypass</Badge>}
+                    {!entry.bypass && entry.mode && <Badge variant="secondary" className="shrink-0">{entry.mode}</Badge>}
                     {entry.rule && <span className="font-mono text-xs text-muted-foreground truncate">{entry.rule}</span>}
                     {entry.error && <span className="text-xs text-destructive truncate">{entry.error}</span>}
                   </div>

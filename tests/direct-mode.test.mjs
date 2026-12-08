@@ -368,7 +368,7 @@ test("file tools never write into the data folder", async () => {
     const plain = await operator(() => controller.status(ws.id));
     await assert.rejects(
       agent(() => controller.permissions.gateCommand(plain, { cmd: `rm -rf ${config.dataDir}`, cwd: ".", action: "exec.run" })),
-      /Blocked by rule deny write\(\$VYNODEA_HOME\/\*\*\)/
+      /Commands can't read or write the Vynodea data folder/
     );
   } finally {
     await cleanup();
@@ -391,9 +391,10 @@ test("MCP clients can't turn on bypass", async () => {
       const created = await call("workspace_manage", { action: "create", name: "tools" });
       assert.ok(!created.isError, created.content[0]?.text);
       for (const action of ["update_access", "update_profile", "create"]) {
-        const result = await call("workspace_manage", { action, name: "x", permissionMode: "bypass" });
+        const result = await call("workspace_manage", { action, ...(action === "create" ? { name: "x" } : {}), permissionMode: "bypass" });
         assert.equal(result.isError, true);
-        assert.equal(result.structuredContent.code, "INVALID_ARGUMENTS");
+        assert.equal(result.structuredContent.code, "BYPASS_USER_ONLY");
+        assert.match(result.structuredContent.message, /Only the user can turn on bypass, with `vynodea ws mode/);
       }
       await assert.rejects(agent(() => controller.enableBypass({ workspaceId: created.structuredContent.id, password: PASSWORD })), /Only the user/);
       await assert.rejects(agent(() => controller.enableRuntimeBypass({ password: PASSWORD })), /Only the user/);
@@ -418,6 +419,8 @@ test("MCP clients can't turn on bypass", async () => {
       const execs = entries.filter((entry) => entry.tool === "exec_manage");
       assert.equal(execs.at(-2).bypass, true);
       assert.equal(execs.at(-1).rule, "deny exec(chmod *)");
+      assert.equal(execs.at(-1).bypass, true);
+      assert.equal(execs.at(-1).mode, "bypass");
       assert.ok(entries.some((entry) => entry.tool === "bypass_on"));
     } finally {
       await client.close();
@@ -454,8 +457,8 @@ test("bypass skips approvals, keeps deny rules and expires", async () => {
     await assert.rejects(gate("npm publish"), /Blocked/);
     await operator(() => controller.setKeepDefaultDenies(true));
 
-    // Settings that outlive bypass still ask, even during it.
-    await assert.rejects(agent(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, approvalMode: "rules-only" })), /Approval required/);
+    // Agents can't change access at all while bypass is on.
+    await assert.rejects(agent(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, approvalMode: "rules-only" })), /Bypass is on for project until/);
 
     await operator(() => controller.enableBypass({ workspaceId: ws.id, forMs: 1, password: PASSWORD }));
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -540,6 +543,189 @@ test("settings changed outside Vynodea fall back to the strictest mode", async (
     assert.equal(settings.policy.enabled, true);
     assert.equal(settings.passwordSet, false);
     assert.equal((await operator(() => controller.policyIntegrity())).ok, false);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("access reports the network commands really get", async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: "full-access" }));
+    let access = await operator(() => controller.workspaceAccess(ws.id));
+    assert.equal(access.network, true);
+    assert.equal(access.savedNetworkPolicy, "offline");
+    await operator(() => controller.enableBypass({ workspaceId: ws.id, password: PASSWORD }));
+    access = await operator(() => controller.workspaceAccess(ws.id));
+    assert.equal(access.network, true);
+    assert.equal(access.savedNetworkPolicy, "offline");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("agents can't change access while bypass is on", async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: "full-access" }));
+    await operator(() => controller.enableBypass({ workspaceId: ws.id, forMs: 3_600_000, password: PASSWORD }));
+    const refused = /Bypass is on for project until \d{4}-.*Only the user can change it, with `vynodea ws mode project <mode>` or the dashboard/;
+    for (const change of [{ permissionMode: "workspace-write" }, { approvalMode: "ask-writes" }, { network: true }]) {
+      await assert.rejects(
+        agent(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, ...change })),
+        (error) => error.code === "BYPASS_USER_ONLY" && refused.test(error.message)
+      );
+    }
+    await assert.rejects(agent(() => controller.setNetworkPolicy({ workspaceId: ws.id, policy: "open" })), refused);
+    await assert.rejects(agent(() => controller.disableBypass({ workspaceId: ws.id })), (error) => error.code === "BYPASS_USER_ONLY");
+    assert.equal((await operator(() => controller.workspaceAccess(ws.id))).mode, "bypass");
+
+    setRuntimeBypass({ since: new Date().toISOString() });
+    await operator(() => controller.disableBypass({ workspaceId: ws.id }));
+    await assert.rejects(agent(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, approvalMode: "ask-writes" })), /every workspace until Vynodea stops/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("commands can't read the data folder, and read-only commands meet only read rules", async () => {
+  const { config, controller, folder, cleanup } = await setup();
+  try {
+    assert.ok(DEFAULT_RULES.some((rule) => rule.effect === "deny" && rule.tool === "read" && rule.pattern === "$VYNODEA_HOME/**"));
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: "full-access" }));
+    await operator(() => controller.addRule({ ...parseRule("deny", "write(/etc/**)") }));
+    await operator(() => controller.addRule({ ...parseRule("deny", "read(~/vynodea-test-private/**)") }));
+    const gate = (cmd) => agent(() => controller.permissions.gateCommand(ws, { cmd, cwd: ".", action: "exec.run" }));
+
+    await assert.rejects(gate(`cat ${config.dataDir}/approval.json`), /^PolicyDeniedError: Commands can't read or write the Vynodea data folder\.$/);
+    await assert.rejects(gate(`ls && cat "${config.dataDir}/policy.key"`), /data folder/);
+    // The workspace's own runtime folder, where long output is saved, sits in the data folder.
+    await gate(`cat ${ws.rootPath}/.runtime/tool-output/out.txt`);
+
+    await gate("cat /etc/hosts");
+    await assert.rejects(gate("echo x > /etc/hosts"), /Blocked by rule deny write\(\/etc\/\*\*\)/);
+    await assert.rejects(gate("cp a.txt /etc/"), /deny write\(\/etc/);
+    await assert.rejects(gate("cat $HOME/vynodea-test-private/key"), /Blocked by rule deny read\(~\/vynodea-test-private\/\*\*\)/);
+    await assert.rejects(gate("head ~/vynodea-test-private/key"), /deny read/);
+
+    await operator(() => controller.enableBypass({ workspaceId: ws.id, password: PASSWORD }));
+    await operator(() => controller.setKeepDefaultDenies(false));
+    const bypassed = await operator(() => controller.status(ws.id));
+    await assert.rejects(
+      agent(() => controller.permissions.gateCommand(bypassed, { cmd: `cat ${config.dataDir}/approval.json`, cwd: ".", action: "exec.run" })),
+      /data folder/
+    );
+  } finally {
+    await cleanup();
+  }
+});
+
+async function connectClient(controller, session) {
+  const client = new Client({ name: "direct-mode-test", version: "0.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  await createMcpServer(controller, undefined, undefined, session).connect(serverTransport);
+  await client.connect(clientTransport);
+  return client;
+}
+
+test("runtime_status lists bypass before a workspace is attached", async () => {
+  const { config, controller, folder, cleanup } = await setup();
+  const previousHome = process.env.VYNODEA_HOME;
+  process.env.VYNODEA_HOME = config.dataDir;
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: "full-access" }));
+    await operator(() => controller.enableBypass({ workspaceId: ws.id, forMs: 3_600_000, password: PASSWORD }));
+    const client = await connectClient(controller, {});
+    const status = async () => JSON.parse((await client.callTool({ name: "runtime_status", arguments: {} })).content[0].text);
+
+    let result = await status();
+    assert.equal(result.bypass, true);
+    assert.equal(result.bypassRuntime, null);
+    assert.deepEqual(result.bypassWorkspaces.map((item) => [item.id, item.folder]), [[ws.id, folder]]);
+    assert.ok(Date.parse(result.bypassWorkspaces[0].until) > Date.now());
+
+    await operator(() => controller.disableBypass({ workspaceId: ws.id }));
+    setRuntimeBypass({ since: new Date().toISOString() });
+    result = await status();
+    assert.equal(result.bypass, true);
+    assert.deepEqual(result.bypassWorkspaces, []);
+    assert.equal(result.bypassRuntime.until, null);
+    await client.close();
+  } finally {
+    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = previousHome;
+    await cleanup();
+  }
+});
+
+test("the audit log records the effective mode", async () => {
+  const { config, controller, folder, cleanup } = await setup();
+  const previousHome = process.env.VYNODEA_HOME;
+  process.env.VYNODEA_HOME = config.dataDir;
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: "full-access" }));
+    const client = await connectClient(controller, { attachedWorkspaceId: ws.id });
+    await client.callTool({ name: "exec_manage", arguments: { action: "run", command: "echo hi" } });
+    await operator(() => controller.enableBypass({ workspaceId: ws.id, password: PASSWORD }));
+    await client.callTool({ name: "exec_manage", arguments: { action: "run", command: "echo hi" } });
+    await client.close();
+    const execs = (await auditEntries(config)).filter((entry) => entry.tool === "exec_manage");
+    assert.deepEqual(execs.map((entry) => [entry.mode, entry.bypass]), [["full-access", undefined], ["bypass", true]]);
+  } finally {
+    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = previousHome;
+    await cleanup();
+  }
+});
+
+test("commands run in a shell that reads no profile", async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: "full-access" }));
+    const run = (cmd) => operator(() => controller.exec({ workspaceId: ws.id, cmd }));
+    assert.match((await run("ps -o args= -p $$; true")).stdout, /^\/bin\/sh -c /);
+    assert.ok((await run("echo $PATH")).stdout.trim().split(":").includes(path.dirname(process.execPath)));
+    if (!darwin) return;
+    // Sandboxed commands get their own HOME; a login shell would read its .profile.
+    await operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, permissionMode: "workspace-write" }));
+    await fs.writeFile(path.join(ws.rootPath, ".runtime", "device-home", ".profile"), "echo PROFILE_READ\n");
+    assert.equal((await run("echo ran")).stdout, "ran\n");
+  } finally {
+    await cleanup();
+  }
+});
+
+test("restrictReads limits what sandboxed commands can read", { skip: noSandbox }, async () => {
+  const { base, controller, folder, cleanup } = await setup();
+  try {
+    const outside = path.join(base, "outside");
+    await fs.mkdir(outside);
+    await fs.writeFile(path.join(outside, "secret.txt"), "outside\n");
+    await fs.writeFile(path.join(folder, "package.json"), JSON.stringify({ name: "t", scripts: { test: "node -e \"console.log('tests ok')\"" } }));
+    const ws = await operator(() => controller.openFolder({ path: folder }));
+    const run = (cmd) => operator(() => controller.exec({ workspaceId: ws.id, cmd }));
+    assert.equal((await run(`cat ${outside}/secret.txt`)).stdout, "outside\n");
+
+    await operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, restrictReads: true }));
+    const access = await operator(() => controller.workspaceAccess(ws.id));
+    assert.equal(access.restrictReads, true);
+    assert.match(access.commandReads, /^Only the folder/);
+
+    const node = await run("node --version");
+    assert.equal(node.exitCode, 0, node.stderr);
+    const npm = await run("npm test");
+    assert.equal(npm.exitCode, 0, npm.stderr);
+    assert.match(npm.stdout, /tests ok/);
+    const blocked = await run(`cat ${outside}/secret.txt`);
+    assert.notEqual(blocked.exitCode, 0);
+    assert.match(blocked.stderr, /not permitted/);
+    assert.equal((await run("cat a.txt")).stdout, "hello\n");
+
+    // Extra readable folders are how a toolchain gets more.
+    await operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, readableDirs: [outside] }));
+    assert.equal((await run(`cat ${outside}/secret.txt`)).stdout, "outside\n");
+
+    await assert.rejects(agent(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, restrictReads: false })), /Approval required/);
   } finally {
     await cleanup();
   }

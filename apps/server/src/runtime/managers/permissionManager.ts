@@ -21,7 +21,7 @@ import { noteBypass, noteMatchedRule } from "../actorContext.js";
 import { DEFAULT_RULES, SECRET_PATHS, approvalMode, bypassActive, effectiveMode, permissionMode, runtimeBypassGrant, unsandboxed, commandNamesDeniedPath, namesDataHome, decideCommand, decidePath, expandHome, isInside, pathRuleRegex, type RuleMatch } from "../../policy/permissions.js";
 import { resolveRootedPath } from "../../policy/pathPolicy.js";
 import { id } from "../helpers/sharedHelpers.js";
-import { deviceSandboxAvailability } from "../providers/device/sandbox.js";
+import { deviceSandboxAvailability, toolchainPaths } from "../providers/device/sandbox.js";
 import type { SandboxPolicy } from "../types.js";
 
 const ROOTS_KEY = "allowed_roots";
@@ -124,13 +124,15 @@ export class PermissionManager {
     const rules = await this.rulesFor(workspace);
     const decision = decideCommand(rules, input.cmd);
     if (decision.match?.effect !== "deny" && workspace.runtimeProvider === "device" && unsandboxed(workspace)) {
-      decision.match = commandNamesDeniedPath(rules, input.cmd) ?? decision.match;
+      const folder = await fs.realpath(workspace.repoPath).catch(() => workspace.repoPath);
+      const own = [workspace.repoPath, folder, workspace.rootPath];
+      decision.match = commandNamesDeniedPath(rules, input.cmd, { folder, dataDir: this.controller.config.dataDir, own }) ?? decision.match;
     }
     const request = { cmd: input.cmd, cwd: input.cwd };
     const mode = approvalMode(workspace);
     if (decision.match?.effect === "deny") {
       noteMatchedRule(decision.match.rule);
-      throw new PolicyDeniedError(`Blocked by rule ${decision.match.rule}.`);
+      throw new PolicyDeniedError(decision.match.message ?? `Blocked by rule ${decision.match.rule}.`);
     }
     if (bypassActive(workspace)) {
       noteBypass();
@@ -253,6 +255,8 @@ export class PermissionManager {
       denyRead: regex("read", ["deny", "ask"]),
       denyWrite: regex("write", ["deny", "ask"]),
       network: workspace.networkPolicy !== "offline",
+      restrictReads: Boolean(workspace.restrictReads),
+      toolchain: await toolchainPaths(),
       home,
       tmp
     };
@@ -274,7 +278,9 @@ export class PermissionManager {
       bypassUntil: mode === "bypass" ? grant?.until : undefined,
       bypassScope: mode === "bypass" ? (workspace.bypassGrant ? "workspace" : "runtime") : undefined,
       approvals: approvalMode(workspace),
-      network: workspace.networkPolicy !== "offline",
+      network: (device && unsandboxed(workspace)) || workspace.networkPolicy !== "offline",
+      savedNetworkPolicy: workspace.networkPolicy,
+      restrictReads: device && Boolean(workspace.restrictReads),
       sandbox: {
         available: sandbox.available,
         enforced,
@@ -288,13 +294,15 @@ export class PermissionManager {
               ? sandbox.filesystemDetail ?? "OS sandbox active."
               : sandbox.reason ?? "No OS sandbox on this machine."
       },
-      // readableRoots limits file tools. The OS sandbox only limits writes, so commands can read elsewhere.
+      // readableRoots limits file tools. Unless restrictReads is on, the OS sandbox only limits writes.
       readableRoots: [...new Set(this.readableRoots(workspace).filter((root) => root !== runtimeDir(workspace, "tool-output")))],
       commandReads: !device
         ? "Only what is in the container."
-        : enforced
-          ? "Anywhere your user can read, except the secret paths and the Vynodea data folder."
-          : "Anywhere your user can read. Only your deny rules apply.",
+        : !enforced
+          ? "Anywhere your user can read. Only your deny rules apply."
+          : workspace.restrictReads
+            ? "Only the folder, extra readable folders, temp and toolchain paths such as /usr and the Node install."
+            : "Anywhere your user can read, except the secret paths and the Vynodea data folder.",
       writableRoots: mode === "read-only" && device ? [] : this.writableRoots(workspace).filter((root) => root !== runtimeDir(workspace, "tool-output")),
       allowedRoots: await this.allowedRoots()
     };

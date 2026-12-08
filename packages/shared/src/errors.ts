@@ -11,8 +11,8 @@ export class RuntimeError extends Error {
 }
 
 export class PolicyDeniedError extends RuntimeError {
-  constructor(message: string) {
-    super(message, "POLICY_DENIED", 403);
+  constructor(message: string, code = "POLICY_DENIED") {
+    super(message, code, 403);
     this.name = "PolicyDeniedError";
   }
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { execa } from "execa";
 import type { SandboxPolicy } from "../../types.js";
 
@@ -50,7 +52,7 @@ export function macosSeatbeltProfile(policy: SandboxPolicy): string {
   const lines = [
     "(version 1)",
     "(deny default)",
-    "(allow file-read*)",
+    policy.restrictReads ? `(allow file-read-metadata)\n(allow file-read* (literal "/") ${subpaths(policy.toolchain)})` : "(allow file-read*)",
     "(allow process-exec)",
     "(allow process-fork)",
     "(allow signal (target same-sandbox))",
@@ -63,7 +65,7 @@ export function macosSeatbeltProfile(policy: SandboxPolicy): string {
     "(allow pseudo-tty)",
     '(allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/stdout") (literal "/dev/stderr") (regex #"^/dev/tty") (regex #"^/dev/fd/"))',
     `(deny file-read* file-write* ${subpaths(policy.hidden)})`,
-    `(allow file-read* ${subpaths(policy.readable)})`,
+    `(allow file-read* ${subpaths(policy.restrictReads ? [...policy.readable, ...policy.writable] : policy.readable)})`,
     policy.writable.length ? `(allow file-write* ${subpaths(policy.writable)})` : "",
     `(allow file-read* file-write* ${subpaths(policy.runtime)})`,
     policy.denyEnvFiles ? '(deny file-read* (regex #"/\\.env[^/]*$"))' : "",
@@ -85,10 +87,25 @@ export async function bubblewrapArgs(policy: SandboxPolicy, cwd: string, command
     if (await pathExists(bindPath)) args.push("--ro-bind", bindPath, bindPath);
   }
   args.push("--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp");
-  for (const dir of policy.readable) args.push("--ro-bind", dir, dir);
+  for (const dir of [...policy.toolchain, ...policy.readable]) args.push("--ro-bind", dir, dir);
   for (const dir of [...policy.writable.filter((dir) => dir !== "/tmp"), ...policy.runtime]) args.push("--bind", dir, dir);
-  args.push("--chdir", cwd, "/bin/sh", "-lc", command);
+  args.push("--chdir", cwd, "/bin/sh", "-c", command);
   return args;
+}
+
+const SYSTEM_READ_PATHS = process.platform === "darwin"
+  ? ["/usr", "/bin", "/sbin", "/System", "/Library", "/opt/homebrew", "/private/etc", "/private/var/db/timezone", "/private/var/select", "/Applications/Xcode.app", "/dev"]
+  : [];
+
+const HOME_TOOL_PATHS = [".npm", ".cache", ".nvm", ".volta", ".cargo", ".rustup", ".local/share/mise", ".gitconfig"];
+
+// What commands may read besides the workspace folders when restrictReads is on. Paths that don't
+// exist are left out. Anything else a toolchain needs goes in the workspace's extra readable folders.
+export async function toolchainPaths(): Promise<string[]> {
+  const node = await fs.realpath(process.execPath).catch(() => process.execPath);
+  const candidates = [...SYSTEM_READ_PATHS, path.dirname(path.dirname(node)), ...HOME_TOOL_PATHS.map((item) => path.join(os.homedir(), item))];
+  const real = await Promise.all(candidates.map((item) => fs.realpath(item).catch(() => undefined)));
+  return [...new Set(real.filter((item) => item !== undefined))];
 }
 
 function quote(value: string): string {

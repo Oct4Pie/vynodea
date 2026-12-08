@@ -18,6 +18,7 @@ export const DEFAULT_RULES: Array<Omit<PermissionRule, "id" | "builtIn">> = [
   { effect: "ask", tool: "exec", pattern: "codex *--dangerously-bypass-approvals-and-sandbox*" },
   { effect: "ask", tool: "exec", pattern: "codex *danger-full-access*" },
   { effect: "ask", tool: "exec", pattern: "agy *--dangerously-skip-permissions*" },
+  { effect: "deny", tool: "read", pattern: "$VYNODEA_HOME/**" },
   { effect: "deny", tool: "write", pattern: "$VYNODEA_HOME/**" },
   { effect: "ask", tool: "exec", pattern: "rm -rf *" },
   { effect: "ask", tool: "exec", pattern: "rm -fr *" }
@@ -45,7 +46,10 @@ const precedence: Record<RuleEffect, number> = { allow: 0, ask: 1, deny: 2 };
 export interface RuleMatch {
   effect: RuleEffect;
   rule: string;
+  message?: string;
 }
+
+export const DATA_FOLDER_DENIED = "Commands can't read or write the Vynodea data folder.";
 
 export interface CommandDecision {
   match?: RuleMatch;
@@ -73,6 +77,20 @@ export function grantActive(grant: BypassGrant | undefined, now = Date.now()): b
 
 export function bypassActive(workspace: Pick<Workspace, "bypassGrant">): boolean {
   return grantActive(workspace.bypassGrant) || runtimeBypassGrant() !== undefined;
+}
+
+// Agents can't turn bypass on or off, or change access while it is on, so what they see is what applies.
+export function bypassUserOnly(workspace?: Pick<Workspace, "name" | "bypassGrant">): PolicyDeniedError {
+  const own = workspace && grantActive(workspace.bypassGrant) ? workspace.bypassGrant : undefined;
+  const grant = own ?? runtimeBypassGrant();
+  const name = workspace?.name ?? "<workspace>";
+  const until = grant?.until ? `until ${grant.until}` : own ? "until the user turns it off" : "until Vynodea stops";
+  const message = own
+    ? `Bypass is on for ${name} ${until}. Only the user can change it, with \`vynodea ws mode ${name} <mode>\` or the dashboard.`
+    : grant
+      ? `Bypass is on for every workspace ${until}. Only the user can change it, by restarting Vynodea without --bypass.`
+      : `Only the user can turn on bypass, with \`vynodea ws mode ${name} bypass\` or the dashboard.`;
+  return new PolicyDeniedError(message, "BYPASS_USER_ONLY");
 }
 
 export function effectiveMode(workspace: Pick<Workspace, "permissionMode" | "bypassGrant">): PermissionMode | "bypass" {
@@ -163,21 +181,59 @@ export function namesDataHome(rule: Pick<PermissionRule, "pattern">): boolean {
   return rule.pattern.startsWith("$VYNODEA_HOME");
 }
 
-// Without an OS sandbox, write deny rules can only be checked against the command text.
-// This catches plain references like `rm -rf ~/.vynodea`, not a determined workaround.
-export function commandNamesDeniedPath(rules: PermissionRule[], command: string): RuleMatch | undefined {
-  for (const rule of rules) {
-    if (rule.tool !== "write" || rule.effect !== "deny") continue;
-    const literal = rule.pattern.split("*")[0]?.replace(/\/+$/, "") ?? "";
-    const absolute = expandHome(literal);
-    if (!path.isAbsolute(absolute) || absolute === path.parse(absolute).root) continue;
-    const home = os.homedir();
-    const spellings = [literal, absolute, isInside(absolute, home) ? `~/${path.relative(home, absolute)}` : undefined];
-    if (spellings.some((spelling) => spelling && spelling.length > 1 && command.includes(spelling))) {
-      return { effect: "deny", rule: formatRule(rule) };
+// Without an OS sandbox, path rules can only be checked against the command text. This catches
+// plain references like `cat ~/.vynodea/x`, not a determined workaround. A segment run by a
+// known reader is held to read rules only; anything else could also write.
+export function commandNamesDeniedPath(
+  rules: PermissionRule[],
+  command: string,
+  input: { folder: string; dataDir: string; own: string[] }
+): RuleMatch | undefined {
+  const denies = rules.filter((rule) => rule.effect === "deny" && rule.tool !== "exec" && !namesDataHome(rule));
+  for (const segment of splitCommand(command)) {
+    const reader = READERS.has(segment.split(" ")[0] ?? "");
+    for (const { target, redirected } of pathTokens(segment)) {
+      if (input.own.some((dir) => isInside(target, dir))) continue;
+      const tools: RuleTool[] = reader && !redirected ? ["read"] : ["write", "read"];
+      if (isInside(target, input.dataDir)) {
+        return { effect: "deny", rule: `deny ${tools[0]}($VYNODEA_HOME/**)`, message: DATA_FOLDER_DENIED };
+      }
+      const forms = [target, realTarget(target)];
+      for (const tool of tools) {
+        const rule = denies.find((item) => item.tool === tool && forms.some((form) => pathPattern(item.pattern, input.folder).test(form)));
+        if (rule) return { effect: "deny", rule: formatRule(rule) };
+      }
     }
   }
   return undefined;
+}
+
+const READERS = new Set([
+  "cat", "less", "more", "head", "tail", "ls", "grep", "egrep", "fgrep", "rg", "ag", "stat", "wc", "file",
+  "diff", "cmp", "du", "tree", "readlink", "realpath", "test", "[", "cd", "echo", "printf", "jq", "bat",
+  "strings", "xxd", "od", "hexdump", "md5", "md5sum", "shasum", "sha256sum"
+]);
+
+// Absolute and home-relative paths in a command segment, and whether output is redirected to them.
+function pathTokens(segment: string): Array<{ target: string; redirected: boolean }> {
+  const tokens: Array<{ target: string; redirected: boolean }> = [];
+  const pattern = /(^|[\s"'=:(<>])((?:~|\$\{?HOME\}?|\$VYNODEA_HOME)(?=\/|$|[\s"';|&<>()])[^\s"'`;|&<>()]*|\/[^\s"'`;|&<>()]*)/g;
+  for (const match of segment.matchAll(pattern)) {
+    const raw = match[2] ?? "";
+    const before = segment.slice(0, (match.index ?? 0) + (match[1] ?? "").length).trimEnd();
+    const home = raw.replace(/^(\$\{HOME\}|\$HOME)(?=\/|$)/, "~");
+    tokens.push({ target: path.resolve(expandHome(home === "~" ? "~/" : home)), redirected: before.endsWith(">") });
+  }
+  return tokens;
+}
+
+// Rules are compared with real paths, and the named file may not exist yet.
+function realTarget(target: string): string {
+  try {
+    return fs.realpathSync(target);
+  } catch {
+    return canonicalPrefix(target);
+  }
 }
 
 // Seatbelt matches the same regexes against real paths, so path rules hold for commands too.

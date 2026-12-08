@@ -127,11 +127,13 @@ Examples:
     .addOption(new Option("--network <state>", "Network for commands").choices(["on", "off"]))
     .option("--read <dir...>", "Extra folders agents may read (replaces the list)")
     .option("--write <dir...>", "Extra folders agents may write (replaces the list)")
+    .option("--restrict-reads", "Let sandboxed commands read only the folder, extra folders, temp and toolchain paths")
+    .option("--no-restrict-reads", "Let sandboxed commands read anywhere except secret paths")
     .option("--json", "Print JSON")
-    .action(async (selector: string, options: { mode?: PermissionMode; approvals?: ApprovalMode; network?: "on" | "off"; read?: string[]; write?: string[]; json?: boolean }) => {
+    .action(async (selector: string, options: { mode?: PermissionMode; approvals?: ApprovalMode; network?: "on" | "off"; read?: string[]; write?: string[]; restrictReads?: boolean; json?: boolean }) => {
       const controller = createCliRuntimeController();
       const workspaceId = await resolveWorkspaceId(controller, selector);
-      const changing = options.mode || options.approvals || options.network || options.read || options.write;
+      const changing = options.mode || options.approvals || options.network || options.read || options.write || options.restrictReads !== undefined;
       if (changing) {
         await controller.updateWorkspaceAccess({
           workspaceId,
@@ -139,7 +141,8 @@ Examples:
           approvalMode: options.approvals,
           network: options.network ? options.network === "on" : undefined,
           readableDirs: options.read?.map((dir) => path.resolve(dir)),
-          writableDirs: options.write?.map((dir) => path.resolve(dir))
+          writableDirs: options.write?.map((dir) => path.resolve(dir)),
+          restrictReads: options.restrictReads
         });
       }
       const access = await controller.workspaceAccess(workspaceId);
@@ -336,9 +339,10 @@ export function accessRows(access: WorkspaceAccess | undefined): Array<[string, 
     ...(access.folder ? [["Folder", access.folder] as [string, string]] : []),
     ["Mode", access.bypass ? `bypass: no sandbox, no approvals${access.bypassUntil ? ` until ${new Date(access.bypassUntil).toLocaleString()}` : ""}` : access.mode],
     ["Approvals", access.approvals],
-    ["Network", access.network ? "on" : "off"],
+    ["Network", access.network && access.savedNetworkPolicy === "offline" ? "on (no sandbox; off in sandboxed modes)" : access.network ? "on" : "off"],
     ["Sandbox", access.sandbox.enforced ? "on" : access.sandbox.available ? "off" : `unavailable: ${access.sandbox.detail}`],
     ["Readable", access.readableRoots.join(", ") || "-"],
+    ["Command reads", access.commandReads],
     ["Writable", access.writableRoots.join(", ") || "-"]
   ];
 }

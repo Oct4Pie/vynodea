@@ -84,7 +84,8 @@ const accessUpdateSchema = z.object({
   approvalMode: approvalModeSchema.optional(),
   network: z.boolean().optional(),
   readableDirs: z.array(z.string()).optional(),
-  writableDirs: z.array(z.string()).optional()
+  writableDirs: z.array(z.string()).optional(),
+  restrictReads: z.boolean().optional()
 });
 
 const allowedRootSchema = z.object({ path: z.string().min(1) });

@@ -19,7 +19,7 @@ import {
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import type { ProviderExecInput, RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SandboxPolicy, SetupExecInput } from "../../types.js";
 import { assertNotRoot, effectiveMode, permissionMode, unsandboxed } from "../../../policy/permissions.js";
-import { bubblewrapArgs, deviceSandboxAvailability, macosSeatbeltProfile } from "./sandbox.js";
+import { bubblewrapArgs, deviceSandboxAvailability, macosSeatbeltProfile, toolchainPaths } from "./sandbox.js";
 
 const workspaceRuntimeBin = ".runtime/bin";
 
@@ -280,6 +280,8 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
       denyRead: [],
       denyWrite: [],
       network: workspace.networkPolicy !== "offline",
+      restrictReads: Boolean(workspace.restrictReads),
+      toolchain: await toolchainPaths(),
       home,
       tmp
     };
@@ -310,8 +312,23 @@ function hostShellCommand(command: string, cwd: string, env: Record<string, stri
   };
 }
 
+// Not a login shell: -l reads ~/.profile, which on many machines pulls in the user's zsh setup.
 function unixShellArgs(command: string): string[] {
-  return ["-lc", command];
+  return ["-c", command];
+}
+
+// A login shell used to add /etc/paths through path_helper; keep those and the running Node.
+async function commandPath(): Promise<string> {
+  const dirs = (process.env.PATH ?? "").split(path.delimiter);
+  dirs.push(path.dirname(process.execPath));
+  if (process.platform === "darwin") {
+    const extra = await fs.readdir("/etc/paths.d").catch(() => []);
+    for (const file of ["/etc/paths", ...extra.map((name) => path.join("/etc/paths.d", name))]) {
+      const lines = await fs.readFile(file, "utf8").catch(() => "");
+      dirs.push(...lines.split("\n").map((line) => line.trim()));
+    }
+  }
+  return [...new Set(dirs.filter(Boolean))].join(path.delimiter);
 }
 
 async function deviceEnv(input: ProviderExecInput, workspace: Workspace, policy: SandboxPolicy): Promise<Record<string, string>> {
@@ -326,7 +343,7 @@ async function deviceEnv(input: ProviderExecInput, workspace: Workspace, policy:
   return {
     ...hostEnvAllowlist(),
     ...input.env,
-    PATH: [...bin, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter),
+    PATH: [...bin, await commandPath()].join(path.delimiter),
     HOME: home,
     TMPDIR: policy.tmp,
     ...(shareGitConfig ? { GIT_CONFIG_GLOBAL: gitConfig } : {}),

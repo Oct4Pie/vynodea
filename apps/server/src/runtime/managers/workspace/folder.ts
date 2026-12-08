@@ -13,7 +13,7 @@ import {
 import type { RuntimeController } from "../../runtimeController.js";
 import { currentActor } from "../../actorContext.js";
 import { id, runtimeProfileFingerprint, slugify } from "../../helpers/sharedHelpers.js";
-import { approvalMode, assertNotRoot, expandHome, isInside, permissionMode } from "../../../policy/permissions.js";
+import { approvalMode, assertNotRoot, bypassActive, bypassUserOnly, expandHome, isInside, permissionMode } from "../../../policy/permissions.js";
 import { canonicalDirectory } from "../permissionManager.js";
 import { deviceSandboxAvailability } from "../../providers/device/sandbox.js";
 
@@ -38,6 +38,7 @@ export interface AccessUpdate {
   network?: boolean;
   readableDirs?: string[];
   writableDirs?: string[];
+  restrictReads?: boolean;
   approvalId?: string;
 }
 
@@ -129,6 +130,7 @@ export class WorkspaceFolderManager {
   async updateAccess(input: AccessUpdate): Promise<Workspace> {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
+    assertAgentOutsideBypass(workspace);
     if (input.permissionMode && input.permissionMode !== permissionMode(workspace)) {
       await gatePermissionMode(this.controller, workspace, input.permissionMode, input.approvalId);
       workspace.permissionMode = input.permissionMode;
@@ -173,6 +175,21 @@ export class WorkspaceFolderManager {
       workspace.readableDirs = readableDirs.length ? readableDirs : undefined;
       workspace.writableDirs = writableDirs.length ? writableDirs : undefined;
     }
+    if (input.restrictReads !== undefined && input.restrictReads !== Boolean(workspace.restrictReads)) {
+      if (workspace.runtimeProvider !== "device") throw new PolicyDeniedError("Read limits apply to on-device workspaces. Docker workspaces only see the container.");
+      if (!input.restrictReads) {
+        await this.controller.approval.gate({
+          approvalId: input.approvalId,
+          action: "workspace.setAccessDirs",
+          risk: "medium",
+          workspaceId: workspace.id,
+          request: { restrictReads: false },
+          reason: "Let commands read outside the folder",
+          force: true
+        });
+      }
+      workspace.restrictReads = input.restrictReads || undefined;
+    }
     workspace.lastUsedAt = new Date().toISOString();
     await this.controller.store.write(state);
     this.controller.logger.info("Workspace access updated", { workspaceId: workspace.id });
@@ -213,10 +230,12 @@ export class WorkspaceFolderManager {
   }
 }
 
-const BYPASS_USER_ONLY = "Only the user can turn on bypass, with `vynodea ws mode <workspace> bypass` or in the dashboard.";
+export function assertAgentOutsideBypass(workspace: Workspace): void {
+  if (currentActor().kind === "agent" && bypassActive(workspace)) throw bypassUserOnly(workspace);
+}
 
 export async function gatePermissionMode(controller: RuntimeController, workspace: Workspace, mode: PermissionMode, approvalId?: string): Promise<void> {
-  if (String(mode) === "bypass") throw new PolicyDeniedError(BYPASS_USER_ONLY);
+  if (String(mode) === "bypass") throw bypassUserOnly(workspace);
   if (workspace.runtimeProvider !== "device") throw new PolicyDeniedError("Permission modes apply to on-device workspaces. Docker workspaces are isolated by the container.");
   if (mode !== "full-access") await assertSandbox(mode);
   else assertNotRoot("full-access");

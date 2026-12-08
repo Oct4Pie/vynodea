@@ -14,6 +14,9 @@ export interface SandboxPolicy {
   denyRead: string[];
   denyWrite: string[];
   network: boolean;
+  restrictReads: boolean;
+  /** System and toolchain paths commands may read when reads are restricted. */
+  toolchain: string[];
   home: string;
   tmp: string;
 }

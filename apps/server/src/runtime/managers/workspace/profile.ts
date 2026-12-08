@@ -49,7 +49,7 @@ export interface WorkspaceLog {
   content: string;
   truncation?: Truncation;
 }
-import { gateApprovalMode, gatePermissionMode } from "./folder.js";
+import { assertAgentOutsideBypass, gateApprovalMode, gatePermissionMode } from "./folder.js";
 
 const WORKSPACE_SETUP_TIMEOUT_MS = 900_000;
 const WORKSPACE_SETUP_MAX_OUTPUT_BYTES = 1_000_000;
@@ -78,6 +78,7 @@ export class WorkspaceProfileManager {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     if (workspace.networkPolicy !== input.policy) {
+      assertAgentOutsideBypass(workspace);
       await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.setNetworkPolicy",
@@ -114,6 +115,7 @@ export class WorkspaceProfileManager {
   }): Promise<Workspace> {
     let state = await this.controller.store.read();
     let workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
+    if (input.runtimeProvider || input.permissionMode || input.approvalMode || input.networkPolicy) assertAgentOutsideBypass(workspace);
     let changed = false;
     let providerChanged = false;
 

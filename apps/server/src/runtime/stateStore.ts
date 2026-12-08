@@ -144,7 +144,7 @@ export class StateStore {
       const insertWorkspace = db.prepare(
         `insert into workspaces (
           id, project_id, name, slug, runtime_provider, root_path, repo_path, status,
-          network_policy, device_access_mode, approval_mode, folder_path, readable_dirs_json, writable_dirs_json, bypass_json, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
+          network_policy, device_access_mode, approval_mode, folder_path, readable_dirs_json, writable_dirs_json, bypass_json, restrict_reads, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
           maintenance_script, maintenance_script_enabled, maintenance_failure_policy,
           setup_package_presets_json, setup_packages_json, setup_secret_names_json,
           setup_cache_enabled, setup_cache_image, setup_cache_created_at, setup_cache_status, setup_cache_stale_reason, setup_cache_fingerprint,
@@ -152,7 +152,7 @@ export class StateStore {
           setup_last_status, setup_last_run_at, setup_last_exit_code, setup_last_log_path,
           maintenance_last_status, maintenance_last_run_at, maintenance_last_exit_code, maintenance_last_log_path,
           created_at, last_used_at
-        ) values (${Array(44).fill("?").join(", ")})`
+        ) values (${Array(45).fill("?").join(", ")})`
       );
       for (const workspace of state.workspaces) {
         insertWorkspace.run(
@@ -171,6 +171,7 @@ export class StateStore {
           workspace.readableDirs?.length ? JSON.stringify(workspace.readableDirs) : null,
           workspace.writableDirs?.length ? JSON.stringify(workspace.writableDirs) : null,
           workspace.bypassGrant ? JSON.stringify(workspace.bypassGrant) : null,
+          workspace.restrictReads ? 1 : null,
           workspace.runtimeImage ?? null,
           JSON.stringify(workspace.runtimeEnv ?? {}),
           workspace.containerName ?? null,
@@ -393,11 +394,12 @@ async function importSqlite(): Promise<typeof import("node:sqlite")> {
   return await import("node:sqlite");
 }
 
+// restrict_reads is left out while unset, so seals written before the column existed still match.
 function policyDigest(db: Database): unknown {
   const workspaces = db.prepare(
     `select id, runtime_provider, device_access_mode, approval_mode, folder_path, repo_path, root_path,
-      readable_dirs_json, writable_dirs_json, bypass_json, network_policy from workspaces order by id`
-  ).all().map((row) => ({ ...row }));
+      readable_dirs_json, writable_dirs_json, bypass_json, restrict_reads, network_policy from workspaces order by id`
+  ).all().map((row) => ({ ...row, restrict_reads: Reflect.get(row, "restrict_reads") ?? undefined }));
   return { workspaces, settings: Object.fromEntries(POLICY_SETTING_KEYS.map((key) => [key, getSetting(db, key)])) };
 }
 
@@ -425,6 +427,7 @@ function strictest(workspace: Workspace): Workspace {
     bypassGrant: undefined,
     readableDirs: undefined,
     writableDirs: undefined,
+    restrictReads: true,
     networkPolicy: workspace.runtimeProvider === "device" ? "offline" : workspace.networkPolicy
   };
 }
@@ -464,6 +467,7 @@ function workspaceFromRow(row: unknown): Workspace {
     readableDirs: optionalStringArray(nullableString(record.readable_dirs_json)),
     writableDirs: optionalStringArray(nullableString(record.writable_dirs_json)),
     bypassGrant: bypassGrantValue(nullableString(record.bypass_json)),
+    restrictReads: record.restrict_reads ? true : undefined,
     runtimeImage: nullableString(record.runtime_image),
     runtimeEnv: parseStringRecord(nullableString(record.runtime_env_json)),
     containerName: nullableString(record.container_name),

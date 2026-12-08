@@ -17,6 +17,8 @@ Paths are resolved with realpath, so a symlink inside the folder that points out
 
 Reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`, `~/.kube`, the keychains and `.env*` files (except `.env.example` and friends) are denied unless a rule allows them.
 
+The OS sandbox limits writes, not reads, so sandboxed commands can still read files outside the folder, apart from those secret paths and the data folder. `vynodea ws access app --restrict-reads`, or the toggle on the Access card, limits them to the folder, its extra folders, temp, and what a toolchain needs: `/usr`, `/bin`, `/System`, `/Library`, `/opt/homebrew`, the Node install, `~/.npm`, `~/.cache` and a few more. If a tool needs another folder, add it with `--read`.
+
 ## Modes
 
 | Mode | Commands | Approvals |
@@ -25,6 +27,8 @@ Reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`
 | `workspace-write` (default) | OS sandbox, writes only to the folder, extra writable folders and temp, network off unless turned on | as set |
 | `full-access` | no OS sandbox | as set, plus rules |
 | `bypass` | no OS sandbox | none; only deny rules |
+
+Without the sandbox, commands reach the network whatever the network setting says. `workspace_inspect access` then reports `network: true` and keeps the setting in `savedNetworkPolicy`. Commands run with `/bin/sh -c`, which reads no profile or rc file; `PATH` is the runtime's own plus `/etc/paths`.
 
 The sandbox is `sandbox-exec` on macOS and bubblewrap on Linux. Child processes inherit it, so an agent that starts another agent (say `claude --dangerously-skip-permissions`) stays inside the outer folder's limits. Without a sandbox on the machine, only `full-access` and Docker are available. Switching to `full-access` needs an approval when an agent asks.
 
@@ -42,9 +46,9 @@ vynodea permissions add deny "write(**/migrations/**)" --workspace app
 
 `exec(...)` matches commands, with `*` matching anything; every part of `a && b | c` is checked. `read(...)` and `write(...)` match paths; relative patterns are relative to the folder. deny beats ask, and ask beats allow. A command without a matching rule goes to the risk check. Approval cards and the audit log name the rule that decided.
 
-Built-in rules: deny `sudo` and `git push --force`, deny writes under `$VYNODEA_HOME`, ask before `git push` and `rm -rf` (cleaning build output such as `dist` or `node_modules` is allowed), and ask before starting an agent CLI in its own no-approval mode (`claude --dangerously-skip-permissions`, `claude --permission-mode bypassPermissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `codex -s danger-full-access`, `agy --dangerously-skip-permissions`).
+Built-in rules: deny `sudo` and `git push --force`, deny reads and writes under `$VYNODEA_HOME`, ask before `git push` and `rm -rf` (cleaning build output such as `dist` or `node_modules` is allowed), and ask before starting an agent CLI in its own no-approval mode (`claude --dangerously-skip-permissions`, `claude --permission-mode bypassPermissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `codex -s danger-full-access`, `agy --dangerously-skip-permissions`).
 
-Without a sandbox, write rules can only be checked against the command text, which catches `rm -rf ~/.vynodea` but not a determined workaround.
+Without a sandbox, path rules can only be checked against the command text. A command run by a plain reader such as `cat`, `grep` or `ls` only meets read rules; anything else meets write rules too. The data folder is always off limits. This catches `cat ~/.vynodea/approval.json` but not a determined workaround.
 
 ## Checkpoints
 
@@ -69,9 +73,9 @@ vynodea start --bypass --for 1h       # every workspace, until the runtime stops
 
 Only you can turn it on, from the CLI or the dashboard, with the approval password. MCP clients can't, even with an approval. If the runtime is reachable through Vynodea Remote, you are warned that anyone holding a connected client's token can then run any command on this machine, and asked again.
 
-What still applies: your own deny rules (allow rules don't matter), the built-in deny rules unless you run `vynodea permissions keep-defaults off`, the audit log, checkpoints, and the folder limits of the file tools. Settings that outlive bypass, like the approval policy or extra folders, still ask. When `--for` runs out, the workspace goes back to its previous mode.
+What still applies: your own deny rules (allow rules don't matter), the built-in deny rules unless you run `vynodea permissions keep-defaults off`, the audit log, checkpoints, and the folder limits of the file tools. Agents can't change any access setting while bypass is on, and get a `BYPASS_USER_ONLY` error naming the command that can. When `--for` runs out, the workspace goes back to its previous mode.
 
-Bypass shows as a red banner on the dashboard, a line in `vynodea`, and `bypass: true` in `runtime_status` and workspace status. Turning it on, off or letting it expire is logged.
+Bypass shows as a red banner on the dashboard, a line in `vynodea`, `bypass: true` in workspace status, and in `runtime_status`, which lists every workspace in bypass and any runtime-wide bypass with their end times. Turning it on, off or letting it expire is logged, and every audit entry made during bypass carries `bypass: true`. Audit entries for on-device workspaces also record the mode in effect.
 
 `vynodea permissions lock-bypass` blocks every way of turning bypass on until `vynodea permissions unlock-bypass`; both need the password. Bypass and `full-access` are refused when Vynodea runs as root or under sudo, unless it is inside a container.
 

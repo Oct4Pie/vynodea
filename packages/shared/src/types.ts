@@ -46,7 +46,10 @@ export interface WorkspaceAccess {
   bypassUntil?: string;
   bypassScope?: "workspace" | "runtime";
   approvals: ApprovalMode;
+  /** What commands get. Without the OS sandbox they always reach the network. */
   network: boolean;
+  savedNetworkPolicy: NetworkPolicy;
+  restrictReads: boolean;
   sandbox: { available: boolean; enforced: boolean; detail: string };
   readableRoots: string[];
   /** What commands can read. The OS sandbox limits writes, not reads. */
@@ -190,6 +193,8 @@ export interface Workspace {
   folderPath?: string;
   readableDirs?: string[];
   writableDirs?: string[];
+  /** Sandboxed commands may only read the folder, extra folders, temp and toolchain paths. */
+  restrictReads?: boolean;
   bypassGrant?: BypassGrant;
   bypass?: boolean;
   access?: WorkspaceAccess;
@@ -438,4 +443,5 @@ export interface AuditLogEntry {
   approvalId?: string;
   rule?: string;
   bypass?: boolean;
+  mode?: PermissionMode | "bypass";
 }

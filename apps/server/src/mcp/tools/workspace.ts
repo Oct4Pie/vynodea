@@ -6,6 +6,7 @@ import { RuntimeController } from "../../runtime/runtimeController.js";
 import { RuntimeScope } from "../../policy/scopes.js";
 import { PolicyDeniedError } from "@vynodea/shared";
 import { buildWorkspaceProfileUpdateInput, hasWorkspaceProfileUpdateFields } from "../../runtime/workspaceProfileUpdate.js";
+import { bypassUserOnly } from "../../policy/permissions.js";
 import {
   registerTool,
   type ToolResult,
@@ -122,7 +123,7 @@ export function registerWorkspaceTools(
       label: z.string().min(1).max(120).optional(),
       workspaceId: z.string().optional(),
       runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-      permissionMode: z.enum(["read-only", "workspace-write", "full-access"]).optional(),
+      permissionMode: z.enum(["read-only", "workspace-write", "full-access", "bypass"]).optional().describe("bypass is listed so asking for it gets a clear refusal: only the user can turn it on."),
       runtimeImage: z.string().optional(),
       runtimeEnv: z.record(z.string(), z.string()).optional(),
       networkPolicy: z.enum(["offline", "deps", "dev", "open"]).optional(),
@@ -132,6 +133,10 @@ export function registerWorkspaceTools(
       approvalId: z.string().optional()
     },
     async (args) => {
+      if (args.permissionMode === "bypass") {
+        const workspace = args.action === "create" || args.action === "open" ? undefined : await controller.status(args.workspaceId).catch(() => undefined);
+        throw bypassUserOnly(workspace);
+      }
       switch (args.action) {
         case "create":
           requireScope("workspace:create");

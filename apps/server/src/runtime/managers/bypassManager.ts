@@ -146,7 +146,7 @@ export class BypassManager {
 
   private assertOperator(): void {
     if (currentActor().kind !== "operator") {
-      throw new PolicyDeniedError("Only the user can change bypass, from the Vynodea CLI or dashboard.");
+      throw new PolicyDeniedError("Only the user can change bypass, from the Vynodea CLI or dashboard.", "BYPASS_USER_ONLY");
     }
   }
 
