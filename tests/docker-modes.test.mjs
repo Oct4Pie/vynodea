@@ -65,6 +65,10 @@ test("docker read-only refuses file tool, git and command writes", { skip, timeo
     assert.notEqual(touched.exitCode, 0);
     assert.match(touched.stderr, /Read-only file system/);
     await assert.rejects(fs.access(path.join(folder, "new.txt")));
+    // Package caches live on a volume, so installs and npm still work with a read-only repo.
+    const cache = await run('echo "$NPM_CONFIG_CACHE" && touch "$NPM_CONFIG_CACHE/probe" && echo ok');
+    assert.equal(cache.exitCode, 0, cache.stderr);
+    assert.match(cache.stdout, /^\/cache\/npm\nok/);
     const access = await operator(() => controller.workspaceAccess(ws.id));
     assert.equal(access.environment, "container");
     assert.equal(access.mode, "read-only");

@@ -62,15 +62,8 @@ export function dependencyCommandEnv(): Record<string, string> {
   const pathValue = process.env.PATH ? `/workspace/repo/.runtime/bin:${process.env.PATH}` : "/workspace/repo/.runtime/bin";
   return {
     PATH: pathValue,
-    NPM_CONFIG_CACHE: "/workspace/repo/.npm-cache",
-    PNPM_HOME: "/workspace/repo/.pnpm-home",
-    YARN_CACHE_FOLDER: "/workspace/repo/.yarn-cache",
-    PIP_CACHE_DIR: "/workspace/repo/.pip-cache",
-    UV_CACHE_DIR: "/workspace/repo/.uv-cache",
-    CARGO_HOME: "/workspace/repo/.cargo-home",
-    GOMODCACHE: "/workspace/repo/.go-cache/pkg/mod",
-    GOCACHE: "/workspace/repo/.go-cache/build",
-    COREPACK_HOME: "/workspace/repo/.corepack",
+    // Package caches come from the container's /cache volumes, so they stay out of the repo.
+    COREPACK_HOME: "/cache/npm/corepack",
     COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
   };
 }

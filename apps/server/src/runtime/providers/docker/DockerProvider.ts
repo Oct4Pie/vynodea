@@ -151,6 +151,9 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
 
   private async replaceDevContainer(workspace: Workspace, image: string): Promise<void> {
     await execa("docker", ["rm", "-f", this.containerName(workspace, "dev")], { reject: false });
+    // New cache volumes belong to root, and the workspace container drops CAP_CHOWN,
+    // so hand the cache folders to the workspace user from a short-lived container.
+    await execa("docker", ["run", "--rm", "-u", "root", "--network", "none", ...cacheArgs(), image, "sh", "-c", `chown ${workspaceUserSpec()} /cache/*`], { reject: false });
     await execa("docker", [
       "run",
       "-d",
