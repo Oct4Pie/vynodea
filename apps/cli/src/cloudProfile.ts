@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import net from "node:net";
 import path from "node:path";
+import readline from "node:readline";
 import { execa } from "execa";
 import { loadConfig } from "@vynodea/server";
 import {
@@ -16,6 +17,7 @@ import {
   localSetupBodySchema,
   localSetupRoutes,
   remoteRoutes,
+  type LocalSetupBody,
   runtimePaths,
   runtimeSlugFromPublicUrl,
   type CloudProfile,
@@ -24,7 +26,7 @@ import {
   type RemoteCapacityResponse
 } from "@vynodea/shared";
 import { ConnectorTokenRejectedError, startCloudflareExposure, type CloudflareExposeHandle, type CloudflaredProtocol } from "./cloudflare.js";
-import { printCode, printInfo, printNote } from "./terminal.js";
+import { printCode, printInfo, printNote, printWarning } from "./terminal.js";
 
 export type { CloudProfile } from "@vynodea/shared";
 
@@ -53,6 +55,8 @@ export async function startCloudLogin(input: {
   callbackPort?: number;
   openBrowser?: boolean;
   runtimeSlug?: string;
+  // Where a pasted setup code is read from. Defaults to stdin when it is a terminal.
+  codeInput?: NodeJS.ReadableStream;
 } = {}): Promise<CloudProfile> {
   const controlUrl = normalizeOrigin(input.controlUrl ?? "https://vynodea.dev");
   if (!input.runtimeSlug) await checkRemoteCapacity({ controlUrl });
@@ -60,13 +64,12 @@ export async function startCloudLogin(input: {
   const callbackPort = input.callbackPort ?? (await findAvailableLoopbackPort(3950));
   const nonce = base64Url(randomBytes(24));
   const setupUrl = `http://127.0.0.1:${callbackPort}${localSetupRoutes.configure.path}`;
+  const expected = { expectedNonce: nonce, allowedOrigin: controlUrl, profileName };
+  const codeInput = input.codeInput ?? (process.stdin.isTTY ? process.stdin : undefined);
+  const done = new AbortController();
 
-  const profilePromise = waitForLocalConfigure({
-    port: callbackPort,
-    expectedNonce: nonce,
-    allowedOrigin: controlUrl,
-    profileName
-  });
+  const fromBrowser = waitForLocalConfigure({ ...expected, port: callbackPort, signal: done.signal });
+  const fromCode = codeInput ? waitForSetupCode({ ...expected, input: codeInput, signal: done.signal }) : new Promise<CloudProfile>(() => {});
   const onboardingUrl = new URL(controlUrl);
   onboardingUrl.searchParams.set("localSetup", setupUrl);
   onboardingUrl.searchParams.set("nonce", nonce);
@@ -83,7 +86,13 @@ export async function startCloudLogin(input: {
   }
 
   printInfo("Waiting for the browser setup to finish...");
-  const profile = await profilePromise;
+  if (codeInput) printNote("If the page says it can't reach this computer, paste the setup code it shows here and press Enter.");
+  let profile: CloudProfile;
+  try {
+    profile = await Promise.race([fromBrowser, fromCode]);
+  } finally {
+    done.abort();
+  }
   await saveCloudProfile(profile);
   return profile;
 }
@@ -381,12 +390,64 @@ async function saveCloudProfile(profile: CloudProfile): Promise<void> {
   await writeCloudProfiles(store);
 }
 
-async function waitForLocalConfigure(input: {
-  port: number;
+interface ExpectedSetup {
   expectedNonce: string;
   allowedOrigin: string;
   profileName: string;
-}): Promise<CloudProfile> {
+}
+
+function profileFromSetupBody(body: LocalSetupBody, expected: ExpectedSetup): CloudProfile {
+  if (body.nonce !== expected.expectedNonce) throw new Error("Local setup nonce mismatch.");
+  const controlUrl = normalizeOrigin(body.controlUrl);
+  if (controlUrl !== expected.allowedOrigin) throw new Error("Control plane origin mismatch.");
+  const registerUrl = normalizeOrigin(body.registerUrl);
+  if (registerUrl !== controlUrl) throw new Error("Connector registration must use the control plane origin.");
+  const now = new Date().toISOString();
+  return {
+    name: body.profileName.trim() || expected.profileName,
+    controlUrl,
+    publicUrl: normalizeHttpsOrigin(body.publicUrl),
+    mcpUrl: normalizeMcpUrl(body.mcpUrl),
+    registerUrl,
+    connectorToken: body.connectorToken,
+    slug: body.slug,
+    runtimeId: body.runtimeId,
+    createdAt: now,
+    updatedAt: now
+  };
+}
+
+// The browser shows this code when it can't reach the callback server,
+// for example when Chrome blocks requests from a public site to localhost.
+export function parseSetupCode(code: string, expected: ExpectedSetup): CloudProfile {
+  let value: unknown;
+  try {
+    value = JSON.parse(Buffer.from(code.trim(), "base64url").toString("utf8"));
+  } catch {
+    throw new Error("That setup code is not valid.");
+  }
+  const parsed = localSetupBodySchema.safeParse(value);
+  if (!parsed.success) throw new Error("That setup code is not valid.");
+  return profileFromSetupBody(parsed.data, expected);
+}
+
+function waitForSetupCode(input: ExpectedSetup & { input: NodeJS.ReadableStream; signal: AbortSignal }): Promise<CloudProfile> {
+  return new Promise((resolve) => {
+    const lines = readline.createInterface({ input: input.input, terminal: false });
+    input.signal.addEventListener("abort", () => lines.close());
+    lines.on("line", (line) => {
+      if (!line.trim()) return;
+      try {
+        resolve(parseSetupCode(line, input));
+        lines.close();
+      } catch (error) {
+        printWarning(`${error instanceof Error ? error.message : String(error)} Copy it again from the browser and paste it here.`);
+      }
+    });
+  });
+}
+
+function waitForLocalConfigure(input: ExpectedSetup & { port: number; signal: AbortSignal }): Promise<CloudProfile> {
   return new Promise((resolve, reject) => {
     const server = http.createServer(async (req, res) => {
       try {
@@ -412,25 +473,7 @@ async function waitForLocalConfigure(input: {
         }
         const parsed = localSetupBodySchema.safeParse(await readJson(req, 100_000));
         if (!parsed.success) throw new Error("Local setup payload is invalid.");
-        const body = parsed.data;
-        if (body.nonce !== input.expectedNonce) throw new Error("Local setup nonce mismatch.");
-        const controlUrl = normalizeOrigin(body.controlUrl);
-        if (controlUrl !== input.allowedOrigin) throw new Error("Control plane origin mismatch.");
-        const registerUrl = normalizeOrigin(body.registerUrl);
-        if (registerUrl !== controlUrl) throw new Error("Connector registration must use the control plane origin.");
-        const now = new Date().toISOString();
-        const profile: CloudProfile = {
-          name: body.profileName.trim() || input.profileName,
-          controlUrl,
-          publicUrl: normalizeHttpsOrigin(body.publicUrl),
-          mcpUrl: normalizeMcpUrl(body.mcpUrl),
-          registerUrl,
-          connectorToken: body.connectorToken,
-          slug: body.slug,
-          runtimeId: body.runtimeId,
-          createdAt: now,
-          updatedAt: now
-        };
+        const profile = profileFromSetupBody(parsed.data, input);
         sendJson(res, 200, { ok: true });
         server.close();
         resolve(profile);
@@ -440,6 +483,7 @@ async function waitForLocalConfigure(input: {
         reject(error);
       }
     });
+    input.signal.addEventListener("abort", () => server.close());
     server.once("error", reject);
     server.listen(input.port, "127.0.0.1");
   });
@@ -485,6 +529,8 @@ function setCors(res: ServerResponse, origin: string): void {
   res.setHeader("access-control-allow-origin", origin);
   res.setHeader("access-control-allow-methods", "POST, OPTIONS");
   res.setHeader("access-control-allow-headers", "content-type");
+  // Chrome's private network preflight for requests from a public site to 127.0.0.1.
+  res.setHeader("access-control-allow-private-network", "true");
   res.setHeader("vary", "origin");
 }
 

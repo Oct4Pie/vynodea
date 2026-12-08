@@ -5,6 +5,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import { checkRemoteCapacity, doctorCloudProfile, loadCloudProfile, startCloudLogin, waitForCloudProfileReady } from "../apps/cli/dist/cloudProfile.js";
 import {
@@ -211,6 +212,55 @@ test("remote login callback saves a local hosted connector profile", async () =>
     assert.equal(profile.connectorToken, "vyn_rt_alice_secret");
     assert.equal(profile.runtimeId, "rt_alice");
     assert.equal((await loadCloudProfile()).publicUrl, "https://alice-rt.vynodea.dev");
+  } finally {
+    console.log = previousLog;
+    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = previousHome;
+    await fs.rm(home, { recursive: true, force: true });
+  }
+});
+
+test("remote login accepts a pasted setup code", async () => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-login-code-"));
+  const previousHome = process.env.VYNODEA_HOME;
+  const previousLog = console.log;
+  const logs = [];
+  process.env.VYNODEA_HOME = home;
+  console.log = (...args) => logs.push(args.join(" "));
+  const codeInput = new PassThrough();
+  try {
+    const callbackPort = await freePort();
+    const loginPromise = startCloudLogin({
+      controlUrl: "http://127.0.0.1:8787",
+      callbackPort,
+      openBrowser: false,
+      codeInput
+    });
+    const onboardingUrl = await waitForLoggedUrl(logs);
+    const nonce = new URL(onboardingUrl).searchParams.get("nonce");
+    const body = {
+      nonce,
+      profileName: "default",
+      runtimeId: "rt_paste",
+      slug: "paste",
+      controlUrl: "http://127.0.0.1:8787",
+      publicUrl: "https://paste-rt.vynodea.dev",
+      mcpUrl: "https://paste-rt.vynodea.dev/mcp",
+      registerUrl: "http://127.0.0.1:8787",
+      connectorToken: "vyn_rt_paste_secret"
+    };
+    const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+
+    codeInput.write("not-a-code\n");
+    codeInput.write(`${encode({ ...body, nonce: "wrong" })}\n`);
+    codeInput.write(`  ${encode(body)}  \n`);
+
+    const profile = await loginPromise;
+    assert.equal(profile.connectorToken, "vyn_rt_paste_secret");
+    assert.equal((await loadCloudProfile()).mcpUrl, "https://paste-rt.vynodea.dev/mcp");
+    assert.ok(logs.some((line) => line.includes("not valid")));
+    assert.ok(logs.some((line) => line.includes("nonce mismatch")));
+    await assert.rejects(() => fetch(`http://127.0.0.1:${callbackPort}/health`));
   } finally {
     console.log = previousLog;
     if (previousHome === undefined) delete process.env.VYNODEA_HOME;
