@@ -1107,6 +1107,38 @@ test("browser tools inspect and interact with the current local preview", async 
   }
 });
 
+test("each workspace keeps its own browser session", async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html" });
+    res.end(`<!doctype html><title>Shared</title><p id="path">${req.url}</p>`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await withController(async (controller, _config, provider) => {
+      provider.devHostPort = server.address().port;
+      const alpha = await controller.createWorkspace({ name: "browser-alpha" });
+      const beta = await controller.createWorkspace({ name: "browser-beta" });
+      const origin = `http://127.0.0.1:${provider.devHostPort}`;
+      try {
+        await controller.browserOpen({ workspaceId: alpha.id, port: 3000 });
+        await controller.browserNavigate({ workspaceId: alpha.id, url: `${origin}/alpha` });
+        await controller.browserOpen({ workspaceId: beta.id, port: 3000 });
+        await controller.browserNavigate({ workspaceId: beta.id, url: `${origin}/beta` });
+
+        assert.match((await controller.browserSnapshot({ workspaceId: alpha.id })).text, /\/alpha/);
+        assert.match((await controller.browserSnapshot({ workspaceId: beta.id })).text, /\/beta/);
+        await controller.browserClose({ workspaceId: beta.id });
+        assert.match((await controller.browserSnapshot({ workspaceId: alpha.id })).text, /\/alpha/);
+        await assert.rejects(() => controller.browserSnapshot({ workspaceId: beta.id }), /No browser session is open/);
+      } finally {
+        await controller.browser.closeAll();
+      }
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test("process log tails start on a character boundary", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "utf8-logs" });

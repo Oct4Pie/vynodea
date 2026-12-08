@@ -230,7 +230,7 @@ function classifyToolError(error: unknown, message: string, tool: string, args: 
       nextAction: "call workspace_inspect with action=list to find a valid workspace id, then attach it or pass it as workspaceId"
     };
   }
-  if (message.startsWith("No browser session is open") || message.startsWith("Browser session belongs to a different workspace")) {
+  if (message.startsWith("No browser session is open")) {
     return {
       code: "BROWSER_SESSION_REQUIRED",
       blockedBy: "session_state",
