@@ -106,6 +106,8 @@ export class WorkspaceFolderManager {
       networkPolicy: network ? "open" : "offline",
       permissionMode: mode,
       approvalMode: approvals,
+      // Sandboxed commands only read the folder and toolchain paths unless the user widens it.
+      ...(docker ? {} : { restrictReads: true }),
       ...(docker ? { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}`, setupCacheEnabled: false } : {})
     };
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });

@@ -96,7 +96,7 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
     return {
       exitCode: result.timedOut ? null : result.exitCode ?? null,
       stdout: result.stdout,
-      stderr: result.stderr,
+      stderr: result.stderr + sandboxNote(result.exitCode, result.stderr, workspace),
       timedOut: result.timedOut,
     };
   }
@@ -343,4 +343,14 @@ function hostEnvAllowlist(): Record<string, string> {
     const value = process.env[name];
     return value === undefined ? [] : [[name, value]];
   }));
+}
+
+// A sandbox denial looks like any other "Operation not permitted", so say where the limit is and how to lift it.
+export function sandboxNote(exitCode: number | undefined, stderr: string, workspace: Workspace): string {
+  if (!exitCode || !/Operation not permitted/.test(stderr)) return "";
+  const mode = workspace.permissionMode ?? "workspace-write";
+  if (mode !== "read-only" && mode !== "workspace-write") return "";
+  const reads = workspace.restrictReads ? " and read only the folder, its extra folders, temp and toolchain paths" : "";
+  const writes = mode === "read-only" ? "can't write anywhere" : "can write only inside the folder, its extra folders and temp";
+  return `\n[vynodea] The sandbox may have blocked this. Commands in ${workspace.name} ${writes}${reads}. The user can allow another folder with \`vynodea ws access ${workspace.name} --read <dir>\` or \`--write <dir>\`, or on the Access card in the dashboard.\n`;
 }

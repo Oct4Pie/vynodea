@@ -849,12 +849,18 @@ test("restrictReads limits what sandboxed commands can read", { skip: noSandbox 
     await fs.writeFile(path.join(folder, "package.json"), JSON.stringify({ name: "t", scripts: { test: "node -e \"console.log('tests ok')\"" } }));
     const ws = await operator(() => controller.openFolder({ path: folder }));
     const run = (cmd) => operator(() => controller.exec({ workspaceId: ws.id, cmd }));
-    assert.equal((await run(`cat ${outside}/secret.txt`)).stdout, "outside\n");
-
-    await operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, restrictReads: true }));
+    // New folders start with reads limited.
     const access = await operator(() => controller.workspaceAccess(ws.id));
     assert.equal(access.restrictReads, true);
     assert.match(access.commandReads, /^Only the folder/);
+    const first = await run(`cat ${outside}/secret.txt`);
+    assert.notEqual(first.exitCode, 0);
+    assert.match(first.stderr, /\[vynodea\] The sandbox may have blocked this/);
+    assert.match(first.stderr, /vynodea ws access .* --read <dir>/);
+
+    await operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, restrictReads: false }));
+    assert.equal((await run(`cat ${outside}/secret.txt`)).stdout, "outside\n");
+    await operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, restrictReads: true }));
 
     const node = await run("node --version");
     assert.equal(node.exitCode, 0, node.stderr);

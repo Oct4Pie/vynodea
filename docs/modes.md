@@ -17,7 +17,7 @@ Paths are resolved with realpath, so a symlink inside the folder that points out
 
 Reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`, `~/.kube`, the keychains and `.env*` files (except `.env.example` and friends) are denied unless a rule allows them.
 
-The OS sandbox limits writes, not reads, so sandboxed commands can still read files outside the folder, apart from those secret paths and the data folder. `vynodea ws access app --restrict-reads`, or the toggle on the Access card, limits them to the folder, its extra folders, temp, and what a toolchain needs: `/usr`, `/bin`, `/System`, `/Library`, `/opt/homebrew`, the Node install, `~/.npm`, `~/.cache` and a few more. If a tool needs another folder, add it with `--read`.
+In `read-only` and `workspace-write`, sandboxed commands can read only the folder, its extra folders, temp, and what a toolchain needs: `/usr`, `/bin`, `/System`, `/Library`, `/opt/homebrew`, the Node install, `~/.npm`, `~/.cache` and a few more. If a tool needs another folder, add it with `vynodea ws access app --read <dir>`. When the sandbox blocks a command, its output says so. `--no-restrict-reads`, or the toggle on the Access card, lets commands read anywhere except the secret paths and the data folder. Folders opened before 0.2.1 keep their old setting.
 
 ## Modes
 

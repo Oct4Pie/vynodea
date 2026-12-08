@@ -135,7 +135,7 @@ export class WorkspaceLifecycleManager {
       lastUsedAt: now,
       networkPolicy: "open",
       permissionMode: input.permissionMode ?? "workspace-write",
-      ...(input.runtimeProvider === "device" ? {} : { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}` })
+      ...(input.runtimeProvider === "device" ? { restrictReads: true } : { containerName: `vynodea_${workspaceId}_dev`, networkName: `vynodea_${workspaceId}` })
     };
 
     await fs.mkdir(path.join(rootPath, ".runtime", "logs"), { recursive: true });

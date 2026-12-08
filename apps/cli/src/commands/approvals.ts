@@ -297,8 +297,6 @@ async function runInteractiveOnboarding(): Promise<void> {
     policy = { ...policy, categories };
   }
   policy.agentsMayRespond = hasPassword && await confirm("Let agents approve requests over MCP if they know the password?", policy.agentsMayRespond);
-  const expiry = Number(await ask("Minutes an approval stays valid", String(policy.expiryMinutes)));
-  if (Number.isInteger(expiry) && expiry >= 1 && expiry <= 1440) policy.expiryMinutes = expiry;
 
   print("");
   printPolicy(policy);
