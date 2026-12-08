@@ -88,6 +88,35 @@ test("Stopping a process kills its whole tree inside the container", { skip: !do
   }
 }));
 
+test("Exec timeouts answer soon after the timeout and still kill the command", { skip: !dockerAvailable() && "docker not available", timeout: 180_000 }, () => runAsOperator(async () => {
+  const dataDir = await fs.mkdtemp(path.join(await dockerVisibleTmp(), "vynodea-docker-timeout-"));
+  const provider = new DockerProvider("debian:bookworm-slim", { strictContainers: false });
+  const controller = new RuntimeController(configFor(dataDir), provider);
+  let workspace;
+  try {
+    workspace = await controller.createWorkspace({ name: "docker-timeout" });
+    await controller.startWorkspace(workspace.id);
+    const countSleeps = async () => {
+      const result = await controller.exec({ workspaceId: workspace.id, cmd: "for p in /proc/[0-9]*; do tr '\\0' ' ' < $p/cmdline 2>/dev/null; echo; done | grep -c '^sleep 8[0-9]' || true", timeoutMs: 30_000 });
+      return Number(result.stdout.trim());
+    };
+
+    const started = Date.now();
+    const result = await controller.exec({ workspaceId: workspace.id, cmd: "sleep 81", timeoutMs: 1000 });
+    const elapsed = Date.now() - started;
+    assert.equal(result.timedOut, true);
+    assert.ok(elapsed < 1300, `returned after ${elapsed} ms`);
+    assert.equal(await countSleeps(), 0);
+
+    await controller.exec({ workspaceId: workspace.id, cmd: "trap '' TERM; sleep 82", timeoutMs: 1000 });
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    assert.equal(await countSleeps(), 0);
+  } finally {
+    if (workspace) await provider.destroyWorkspace(workspace).catch(() => undefined);
+    await removeDockerDataDir(dataDir);
+  }
+}));
+
 async function removeDockerDataDir(dataDir) {
   try {
     await fs.rm(dataDir, { recursive: true, force: true });

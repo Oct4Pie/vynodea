@@ -284,11 +284,13 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
       { timeout: input.timeoutMs ?? 120_000, reject: false, stripFinalNewline: false }
     );
     if (result.timedOut) {
-      // Killing the docker CLI leaves the command running in the container.
+      // Killing the docker CLI leaves the command running in the container. Answer once
+      // SIGTERM is delivered and escalate in the background, so the caller only waits
+      // for one docker exec past the timeout.
       await signalTracked(container, pidFile, "SIGTERM");
-      await sleep(1_000);
-      await signalTracked(container, pidFile, "SIGKILL");
-      await execa("docker", ["exec", container, "rm", "-f", pidFile], { reject: false });
+      void sleep(1_000)
+        .then(() => signalTracked(container, pidFile, "SIGKILL"))
+        .then(() => execa("docker", ["exec", container, "rm", "-f", pidFile], { reject: false }));
     }
     return {
       exitCode: result.timedOut ? null : result.exitCode ?? null,
