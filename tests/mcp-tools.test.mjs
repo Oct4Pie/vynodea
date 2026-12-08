@@ -349,3 +349,24 @@ test("preview_manage verify accepts previewId", async () => {
     app.close();
   }
 });
+
+test("task_manage uses the attached workspace", async () => {
+  await withClient(async ({ call }) => {
+    await createWorkspace(call);
+    const other = await call("workspace_manage", { action: "create", name: "other" });
+    const first = await call("workspace_manage", { action: "attach", workspace: "tools" });
+    assert.ok(!first.isError, first.content[0].text);
+
+    const created = await call("task_manage", { action: "create", title: "write tests" });
+    assert.ok(!created.isError, created.content[0].text);
+    const listed = await call("task_manage", { action: "list" });
+    assert.ok(!listed.isError, listed.content[0].text);
+    const tasks = JSON.parse(listed.content[0].text);
+    assert.deepEqual(tasks.map((task) => task.title), ["write tests"]);
+    assert.equal(tasks[0].workspaceId, first.structuredContent.id);
+
+    const elsewhere = await call("task_manage", { action: "list", workspaceId: other.structuredContent.id });
+    assert.deepEqual(JSON.parse(elsewhere.content[0].text), []);
+  });
+});
+

@@ -449,23 +449,23 @@ export class RuntimeController {
     return this.browserManager.browserEvaluate(input);
   }
 
-  async taskCreate(input: { workspaceId: string; title: string; description?: string }): Promise<import("./managers/taskManager.js").Task> {
+  async taskCreate(input: { workspaceId?: string; title: string; description?: string }): Promise<import("./managers/taskManager.js").Task> {
     return this.taskManager.create(input);
   }
 
-  async taskList(input: { workspaceId: string; status?: "todo" | "in_progress" | "done" }): Promise<import("./managers/taskManager.js").Task[]> {
+  async taskList(input: { workspaceId?: string; status?: "todo" | "in_progress" | "done" }): Promise<import("./managers/taskManager.js").Task[]> {
     return this.taskManager.list(input);
   }
 
-  async taskUpdate(input: { workspaceId: string; taskId: string; title?: string; description?: string; status?: "todo" | "in_progress" | "done" }): Promise<import("./managers/taskManager.js").Task> {
+  async taskUpdate(input: { workspaceId?: string; taskId: string; title?: string; description?: string; status?: "todo" | "in_progress" | "done" }): Promise<import("./managers/taskManager.js").Task> {
     return this.taskManager.update(input);
   }
 
-  async taskComplete(input: { workspaceId: string; taskId: string }): Promise<import("./managers/taskManager.js").Task> {
+  async taskComplete(input: { workspaceId?: string; taskId: string }): Promise<import("./managers/taskManager.js").Task> {
     return this.taskManager.complete(input);
   }
 
-  async taskDelete(input: { workspaceId: string; taskId: string }): Promise<{ deletedTaskId: string }> {
+  async taskDelete(input: { workspaceId?: string; taskId: string }): Promise<{ deletedTaskId: string }> {
     return this.taskManager.delete(input);
   }
 

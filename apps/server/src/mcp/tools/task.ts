@@ -35,20 +35,20 @@ export function registerTaskTools(
         case "create":
           requireScope("workspace:start");
           return json(await controller.taskCreate({
-            workspaceId: required(args.workspaceId, "workspaceId"),
+            workspaceId: args.workspaceId,
             title: required(args.title, "title"),
             description: args.description
           }));
         case "list":
           requireScope("workspace:read");
           return json(await controller.taskList({
-            workspaceId: required(args.workspaceId, "workspaceId"),
+            workspaceId: args.workspaceId,
             status: args.status
           }));
         case "update":
           requireScope("workspace:start");
           return json(await controller.taskUpdate({
-            workspaceId: required(args.workspaceId, "workspaceId"),
+            workspaceId: args.workspaceId,
             taskId: required(args.taskId, "taskId"),
             title: args.title,
             description: args.description,
@@ -57,13 +57,13 @@ export function registerTaskTools(
         case "complete":
           requireScope("workspace:start");
           return json(await controller.taskComplete({
-            workspaceId: required(args.workspaceId, "workspaceId"),
+            workspaceId: args.workspaceId,
             taskId: required(args.taskId, "taskId")
           }));
         case "delete":
           requireScope("workspace:start");
           return json(await controller.taskDelete({
-            workspaceId: required(args.workspaceId, "workspaceId"),
+            workspaceId: args.workspaceId,
             taskId: required(args.taskId, "taskId")
           }));
       }
