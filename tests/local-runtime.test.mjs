@@ -945,6 +945,10 @@ test("exec list requires a workspace unless all processes are requested", async 
       new Set((await controller.listProcesses({ all: true })).map((processRecord) => processRecord.id)),
       new Set([firstProcess.id, secondProcess.id])
     );
+    assert.deepEqual(
+      (await controller.listProcesses({ workspaceId: first.id, all: true })).map((processRecord) => processRecord.id),
+      [firstProcess.id]
+    );
 
     await controller.cleanupProcesses({ workspaceId: first.id });
     await controller.cleanupProcesses({ workspaceId: second.id });

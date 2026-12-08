@@ -399,3 +399,11 @@ test("non-zero exits are results marked ok false", async () => {
   });
 });
 
+test("exec_inspect has no cross-workspace listing", async () => {
+  await withClient(async ({ client }) => {
+    const { tools } = await client.listTools();
+    const inspect = tools.find((tool) => tool.name === "exec_inspect");
+    assert.equal(inspect.inputSchema.properties.all, undefined);
+  });
+});
+

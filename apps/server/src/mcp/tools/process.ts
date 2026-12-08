@@ -25,7 +25,6 @@ export function registerProcessTools(
   const readShape = {
     workspaceId: z.string().optional(),
     processId: z.string().optional(),
-    all: z.boolean().default(false),
     maxOutputBytes: z.number().int().min(1024).optional(),
     maxOutputChars: z.number().int().min(1).optional()
   };
@@ -33,7 +32,7 @@ export function registerProcessTools(
 
   const readProcesses = async (args: ReadArgs): Promise<ToolResult> => {
     requireScope("exec:long_running");
-    if (args.action === "list") return json(await controller.listProcesses({ workspaceId: args.workspaceId, all: args.all }));
+    if (args.action === "list") return json(await controller.listProcesses({ workspaceId: args.workspaceId }));
     return boundedText(controller, await controller.processLogs({ workspaceId: args.workspaceId, processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "process-logs" });
   };
 

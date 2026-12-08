@@ -118,11 +118,10 @@ export class ProcessManager {
 
   async listProcesses(input: { workspaceId?: string; all?: boolean } = {}): Promise<ManagedProcess[]> {
     const state = await this.controller.store.read();
-    const workspace = input.all ? undefined : this.findWorkspace(state, input.workspaceId);
+    const workspace = input.all && !input.workspaceId ? undefined : this.findWorkspace(state, input.workspaceId);
     await this.reconcileProcessRecords(state, workspace?.id);
-    if (input.all) return state.processes.map((processRecord) => withProcessHints(processRecord, this.controller.runningProcesses.has(processRecord.id)));
     return state.processes
-      .filter((processRecord) => processRecord.workspaceId === workspace?.id)
+      .filter((processRecord) => !workspace || processRecord.workspaceId === workspace.id)
       .map((processRecord) => withProcessHints(processRecord, this.controller.runningProcesses.has(processRecord.id)));
   }
 
