@@ -92,6 +92,13 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     }
   };
 
+  if (auth.clientId) {
+    const clientId = auth.clientId;
+    server.server.oninitialized = () => {
+      void controller.apps.seen(clientId, server.server.getClientVersion()?.name).catch((error: unknown) => logger?.warn("Could not record app", { message: String(error) }));
+    };
+  }
+
   registerWorkspaceTools(server, audit, scopedController, requireScope);
   registerFsTools(server, audit, scopedController, requireScope);
   registerGitTools(server, audit, scopedController, requireScope);
@@ -147,6 +154,7 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
     async (input: unknown): Promise<ToolResult> => runAsAgent({ clientId: authContext.clientId, sessionId: session?.id ?? agent.id, agentId: agent.id }, async () => {
       const workspaceId = controller ? mcpSessionWorkspaceId(session, explicitWorkspaceId(input)) : undefined;
       await controller?.agents.touch(identity(), workspaceId);
+      if (authContext.clientId) await controller?.apps.seen(authContext.clientId, identity().clientName);
       const checked = checkArguments(toolInputSchema, actionFields, input, publicName);
       if ("envelope" in checked) {
         const { envelope } = checked;
@@ -454,6 +462,14 @@ function classifyToolError(error: unknown, message: string, tool: string, args: 
       retryable: false,
       nextAction: `call ${call} again and include ${argument}`,
       missingArgument: argument
+    };
+  }
+  if (error instanceof RuntimeError && error.code === "APP_WORKSPACE_LIMIT") {
+    return {
+      code: "APP_WORKSPACE_LIMIT",
+      blockedBy: "vynodea_policy",
+      retryable: false,
+      nextAction: "use one of the workspaces the message lists; if this app needs another, ask the user to change it under Apps in the Vynodea dashboard"
     };
   }
   if (error instanceof RuntimeError && error.code === "BYPASS_USER_ONLY") {
@@ -826,7 +842,7 @@ export async function runtimeStatus(config: ReturnType<typeof loadConfig>, contr
   const approvals = loadApprovalSettings(config);
   const access = await controller?.workspaceAccess().catch(() => undefined);
   const runtimeBypass = runtimeBypassGrant();
-  const workspaces = (await controller?.store.read())?.workspaces ?? [];
+  const workspaces = (await controller?.listWorkspaces()) ?? [];
   const bypassWorkspaces = workspaces
     .filter((workspace) => grantActive(workspace.bypassGrant))
     .map((workspace) => ({ id: workspace.id, name: workspace.name, folder: workspace.repoPath, until: workspace.bypassGrant?.until ?? null }));

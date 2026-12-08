@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState, type ReactNode } from "react";
-import { BookOpen, Boxes, Home, Menu, Monitor, Moon, ScrollText, Settings, ShieldCheck, Sun } from "lucide-react";
+import { AppWindow, BookOpen, Boxes, Home, Menu, Monitor, Moon, ScrollText, Settings, ShieldCheck, Sun } from "lucide-react";
 import { GithubIcon, Logo } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -14,6 +14,7 @@ const navItems: { screen: Screen; icon: ReactNode; label: string }[] = [
   { screen: "overview", icon: <Home />, label: "Home" },
   { screen: "approvals", icon: <ShieldCheck />, label: "Approvals" },
   { screen: "workspaces", icon: <Boxes />, label: "Workspaces" },
+  { screen: "apps", icon: <AppWindow />, label: "Apps" },
   { screen: "github", icon: <GithubIcon />, label: "GitHub" },
   { screen: "audit", icon: <ScrollText />, label: "Activity" },
   { screen: "settings", icon: <Settings />, label: "Settings" },

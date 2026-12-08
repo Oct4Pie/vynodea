@@ -93,6 +93,9 @@ const allowedRootSchema = z.object({ path: z.string().min(1) });
 
 const passwordSchema = z.object({ password: z.string().optional() });
 
+// null lets the app use every workspace.
+const appWorkspacesSchema = z.object({ workspaceIds: z.array(z.string().min(1)).nullable() });
+
 const bypassSchema = z.object({
   password: z.string().optional(),
   for: z.string().optional(),
@@ -827,6 +830,10 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     }));
   })
 
+    .get("/apps", async (c) => c.json(await controller.apps.list()))
+    .put("/apps/:clientId/workspaces", zValidator("json", appWorkspacesSchema), async (c) => {
+    return c.json(await controller.apps.setWorkspaces(c.req.param("clientId"), c.req.valid("json").workspaceIds));
+  })
     .get("/approvals", async (c) => c.json(await controller.listApprovals()))
     .post("/approvals/:id/approve", zValidator("json", approvalResponseSchema), async (c) => {
     const body = c.req.valid("json");

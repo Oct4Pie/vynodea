@@ -6,6 +6,7 @@ import { Workspaces } from "./components/Workspaces";
 import { WorkspaceDetail } from "./components/WorkspaceDetail";
 import { GitHub } from "./components/GitHub";
 import { Audit } from "./components/Audit";
+import { Apps } from "./components/Apps";
 import { Settings } from "./components/Settings";
 import { Approvals } from "./components/approvals/Approvals";
 import { Onboarding } from "./components/approvals/Onboarding";
@@ -16,7 +17,7 @@ import { useTheme } from "./components/shared/theme";
 import { ApiError, api, apiJson } from "./lib/api";
 import type { RuntimeSummary, Workspace } from "./lib/api";
 
-export type Screen = "overview" | "workspaces" | "workspace-detail" | "approvals" | "github" | "audit" | "settings";
+export type Screen = "overview" | "workspaces" | "workspace-detail" | "approvals" | "apps" | "github" | "audit" | "settings";
 
 function screenFromHash(value: string | undefined): Screen | null {
   switch (value) {
@@ -24,6 +25,7 @@ function screenFromHash(value: string | undefined): Screen | null {
     case "workspaces":
     case "workspace-detail":
     case "approvals":
+    case "apps":
     case "github":
     case "audit":
     case "settings":
@@ -131,6 +133,8 @@ export function App() {
         return <WorkspaceDetail workspaceId={workspaceId} workspaces={workspaces} onRefresh={loadData} onNavigate={navigate} toastError={toastError} />;
       case "approvals":
         return <Approvals workspaces={workspaces} onChanged={loadData} />;
+      case "apps":
+        return <Apps workspaces={workspaces} />;
       case "github":
         return <GitHub />;
       case "audit":

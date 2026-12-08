@@ -20,6 +20,7 @@ export type WorkspaceProcess = InferResponseType<DashboardRoutes["processes"]["$
 export type PrDraft = InferResponseType<DashboardRoutes["pr-drafts"]["$get"], 200>[number];
 export type GitHubStatus = InferResponseType<DashboardRoutes["github"]["status"]["$get"], 200>;
 export type GitHubRepo = InferResponseType<DashboardRoutes["github"]["repos"]["$get"], 200>[number];
+export type App = InferResponseType<DashboardRoutes["apps"]["$get"], 200>[number];
 export type Approval = InferResponseType<DashboardRoutes["approvals"]["$get"], 200>[number];
 export type AuditEntry = InferResponseType<DashboardRoutes["audit"]["$get"], 200>[number];
 export type RuntimeImagePreset = InferResponseType<DashboardRoutes["runtime-image-presets"]["$get"], 200>[number];

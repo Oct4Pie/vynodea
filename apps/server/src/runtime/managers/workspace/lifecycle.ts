@@ -328,6 +328,7 @@ export class WorkspaceLifecycleManager {
     state.previews = state.previews.filter((item) => item.workspaceId !== workspace.id);
     state.processes = state.processes.filter((item) => item.workspaceId !== workspace.id);
     await this.controller.store.write(state);
+    await this.controller.store.dropWorkspaceFromApps(workspace.id);
     this.controller.logger.info("Workspace deleted", { workspaceId: workspace.id });
     return { deletedWorkspaceId: workspace.id };
   }

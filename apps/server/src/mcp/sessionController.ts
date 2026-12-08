@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { NotFoundError, PolicyDeniedError, type JsonObject, type Workspace } from "@vynodea/shared";
+import { NotFoundError, PolicyDeniedError, type JsonObject, type RuntimeState, type Workspace } from "@vynodea/shared";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 
 export interface McpSessionState {
@@ -108,11 +108,19 @@ const scalarWorkspaceIdMethods = new Set([
 ]);
 
 export function createSessionRuntimeController(controller: RuntimeController, session: McpSessionState): RuntimeController {
+  // Tool calls that name a workspace or use the attached one resolve it here, so this is where
+  // an app's workspace limit is checked. Attach, create, open and the lists below check it too.
   const resolveWorkspaceId = async (explicit?: string): Promise<string> => {
     // Agents pass the name they attached with, so accept a name or slug as well as an id.
-    if (explicit) return (await findWorkspace(controller, explicit)).id;
-    if (session.attachedWorkspaceId) return session.attachedWorkspaceId;
-    throw new PolicyDeniedError("No workspace is attached to this MCP session. Call workspace_manage with action=attach and a workspace id/name, or pass workspaceId explicitly.");
+    const id = explicit ? (await findWorkspace(controller, explicit)).id : session.attachedWorkspaceId;
+    if (!id) throw new PolicyDeniedError("No workspace is attached to this MCP session. Call workspace_manage with action=attach and a workspace id/name, or pass workspaceId explicitly.");
+    await controller.apps.assertCanUse(id);
+    return id;
+  };
+  // Approvals and PR drafts are looked up by their own id, so check the workspace they belong to.
+  const checkRecord = async (find: (state: RuntimeState) => { workspaceId?: string } | undefined): Promise<void> => {
+    const workspaceId = find(await controller.store.read())?.workspaceId;
+    if (workspaceId) await controller.apps.assertCanUse(workspaceId);
   };
 
   const proxy = new Proxy(controller, {
@@ -120,6 +128,7 @@ export function createSessionRuntimeController(controller: RuntimeController, se
       if (prop === "workspaceAttachmentStatus") {
         return async () => {
           if (!session.attachedWorkspaceId) return detachedWorkspaceStatus();
+          await controller.apps.assertCanUse(session.attachedWorkspaceId);
           return {
             ...(await controller.status(session.attachedWorkspaceId)),
             attached: true
@@ -129,6 +138,7 @@ export function createSessionRuntimeController(controller: RuntimeController, se
       if (prop === "attachWorkspace") {
         return async (workspaceIdOrName: string) => {
           const workspace = await findWorkspace(controller, workspaceIdOrName);
+          await controller.apps.assertCanUse(workspace.id);
           session.attachedWorkspaceId = workspace.id;
           return { ...workspace, attached: true };
         };
@@ -142,6 +152,7 @@ export function createSessionRuntimeController(controller: RuntimeController, se
       }
       if (prop === "createWorkspace") {
         return async (input: { name: string; projectName?: string; template?: string }) => {
+          await controller.apps.assertCanCreate();
           const workspace = await controller.createWorkspace(input);
           session.attachedWorkspaceId = workspace.id;
           return { ...workspace, attached: true };
@@ -149,6 +160,7 @@ export function createSessionRuntimeController(controller: RuntimeController, se
       }
       if (prop === "openFolder") {
         return async (input: WorkspaceScopedInput) => {
+          await controller.apps.assertCanCreate();
           const workspace = await callControllerMethod<Workspace>(original, "openFolder", input);
           session.attachedWorkspaceId = workspace.id;
           return { ...workspace, attached: true };
@@ -156,9 +168,31 @@ export function createSessionRuntimeController(controller: RuntimeController, se
       }
       if (prop === "prepareGithubWorkspace") {
         return async (input: WorkspaceScopedInput) => {
+          await controller.apps.assertCanCreate();
           const workspace = await callControllerMethod<Workspace>(original, "prepareGithubWorkspace", input);
           session.attachedWorkspaceId = workspace.id;
           return { ...workspace, attached: true };
+        };
+      }
+      if (prop === "listWorkspaces") {
+        return async () => controller.apps.visible(await controller.listWorkspaces(), (workspace) => workspace.id);
+      }
+      if (prop === "listApprovals") {
+        return async () => controller.apps.visible(await controller.listApprovals(), (approval) => approval.workspaceId);
+      }
+      if (prop === "approvalStatus" || prop === "respondApproval") {
+        const method = String(prop);
+        return async (input: string | { approvalId: string }) => {
+          const approvalId = typeof input === "string" ? input : input.approvalId;
+          await checkRecord((state) => state.approvals.find((approval) => approval.id === approvalId));
+          return callControllerMethod(original, method, input);
+        };
+      }
+      if (prop === "getPullRequestDraft" || prop === "updatePullRequestDraft" || prop === "deletePullRequestDraft") {
+        const method = String(prop);
+        return async (input: { draftId: string }) => {
+          await checkRecord((state) => state.pullRequestDrafts.find((draft) => draft.id === input.draftId));
+          return callControllerMethod(original, method, input);
         };
       }
       if (prop === "exec") {

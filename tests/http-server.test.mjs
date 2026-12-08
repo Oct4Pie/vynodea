@@ -386,7 +386,7 @@ test("OAuth mode exposes metadata, supports DCR PKCE, and accepts issued bearer 
 test("central OAuth mode delegates authorization endpoints and accepts central JWT bearer tokens", async () => {
   await withJwksServer(async (jwks) => {
     await withHttpServer(
-      async ({ url, config }) => {
+      async ({ url, config, controller }) => {
         const metadataBaseUrl = url.replace(/\/mcp$/, "");
         const resourceMetadata = await fetch(`${metadataBaseUrl}/.well-known/oauth-protected-resource`).then((response) => response.json());
         assert.equal(resourceMetadata.resource, config.mcpResource);
@@ -443,6 +443,8 @@ test("central OAuth mode delegates authorization endpoints and accepts central J
         const writeResult = await client.callTool({ name: "fs_manage", arguments: { action: "write", path: "blocked.txt", content: "nope" } });
         assert.equal(writeResult.isError, true);
         assert.match(writeResult.content[0].text, /fs:write/);
+        const apps = await controller.apps.list();
+        assert.deepEqual(apps.map((app) => [app.clientId, app.name, app.workspaceIds]), [["client_central_test", "http-central-oauth-test", null]]);
         await transport.close();
       },
       {
@@ -548,7 +550,7 @@ async function withHttpServer(fn, configOverrides = {}) {
   const controller = new RuntimeController(config, new FakeProvider());
   const handle = await (resolvedOverrides.startAsOperator ? runAsOperator(() => startHttpServer(controller, config)) : startHttpServer(controller, config));
   try {
-    await fn({ ...handle, config });
+    await fn({ ...handle, config, controller });
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });

@@ -35,6 +35,18 @@ On your own domain, run the runtime with local OAuth (see [self-hosting](self-ho
 
 Both modes support dynamic client registration and require PKCE with S256. `tools/list` only returns the tools the token's scopes allow, and calls to other tools fail. OAuth clients get the default scopes, which cover reading, editing and deleting files, running commands, local git (commit, branch, stash) and previews. Deleting workspaces, managing secrets, changing a workspace's network policy (`network:write`) and pushing are not offered to OAuth clients; do those from the dashboard or CLI. A call that needs a missing scope fails with code `MISSING_SCOPE` and names the scope.
 
+Each app that connects with OAuth is listed under Apps in the local dashboard and in `vynodea apps`. An app can use every workspace until you limit it:
+
+```bash
+vynodea apps limit chatgpt app docs   # only these two
+vynodea apps block chatgpt            # none
+vynodea apps limit chatgpt --all      # every workspace again
+```
+
+A limited app only sees its workspaces in lists, can't create or open workspaces, and any call on another workspace fails with code `APP_WORKSPACE_LIMIT`. Deleting a workspace removes it from every app's list. Only you can change limits, from the dashboard or the CLI. They are signed with the other permission settings, so if they change outside Vynodea every app is blocked until you run `vynodea permissions reseal`.
+
+Clients without OAuth (stdio, loopback HTTP, or the `VYNODEA_HTTP_TOKEN` bearer) aren't listed. They use every workspace, within each workspace's mode.
+
 Clients such as Codex and ChatGPT run tools marked read-only without asking and ask the user before tools marked destructive or open-world. Reads therefore have their own tools: `workspace_inspect`, `fs_inspect`, `git_inspect`, `exec_inspect`, `github_inspect`, `audit_list` and `runtime_status`. The matching `*_manage` tools only change things. `github_inspect` talks to GitHub, so it is also marked open-world and some clients may still ask before using it.
 
 `runtime_status` reports the attached workspace's mode, folder, writable folders, network and sandbox, and `bypass: true` when nobody reviews what agents do there. Agents can ask to work in a folder on the machine with `workspace_manage action=open path=/abs/path`; see [modes](modes.md). OAuth clients can't turn on bypass or widen a workspace's access without your approval.
