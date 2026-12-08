@@ -34,11 +34,14 @@ export function createLogger(input: { level?: string; logPath?: string; label?: 
   const label = input.label ?? "vynodea";
   const logPath = input.logPath;
 
+  // The CLI sets VYNODEA_CONSOLE_LOG_LEVEL so the terminal only shows problems; the log file keeps everything.
+  const consoleLevel = normalizeLogLevel(process.env.VYNODEA_CONSOLE_LOG_LEVEL ?? level);
+
   const write = (messageLevel: LogLevel, message: string, meta?: unknown) => {
     if (LEVEL_ORDER[messageLevel] > LEVEL_ORDER[level]) return;
     const line = formatLine({ level: messageLevel, label, message, meta });
     // stdout carries JSON-RPC when serving MCP over stdio, so logs never go there.
-    process.stderr.write(line);
+    if (LEVEL_ORDER[messageLevel] <= LEVEL_ORDER[consoleLevel]) process.stderr.write(line);
     if (logPath) {
       void appendLog(logPath, line);
     }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Setup explains more. Onboarding says what each approval covers in plain words, and onboarding, `vynodea start` and `vynodea doctor` print the exact command to add Vynodea to Claude Code, Codex or Antigravity. `doctor` treats Docker and the browser as optional and checks the folder sandbox. `start` no longer prints runtime info logs to the terminal; they stay in the runtime log. The vynodea.dev approval page says in plain words what a client can and can't do.
 - The approval password is optional and off by default. Onboarding asks whether to use one, `vynodea onboard --preset <name>` works without one, and with none set, approving, bypass, its lock, reseal and approval settings ask for no password. Add, change or remove it later with `vynodea onboard` or in the dashboard settings.
 - Gemini CLI is gone from the dashboard, vynodea.dev and the docs. Antigravity (`agy`) replaces it.
 

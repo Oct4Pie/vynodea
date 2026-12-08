@@ -12,7 +12,7 @@ import {
   type ApprovalPreference
 } from "@vynodea/shared";
 import { ask, askHidden, choose, confirm, isInteractive, readStdinLine } from "../prompts.js";
-import { CliError, approvalPassword, createCliRuntimeController, findByPrefix, printFittedTable, printJson } from "../shared.js";
+import { CliError, approvalPassword, createCliRuntimeController, findByPrefix, printFittedTable, printGettingStarted, printJson } from "../shared.js";
 import {
   ago,
   bold,
@@ -32,10 +32,10 @@ import {
 const presetNames = Object.keys(approvalPolicyPresets) as ApprovalPolicyPreset[];
 
 const presetHelp: Record<ApprovalPolicyPreset | "custom", string> = {
-  recommended: "ask for every gated action",
-  strict: "ask for every gated action, block host access",
-  relaxed: "allow deletes, git discards and restores",
-  custom: "pick each rule yourself"
+  recommended: "ask before each action listed below",
+  strict: "the same, and agents can't open folders or change a workspace's mode",
+  relaxed: "also let agents delete folders, discard git changes and restore snapshots",
+  custom: "pick each one yourself"
 };
 
 type Controller = ReturnType<typeof createCliRuntimeController>;
@@ -266,7 +266,8 @@ async function runInteractiveOnboarding(): Promise<void> {
   const config = loadConfig();
   const state = onboardingState(config);
   printHeader("Approval setup");
-  printNote("Agents stop and wait when they try something risky. You approve or deny with `vynodea approvals` or in the dashboard.");
+  printNote("Agents do most work without asking. A few actions wait for your OK, and you answer in the dashboard or with `vynodea approvals`.");
+  printNote("Which commands ask is set by rules you can edit (`vynodea permissions`). By default: git push, rm -rf and starting an agent in its own no-approval mode.");
   print("");
   let currentPassword: string | undefined;
   let password: string | undefined;
@@ -312,7 +313,7 @@ async function runInteractiveOnboarding(): Promise<void> {
     completeOnboarding(config, { password: removePassword ? undefined : password ?? currentPassword, currentPassword, policy });
   }
   printSuccess("Approval settings saved.");
-  printNote("Next: `vynodea start` to run the runtime and dashboard.");
+  printGettingStarted();
 }
 
 async function newPassword(): Promise<string> {
@@ -330,7 +331,10 @@ async function newPassword(): Promise<string> {
 function printPolicy(policy: ApprovalPolicy): void {
   printTable([
     ["Approvals", policy.enabled ? "on" : "off"],
-    ...APPROVAL_CATEGORIES.map((category): [string, string] => [approvalCategoryLabels[category].label, policy.categories[category]]),
+    ...APPROVAL_CATEGORIES.map((category): [string, string] => [
+      approvalCategoryLabels[category].label,
+      `${policy.categories[category].padEnd(5)} ${style(approvalCategoryLabels[category].description, gray)}`
+    ]),
     ["Agents may approve", policy.agentsMayRespond ? "yes" : "no"],
     ["Valid for", `${policy.expiryMinutes} min`]
   ]);

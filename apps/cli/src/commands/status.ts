@@ -138,9 +138,9 @@ export function nextSteps(status: StatusSummary): Array<[string, string]> {
   }
   if (!status.onboarded) {
     return [
-      ["vynodea doctor", "Check Docker and Node"],
-      ["vynodea onboard", "Choose what needs approval"],
-      ["vynodea start", "Start the runtime and dashboard"]
+      ["vynodea onboard", "Choose which agent actions wait for your OK (2 minutes)"],
+      ["vynodea doctor", "Check this machine and see how to add Vynodea to your agent"],
+      ["vynodea start", "Start the dashboard"]
     ];
   }
   const steps: Array<[string, string]> = [];
@@ -169,6 +169,7 @@ export async function printHome(version: string): Promise<void> {
     for (const problem of status.problems) print(`  ${problem}`);
   } else if (!status.onboarded) {
     print(`Vynodea ${version} is not set up on this machine yet.`);
+    print("It lets coding agents like Claude Code, Codex and ChatGPT work in your folders or in containers, with the access you choose.");
   } else {
     print(`Vynodea ${version}`);
     print("");

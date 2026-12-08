@@ -1765,7 +1765,7 @@ test("approval policy categories block, allow, and ask as configured", async () 
       await controller.gitCommit({ workspaceId: workspace.id, message: "initial", includeUntracked: true });
       await controller.writeFile({ workspaceId: workspace.id, path: "one.txt", content: "two\n" });
       await controller.gitRestore({ workspaceId: workspace.id, path: "one.txt" });
-      await assert.rejects(() => controller.createWorkspace({ name: "host", runtimeProvider: "device", permissionMode: "full-access" }), /Approval required \(Host access\)/);
+      await assert.rejects(() => controller.createWorkspace({ name: "host", runtimeProvider: "device", permissionMode: "full-access" }), /Approval required \(Folders and modes\)/);
       assert.equal((await controller.listApprovals()).length, 1);
     },
     { actor: "agent", approvals: policy }

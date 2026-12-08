@@ -420,12 +420,28 @@ function authorizationErrorRedirect(redirectUri: string, state: string | undefin
   return Response.redirect(redirect.href, 302);
 }
 
+// Plain sentences for the consent page, grouped by what the scopes let a client do.
+const scopeDescriptions: Array<[string, string]> = [
+  ["workspace:", "See your workspaces, open folders and start or stop them"],
+  ["fs:", "Read, search, edit and delete files in a workspace"],
+  ["exec:", "Run commands, including long-running ones like dev servers"],
+  ["git:", "Use git in a workspace: status, diffs, branches and commits"],
+  ["github:", "Read GitHub repos you connected and draft pull requests"],
+  ["service:", "Start and stop a workspace's services"],
+  ["preview:", "Open previews of running apps"],
+  ["browser:", "Use a browser to check pages"],
+  ["audit:", "Read the activity log"],
+  ["approval:request", "Ask you to approve actions"]
+];
+
+function describeScopes(scopes: string[]): string[] {
+  return scopeDescriptions.filter(([prefix]) => scopes.some((scope) => scope.startsWith(prefix))).map(([, line]) => line);
+}
+
 function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuthorizationRequest): string {
   const redirect = new URL(authorization.redirectUri);
   const resource = new URL(authorization.resource);
   const scopes = authorization.scope.split(/\s+/u).filter(Boolean);
-  const scopePreview = scopes.slice(0, 12);
-  const remainingScopes = Math.max(0, scopes.length - scopePreview.length);
   const hiddenInputs = [
     ["response_type", "code"],
     ["client_id", authorization.clientId],
@@ -457,11 +473,14 @@ function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuth
       <dl>
         ${rows}
       </dl>
-      <p class="label">Requested access</p>
-      <div class="scopes">
-        ${scopePreview.map((scope) => `<span class="scope">${escapeHtml(scope)}</span>`).join("")}
-        ${remainingScopes ? `<span class="scope">+${remainingScopes} more</span>` : ""}
-      </div>
+      <p class="label">It can</p>
+      <ul class="access">${describeScopes(scopes).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>
+      <p class="label">It can't</p>
+      <ul class="access">
+        <li>Push to GitHub, delete workspaces, manage secrets or turn a workspace's network on. You do those from your own dashboard or CLI.</li>
+        <li>Turn on bypass or answer its own approvals.</li>
+        <li>Go beyond each workspace's mode. A read-only workspace stays read-only.</li>
+      </ul>
       <form method="post" action="${escapeHtml(oauthPaths.authorize)}">
         ${hiddenInputs}
         <button class="primary" type="submit" name="decision" value="approve">Approve</button>
@@ -512,8 +531,8 @@ function oauthPage(title: string, body: string): string {
     dt { color: var(--muted); font-size: 13px; }
     dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
     .label { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
-    .scopes { display: flex; flex-wrap: wrap; gap: 6px; }
-    .scope { border: 1px solid var(--border); background: var(--soft); border-radius: 6px; padding: 2px 8px; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .access { margin: 0 0 16px; padding-left: 18px; }
+    .access li { margin: 3px 0; }
     form { display: flex; gap: 8px; margin: 24px 0 16px; }
     button { border: 1px solid transparent; border-radius: 8px; padding: 9px 18px; font: inherit; font-weight: 500; cursor: pointer; }
     button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -23,6 +23,7 @@ Examples:
     .action(async (options: { host: string; port: string; token?: string; runtimeLogLevel?: string; open?: boolean }) => {
       if (options.token) process.env.VYNODEA_DASHBOARD_TOKEN = options.token;
       if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
+      process.env.VYNODEA_CONSOLE_LOG_LEVEL ??= options.runtimeLogLevel ?? "warn";
       const handle = await startDashboardForCli({
         enabled: true,
         host: options.host,

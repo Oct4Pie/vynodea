@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
-import { createRuntimeController, dashboardLoginUrl, loadApprovalSettings, loadConfig, runDashboardServer } from "@vynodea/server";
+import { browserInstallCommand, createRuntimeController, dashboardLoginUrl, loadApprovalSettings, loadConfig, runDashboardServer } from "@vynodea/server";
 import { callRoute, cloudProfileSlug, connectorRoutes, formatBytes, type CloudProfile, type ConnectorGithubRepository, type GithubTokenPurpose, type JsonObject } from "@vynodea/shared";
 import { loadCloudProfile, startCloudLogin, type CloudDoctorCheck } from "./cloudProfile.js";
 import { loadConnectionProfile } from "./proxy.js";
@@ -17,6 +17,7 @@ import {
   style,
   brightYellow,
   brightWhite,
+  brightCyan,
   print,
   printHeader,
   printTable,
@@ -128,6 +129,35 @@ export function stdioCommand(argv1 = process.argv[1] ?? ""): { command: string; 
   if (path.basename(argv1) === "vynodea") return { command: "vynodea", args: ["mcp", "--stdio"] };
   const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "index.js");
   return { command: "node", args: [entry, "mcp", "--stdio"] };
+}
+
+// One command per client, so a new user can copy the line for the agent they use.
+export function clientSetupLines(): Array<[string, string]> {
+  const { command, args } = stdioCommand();
+  const server = [command, ...args].join(" ");
+  return [
+    ["Claude Code", `claude mcp add vynodea -- ${server}`],
+    ["Codex", `codex mcp add vynodea -- ${server}`],
+    ["Antigravity", `agy mcp add vynodea ${server}`],
+    ["Other clients", `run \`${server}\` as a stdio MCP server`]
+  ];
+}
+
+export function printClientSetup(): void {
+  const lines = clientSetupLines();
+  const width = Math.max(...lines.map(([name]) => name.length));
+  for (const [name, line] of lines) print(`    ${name.padEnd(width)}  ${style(line, brightCyan)}`);
+}
+
+export function printGettingStarted(): void {
+  print("");
+  print(style("Next", bold));
+  print("  1. Add Vynodea to your agent. It starts Vynodea itself:");
+  printClientSetup();
+  print("  2. Ask the agent to open your project folder (you approve that once), or run `vynodea ws open` in it.");
+  print(style("     New folders start in workspace-write: agents edit only inside the folder, in a sandbox.", gray));
+  print("  3. Run `vynodea start` for the dashboard, where you see approvals and activity.");
+  print(style("     For ChatGPT or claude.ai on the web, run `vynodea remote login` after that.", gray));
 }
 
 export function printRuntimeStatus(workspace: CliWorkspace, services: CliService[]): void {
@@ -633,26 +663,15 @@ export async function checkPort(port: number, label: string): Promise<{ level: "
   });
 }
 
-export async function checkPlaywrightChromium(): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
-  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+export async function checkPlaywrightChromium(): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string; fix?: string }> {
+  const serverDir = path.dirname(path.dirname(fileURLToPath(import.meta.resolve("@vynodea/server"))));
   const result = await execa(
     "node",
-    [
-      "-e",
-      "import('playwright').then(async ({ chromium }) => { const browser = await chromium.launch({ headless: true }); await browser.close(); console.log('chromium launch ok'); })"
-    ],
-    {
-      cwd: path.join(repoRoot, "apps/server"),
-      reject: false,
-      timeout: 15_000
-    }
+    ["-e", "import('playwright').then(async ({ chromium }) => { const browser = await chromium.launch({ headless: true }); await browser.close(); })"],
+    { cwd: serverDir, reject: false, timeout: 15_000 }
   );
-  if (result.exitCode === 0) return { level: "ok", label: "Playwright Chromium", detail: result.stdout.trim() };
-  return {
-    level: "warn",
-    label: "Playwright Chromium",
-    detail: "browser tools need: pnpm --filter @vynodea/server exec playwright install chromium"
-  };
+  if (result.exitCode === 0) return { level: "ok", label: "Browser for browser tools", detail: "Chromium works" };
+  return { level: "warn", label: "Browser for browser tools", detail: "Chromium is not installed. Only the browser tools need it.", fix: `Run \`${browserInstallCommand()}\`.` };
 }
 
 export async function checkDockerSecurity(requireRootlessDocker: boolean): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {
@@ -671,7 +690,7 @@ export async function checkDockerSecurity(requireRootlessDocker: boolean): Promi
       return { level: "fail", label: "Docker security profile", detail };
     }
     if (!rootless) {
-      return { level: "warn", label: "Docker security profile", detail };
+      return { level: "ok", label: "Docker security profile", detail: "Docker runs as root, as Docker Desktop and Colima do. Workspace containers still run as a non-root user." };
     }
     return { level: "ok", label: "Docker security profile", detail };
   } catch (error) {

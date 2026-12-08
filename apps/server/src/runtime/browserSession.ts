@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createRequire } from "node:module";
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -299,6 +300,12 @@ function sessionKey(workspaceId: string): string {
   return actor.kind === "agent" && actor.agentId ? `${workspaceId}:${actor.agentId}` : workspaceId;
 }
 
+// Pinned to the playwright this package uses, so the browser build matches.
+export function browserInstallCommand(): string {
+  const { version } = createRequire(import.meta.url)("playwright/package.json") as { version: string };
+  return `npx playwright@${version} install chromium`;
+}
+
 async function launchChromium(): Promise<Browser> {
   const { chromium } = await import("playwright");
   try {
@@ -306,7 +313,7 @@ async function launchChromium(): Promise<Browser> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes("Executable doesn't exist") || message.includes("playwright install")) {
-      throw new PolicyDeniedError("Playwright Chromium is not installed. Run: pnpm --filter @vynodea/server exec playwright install chromium");
+      throw new PolicyDeniedError(`Chromium for the browser tools is not installed. Ask the user to run: ${browserInstallCommand()}`);
     }
     throw error;
   }

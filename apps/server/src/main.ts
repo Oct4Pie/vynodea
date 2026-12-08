@@ -16,6 +16,8 @@ export { dashboardLoginUrl } from "./admin/dashboardAuth.js";
 export { runAsOperator } from "./runtime/actorContext.js";
 export { formatRule, parseDuration, parseRule } from "./policy/permissions.js";
 export { AuditLogger } from "./audit/auditLogger.js";
+export { browserInstallCommand } from "./runtime/browserSession.js";
+export { deviceSandboxAvailability } from "./runtime/providers/device/sandbox.js";
 export { completeOnboarding, loadApprovalSettings, onboardingState, updateApprovalPolicy } from "./policy/approvalSettings.js";
 
 function createRuntimeProvider(config: RuntimeConfig): RuntimeProviderRouter {

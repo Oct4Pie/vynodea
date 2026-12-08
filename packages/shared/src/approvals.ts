@@ -45,14 +45,14 @@ export type ApprovalAction = keyof typeof APPROVAL_ACTIONS;
 export const approvalActionSchema = z.enum(Object.keys(APPROVAL_ACTIONS) as [ApprovalAction, ...ApprovalAction[]]);
 
 export const approvalCategoryLabels: Record<ApprovalCategory, { label: string; description: string }> = {
-  commands: { label: "Commands", description: "Commands that an ask rule, or a workspace set to ask-writes, stops." },
-  file_access: { label: "File access", description: "Reads and edits that a rule or the workspace approval setting asks about." },
-  file_delete: { label: "Recursive deletes", description: "Deleting directories inside a workspace." },
-  git_discard: { label: "Discard git changes", description: "git restore, stash pop and stash drop." },
-  host_access: { label: "Host access", description: "Opening folders on this machine and changing what agents may do there." },
-  network: { label: "Network policy", description: "Loosening a workspace network policy." },
-  workspace_delete: { label: "Delete workspaces", description: "Deleting or archiving a workspace." },
-  snapshot_restore: { label: "Restore snapshots", description: "Replacing workspace files with a snapshot or checkpoint." },
+  commands: { label: "Commands", description: "Commands an ask rule matches, like git push or rm -rf. Other commands run without asking." },
+  file_access: { label: "File reads and edits", description: "Reads and edits an ask rule matches. Other file access goes ahead." },
+  file_delete: { label: "Deleting folders", description: "Deleting a folder and everything in it." },
+  git_discard: { label: "Discarding git changes", description: "git restore, stash pop and stash drop, which can lose uncommitted work." },
+  host_access: { label: "Folders and modes", description: "An agent opening a folder on this machine, or changing a workspace's mode or folders." },
+  network: { label: "Turning the network on", description: "An agent turning on the network for a workspace." },
+  workspace_delete: { label: "Deleting workspaces", description: "Deleting or archiving a workspace." },
+  snapshot_restore: { label: "Restoring snapshots", description: "Replacing files with an earlier snapshot or checkpoint." },
   secrets: { label: "Secrets", description: "Setting or deleting workspace secrets." }
 };
 

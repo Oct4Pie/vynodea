@@ -1,5 +1,5 @@
 import { Command, Option } from "commander";
-import { loadConfig, onboardingState, parseDuration, runHttpMcpServer } from "@vynodea/server";
+import { deviceSandboxAvailability, loadConfig, onboardingState, parseDuration, runHttpMcpServer } from "@vynodea/server";
 import { confirmBypass } from "./bypass.js";
 import {
   doctorCloudProfile,
@@ -34,7 +34,7 @@ import {
   parseRequiredPortOption,
   printJson,
   closeHandles,
-  stdioCommand,
+  printClientSetup,
   waitForShutdown,
   startDashboardForCli,
   type DashboardCliHandle,
@@ -83,6 +83,7 @@ async function runLocalStart(options: CloudStartCliOptions & { bypass?: boolean;
     bypass = await createCliRuntimeController().enableRuntimeBypass({ forMs, password });
   }
   if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
+  process.env.VYNODEA_CONSOLE_LOG_LEVEL ??= options.runtimeLogLevel ?? "warn";
   const localPort = parseRequiredPortOption(options.port, "--port");
   process.env.VYNODEA_HTTP_HOST = options.host;
   process.env.VYNODEA_HTTP_PORT = String(localPort);
@@ -111,8 +112,11 @@ async function runLocalStart(options: CloudStartCliOptions & { bypass?: boolean;
   }
   printPair("Runtime log", loadConfig().runtimeLogPath, gray);
   print("");
-  printNote(`Point an HTTP client at ${runtime.url}, or a stdio client at \`${stdioCommandLine()}\`.`);
-  printNote("Answer agent requests with `vynodea approvals` in another terminal. Ctrl-C stops the runtime.");
+  print("  Add Vynodea to your agent:");
+  printClientSetup();
+  print("");
+  printNote(`HTTP clients can use ${runtime.url}. Requests that need your OK show up in the dashboard and in \`vynodea approvals\`.`);
+  printNote("Ctrl-C stops the runtime.");
 
   await waitForShutdown(async () => {
     clearRunningState();
@@ -120,14 +124,10 @@ async function runLocalStart(options: CloudStartCliOptions & { bypass?: boolean;
   });
 }
 
-function stdioCommandLine(): string {
-  const { command, args } = stdioCommand();
-  return [command, ...args].join(" ");
-}
-
 async function runCloudStart(options: CloudStartCliOptions): Promise<void> {
   await offerOnboarding();
   if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
+  process.env.VYNODEA_CONSOLE_LOG_LEVEL ??= options.runtimeLogLevel ?? "warn";
   const localPort = parseRequiredPortOption(options.port, "--port");
   if (options.repair !== false) await refreshOutdatedRuntimeProfileIfNeeded(options.profile);
   const startInput = {
@@ -277,9 +277,8 @@ async function printLocalDoctor(port: number): Promise<void> {
   const portCheck = await checkRuntimePort(port);
   const checks: DoctorCheck[] = [
     withFix(await checkCommand("node", ["--version"], "Node.js"), "Install Node 22 or newer."),
-    withFix(await checkCommand("docker", ["--version"], "Docker CLI"), "Install Docker Desktop, Colima or OrbStack."),
-    withFix(await checkCommand("docker", ["info", "--format", "{{.ServerVersion}}"], "Docker daemon"), "Start Docker, for example `colima start` or open Docker Desktop."),
-    await checkDockerSecurity(config.requireRootlessDocker),
+    await checkSandbox(),
+    ...(await checkDocker(config.requireRootlessDocker)),
     await checkPlaywrightChromium(),
     withFix(await checkWritable(config.dataDir, "Data directory"), "Set VYNODEA_HOME to a writable directory."),
     portCheck,
@@ -291,10 +290,10 @@ async function printLocalDoctor(port: number): Promise<void> {
   printHeader("This machine");
   for (const check of checks) printCheck(check.level, check.label, check.detail, check.fix);
 
-  const { command, args } = stdioCommand();
-  printHeader("Client config");
-  printPair("HTTP", `http://127.0.0.1:${port}/mcp`);
-  printPair("stdio", [command, ...args].join(" "));
+  printHeader("Add Vynodea to your agent");
+  printClientSetup();
+  print("");
+  printNote(`HTTP clients can use http://127.0.0.1:${port}/mcp while \`vynodea start\` runs.`);
   print("");
 
   if (checks.some((check) => check.level === "fail")) {
@@ -310,6 +309,21 @@ async function printLocalDoctor(port: number): Promise<void> {
 }
 
 const runningDetail = "in use by a running Vynodea runtime";
+
+async function checkSandbox(): Promise<DoctorCheck> {
+  const sandbox = await deviceSandboxAvailability();
+  if (sandbox.available) return { level: "ok", label: "Sandbox for folders", detail: "read-only and workspace-write folders run sandboxed" };
+  return { level: "warn", label: "Sandbox for folders", detail: sandbox.reason, fix: "Folders on this machine can only use full-access. Use Docker workspaces for a sandbox." };
+}
+
+// Docker is only needed for Docker workspaces, so a missing Docker is a warning.
+async function checkDocker(requireRootless: boolean): Promise<DoctorCheck[]> {
+  const cli = await checkCommand("docker", ["--version"], "Docker");
+  if (cli.level !== "ok") return [{ level: "warn", label: "Docker", detail: "not installed. Only Docker workspaces need it.", fix: "Install Docker Desktop, Colima or OrbStack if you want them." }];
+  const daemon = await checkCommand("docker", ["info", "--format", "{{.ServerVersion}}"], "Docker running");
+  if (daemon.level !== "ok") return [cli, { level: "warn", label: "Docker running", detail: "no. Only Docker workspaces need it.", fix: "Start Docker, for example `colima start` or open Docker Desktop." }];
+  return [cli, daemon, await checkDockerSecurity(requireRootless)];
+}
 
 async function checkRuntimePort(port: number): Promise<DoctorCheck> {
   const label = `Port ${port}`;
@@ -404,6 +418,7 @@ Examples:
 
 async function runCloudflareTunnel(options: CloudflareTunnelCliOptions): Promise<void> {
   if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
+  process.env.VYNODEA_CONSOLE_LOG_LEVEL ??= options.runtimeLogLevel ?? "warn";
   const localPort = parseRequiredPortOption(options.port, "--port");
   const projectLocal =
     options.projectLocal === true ||

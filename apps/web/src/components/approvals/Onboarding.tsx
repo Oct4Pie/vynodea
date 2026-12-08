@@ -41,7 +41,7 @@ export function Onboarding({ state, onDone }: { state: OnboardingState; onDone: 
     <FocusedPage
       wide
       title="Set up approvals"
-      description="Agents on this runtime stop and ask before risky actions. Choose which actions need your approval."
+      description="Agents do most work without asking. Pick which actions wait for your OK. You can change this later in Settings."
     >
       <div className="flex flex-col gap-6 rounded-xl border bg-card p-5 sm:p-6">
         <Stepper current={step} />
@@ -107,7 +107,7 @@ export function Onboarding({ state, onDone }: { state: OnboardingState; onDone: 
 }
 
 const steps: { id: Step; label: string }[] = [
-  { id: "password", label: "Password" },
+  { id: "password", label: "Password (optional)" },
   { id: "policy", label: "Rules" },
   { id: "review", label: "Review" },
 ];
