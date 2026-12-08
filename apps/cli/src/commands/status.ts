@@ -122,6 +122,12 @@ function printFolders(status: StatusSummary): void {
 }
 
 export function nextSteps(status: StatusSummary): Array<[string, string]> {
+  if (!status.onboarded && status.problems.length) {
+    return [
+      ["vynodea onboard", "Set the approval password and rules again"],
+      ["vynodea permissions reseal", "Accept the current settings if you changed them yourself"]
+    ];
+  }
   if (!status.onboarded) {
     return [
       ["vynodea doctor", "Check Docker and Node"],
@@ -150,7 +156,10 @@ function printNextSteps(steps: Array<[string, string]>): void {
 
 export async function printHome(version: string): Promise<void> {
   const status = await collectStatus(version);
-  if (!status.onboarded) {
+  if (!status.onboarded && status.problems.length) {
+    print(`Vynodea ${version} settings were changed outside Vynodea, so the strict preset applies.`);
+    for (const problem of status.problems) print(`  ${problem}`);
+  } else if (!status.onboarded) {
     print(`Vynodea ${version} is not set up on this machine yet.`);
   } else {
     print(`Vynodea ${version}`);
