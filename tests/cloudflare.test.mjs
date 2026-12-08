@@ -95,7 +95,7 @@ test("CLI help separates Vynodea Remote from user-owned Cloudflare tunnels", () 
   assert.doesNotMatch(rootHelp, /login --cloud|start --cloud|doctor --cloud/u);
 
   const remoteHelp = execFileSync(process.execPath, [cli, "remote", "--help"], { encoding: "utf8" });
-  assert.match(remoteHelp, /connect \[options\]\s+Start the local runtime and connect it/u);
+  assert.match(remoteHelp, /connect\s+Start the local runtime and connect it/u);
   assert.match(remoteHelp, /not a Cloudflare account\s+login/u);
 
   const cloudHelp = execFileSync(process.execPath, [cli, "cloud", "--help"], { encoding: "utf8" });
