@@ -15,6 +15,7 @@ import {
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
 import type { RunningProcess } from "../types.js";
+import { currentActor } from "../actorContext.js";
 import { assertExecAllowedByNetworkPolicy } from "../../policy/networkPolicy.js";
 import { resolveWorkspacePath } from "../../policy/pathPolicy.js";
 import { bypassActive, effectiveMode, unsandboxed } from "../../policy/permissions.js";
@@ -77,6 +78,7 @@ export class ProcessManager {
     if (effectiveMode(workspace) !== "read-only" || workspace.runtimeProvider !== "device") await this.controller.checkpoints.beforeWrite(workspace);
 
     const processId = id("proc");
+    const actor = currentActor();
     const logPath = path.join(workspace.rootPath, ".runtime", "logs", `${processId}.log`);
     await fs.mkdir(path.dirname(logPath), { recursive: true });
     const logStream = createWriteStream(logPath, { flags: "a" });
@@ -97,6 +99,8 @@ export class ProcessManager {
       logPath,
       ...processHints(cmd),
       runtimeOwned: true,
+      agentId: actor.kind === "agent" ? actor.agentId : undefined,
+      owner: this.controller.owner,
       stopToolCall: { tool: "exec_manage", arguments: { action: "stop", processId } },
       logsToolCall: { tool: "exec_inspect", arguments: { action: "logs", processId } }
     };
@@ -246,6 +250,8 @@ export class ProcessManager {
     for (const processRecord of state.processes) {
       if (workspaceId && processRecord.workspaceId !== workspaceId) continue;
       if (processRecord.status !== "running") continue;
+      // Another runtime holds this child (a stdio agent, the dashboard) and keeps its row current.
+      if (processRecord.owner && processRecord.owner !== this.controller.owner && ownerAlive(processRecord.owner)) continue;
 
       const child = this.controller.runningProcesses.get(processRecord.id)?.child;
       if (child && isAlive(child)) {
@@ -320,6 +326,15 @@ function withProcessHints(processRecord: ManagedProcess, runtimeOwned?: boolean)
 
 function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
+}
+
+function ownerAlive(owner: string): boolean {
+  try {
+    process.kill(Number(owner.split(":")[0]), 0);
+    return true;
+  } catch (error) {
+    return typeof error === "object" && error !== null && Reflect.get(error, "code") === "EPERM";
+  }
 }
 
 function isAlive(child: ChildProcess): boolean {

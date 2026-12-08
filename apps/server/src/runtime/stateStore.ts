@@ -51,10 +51,26 @@ const settingRowSchema = z.object({ value: z.string().optional() });
 export const POLICY_SETTING_KEYS = ["allowed_roots", "permission_rules", "keep_default_denies", "bypass_lock"] as const;
 const SEAL_KEY = "policy_seal";
 
+type Table = "projects" | "workspaces" | "approvals" | "processes" | "previews" | "github_repo_sources" | "git_workspace_sources" | "pull_request_drafts";
+type Snapshot = Record<Table, Map<string, string>>;
+
+export interface AgentRecord {
+  id: string;
+  clientName?: string;
+  clientVersion?: string;
+  clientId?: string;
+  workspaceId?: string;
+  startedAt: string;
+  lastActiveAt: string;
+  files: Array<{ workspaceId: string; path: string; at: string }>;
+}
+
 export class StateStore {
   private db?: Database;
   private key?: Buffer;
   private tampered = false;
+  // What each state object looked like when read, so write() only touches the rows its caller changed.
+  private readonly snapshots = new WeakMap<RuntimeState, Snapshot>();
 
   constructor(private readonly dbPath: string) {}
 
@@ -90,7 +106,44 @@ export class StateStore {
       pullRequestDrafts: db.prepare("select * from pull_request_drafts order by created_at").all().map(pullRequestDraftFromRow)
     };
     if (this.tampered) state.workspaces = state.workspaces.map(strictest);
+    this.snapshots.set(state, snapshotOf(state));
     return state;
+  }
+
+  async saveAgent(agent: AgentRecord): Promise<void> {
+    const db = await this.open();
+    db.exec("begin immediate");
+    try {
+      db.prepare("delete from agents where id = ? or last_active_at < ?").run(agent.id, new Date(Date.now() - 86_400_000).toISOString());
+      db.prepare(
+        "insert into agents (id, client_name, client_version, client_id, workspace_id, started_at, last_active_at, files_json) values (?, ?, ?, ?, ?, ?, ?, ?)"
+      ).run(
+        agent.id,
+        agent.clientName ?? null,
+        agent.clientVersion ?? null,
+        agent.clientId ?? null,
+        agent.workspaceId ?? null,
+        agent.startedAt,
+        agent.lastActiveAt,
+        JSON.stringify(agent.files)
+      );
+      db.exec("commit");
+    } catch (error) {
+      db.exec("rollback");
+      throw error;
+    }
+  }
+
+  async listAgents(): Promise<AgentRecord[]> {
+    const db = await this.open();
+    return db.prepare("select * from agents order by started_at").all().map(agentFromRow);
+  }
+
+  // Marks an approval used only if it is still approved, so two callers can't both spend it.
+  async useApproval(approvalId: string): Promise<boolean> {
+    const db = await this.open();
+    const result = db.prepare("update approvals set status = 'used', used_at = ? where id = ? and status = 'approved'").run(new Date().toISOString(), approvalId);
+    return Number(result.changes) === 1;
   }
 
   async getSetting(key: string): Promise<string | undefined> {
@@ -121,23 +174,26 @@ export class StateStore {
 
   async write(state: RuntimeState): Promise<void> {
     const db = await this.open();
+    const before = this.snapshots.get(state);
+    const after = snapshotOf(state);
     db.exec("begin immediate");
     try {
       const sealed = this.sealValid(db);
-      db.exec("delete from projects");
-      db.exec("delete from workspaces");
-      db.exec("delete from approvals");
-      db.exec("delete from processes");
-      db.exec("delete from previews");
-      db.exec("delete from github_repo_sources");
-      db.exec("delete from git_workspace_sources");
-      db.exec("delete from pull_request_drafts");
+      const changed = (table: Table, idColumn = "id") => changedRows(db, table, idColumn, before?.[table], after[table]);
+      const writeProject = changed("projects");
+      const writeWorkspace = changed("workspaces");
+      const writeApproval = changed("approvals");
+      const writeProcess = changed("processes");
+      const writePreview = changed("previews");
+      const writeRepoSource = changed("github_repo_sources");
+      const writeWorkspaceSource = changed("git_workspace_sources", "workspace_id");
+      const writeDraft = changed("pull_request_drafts");
       db.exec("delete from runtime_settings where key = 'current_workspace_id'");
 
       const insertProject = db.prepare(
         "insert into projects (id, owner_id, name, slug, created_at, archived_at) values (?, null, ?, ?, ?, ?)"
       );
-      for (const project of state.projects) {
+      for (const project of state.projects.filter((item) => writeProject(item.id))) {
         insertProject.run(project.id, project.name, project.slug, project.createdAt, project.archivedAt ?? null);
       }
 
@@ -154,7 +210,7 @@ export class StateStore {
           created_at, last_used_at
         ) values (${Array(45).fill("?").join(", ")})`
       );
-      for (const workspace of state.workspaces) {
+      for (const workspace of state.workspaces.filter((item) => writeWorkspace(item.id))) {
         insertWorkspace.run(
           workspace.id,
           workspace.projectId,
@@ -210,7 +266,7 @@ export class StateStore {
           expires_at, created_at, resolved_at, resolved_by, used_at, rule
         ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
-      for (const approval of state.approvals) {
+      for (const approval of state.approvals.filter((item) => writeApproval(item.id))) {
         insertApproval.run(
           approval.id,
           approval.clientId,
@@ -233,10 +289,10 @@ export class StateStore {
 
       const insertProcess = db.prepare(
         `insert into processes (
-          id, workspace_id, cmd, cwd, status, risk, started_at, ended_at, exit_code, log_path
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          id, workspace_id, cmd, cwd, status, risk, started_at, ended_at, exit_code, log_path, agent_id, owner
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
-      for (const processRecord of state.processes) {
+      for (const processRecord of state.processes.filter((item) => writeProcess(item.id))) {
         insertProcess.run(
           processRecord.id,
           processRecord.workspaceId,
@@ -247,7 +303,9 @@ export class StateStore {
           processRecord.startedAt,
           processRecord.endedAt ?? null,
           processRecord.exitCode ?? null,
-          processRecord.logPath
+          processRecord.logPath,
+          processRecord.agentId ?? null,
+          processRecord.owner ?? null
         );
       }
 
@@ -256,7 +314,7 @@ export class StateStore {
           id, workspace_id, port, host, host_port, url, status, created_at, closed_at
         ) values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
-      for (const preview of state.previews) {
+      for (const preview of state.previews.filter((item) => writePreview(item.id))) {
         insertPreview.run(
           preview.id,
           preview.workspaceId,
@@ -277,7 +335,7 @@ export class StateStore {
           last_fetched_at, last_error
         ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
-      for (const source of state.githubRepoSources) {
+      for (const source of state.githubRepoSources.filter((item) => writeRepoSource(item.id))) {
         insertGithubRepoSource.run(
           source.id,
           source.provider,
@@ -304,7 +362,7 @@ export class StateStore {
           source_head_sha, mirror_path, prepared_at, last_fetched_at
         ) values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
-      for (const source of state.gitWorkspaceSources) {
+      for (const source of state.gitWorkspaceSources.filter((item) => writeWorkspaceSource(item.workspaceId))) {
         insertGitWorkspaceSource.run(
           source.workspaceId,
           source.repoSourceId,
@@ -326,7 +384,7 @@ export class StateStore {
           published_branch, published_head_sha
         ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
-      for (const draft of state.pullRequestDrafts) {
+      for (const draft of state.pullRequestDrafts.filter((item) => writeDraft(item.id))) {
         insertPullRequestDraft.run(
           draft.id,
           draft.workspaceId,
@@ -357,6 +415,7 @@ export class StateStore {
       db.exec("rollback");
       throw error;
     }
+    this.snapshots.set(state, after);
   }
 
   private async open(): Promise<Database> {
@@ -365,6 +424,8 @@ export class StateStore {
     const { DatabaseSync } = await importSqlite();
     this.db = new DatabaseSync(this.dbPath);
     this.db.exec("pragma journal_mode = wal");
+    // Stdio agents, the dashboard and the CLI each open the database, so wait for a busy writer.
+    this.db.exec("pragma busy_timeout = 5000");
     this.db.exec("pragma foreign_keys = on");
     this.db.exec(sqliteSchema);
     for (const [table, column, type] of addedColumns) {
@@ -389,6 +450,53 @@ export class StateStore {
   }
 
 }
+
+function snapshotOf(state: RuntimeState): Snapshot {
+  const rows = <T>(items: T[], key: (item: T) => string) => new Map(items.map((item) => [key(item), JSON.stringify(item)]));
+  const byId = (item: { id: string }) => item.id;
+  return {
+    projects: rows(state.projects, byId),
+    workspaces: rows(state.workspaces, byId),
+    approvals: rows(state.approvals, byId),
+    processes: rows(state.processes, byId),
+    previews: rows(state.previews, byId),
+    github_repo_sources: rows(state.githubRepoSources, byId),
+    git_workspace_sources: rows(state.gitWorkspaceSources, (item) => item.workspaceId),
+    pull_request_drafts: rows(state.pullRequestDrafts, byId)
+  };
+}
+
+// Deletes rows the caller removed or changed and returns a filter for the rows to insert.
+// A state that was never read replaces the whole table.
+function changedRows(db: Database, table: Table, idColumn: string, before: Map<string, string> | undefined, after: Map<string, string>): (id: string) => boolean {
+  if (!before) {
+    db.exec(`delete from ${table}`);
+    return () => true;
+  }
+  const remove = db.prepare(`delete from ${table} where ${idColumn} = ?`);
+  for (const [id, row] of before) if (after.get(id) !== row) remove.run(id);
+  return (id) => {
+    if (after.get(id) === before.get(id)) return false;
+    remove.run(id);
+    return true;
+  };
+}
+
+function agentFromRow(row: unknown): AgentRecord {
+  const record = dbRowSchema.parse(row);
+  return {
+    id: stringValue(record.id),
+    clientName: nullableString(record.client_name),
+    clientVersion: nullableString(record.client_version),
+    clientId: nullableString(record.client_id),
+    workspaceId: nullableString(record.workspace_id),
+    startedAt: stringValue(record.started_at),
+    lastActiveAt: stringValue(record.last_active_at),
+    files: agentFilesSchema.catch([]).parse(JSON.parse(nullableString(record.files_json) ?? "[]"))
+  };
+}
+
+const agentFilesSchema = z.array(z.object({ workspaceId: z.string(), path: z.string(), at: z.string() }));
 
 async function importSqlite(): Promise<typeof import("node:sqlite")> {
   return await import("node:sqlite");
@@ -538,7 +646,9 @@ function processFromRow(row: unknown): ManagedProcess {
     startedAt: stringValue(record.started_at),
     endedAt: nullableString(record.ended_at),
     exitCode: typeof record.exit_code === "number" ? record.exit_code : null,
-    logPath: stringValue(record.log_path)
+    logPath: stringValue(record.log_path),
+    agentId: nullableString(record.agent_id),
+    owner: nullableString(record.owner)
   };
 }
 

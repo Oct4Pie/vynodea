@@ -9,7 +9,7 @@ import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import { ALL_SCOPES } from "../policy/scopes.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
-import { createMcpServer } from "./toolRegistry.js";
+import { createMcpServer, type McpAuthContext } from "./toolRegistry.js";
 import type { McpSessionState } from "./sessionController.js";
 
 type TransportMap = Record<string, StreamableHTTPServerTransport>;
@@ -84,14 +84,14 @@ export async function startHttpServer(controller: RuntimeController, config: Run
       }
 
       if (req.method === "POST") {
-        const scopes = await authenticateRequest({ req, res, config, oauth, requireBearer });
-        if (!scopes) return;
-        await handlePost({ req, res, transports, sessions, controller, scopes, logger });
+        const auth = await authenticateRequest({ req, res, config, oauth, requireBearer });
+        if (!auth) return;
+        await handlePost({ req, res, transports, sessions, controller, auth, logger });
         return;
       }
       if (req.method === "GET" || req.method === "DELETE") {
-        const scopes = await authenticateRequest({ req, res, config, oauth, requireBearer });
-        if (!scopes) return;
+        const auth = await authenticateRequest({ req, res, config, oauth, requireBearer });
+        if (!auth) return;
         await handleSessionRequest({ req, res, transports });
         return;
       }
@@ -135,7 +135,7 @@ async function handlePost(input: {
   transports: TransportMap;
   sessions: SessionStateMap;
   controller: RuntimeController;
-  scopes: string[];
+  auth: McpAuthContext;
   logger?: Logger;
 }): Promise<void> {
   const body = await readJsonBody(input.req);
@@ -159,9 +159,10 @@ async function handlePost(input: {
         delete input.transports[closedSessionId];
         delete input.sessions[closedSessionId];
       }
+      if (sessionState.agentId) void input.controller.agents.end(sessionState.agentId).catch(() => undefined);
     };
-    input.logger?.debug("Initializing MCP session", { scopes: input.scopes });
-    await createMcpServer(input.controller, { scopes: input.scopes }, input.logger, sessionState).connect(transport);
+    input.logger?.debug("Initializing MCP session", { scopes: input.auth.scopes });
+    await createMcpServer(input.controller, input.auth, input.logger, sessionState).connect(transport);
   }
 
   if (!transport) {
@@ -249,8 +250,8 @@ async function authenticateRequest(input: {
   config: RuntimeConfig;
   oauth?: OAuthRuntime;
   requireBearer: boolean;
-}): Promise<string[] | undefined> {
-  if (!input.requireBearer) return [...ALL_SCOPES];
+}): Promise<McpAuthContext | undefined> {
+  if (!input.requireBearer) return { scopes: [...ALL_SCOPES] };
 
   const token = bearerToken(input.req);
   if (input.oauth) {
@@ -259,7 +260,8 @@ async function authenticateRequest(input: {
       return undefined;
     }
     try {
-      return (await input.oauth.verifyBearer(token)).scopes;
+      const { scopes, clientId } = await input.oauth.verifyBearer(token);
+      return { scopes, clientId };
     } catch {
       sendUnauthorized(input.res, input.oauth, "Invalid bearer token");
       return undefined;
@@ -271,7 +273,7 @@ async function authenticateRequest(input: {
     sendText(input.res, 401, "Unauthorized");
     return undefined;
   }
-  return [...ALL_SCOPES];
+  return { scopes: [...ALL_SCOPES] };
 }
 
 function bearerToken(req: IncomingMessage): string | undefined {

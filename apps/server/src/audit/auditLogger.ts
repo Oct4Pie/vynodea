@@ -9,6 +9,7 @@ const riskLevelSchema = z.enum(["safe", "medium", "high", "blocked"]);
 const auditLogEntrySchema = z.object({
   timestamp: z.string(),
   clientId: z.string(),
+  agentId: z.string().optional(),
   projectId: z.string().optional(),
   workspaceId: z.string().optional(),
   tool: z.string(),
@@ -30,6 +31,7 @@ export class AuditLogger {
     const entry: AuditLogEntry = {
       timestamp: new Date().toISOString(),
       clientId: input.clientId ?? "local-stdio",
+      agentId: input.agentId,
       projectId: input.projectId,
       workspaceId: input.workspaceId,
       tool: input.tool,

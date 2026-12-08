@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { RuntimeController } from "../runtimeController.js";
 import { NotFoundError, PolicyDeniedError, RuntimeError } from "@vynodea/shared";
 import { z } from "zod";
+import { currentActor } from "../actorContext.js";
+import { serialized } from "../helpers/sharedHelpers.js";
 
 export interface Task {
   id: string;
@@ -14,6 +17,9 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   completedAt?: string;
+  createdBy?: string;
+  updatedBy?: string;
+  owner?: string;
 }
 
 const taskSchema = z.object({
@@ -24,10 +30,15 @@ const taskSchema = z.object({
   status: z.enum(["todo", "in_progress", "done"]),
   createdAt: z.string(),
   updatedAt: z.string(),
-  completedAt: z.string().optional()
+  completedAt: z.string().optional(),
+  createdBy: z.string().optional(),
+  updatedBy: z.string().optional(),
+  owner: z.string().optional()
 });
 
 export class TaskManager {
+  private readonly locks = new Map<string, Promise<unknown>>();
+
   constructor(private readonly controller: RuntimeController) {}
 
   private async tasksFile(workspaceId?: string): Promise<{ workspaceId: string; file: string }> {
@@ -50,7 +61,20 @@ export class TaskManager {
 
   private async write(file: string, tasks: Task[]): Promise<void> {
     await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, JSON.stringify(tasks, null, 2));
+    const tmp = `${file}.${process.pid}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(tasks, null, 2));
+    await fs.rename(tmp, file);
+  }
+
+  // Read, change and write under one lock so concurrent agents don't drop each other's tasks.
+  private async change<T>(workspaceId: string | undefined, fn: (tasks: Task[], workspaceId: string) => T): Promise<T> {
+    const target = await this.tasksFile(workspaceId);
+    return serialized(this.locks, target.file, async () => {
+      const tasks = await this.read(target.file);
+      const result = fn(tasks, target.workspaceId);
+      await this.write(target.file, tasks);
+      return result;
+    });
   }
 
   private id(): string {
@@ -58,22 +82,26 @@ export class TaskManager {
   }
 
   async create(input: { workspaceId?: string; title: string; description?: string; status?: Task["status"] }): Promise<Task> {
-    const { workspaceId, file } = await this.tasksFile(input.workspaceId);
-    const tasks = await this.read(file);
-    const now = new Date().toISOString();
-    const task: Task = {
-      id: this.id(),
-      workspaceId,
-      title: input.title.trim(),
-      description: input.description?.trim() || undefined,
-      status: input.status ?? "todo",
-      createdAt: now,
-      updatedAt: now,
-      completedAt: input.status === "done" ? now : undefined
-    };
-    tasks.push(task);
-    await this.write(file, tasks);
-    this.controller.logger.info("Task created", { workspaceId, taskId: task.id, title: task.title });
+    const task = await this.change(input.workspaceId, (tasks, workspaceId) => {
+      const now = new Date().toISOString();
+      const agent = agentId();
+      const created: Task = {
+        id: this.id(),
+        workspaceId,
+        title: input.title.trim(),
+        description: input.description?.trim() || undefined,
+        status: input.status ?? "todo",
+        createdAt: now,
+        updatedAt: now,
+        completedAt: input.status === "done" ? now : undefined,
+        createdBy: agent,
+        updatedBy: agent,
+        owner: agent
+      };
+      tasks.push(created);
+      return created;
+    });
+    this.controller.logger.info("Task created", { workspaceId: task.workspaceId, taskId: task.id, title: task.title });
     return task;
   }
 
@@ -83,23 +111,29 @@ export class TaskManager {
     return tasks;
   }
 
-  async update(input: { workspaceId?: string; taskId: string; title?: string; description?: string; status?: Task["status"] }): Promise<Task> {
-    const { file } = await this.tasksFile(input.workspaceId);
-    const tasks = await this.read(file);
-    const index = tasks.findIndex((t) => t.id === input.taskId);
-    if (index === -1) throw new RuntimeError(`Task not found: ${input.taskId}`, "NOT_FOUND", 404);
-    const task = tasks[index];
-    if (input.title !== undefined) task.title = input.title.trim();
-    if (input.description !== undefined) task.description = input.description?.trim() || undefined;
-    if (input.status !== undefined) {
-      task.status = input.status;
-      if (input.status === "done") task.completedAt = new Date().toISOString();
-      else task.completedAt = undefined;
-    }
-    task.updatedAt = new Date().toISOString();
-    await this.write(file, tasks);
+  async update(input: { workspaceId?: string; taskId: string; title?: string; description?: string; status?: Task["status"]; claim?: boolean }): Promise<Task> {
+    const task = await this.change(input.workspaceId, (tasks) => {
+      const found = tasks.find((t) => t.id === input.taskId);
+      if (!found) throw new RuntimeError(`Task not found: ${input.taskId}`, "NOT_FOUND", 404);
+      if (input.title !== undefined) found.title = input.title.trim();
+      if (input.description !== undefined) found.description = input.description?.trim() || undefined;
+      if (input.status !== undefined) {
+        found.status = input.status;
+        if (input.status === "done") found.completedAt = new Date().toISOString();
+        else found.completedAt = undefined;
+      }
+      found.updatedAt = new Date().toISOString();
+      found.updatedBy = agentId();
+      if (input.claim) found.owner = agentId();
+      return found;
+    });
     this.controller.logger.info("Task updated", { workspaceId: input.workspaceId, taskId: task.id, status: task.status });
     return task;
+  }
+
+  // Claiming marks the task in progress and makes the caller its owner, so other agents see who works on it.
+  async claim(input: { workspaceId?: string; taskId: string }): Promise<Task> {
+    return this.update({ ...input, status: "in_progress", claim: true });
   }
 
   async complete(input: { workspaceId?: string; taskId: string }): Promise<Task> {
@@ -107,15 +141,19 @@ export class TaskManager {
   }
 
   async delete(input: { workspaceId?: string; taskId: string }): Promise<{ deletedTaskId: string }> {
-    const { file } = await this.tasksFile(input.workspaceId);
-    const tasks = await this.read(file);
-    const index = tasks.findIndex((t) => t.id === input.taskId);
-    if (index === -1) throw new RuntimeError(`Task not found: ${input.taskId}`, "NOT_FOUND", 404);
-    tasks.splice(index, 1);
-    await this.write(file, tasks);
+    await this.change(input.workspaceId, (tasks) => {
+      const index = tasks.findIndex((t) => t.id === input.taskId);
+      if (index === -1) throw new RuntimeError(`Task not found: ${input.taskId}`, "NOT_FOUND", 404);
+      tasks.splice(index, 1);
+    });
     this.controller.logger.info("Task deleted", { workspaceId: input.workspaceId, taskId: input.taskId });
     return { deletedTaskId: input.taskId };
   }
+}
+
+function agentId(): string | undefined {
+  const actor = currentActor();
+  return actor.kind === "agent" ? actor.agentId : undefined;
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {

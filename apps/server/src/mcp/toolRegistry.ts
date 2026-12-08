@@ -19,6 +19,7 @@ import { describeContainerHardening } from "../runtime/providers/docker/hardenin
 import { isDockerDaemonUnavailableMessage } from "../runtime/providers/docker/DockerProvider.js";
 import { clipText, type ClippedText, type KeptEnd, type Truncation } from "../runtime/helpers/text.js";
 import { createSessionRuntimeController, mcpSessionWorkspaceId, type McpSessionState } from "./sessionController.js";
+import { newAgentId, type AgentIdentity } from "../runtime/managers/agentManager.js";
 
 import { registerWorkspaceTools } from "./tools/workspace.js";
 import { registerFsTools } from "./tools/fs.js";
@@ -59,12 +60,15 @@ interface McpServerContext {
   runtimeController?: RuntimeController;
   baseRuntimeController?: RuntimeController;
   mcpSessionState?: McpSessionState;
+  agent: { id: string; startedAt: string };
 }
 
 const serverContexts = new WeakMap<McpServer, McpServerContext>();
 
 export function createMcpServer(controller: RuntimeController, auth: McpAuthContext = { scopes: [...ALL_SCOPES] }, logger?: Logger, session?: McpSessionState): McpServer {
   const config = loadConfig();
+  const agent = { id: session?.agentId ?? newAgentId(), startedAt: new Date().toISOString() };
+  if (session) session.agentId = agent.id;
   const scopedController = session ? createSessionRuntimeController(controller, session) : controller;
   const server = new McpServer({
     name: "vynodea",
@@ -78,7 +82,8 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     logger,
     runtimeController: scopedController,
     baseRuntimeController: controller,
-    mcpSessionState: session
+    mcpSessionState: session,
+    agent
   });
   const audit = new AuditLogger(config.auditLogPath);
   const requireScope = (scope: RuntimeScope): void => {
@@ -119,6 +124,12 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
   const session = context?.mcpSessionState;
   const requiredScope = TOOL_SCOPES[name];
   const authContext = context?.authContext ?? { scopes: [...ALL_SCOPES] };
+  const agent = context?.agent ?? { id: newAgentId(), startedAt: new Date().toISOString() };
+  const identity = (): AgentIdentity => {
+    const client = server.server.getClientVersion();
+    return { ...agent, clientName: client?.name, clientVersion: client?.version, clientId: authContext.clientId };
+  };
+  const agentFields = { agentId: agent.id, clientId: authContext.clientId };
   const authorized = requiredScope ? hasScope(authContext.scopes, requiredScope) : false;
   const outputSchema = outputSchemaForTool(name);
   const publicName = publicToolName(name);
@@ -133,12 +144,13 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
       outputSchema,
       annotations: annotationsForTool(name)
     },
-    async (input: unknown): Promise<ToolResult> => runAsAgent({ clientId: authContext.clientId, sessionId: session?.id }, async () => {
+    async (input: unknown): Promise<ToolResult> => runAsAgent({ clientId: authContext.clientId, sessionId: session?.id ?? agent.id, agentId: agent.id }, async () => {
       const workspaceId = controller ? mcpSessionWorkspaceId(session, explicitWorkspaceId(input)) : undefined;
+      await controller?.agents.touch(identity(), workspaceId);
       const checked = checkArguments(toolInputSchema, actionFields, input, publicName);
       if ("envelope" in checked) {
         const { envelope } = checked;
-        await audit.record({ tool: publicName, args: input, workspaceId, risk: "safe", result: "error", error: String(envelope.message) });
+        await audit.record({ tool: publicName, args: input, workspaceId, risk: "safe", result: "error", error: String(envelope.message), ...agentFields });
         logger?.warn("MCP tool rejected arguments", { tool: name, fields: envelope.fields });
         return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(envelope, null, 2) }], structuredContent: envelope };
       }
@@ -156,14 +168,19 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
           risk: computedRisk,
           result: normalized.auditResult ?? "success",
           error: normalized.auditError,
+          ...agentFields,
           ...(await decidedBy(controller, workspaceId))
         });
         logger?.debug("MCP tool success", { tool: name, risk: computedRisk });
-        return outputSchema ? ensureStructuredContent(normalized.toolResult) : normalized.toolResult;
+        const toolResult = outputSchema ? ensureStructuredContent(normalized.toolResult) : normalized.toolResult;
+        if (!controller || toolResult.isError) return toolResult;
+        const current = mcpSessionWorkspaceId(session, explicitWorkspaceId(input));
+        await controller.agents.touch(identity(), current);
+        return withNotes(toolResult, await callNotes(controller, current, agent.id, publicName, args));
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const envelope = toolErrorEnvelope(error, name, args);
-        await audit.record({ tool: publicName, args, workspaceId, risk: computedRisk, result: "error", error: message, ...(await decidedBy(controller, workspaceId)) });
+        await audit.record({ tool: publicName, args, workspaceId, risk: computedRisk, result: "error", error: message, ...agentFields, ...(await decidedBy(controller, workspaceId)) });
         logger?.warn("MCP tool error", { tool: name, risk: computedRisk, message, blockedBy: envelope.blockedBy });
         return {
           isError: true,
@@ -176,6 +193,45 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
   if (!authorized) {
     logger?.debug("Disabling MCP tool for scope mismatch", { tool: name, publicTool: publicName, requiredScope, grantedScopes: authContext.scopes });
     registeredTool.disable();
+  }
+}
+
+// Overlap warnings for this call, and the other agents active in its workspace: in full when
+// the agent enters a workspace, as a short summary on later calls, and nothing when it works alone.
+async function callNotes(controller: RuntimeController, workspaceId: string | undefined, agentId: string, tool: string, args: unknown): Promise<JsonObject> {
+  const notes: JsonObject = {};
+  const actor = currentActor();
+  if (actor.kind === "agent" && actor.warnings?.length) notes.warnings = actor.warnings;
+  const action = argumentValue(args, "action");
+  if (!workspaceId || (tool === "workspace_inspect" && action === "agents")) return notes;
+  const others = await controller.agents.active(workspaceId, agentId);
+  if (!others.length) return notes;
+  const entering = tool === "workspace_manage" && (action === "attach" || action === "open" || action === "create");
+  notes.otherAgents = entering
+    ? jsonValueFrom(others) ?? []
+    : others.map((other) => ({ id: other.id, client: other.client, lastActive: other.lastActive, task: other.task?.title ?? null }));
+  return notes;
+}
+
+function withNotes(result: ToolResult, notes: JsonObject): ToolResult {
+  if (!Object.keys(notes).length) return result;
+  const existing = result.structuredContent?.warnings;
+  const merged = Array.isArray(existing) && Array.isArray(notes.warnings) ? { ...notes, warnings: [...existing, ...notes.warnings] } : notes;
+  if (!result.structuredContent) return { ...result, content: [...result.content, { type: "text", text: JSON.stringify(notes, null, 2) }] };
+  const structuredContent = { ...result.structuredContent, ...merged };
+  const [first] = result.content;
+  // json() results carry the same object as text, so rewrite it instead of adding a second block.
+  if (result.content.length === 1 && first.type === "text" && isJsonObjectText(first.text)) {
+    return { ...result, content: [{ type: "text", text: JSON.stringify(structuredContent, null, 2) }], structuredContent };
+  }
+  return { ...result, content: [...result.content, { type: "text", text: JSON.stringify(notes, null, 2) }], structuredContent };
+}
+
+function isJsonObjectText(value: string): boolean {
+  try {
+    return jsonObjectFrom(JSON.parse(value)) !== undefined;
+  } catch {
+    return false;
   }
 }
 
@@ -774,7 +830,9 @@ export async function runtimeStatus(config: ReturnType<typeof loadConfig>, contr
   const bypassWorkspaces = workspaces
     .filter((workspace) => grantActive(workspace.bypassGrant))
     .map((workspace) => ({ id: workspace.id, name: workspace.name, folder: workspace.repoPath, until: workspace.bypassGrant?.until ?? null }));
+  const actor = currentActor();
   return json({
+    agentId: actor.kind === "agent" ? actor.agentId : undefined,
     // True when any workspace, or the whole runtime, runs with no sandbox and no approval prompts.
     bypass: Boolean(runtimeBypass || bypassWorkspaces.length),
     bypassRuntime: runtimeBypass ? { since: runtimeBypass.since, until: runtimeBypass.until ?? null } : null,

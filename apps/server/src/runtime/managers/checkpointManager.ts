@@ -7,7 +7,7 @@ import { z } from "zod";
 import { NotFoundError, PolicyDeniedError, type Workspace, type WorkspaceCheckpoint } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
 import { currentActor } from "../actorContext.js";
-import { gitIdentityEnv, id } from "../helpers/sharedHelpers.js";
+import { gitIdentityEnv, id, serialized } from "../helpers/sharedHelpers.js";
 import { isInside } from "../../policy/permissions.js";
 
 const KEEP = 20;
@@ -30,26 +30,27 @@ const backupSchema = z.array(z.object({ path: z.string(), existed: z.boolean(), 
 // throwaway index, so the user's index, worktree and stash list are never touched.
 export class CheckpointManager {
   private readonly pending = new Map<string, Promise<WorkspaceCheckpoint | undefined>>();
+  // Sessions share a workspace's checkpoint index, so its read-modify-writes take turns.
+  private readonly indexLocks = new Map<string, Promise<unknown>>();
 
   constructor(private readonly controller: RuntimeController) {}
 
   async beforeWrite(workspace: Workspace, files: string[] = []): Promise<void> {
     if (!workspace.folderPath) return;
     const actor = currentActor();
-    const session = (actor.kind === "agent" ? actor.sessionId : undefined) ?? "local";
+    const session = (actor.kind === "agent" ? actor.agentId ?? actor.sessionId : undefined) ?? "local";
     const key = `${workspace.id}:${session}`;
-    if (await isGitRepo(workspace.repoPath)) {
-      if (!this.pending.has(key)) this.pending.set(key, this.createGit(workspace, session).catch((error: unknown) => {
+    const git = await isGitRepo(workspace.repoPath);
+    if (!git && !files.length) return;
+    if (!this.pending.has(key)) {
+      const created = git ? this.createGit(workspace, session) : this.createFiles(workspace, session);
+      this.pending.set(key, created.catch((error: unknown) => {
         this.pending.delete(key);
         throw error;
       }));
-      await this.pending.get(key);
-      return;
     }
-    if (!files.length) return;
-    if (!this.pending.has(key)) this.pending.set(key, this.createFiles(workspace, session));
     const checkpoint = await this.pending.get(key);
-    if (checkpoint) await this.backupFiles(workspace, checkpoint, files);
+    if (!git && checkpoint) await this.backupFiles(workspace, checkpoint, files);
   }
 
   async list(workspace: Workspace): Promise<WorkspaceCheckpoint[]> {
@@ -158,6 +159,10 @@ export class CheckpointManager {
 
   // Each file is copied the first time a session touches it, so restore returns it to how it was before the session.
   private async backupFiles(workspace: Workspace, checkpoint: WorkspaceCheckpoint, files: string[]): Promise<void> {
+    await serialized(this.indexLocks, workspace.id, () => this.backupFilesNow(workspace, checkpoint, files));
+  }
+
+  private async backupFilesNow(workspace: Workspace, checkpoint: WorkspaceCheckpoint, files: string[]): Promise<void> {
     const manifestPath = path.join(backupDir(workspace, checkpoint.id), "manifest.json");
     const manifest = await readManifest(manifestPath);
     let changed = false;
@@ -203,18 +208,22 @@ export class CheckpointManager {
   }
 
   private async append(workspace: Workspace, checkpoint: WorkspaceCheckpoint): Promise<void> {
-    const checkpoints = [checkpoint, ...(await this.list(workspace))];
-    const keep = checkpoints.slice(0, KEEP);
-    for (const old of checkpoints.slice(KEEP)) {
-      if (old.ref) await git(workspace.repoPath, ["update-ref", "-d", old.ref], undefined, true).catch(() => undefined);
-      await fs.rm(backupDir(workspace, old.id), { recursive: true, force: true });
-    }
-    await this.writeIndex(workspace, keep);
+    await serialized(this.indexLocks, workspace.id, async () => {
+      const checkpoints = [checkpoint, ...(await this.list(workspace))];
+      const keep = checkpoints.slice(0, KEEP);
+      for (const old of checkpoints.slice(KEEP)) {
+        if (old.ref) await git(workspace.repoPath, ["update-ref", "-d", old.ref], undefined, true).catch(() => undefined);
+        await fs.rm(backupDir(workspace, old.id), { recursive: true, force: true });
+      }
+      await this.writeIndex(workspace, keep);
+    });
   }
 
   private async writeIndex(workspace: Workspace, checkpoints: WorkspaceCheckpoint[]): Promise<void> {
     await fs.mkdir(path.dirname(indexPath(workspace)), { recursive: true });
-    await fs.writeFile(indexPath(workspace), `${JSON.stringify(checkpoints, null, 2)}\n`);
+    const tmp = `${indexPath(workspace)}.${process.pid}.${id("tmp")}`;
+    await fs.writeFile(tmp, `${JSON.stringify(checkpoints, null, 2)}\n`);
+    await fs.rename(tmp, indexPath(workspace));
   }
 }
 

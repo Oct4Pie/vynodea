@@ -6,6 +6,7 @@ import type { Browser, BrowserContext, ConsoleMessage, Page, Request } from "pla
 import type { JsonObject, JsonValue, Workspace } from "@vynodea/shared";
 import { PolicyDeniedError } from "@vynodea/shared";
 import { clipText } from "./helpers/text.js";
+import { currentActor } from "./actorContext.js";
 
 export interface BrowserOpenInput {
   url: string;
@@ -47,8 +48,8 @@ interface WorkspaceBrowser {
   lastUsed: number;
 }
 
-// One Chromium process with a context per workspace, so agents in different
-// workspaces don't close each other's pages.
+// One Chromium process with a context per workspace and agent, so agents don't
+// close or drive each other's pages.
 export class BrowserSessionManager {
   private browser?: Promise<Browser>;
   private sessions = new Map<string, WorkspaceBrowser>();
@@ -61,7 +62,7 @@ export class BrowserSessionManager {
     this.opening++;
     try {
       await this.close(workspace.id);
-      while (this.sessions.size >= MAX_SESSIONS) await this.close(this.leastRecentlyUsed());
+      while (this.sessions.size >= MAX_SESSIONS) await this.closeKey(this.leastRecentlyUsed());
       const browser = await this.launch();
       const context = await browser.newContext({
         viewport: {
@@ -83,7 +84,7 @@ export class BrowserSessionManager {
         lastUsed: Date.now()
       };
       attachPageListeners(session);
-      this.sessions.set(workspace.id, session);
+      this.sessions.set(sessionKey(workspace.id), session);
       this.idleTimer ??= setInterval(() => void this.closeIdle(), 60_000).unref();
 
       await session.page.goto(input.url, {
@@ -230,15 +231,19 @@ export class BrowserSessionManager {
   }
 
   async close(workspaceId: string): Promise<{ closed: boolean }> {
-    const session = this.sessions.get(workspaceId);
-    this.sessions.delete(workspaceId);
+    return this.closeKey(sessionKey(workspaceId));
+  }
+
+  private async closeKey(key: string): Promise<{ closed: boolean }> {
+    const session = this.sessions.get(key);
+    this.sessions.delete(key);
     await session?.context.close().catch(() => undefined);
     if (this.sessions.size === 0 && this.opening === 0) await this.shutdown();
     return { closed: Boolean(session) };
   }
 
   async closeAll(): Promise<void> {
-    for (const workspaceId of [...this.sessions.keys()]) await this.close(workspaceId);
+    for (const key of [...this.sessions.keys()]) await this.closeKey(key);
     await this.shutdown();
   }
 
@@ -271,22 +276,27 @@ export class BrowserSessionManager {
 
   private async closeIdle(): Promise<void> {
     const cutoff = Date.now() - IDLE_TIMEOUT_MS;
-    for (const [workspaceId, session] of this.sessions) {
-      if (session.lastUsed < cutoff) await this.close(workspaceId);
+    for (const [key, session] of this.sessions) {
+      if (session.lastUsed < cutoff) await this.closeKey(key);
     }
   }
 
   private leastRecentlyUsed(): string {
-    const [[workspaceId]] = [...this.sessions].sort(([, a], [, b]) => a.lastUsed - b.lastUsed);
-    return workspaceId;
+    const [[key]] = [...this.sessions].sort(([, a], [, b]) => a.lastUsed - b.lastUsed);
+    return key;
   }
 
   private session(workspaceId: string): WorkspaceBrowser {
-    const session = this.sessions.get(workspaceId);
+    const session = this.sessions.get(sessionKey(workspaceId));
     if (!session) throw new PolicyDeniedError("No browser session is open for this workspace. Call browser_manage with action=open first.");
     session.lastUsed = Date.now();
     return session;
   }
+}
+
+function sessionKey(workspaceId: string): string {
+  const actor = currentActor();
+  return actor.kind === "agent" && actor.agentId ? `${workspaceId}:${actor.agentId}` : workspaceId;
 }
 
 async function launchChromium(): Promise<Browser> {

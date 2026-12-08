@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import crypto from "node:crypto";
 import {
   type Approval,
   type ApprovalMode,
@@ -15,6 +16,7 @@ import {
   type Preview,
   type ExecInput,
   type ExecResult,
+  type AgentPresence,
   type RuntimeImagePreset,
   type RuntimeOrphanCleanupResult,
   type RuntimeProviderName,
@@ -50,6 +52,7 @@ import { TaskManager } from "./managers/taskManager.js";
 import { PermissionManager } from "./managers/permissionManager.js";
 import { CheckpointManager } from "./managers/checkpointManager.js";
 import { BypassManager, type BypassLock } from "./managers/bypassManager.js";
+import { AgentManager } from "./managers/agentManager.js";
 import { setDataHome } from "../policy/permissions.js";
 import type { AccessUpdate, OpenFolderInput } from "./managers/workspace/folder.js";
 import type { TemplateMetadata } from "./templateMetadata.js";
@@ -63,6 +66,8 @@ export class RuntimeController {
   public readonly browser = new BrowserSessionManager();
   public readonly githubWorkspacePreparationLocks = new Map<string, Promise<Workspace>>();
   public readonly workspaceCreationLocks = new Map<string, Promise<Workspace>>();
+  // Marks process rows this controller holds the child for. Other runtimes may share the database.
+  public readonly owner = `${process.pid}:${crypto.randomUUID().slice(0, 8)}`;
 
   public readonly workspace: WorkspaceManager;
   public readonly workspaces: WorkspaceManager;
@@ -77,6 +82,7 @@ export class RuntimeController {
   public readonly permissions: PermissionManager;
   public readonly checkpoints: CheckpointManager;
   public readonly bypass: BypassManager;
+  public readonly agents: AgentManager;
 
   constructor(
     public readonly config: RuntimeConfig,
@@ -100,6 +106,7 @@ export class RuntimeController {
     this.permissions = new PermissionManager(this);
     this.checkpoints = new CheckpointManager(this);
     this.bypass = new BypassManager(this);
+    this.agents = new AgentManager(this);
   }
 
   async openFolder(input: OpenFolderInput): Promise<Workspace & { reused?: boolean }> {
@@ -195,6 +202,11 @@ export class RuntimeController {
   }
 
   async workspaceAttachmentStatus(): Promise<JsonObject> {
+    return this.workspace.workspaceAttachmentStatus();
+  }
+
+  // Only MCP sessions attach, so outside one there is nothing to detach.
+  async detachWorkspace(): Promise<JsonObject> {
     return this.workspace.workspaceAttachmentStatus();
   }
 
@@ -569,6 +581,14 @@ export class RuntimeController {
 
   async taskUpdate(input: { workspaceId?: string; taskId: string; title?: string; description?: string; status?: "todo" | "in_progress" | "done" }): Promise<import("./managers/taskManager.js").Task> {
     return this.taskManager.update(input);
+  }
+
+  async taskClaim(input: { workspaceId?: string; taskId: string }): Promise<import("./managers/taskManager.js").Task> {
+    return this.taskManager.claim(input);
+  }
+
+  async listAgents(input: { workspaceId?: string } = {}): Promise<AgentPresence[]> {
+    return this.agents.active(input.workspaceId);
   }
 
   async taskComplete(input: { workspaceId?: string; taskId: string }): Promise<import("./managers/taskManager.js").Task> {

@@ -898,7 +898,13 @@ test("process listing reconciles records after runtime restart", async () => {
     const workspace = await controller.createWorkspace({ name: "stale-process" });
     const processRecord = await controller.startProcess({ workspaceId: workspace.id, cmd: "sleep 30" });
 
+    // A second runtime on the same database, like the dashboard, leaves a live owner's process alone.
     const restarted = new RuntimeController(config, new FakeProvider());
+    assert.equal((await restarted.listProcesses({ workspaceId: workspace.id }))[0].status, "running");
+
+    const state = await controller.store.read();
+    state.processes.find((item) => item.id === processRecord.id).owner = "999999999:gone";
+    await controller.store.write(state);
     const [listed] = await restarted.listProcesses({ workspaceId: workspace.id });
     assert.equal(listed.id, processRecord.id);
     assert.equal(listed.status, "unknown");

@@ -107,6 +107,17 @@ create table if not exists processes (
   log_path text not null
 );
 
+create table if not exists agents (
+  id text primary key,
+  client_name text,
+  client_version text,
+  client_id text,
+  workspace_id text,
+  started_at text not null,
+  last_active_at text not null,
+  files_json text not null default '[]'
+);
+
 create table if not exists previews (
   id text primary key,
   workspace_id text not null,
@@ -219,5 +230,7 @@ export const addedColumns: Array<[table: string, column: string, type: string]> 
   ["workspaces", "writable_dirs_json", "text"],
   ["workspaces", "bypass_json", "text"],
   ["workspaces", "restrict_reads", "integer"],
-  ["approvals", "rule", "text"]
+  ["approvals", "rule", "text"],
+  ["processes", "agent_id", "text"],
+  ["processes", "owner", "text"]
 ];

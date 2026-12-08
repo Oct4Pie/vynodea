@@ -7,6 +7,7 @@ import { RuntimeScope } from "../../policy/scopes.js";
 import { PolicyDeniedError } from "@vynodea/shared";
 import { buildWorkspaceProfileUpdateInput, hasWorkspaceProfileUpdateFields } from "../../runtime/workspaceProfileUpdate.js";
 import { bypassUserOnly } from "../../policy/permissions.js";
+import { currentActor } from "../../runtime/actorContext.js";
 import {
   registerTool,
   type ToolResult,
@@ -22,7 +23,7 @@ export function registerWorkspaceTools(
   controller: RuntimeController,
   requireScope: (scope: RuntimeScope) => void
 ): void {
-  const readActions = ["list", "attached", "status", "storage", "snapshots", "templates", "setup_log", "maintenance_log", "setup_doctor", "setup_cache_list", "runtime_capabilities", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "runtime_orphans", "access", "checkpoints"] as const;
+  const readActions = ["list", "attached", "agents", "status", "storage", "snapshots", "templates", "setup_log", "maintenance_log", "setup_doctor", "setup_cache_list", "runtime_capabilities", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "runtime_orphans", "access", "checkpoints"] as const;
   const readShape = {
     workspaceId: z.string().optional(),
     maxBytes: z.number().int().min(1).max(1_000_000).optional().describe("Byte cap on the log, kept from its end. 200000 by default, at most 1000000."),
@@ -37,6 +38,10 @@ export function registerWorkspaceTools(
         return json(await controller.listWorkspaces());
       case "attached":
         return json(await controller.workspaceAttachmentStatus());
+      case "agents": {
+        const actor = currentActor();
+        return json({ you: actor.kind === "agent" ? actor.agentId : null, agents: await controller.listAgents({ workspaceId: args.workspaceId }) });
+      }
       case "status":
         return json(await controller.status(args.workspaceId));
       case "storage":
@@ -76,13 +81,14 @@ export function registerWorkspaceTools(
     server,
     audit,
     "workspace.inspect",
-    "Read-only workspace information: list, attached, status, access (mode, folder, writable roots, sandbox, bypass), checkpoints, storage, snapshots, templates, setup and maintenance logs, setup_doctor, caches, runtime capabilities and presets. Clients that auto-approve read-only tools run this without asking. Use workspace_manage to create, attach, start, stop or change workspaces.",
+    "Read-only workspace information: list, attached, agents (agents active in the workspace in the last 10 minutes, with their task, recent files and processes), status, access (mode, folder, writable roots, sandbox, bypass), checkpoints, storage, snapshots, templates, setup and maintenance logs, setup_doctor, caches, runtime capabilities and presets. Clients that auto-approve read-only tools run this without asking. Use workspace_manage to create, attach, start, stop or change workspaces.",
     { action: z.enum(readActions).describe("Read operation to perform."), ...readShape },
     readWorkspace,
     () => "safe",
     {
       list: [],
       attached: [],
+      agents: [],
       status: [],
       storage: [],
       snapshots: [],
@@ -105,9 +111,9 @@ export function registerWorkspaceTools(
     server,
     audit,
     "workspace.manage",
-    "Create, attach, start, stop, recreate, archive, delete, snapshot and restore workspaces, and update a workspace profile. open works in an existing folder on this machine, in place: pass an absolute path; folders outside the user's allowed folders need approval. update_access changes the permission mode, approval policy, network or extra folders of an opened folder. Opened folders get a checkpoint before the first write of each session; restore_checkpoint rolls the folder back. Use workspace_inspect for reads. Delete and restore are high risk and may require approval depending on the runtime approval policy.",
+    "Create, attach, detach, start, stop, recreate, archive, delete, snapshot and restore workspaces, and update a workspace profile. attach, open and create list other agents active in the workspace as otherAgents. open works in an existing folder on this machine, in place: pass an absolute path; folders outside the user's allowed folders need approval. update_access changes the permission mode, approval policy, network or extra folders of an opened folder. Opened folders get a checkpoint before the first write of each session; restore_checkpoint rolls the folder back. Use workspace_inspect for reads. Delete and restore are high risk and may require approval depending on the runtime approval policy.",
     {
-      action: z.enum(["create", "open", "attach", "update_profile", "update_access", "start", "stop", "recreate", "runtime_prune_orphans", "archive", "delete", "snapshot", "restore", "checkpoint", "restore_checkpoint"]).describe("Workspace operation to perform."),
+      action: z.enum(["create", "open", "attach", "detach", "update_profile", "update_access", "start", "stop", "recreate", "runtime_prune_orphans", "archive", "delete", "snapshot", "restore", "checkpoint", "restore_checkpoint"]).describe("Workspace operation to perform."),
       path: z.string().min(1).optional().describe("open: absolute path of an existing folder."),
       approvalMode: z.enum(["ask-risky", "ask-writes", "rules-only"]).optional().describe("When to ask the user: ask-risky (default), ask-writes or rules-only."),
       network: z.boolean().optional().describe("open, update_access: let commands use the network."),
@@ -156,6 +162,8 @@ export function registerWorkspaceTools(
         case "attach":
           requireScope("workspace:attach");
           return json(await controller.attachWorkspace(required(args.workspace ?? args.workspaceId, "workspace")));
+        case "detach":
+          return json(await controller.detachWorkspace());
         case "update_profile":
           requireScope(args.networkPolicy ? "network:write" : "workspace:start");
           {
@@ -197,6 +205,7 @@ export function registerWorkspaceTools(
       checkpoint: [],
       restore_checkpoint: ["checkpointId", "approvalId"],
       attach: ["workspace"],
+      detach: [],
       update_profile: ["approvalId", "runtimeProvider", "permissionMode", "runtimeImage", "runtimeEnv", "networkPolicy", "setupPackagePresets", "setupPackages", "setupSecretNames"],
       start: [],
       stop: [],
