@@ -46,7 +46,7 @@ async function setup({ password = true } = {}) {
   const controller = new RuntimeController(config, new FakeProvider());
   const workspace = await runAsOperator(() => controller.createWorkspace({ name: "demo" }));
   const calls = [];
-  setNotifySender((message, onChoice) => calls.push({ message, onChoice }));
+  setNotifySender((message, onClick) => calls.push({ message, onClick }));
   const agent = { clientId: "mcp", sessionId: "s1", agentId: "agt_abc123" };
   await controller.agents.touch({ id: agent.agentId, clientName: "claude-code", startedAt: new Date().toISOString() });
   const ask = (cmd, approvalId) => runAsAgent(agent, () => controller.approval.gate({
@@ -69,15 +69,6 @@ function withEnv(value, fn) {
   });
 }
 
-async function waitFor(check) {
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  assert.fail("timed out");
-}
-
 test("a new pending approval sends one notification and a retry does not", () => withEnv(undefined, async () => {
   const { controller, calls, ask, cleanup } = await setup();
   try {
@@ -86,8 +77,6 @@ test("a new pending approval sends one notification and a retry does not", () =>
     assert.equal(calls[0].message.title, "Vynodea: approval needed");
     assert.equal(calls[0].message.body, "claude-code in workspace demo\nRun: git push origin main");
     assert.match(calls[0].message.url, /^http:\/\/127\.0\.0\.1:\d+\/#approvals$/);
-    // A password is set, so a click can't approve: no buttons.
-    assert.equal(calls[0].message.actions, undefined);
 
     // Same request again before an answer reuses the pending approval.
     await assert.rejects(ask("git push origin main"), /Approval required/);
@@ -103,31 +92,14 @@ test("a new pending approval sends one notification and a retry does not", () =>
   }
 }));
 
-test("without a password the notification's buttons approve or deny", () => withEnv(undefined, async () => {
+test("the notification never answers an approval, even without a password", () => withEnv(undefined, async () => {
   const { controller, calls, ask, cleanup } = await setup({ password: false });
-  try {
-    await assert.rejects(ask("git push origin main"), /Approval required/);
-    await assert.rejects(ask("git push origin dev"), /Approval required/);
-    assert.equal(calls.length, 2);
-    assert.deepEqual(calls[0].message.actions, ["Approve", "Deny"]);
-    assert.ok(calls[0].message.timeoutSeconds > 0);
-    calls[0].onChoice("Approve");
-    calls[1].onChoice("Deny");
-    const status = async () => Object.fromEntries((await controller.listApprovals()).map((item) => [item.request.cmd, item.status]));
-    await waitFor(async () => (await status())["git push origin main"] === "approved" && (await status())["git push origin dev"] === "denied");
-    await ask("git push origin main", (await controller.listApprovals()).find((item) => item.request.cmd === "git push origin main").id);
-  } finally {
-    await cleanup();
-  }
-}));
-
-test("a request too long to show in full gets no buttons", () => withEnv(undefined, async () => {
-  const { calls, ask, cleanup } = await setup({ password: false });
   try {
     await assert.rejects(ask(`git push origin main ${"x".repeat(200)}`), /Approval required/);
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].message.actions, undefined);
+    assert.deepEqual(Object.keys(calls[0].message).sort(), ["body", "title", "url"]);
     assert.ok(calls[0].message.body.endsWith("..."));
+    assert.equal((await controller.listApprovals())[0].status, "pending");
   } finally {
     await cleanup();
   }

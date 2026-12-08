@@ -7,36 +7,25 @@ import notifier from "node-notifier";
 export interface DesktopNotification {
   title: string;
   body: string;
-  // Opened when the notification itself is clicked.
+  // Opened when the notification is clicked.
   url?: string;
-  // Buttons. The notification then waits up to timeoutSeconds for a choice.
-  actions?: string[];
-  timeoutSeconds?: number;
 }
 
-// Gets the button the user chose, or "open" when they clicked the notification.
-export type NotifyChoice = (choice: string) => void;
-export type NotifySender = (message: DesktopNotification, onChoice: NotifyChoice) => void;
+// Tells the caller the notification was clicked.
+export type NotifyClick = () => void;
+export type NotifySender = (message: DesktopNotification, onClick: NotifyClick) => void;
 
 // node-notifier uses Notification Center on macOS, toasts on Windows and notify-send on Linux.
-// Text goes to those tools as arguments, never through a shell.
-const defaultSender: NotifySender = (message, onChoice) => {
-  const waits = Boolean(message.actions?.length);
-  notifier.notify(
-    {
-      title: message.title,
-      message: message.body,
-      sound: false,
-      ...(waits ? { actions: message.actions, timeout: message.timeoutSeconds ?? 600 } : {}),
-      // Without buttons macOS opens the link itself; elsewhere a plain notification can't report a click.
-      ...(!waits && process.platform === "darwin" && message.url ? { open: message.url } : {})
-    },
-    (error, _response, metadata) => {
-      if (error || !waits) return;
-      if (metadata?.activationType === "actionClicked" && metadata.activationValue) onChoice(metadata.activationValue);
-      else if (metadata?.activationType === "contentsClicked") onChoice("open");
-    }
-  );
+// Text goes to those tools as arguments, never through a shell. macOS opens the link itself;
+// Windows and Linux only report a click on a button, so they get one "Open" button.
+const defaultSender: NotifySender = (message, onClick) => {
+  if (!message.url || process.platform === "darwin") {
+    notifier.notify({ title: message.title, message: message.body, sound: false, ...(message.url ? { open: message.url } : {}) });
+    return;
+  }
+  notifier.notify({ title: message.title, message: message.body, sound: false, actions: ["Open"], timeout: 600 }, (error, _response, metadata) => {
+    if (!error && (metadata?.activationType === "actionClicked" || metadata?.activationType === "contentsClicked")) onClick();
+  });
 };
 
 let sender = defaultSender;
@@ -82,16 +71,12 @@ export function openUrl(url: string): void {
   }
 }
 
-// Fire and forget: a notification never blocks or breaks the caller.
-export function notify(message: DesktopNotification, onChoice: NotifyChoice = () => undefined): void {
+// Fire and forget: a notification never blocks or breaks the caller. A click opens the url.
+export function notify(message: DesktopNotification): void {
   if (envOff()) return;
   try {
-    sender(message, (choice) => {
-      try {
-        onChoice(choice);
-      } catch {
-        // Ignore.
-      }
+    sender(message, () => {
+      if (message.url) openUrl(message.url);
     });
   } catch {
     // A missing notifier is fine.
