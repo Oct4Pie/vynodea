@@ -62,6 +62,7 @@ export interface CloudflareTunnelHandle {
   command: { bin: string; args: string[] };
   configPath?: string;
   publicUrl?: string;
+  connected?: Promise<void>;
   close(): Promise<void>;
   exited: Promise<void>;
 }
@@ -316,9 +317,10 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
     if (resolved.authMode === "central") {
       const runtime = await startRuntimeForCloudflare(resolved);
       try {
-        const tunnel = await startCloudflareQuickTunnel(resolved);
+        const tunnel = await startQuickTunnelWithRetry(resolved);
         try {
-          await registerConnectorTarget(resolved, tunnel.publicUrl ?? resolved.publicUrl);
+          await tunnel.connected;
+          await registerWhenReachable(resolved, tunnel.publicUrl ?? resolved.publicUrl);
           const heartbeat = startConnectorHeartbeat(resolved, tunnel.publicUrl ?? resolved.publicUrl);
           return {
             publicUrl: resolved.publicUrl,
@@ -412,6 +414,40 @@ export async function registerConnectorTarget(input: ResolvedCloudflareExposeOpt
   }
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Cloudflare rate limits quick tunnel creation, so a failed start is retried a few times.
+async function startQuickTunnelWithRetry(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
+  const delays = [5_000, 15_000, 30_000];
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await startCloudflareQuickTunnel(input);
+    } catch (error) {
+      const delay = delays[attempt];
+      if (delay === undefined) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`Could not start the Cloudflare tunnel (${reason}). Retrying in ${delay / 1000}s...\n`);
+      await sleep(delay);
+    }
+  }
+}
+
+// A new quick tunnel hostname can take a few seconds to answer, and the control plane checks it before accepting it.
+async function registerWhenReachable(input: ResolvedCloudflareExposeOptions, targetUrl: string): Promise<void> {
+  const deadline = Date.now() + 90_000;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await registerConnectorTarget(input, targetUrl);
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (Date.now() > deadline || !message.includes("health check failed")) throw error;
+      if (attempt === 1) process.stderr.write("Waiting for the Cloudflare tunnel to come online...\n");
+      await sleep(5_000);
+    }
+  }
+}
+
 function startConnectorHeartbeat(input: ResolvedCloudflareExposeOptions, targetUrl: string): { close(): void } {
   if (!input.registerUrl || !input.connectorToken) return { close() {} };
   const timer = setInterval(() => {
@@ -445,15 +481,27 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
 
   let discoveredUrl: string | undefined;
   let closing = false;
+  let markConnected = () => {};
+  const connected = new Promise<void>((resolve) => {
+    markConnected = resolve;
+  });
   const relay = (chunk: Buffer | string) => {
     const text = chunk.toString();
     if (!closing) writeVisibleQuickTunnelLog(text);
     discoveredUrl ??= extractQuickTunnelUrl(text);
+    if (text.includes("Registered tunnel connection")) markConnected();
   };
   child.stdout?.on("data", relay);
   child.stderr?.on("data", relay);
 
-  const publicUrl = await waitForQuickTunnelUrl(child, () => discoveredUrl);
+  let publicUrl: string;
+  try {
+    publicUrl = await waitForQuickTunnelUrl(child, () => discoveredUrl);
+  } catch (error) {
+    await stopChild(child);
+    await fs.rm(quickHome, { recursive: true, force: true });
+    throw error;
+  }
   const exited = child.then((result) => {
     if (result.exitCode && result.exitCode !== 0) {
       throw new Error(`cloudflared quick tunnel exited with code ${result.exitCode}`);
@@ -464,6 +512,7 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
     mode: "quick",
     command,
     publicUrl,
+    connected: Promise.race([connected, sleep(20_000)]).then(() => undefined),
     close: async () => {
       closing = true;
       await stopChild(child);
