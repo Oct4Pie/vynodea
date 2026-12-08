@@ -154,7 +154,8 @@ export function printGettingStarted(): void {
   print(style("Next", bold));
   print("  1. Add Vynodea to your agent. It starts Vynodea itself:");
   printClientSetup();
-  print("  2. Ask the agent to open your project folder, or run `vynodea ws open` in it.");
+  print("  2. Ask the agent to open your project folder (you approve it once), or run `vynodea ws open` in it.");
+  print(style("     `vynodea allow ~/code` lets agents open folders under ~/code without asking.", gray));
   print(style("     New folders start in workspace-write: agents edit only inside the folder, in a sandbox.", gray));
   print("  3. Run `vynodea start` for the dashboard, where you see approvals and activity.");
   print(style("     For ChatGPT or claude.ai on the web, run `vynodea remote login` after that.", gray));
