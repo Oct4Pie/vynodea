@@ -152,6 +152,16 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
               });
             }}
           />
+          <RuntimeLimit
+            value={settings?.maxRuntimesPerUser ?? null}
+            disabled={!settings}
+            onSave={(maxRuntimesPerUser) =>
+              updateSettings(
+                { maxRuntimesPerUser },
+                maxRuntimesPerUser === null ? "Runtime limit reset to the default." : `Runtime limit set to ${maxRuntimesPerUser}.`
+              )
+            }
+          />
         </CardContent>
       </Card>
 
@@ -328,6 +338,52 @@ function Switch(props: { title: string; detail: string; actionLabel: string; des
       <Button size="sm" variant={props.destructive ? "destructive" : "outline"} disabled={props.disabled} onClick={props.onClick}>
         {props.actionLabel}
       </Button>
+    </div>
+  );
+}
+
+// Null means the deploy default, VYNODEA_MAX_RUNTIMES_PER_USER or 5.
+function RuntimeLimit({ value, disabled, onSave }: { value: number | null; disabled: boolean; onSave: (value: number | null) => Promise<void> }) {
+  const [draft, setDraft] = useState("");
+  const parsed = Number(draft);
+  const valid = Number.isInteger(parsed) && parsed >= 1 && parsed <= 100;
+
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <label htmlFor="runtime-limit" className="text-sm font-medium">
+          Runtimes per user
+        </label>
+        <div className="text-xs text-muted-foreground">{value === null ? "Default (5)." : `${value} per user.`} Existing runtimes are kept.</div>
+      </div>
+      <form
+        className="flex gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!valid) return;
+          void onSave(parsed).then(() => setDraft(""));
+        }}
+      >
+        <Input
+          id="runtime-limit"
+          type="number"
+          min={1}
+          max={100}
+          className="h-8 w-32"
+          placeholder={value === null ? "Default (5)" : String(value)}
+          value={draft}
+          disabled={disabled}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <Button type="submit" size="sm" variant="outline" disabled={disabled || !valid}>
+          Save
+        </Button>
+        {value !== null ? (
+          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void onSave(null)}>
+            Reset
+          </Button>
+        ) : null}
+      </form>
     </div>
   );
 }

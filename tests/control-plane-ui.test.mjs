@@ -66,9 +66,7 @@ test("dashboard follows sign-out across tabs and after a 401", async (t) => {
     const session = cookies.find((cookie) => cookie.name === name);
     await fetch(`${handle.url}/api/auth/logout`, { method: "POST", headers: { cookie: `${name}=${session.value}` } });
     // Hash navigation, not a reload, so only the Account page's API calls can notice.
-    await second.evaluate(() => {
-      window.location.hash = "#/account";
-    });
+    await second.evaluate('location.hash = "#/account"');
     await second.getByRole("heading", { name: "Sign in to Vynodea" }).waitFor({ timeout: 10_000 });
     assert.equal(new URL(second.url()).hash, "#/account");
     assert.equal(await second.getByText("tabs@example.com").count(), 0);
