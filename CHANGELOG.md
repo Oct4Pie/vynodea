@@ -16,6 +16,11 @@
 - Removed `/api/config/approval-secret` and `/api/config/approval-threshold` in favor of `/api/onboarding` and `/api/approvals/policy`.
 - Removed compatibility aliases from the CLI and MCP tools, and migrations for older state files. The `*_manage` tools only change things; reads go through `workspace_inspect`, `fs_inspect`, `git_inspect` and `exec_inspect`.
 - `vynodea ws` gained `storage`, `snapshots`, `snapshot` and `restore`. `tunnel cloudflare` and `proxy` take `--host` and `--port`.
+- A timed-out `exec_manage run` is now an MCP error (`TIMED_OUT`). Non-zero exits stay normal results with `ok: false`.
+- `exec_inspect list` lost `all` and only lists the workspace's own processes.
+- Each workspace gets its own browser session, up to four at once, closed after 15 idle minutes.
+- Schema errors, bad paths and policy blocks return the error envelope with a specific code and `nextAction`.
+- The audit log stores public tool names such as `browser_manage`.
 
 ## 0.1.2 (2026-06-12)
 
