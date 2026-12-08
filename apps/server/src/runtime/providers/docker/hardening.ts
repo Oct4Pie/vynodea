@@ -36,10 +36,19 @@ export function buildDevContainerHardeningArgs(options: DockerHardeningOptions, 
   return args;
 }
 
+// Containers run as the host user so files written to the bind-mounted repo keep the host owner.
+export function workspaceUserSpec(): string {
+  const uid = typeof process.getuid === "function" ? process.getuid() : 1000;
+  const gid = typeof process.getgid === "function" ? process.getgid() : 1000;
+  if (!uid) return "1000:1000";
+  return `${uid}:${gid || uid}`;
+}
+
 export function describeContainerHardening(options: DockerHardeningOptions): JsonObject {
   return {
     strictContainers: options.strictContainers,
-    nonRootUser: "1000:1000",
+    nonRootUser: workspaceUserSpec(),
+    nonRootUserSource: process.getuid?.() ? "host user" : "default",
     noNewPrivileges: true,
     capDropAll: true,
     readOnlyRootfs: options.strictContainers,

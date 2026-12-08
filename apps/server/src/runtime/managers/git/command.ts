@@ -157,9 +157,9 @@ export class GitCommandManager {
     const workspace = this.findWorkspace(state, input.workspaceId);
     const ref = input.ref ?? "stash@{0}";
     assertSafeGitStashRef(ref);
-    const result = await execa("git", ["stash", "show", "--include-untracked", "--patch", "--stat", ref], { cwd: workspace.repoPath, reject: false, maxBuffer: input.maxBytes ?? 1_000_000 });
+    const result = await execa("git", ["stash", "show", "--include-untracked", "--patch", "--stat", ref], { cwd: workspace.repoPath, reject: false });
     if (result.exitCode !== 0) throw gitFailure("git stash show", result.stderr || result.stdout);
-    return result.stdout;
+    return limitBytes(result.stdout, input.maxBytes);
   }
 
   async gitStashPop(input: { ref?: string; workspaceId?: string } = {}): Promise<string> {
@@ -200,9 +200,9 @@ export class GitCommandManager {
   async gitShow(input: { ref: string; maxBytes?: number; workspaceId?: string }): Promise<string> {
     const workspace = await this.workspace(input.workspaceId);
     assertSafeGitRef(input.ref);
-    const result = await execa("git", ["show", "--stat", "--patch", input.ref], { cwd: workspace.repoPath, reject: false, maxBuffer: input.maxBytes ?? 1_000_000 });
+    const result = await execa("git", ["show", "--stat", "--patch", input.ref], { cwd: workspace.repoPath, reject: false });
     if (result.exitCode !== 0) throw gitFailure("git show", result.stderr || result.stdout);
-    return result.stdout;
+    return limitBytes(result.stdout, input.maxBytes);
   }
 
   async gitRestore(input: { path: string; staged?: boolean; approvalId?: string; workspaceId?: string }): Promise<string> {
@@ -343,4 +343,9 @@ export class GitCommandManager {
 // Git exit codes are ordinary command failures, not policy decisions, so agents get the right next step.
 function gitFailure(command: string, output: string): RuntimeError {
   return new RuntimeError(`${command} failed: ${output.trim() || "no output"}`, "GIT", 400);
+}
+
+function limitBytes(text: string, maxBytes?: number): string {
+  if (maxBytes === undefined || Buffer.byteLength(text) <= maxBytes) return text;
+  return Buffer.from(text).subarray(0, maxBytes).toString("utf8");
 }

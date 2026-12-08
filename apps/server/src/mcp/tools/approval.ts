@@ -83,7 +83,7 @@ export function registerApprovalTools(
       limit: z.number().int().min(1).max(500).default(100).describe("Maximum audit entries to return."),
       result: z.enum(["success", "error", "denied"]).optional(),
       risk: z.enum(["safe", "medium", "high", "blocked"]).optional(),
-      tool: z.string().optional(),
+      tool: z.string().optional().describe("Tool name filter, for example browser_manage."),
       workspaceId: z.string().optional()
     },
     async (args) => {

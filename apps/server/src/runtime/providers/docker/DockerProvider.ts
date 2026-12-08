@@ -2,16 +2,23 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { execa } from "execa";
 import { RuntimeError, type ExecInput, type ExecResult, type Preview, type RuntimeProviderCapability, type RuntimeOrphanResource, type Service, type SetupCacheEntry, type Workspace, type WorkspaceStatus } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
-import { buildDevContainerHardeningArgs } from "./hardening.js";
+import { buildDevContainerHardeningArgs, workspaceUserSpec } from "./hardening.js";
 import { normalizeTemplateServices, readWorkspaceTemplateMetadata, serviceContainerName, type TemplateServiceMetadata } from "../../templateMetadata.js";
 import type { RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SetupExecInput } from "../../types.js";
 
 const previewPorts = [3000, 3001, 4173, 4174, 5173, 5174, 8000, 8080];
 const workspaceRuntimeBin = "/workspace/repo/.runtime/bin";
 const containerPath = `${workspaceRuntimeBin}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
+// The bind-mounted repo is owned by the host user, which git rejects as "dubious ownership" for the container user.
+const gitSafeDirectoryEnv = {
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "safe.directory",
+  GIT_CONFIG_VALUE_0: "/workspace/repo"
+};
 
 export function isDockerDaemonUnavailableMessage(message: string): boolean {
   return /docker API|docker\.sock|cannot connect to the docker daemon|is the docker daemon running|failed to connect to the docker daemon|permission denied.*docker/iu.test(message);
@@ -268,21 +275,23 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
 
   private async execInContainer(input: ExecInput, workspace: Workspace, options: { root: boolean }): Promise<ExecResult> {
     const risk = classifyCommandRisk(input.cmd);
-    const timeoutMs = input.timeoutMs ?? 120_000;
-    const maxOutputBytes = input.maxOutputBytes;
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
-    const subprocess = execa(
+    const container = this.containerName(workspace, input.service ?? "dev");
+    const pidFile = `/tmp/.vynodea-exec-${crypto.randomUUID()}.pid`;
+    const result = await execa(
       "docker",
-      ["exec", "-w", cwd, ...(options.root ? ["-u", "root"] : []), ...envArgs(input.env), this.containerName(workspace, input.service ?? "dev"), "bash", "-lc", workspaceShellCommand(input.cmd)],
-      {
-        timeout: timeoutMs,
-        ...(maxOutputBytes === undefined ? {} : { maxBuffer: maxOutputBytes }),
-        reject: false
-      }
+      ["exec", "-w", cwd, ...(options.root ? ["-u", "root"] : []), ...envArgs({ ...gitSafeDirectoryEnv, ...input.env }), container, "bash", "-lc", workspaceShellCommand(trackedCommand(input.cmd, pidFile))],
+      { timeout: input.timeoutMs ?? 120_000, reject: false }
     );
-    const result = await subprocess;
+    if (result.timedOut) {
+      // Killing the docker CLI leaves the command running in the container.
+      await signalTracked(container, pidFile, "SIGTERM");
+      await sleep(1_000);
+      await signalTracked(container, pidFile, "SIGKILL");
+      await execa("docker", ["exec", container, "rm", "-f", pidFile], { reject: false });
+    }
     return {
-      exitCode: result.exitCode ?? 1,
+      exitCode: result.timedOut ? null : result.exitCode ?? null,
       stdout: result.stdout,
       stderr: result.stderr,
       timedOut: result.timedOut,
@@ -300,7 +309,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
     let stdout = "";
     let stderr = "";
-    let exitCode = 1;
+    let exitCode: number | null = 1;
     let timedOut = false;
     try {
       await execa("docker", ["rm", "-f", setupName], { reject: false });
@@ -402,9 +411,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     const cwd = input.cwd && input.cwd !== "." ? `/workspace/repo/${input.cwd}` : "/workspace/repo";
     const container = this.containerName(workspace, input.service ?? "dev");
     const pidFile = `/tmp/.vynodea-${processId}.pid`;
-    const run = `echo $$ > ${pidFile}; exec bash -c ${shellQuote(input.cmd)}`;
-    const script = `if setsid -w true 2>/dev/null; then exec setsid -w bash -c ${shellQuote(run)}; else ${run}; fi`;
-    const child = spawn("docker", ["exec", "-w", cwd, ...envArgs(input.env), container, "bash", "-lc", workspaceShellCommand(script)], {
+    const child = spawn("docker", ["exec", "-w", cwd, ...envArgs({ ...gitSafeDirectoryEnv, ...input.env }), container, "bash", "-lc", workspaceShellCommand(trackedCommand(input.cmd, pidFile))], {
       stdio: ["ignore", "pipe", "pipe"]
     });
     child.once("exit", () => {
@@ -413,7 +420,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     return {
       child,
       signal: async (signal) => {
-        await execa("docker", ["exec", container, "bash", "-c", `p=$(cat ${pidFile} 2>/dev/null) || exit 0; kill -${signal} -- -$p 2>/dev/null || kill -${signal} $p 2>/dev/null; true`], { reject: false });
+        await signalTracked(container, pidFile, signal);
         if (signal === "SIGKILL") child.kill(signal);
       }
     };
@@ -682,8 +689,19 @@ function workspaceEnvArgs(workspace: Workspace): string[] {
     "COREPACK_HOME=/workspace/repo/.corepack",
     "-e",
     "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
+    ...envArgs(gitSafeDirectoryEnv),
     ...Object.entries(workspace.runtimeEnv ?? {}).flatMap(([key, value]) => ["-e", `${key}=${value}`])
   ];
+}
+
+// Runs cmd in its own session and records the leader pid so the whole group can be signalled later.
+function trackedCommand(cmd: string, pidFile: string): string {
+  const run = `echo $$ > ${pidFile}; exec bash -c ${shellQuote(cmd)}`;
+  return `if setsid -w true 2>/dev/null; then setsid -w bash -c ${shellQuote(run)}; rc=$?; rm -f ${pidFile}; exit $rc; else ${run}; fi`;
+}
+
+async function signalTracked(container: string, pidFile: string, signal: NodeJS.Signals): Promise<void> {
+  await execa("docker", ["exec", container, "bash", "-c", `p=$(cat ${pidFile} 2>/dev/null) || exit 0; kill -${signal} -- -$p 2>/dev/null || kill -${signal} $p 2>/dev/null; true`], { reject: false });
 }
 
 function shellQuote(value: string): string {
@@ -793,11 +811,4 @@ function cacheArgs(): string[] {
     "-v",
     "runtime-cache-go:/cache/go"
   ];
-}
-
-function workspaceUserSpec(): string {
-  const uid = typeof process.getuid === "function" ? process.getuid() : 1000;
-  const gid = typeof process.getgid === "function" ? process.getgid() : 1000;
-  if (!uid) return "1000:1000";
-  return `${uid}:${gid || uid}`;
 }

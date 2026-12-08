@@ -186,23 +186,29 @@ export class ServiceManager {
     return preview;
   }
 
-  async verifyPreview(input: { port?: number; timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
+  async verifyPreview(input: { port?: number; previewId?: string; timeoutMs?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     await this.syncPreviewMappings(state, workspace);
+    let port = input.port;
+    if (input.previewId) {
+      const preview = state.previews.find((item) => item.workspaceId === workspace.id && item.id === input.previewId);
+      if (!preview) throw new NotFoundError(`Preview not found: ${input.previewId}`);
+      port = preview.port;
+    }
     const services = await this.controller.provider.listServices(workspace);
     const devService = services.find((service) => service.name === "dev");
-    const candidates = (devService?.ports ?? []).filter((port) => port.host && port.hostPort);
-    const mapping =
-      (input.port ? candidates.find((port) => port.containerPort === input.port) : undefined) ??
-      candidates.find((port) => port.containerPort === 5173) ??
-      candidates.find((port) => port.containerPort === 5174) ??
-      candidates[0];
+    const candidates = (devService?.ports ?? []).filter((item) => item.host && item.hostPort);
+    const mapping = port
+      ? candidates.find((item) => item.containerPort === port)
+      : candidates.find((item) => item.containerPort === 5173) ??
+        candidates.find((item) => item.containerPort === 5174) ??
+        candidates[0];
 
     if (!mapping?.host || !mapping.hostPort) {
       return {
         status: "unpublished",
-        port: input.port ?? null,
+        port: port ?? null,
         url: null,
         source: "service-port-map"
       };

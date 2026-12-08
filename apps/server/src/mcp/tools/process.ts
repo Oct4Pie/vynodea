@@ -44,7 +44,7 @@ export function registerProcessTools(
       switch (args.action) {
         case "run":
           requireScope("exec:run");
-          return commandResult(controller, await controller.exec({ workspaceId: args.workspaceId, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), args.maxOutputChars);
+          return commandResult(controller, await controller.exec({ workspaceId: args.workspaceId, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxOutputBytes });
         case "start":
           requireScope("exec:long_running");
           return json(await controller.startProcess({ workspaceId: args.workspaceId, cmd: required(args.cmd, "cmd"), cwd: args.cwd, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
@@ -128,7 +128,7 @@ export function registerProcessTools(
           return json(await controller.portStatus({ workspaceId: args.workspaceId, port: required(args.port, "port"), timeoutMs: args.timeoutMs }));
         case "verify":
           requireScope("preview:read");
-          return json(await controller.verifyPreview({ workspaceId: args.workspaceId, port: args.port, timeoutMs: args.timeoutMs }));
+          return json(await controller.verifyPreview({ workspaceId: args.workspaceId, port: args.port, previewId: args.previewId, timeoutMs: args.timeoutMs }));
         case "open":
           requireScope("preview:open");
           return json(await controller.openPreview({ workspaceId: args.workspaceId, port: required(args.port, "port") }));
@@ -157,7 +157,7 @@ export function registerProcessTools(
         service: z.string().optional(),
         approvalId: z.string().optional()
       },
-      async (args) => commandResult(controller, await controller.exec(args), args.maxOutputChars),
+      async (args) => commandResult(controller, await controller.exec(args), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxOutputBytes }),
       (args) => classifyCommandRisk(args.cmd)
     );
 

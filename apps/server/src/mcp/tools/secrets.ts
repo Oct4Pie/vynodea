@@ -51,7 +51,7 @@ export function registerSecretsTools(
           return json(await controller.deleteSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), approvalId: args.approvalId }));
         case "use":
           requireScope("secrets:use");
-          return commandResult(controller, await controller.useSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), envName: args.envName, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), args.maxOutputChars);
+          return commandResult(controller, await controller.useSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), envName: args.envName, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxOutputBytes });
       }
       throw new PolicyDeniedError(`Unsupported secrets.manage action: ${args.action}`);
     },
@@ -116,7 +116,7 @@ export function registerSecretsTools(
         service: z.string().optional(),
         approvalId: z.string().optional()
       },
-      async (args) => commandResult(controller, await controller.useSecret(args), args.maxOutputChars),
+      async (args) => commandResult(controller, await controller.useSecret(args), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxOutputBytes }),
       () => "medium"
     );
   }

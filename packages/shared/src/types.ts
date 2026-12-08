@@ -190,7 +190,7 @@ export interface ExecInput {
 }
 
 export interface ExecResult {
-  exitCode: number;
+  exitCode: number | null;
   stdout: string;
   stderr: string;
   timedOut: boolean;

@@ -271,7 +271,7 @@ export class BrowserSessionManager {
   }
 
   private requirePage(): Page {
-    if (!this.page) throw new PolicyDeniedError("No browser session is open. Call browser.open first.");
+    if (!this.page) throw new PolicyDeniedError("No browser session is open. Call browser_manage with action=open first.");
     return this.page;
   }
 }

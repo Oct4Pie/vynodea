@@ -91,7 +91,7 @@ export class BrowserManager {
     }
     const browserWorkspaceId = this.controller.browser.workspaceIdForOpenPage();
     if (!browserWorkspaceId) {
-      throw new PolicyDeniedError("No browser session is open. Call browser.open first.");
+      throw new PolicyDeniedError("No browser session is open. Call browser_manage with action=open first.");
     }
     if (browserWorkspaceId !== workspaceId) {
       throw new PolicyDeniedError("Browser session belongs to a different workspace. Open a browser session for this workspace first.");

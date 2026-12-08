@@ -41,6 +41,7 @@ export class AuditLogger {
 
   async list(input: { limit?: number; result?: AuditLogEntry["result"]; risk?: RiskLevel; tool?: string; workspaceId?: string } = {}): Promise<AuditLogEntry[]> {
     const limit = input.limit ?? 100;
+    const tool = input.tool ? exposedToolName(input.tool) : undefined;
     try {
       const raw = await fs.readFile(this.auditLogPath, "utf8");
       return raw
@@ -51,7 +52,7 @@ export class AuditLogger {
         .filter((entry) => entry !== undefined)
         .filter((entry) => (input.result ? entry.result === input.result : true))
         .filter((entry) => (input.risk ? entry.risk === input.risk : true))
-        .filter((entry) => (input.tool ? entry.tool.includes(input.tool) : true))
+        .filter((entry) => (tool ? exposedToolName(entry.tool).includes(tool) : true))
         .filter((entry) => (input.workspaceId ? entry.workspaceId === input.workspaceId : true))
         .slice(-limit)
         .reverse();
@@ -60,6 +61,11 @@ export class AuditLogger {
       throw error;
     }
   }
+}
+
+// Entries store internal names like browser.manage; MCP clients see browser_manage.
+function exposedToolName(name: string): string {
+  return name.replaceAll(".", "_");
 }
 
 function parseAuditLogLine(line: string): AuditLogEntry | undefined {
