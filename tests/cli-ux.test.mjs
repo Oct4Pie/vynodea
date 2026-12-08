@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -158,4 +158,22 @@ test("stdio config points at the CLI entry", () => {
 test("approval requests read as plain actions", () => {
   assert.equal(describeApproval({ action: "exec.run", request: { cmd: "rm -rf build", cwd: "." }, reason: "" }), "Run: rm -rf build");
   assert.equal(describeApproval({ action: "workspace.setNetworkPolicy", request: { policy: "open" }, reason: "" }), "Set network policy to open");
+});
+
+test("mcp --stdio writes only JSON-RPC to stdout", async () => {
+  const stdioHome = fs.mkdtempSync(path.join(os.tmpdir(), "vynodea-stdio-"));
+  try {
+    const init = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } });
+    const child = spawn(process.execPath, [cli, "mcp", "--stdio"], { env: { ...process.env, VYNODEA_HOME: stdioHome, VYNODEA_LOG_LEVEL: "debug" } });
+    let stdout = "";
+    child.stdout.on("data", (chunk) => { stdout += chunk; });
+    child.stdin.write(`${init}\n`);
+    for (let i = 0; i < 100 && !stdout.includes("\n"); i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+    child.kill();
+    const lines = stdout.split("\n").filter(Boolean);
+    assert.ok(lines.length > 0);
+    for (const line of lines) assert.equal(JSON.parse(line).jsonrpc, "2.0");
+  } finally {
+    fs.rmSync(stdioHome, { recursive: true, force: true });
+  }
 });

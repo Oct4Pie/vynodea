@@ -37,11 +37,8 @@ export function createLogger(input: { level?: string; logPath?: string; label?: 
   const write = (messageLevel: LogLevel, message: string, meta?: unknown) => {
     if (LEVEL_ORDER[messageLevel] > LEVEL_ORDER[level]) return;
     const line = formatLine({ level: messageLevel, label, message, meta });
-    if (messageLevel === "error" || messageLevel === "warn") {
-      process.stderr.write(line);
-    } else {
-      process.stdout.write(line);
-    }
+    // stdout carries JSON-RPC when serving MCP over stdio, so logs never go there.
+    process.stderr.write(line);
     if (logPath) {
       void appendLog(logPath, line);
     }
