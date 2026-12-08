@@ -1,8 +1,8 @@
 # Vynodea
 
-Vynodea gives MCP clients (Claude, ChatGPT, Cursor, Gemini CLI) a sandboxed workspace to edit files, run commands, check previews and draft pull requests. Agent actions go through a policy layer, risky ones wait for your approval, and everything is written to an audit log.
+Vynodea gives MCP clients (Claude, ChatGPT, Cursor, Gemini CLI) a workspace to edit files, run commands, check previews and draft pull requests. Agent actions go through a policy layer, risky ones wait for your approval, and everything is written to an audit log.
 
-The point is to let a coding agent work on a real repo without giving it your shell, your credentials or your GitHub token. Workspaces run in Docker containers by default, with no git remote and no tokens inside. Publishing a PR uses a short-lived GitHub App token that stays in the runtime.
+The point is to let a coding agent work on a real repo without giving it your shell, your credentials or your GitHub token. A workspace is either a Docker container, with no git remote and no tokens inside, or a folder you already have, opened in place with `vynodea ws open` and limited by an OS sandbox, rules and approvals (see [direct mode](docs/direct-mode.md)). Publishing a PR uses a short-lived GitHub App token that stays in the runtime.
 
 ## Quick start
 
@@ -52,7 +52,8 @@ There is one MCP tool per area, such as `workspace_manage`, `fs_manage`, `exec_m
 
 A few rules hold no matter what the client asks for:
 
-- File access is limited to the workspace directory.
+- File access is limited to the workspace directory, or to an opened folder and the extra folders you allow.
+- Commands in an opened folder run in an OS sandbox unless you pick `full-access` or bypass, and checkpoints are taken before the first write of each session.
 - Containers run with a read-only root filesystem, a non-root user and all capabilities dropped.
 - Network policy per workspace is `offline`, `deps`, `dev` or `open`.
 - Secrets can be injected into a command by name but never read back.

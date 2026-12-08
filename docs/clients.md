@@ -37,6 +37,8 @@ Both modes support dynamic client registration and require PKCE with S256. `tool
 
 Clients such as Codex and ChatGPT run tools marked read-only without asking and ask the user before tools marked destructive or open-world. Reads therefore have their own tools: `workspace_inspect`, `fs_inspect`, `git_inspect`, `exec_inspect`, `github_inspect`, `audit_list` and `runtime_status`. The matching `*_manage` tools only change things. `github_inspect` talks to GitHub, so it is also marked open-world and some clients may still ask before using it.
 
+`runtime_status` reports the attached workspace's mode, folder, writable folders, network and sandbox, and `bypass: true` when nobody reviews what agents do there. Agents can ask to work in a folder on the machine with `workspace_manage action=open path=/abs/path`; see [direct mode](direct-mode.md). OAuth clients can't turn on bypass or widen a workspace's access without your approval.
+
 For the Claude API connector, your code does the OAuth flow and passes the access token as `authorization_token`.
 
 Check a remote endpoint before configuring a client:
