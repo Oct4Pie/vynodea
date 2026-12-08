@@ -407,3 +407,14 @@ test("exec_inspect has no cross-workspace listing", async () => {
   });
 });
 
+test("audit entries use public tool names", async () => {
+  await withClient(async ({ call, dataDir }) => {
+    await createWorkspace(call);
+    const old = { timestamp: new Date().toISOString(), clientId: "old", tool: "browser.manage", argsHash: "sha256:x", risk: "safe", result: "success" };
+    await fs.appendFile(path.join(dataDir, "audit.log"), `${JSON.stringify(old)}\n`);
+    const [first] = (await fs.readFile(path.join(dataDir, "audit.log"), "utf8")).split("\n");
+    assert.equal(JSON.parse(first).tool, "workspace_manage");
+    const listed = JSON.parse((await call("audit_list", { tool: "browser.manage" })).content[0].text);
+    assert.deepEqual(listed.map((entry) => entry.tool), ["browser_manage"]);
+  });
+});

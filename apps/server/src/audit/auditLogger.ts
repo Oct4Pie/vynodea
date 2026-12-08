@@ -50,9 +50,10 @@ export class AuditLogger {
         .filter(Boolean)
         .map(parseAuditLogLine)
         .filter((entry) => entry !== undefined)
+        .map((entry) => ({ ...entry, tool: exposedToolName(entry.tool) }))
         .filter((entry) => (input.result ? entry.result === input.result : true))
         .filter((entry) => (input.risk ? entry.risk === input.risk : true))
-        .filter((entry) => (tool ? exposedToolName(entry.tool).includes(tool) : true))
+        .filter((entry) => (tool ? entry.tool.includes(tool) : true))
         .filter((entry) => (input.workspaceId ? entry.workspaceId === input.workspaceId : true))
         .slice(-limit)
         .reverse();
@@ -63,7 +64,7 @@ export class AuditLogger {
   }
 }
 
-// Entries store internal names like browser.manage; MCP clients see browser_manage.
+// Older entries stored internal names like browser.manage.
 function exposedToolName(name: string): string {
   return name.replaceAll(".", "_");
 }

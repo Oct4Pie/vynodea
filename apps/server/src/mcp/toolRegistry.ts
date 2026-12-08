@@ -133,7 +133,7 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
         const result = await handler(args);
         const normalized = "toolResult" in result ? result : { toolResult: result, auditResult: "success" as const };
         await audit.record({
-          tool: name,
+          tool: publicName,
           args,
           workspaceId,
           risk: computedRisk,
@@ -145,7 +145,7 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const envelope = toolErrorEnvelope(error, name, args);
-        await audit.record({ tool: name, args, workspaceId, risk: computedRisk, result: "error", error: message });
+        await audit.record({ tool: publicName, args, workspaceId, risk: computedRisk, result: "error", error: message });
         logger?.warn("MCP tool error", { tool: name, risk: computedRisk, message, blockedBy: envelope.blockedBy });
         return {
           isError: true,
