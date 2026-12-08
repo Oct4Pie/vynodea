@@ -13,7 +13,8 @@ import type { Logger } from "../logging/logger.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 import { ALL_SCOPES, DEFAULT_AI_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope, type ToolName } from "../policy/scopes.js";
 import { loadApprovalSettings } from "../policy/approvalSettings.js";
-import { runAsAgent } from "../runtime/actorContext.js";
+import { currentActor, runAsAgent } from "../runtime/actorContext.js";
+import { runtimeBypassGrant } from "../policy/permissions.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
 import { isDockerDaemonUnavailableMessage } from "../runtime/providers/docker/DockerProvider.js";
 import { clipText, type ClippedText, type KeptEnd, type Truncation } from "../runtime/helpers/text.js";
@@ -154,14 +155,15 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
           workspaceId,
           risk: computedRisk,
           result: normalized.auditResult ?? "success",
-          error: normalized.auditError
+          error: normalized.auditError,
+          ...decidedBy()
         });
         logger?.debug("MCP tool success", { tool: name, risk: computedRisk });
         return outputSchema ? ensureStructuredContent(normalized.toolResult) : normalized.toolResult;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const envelope = toolErrorEnvelope(error, name, args);
-        await audit.record({ tool: publicName, args, workspaceId, risk: computedRisk, result: "error", error: message });
+        await audit.record({ tool: publicName, args, workspaceId, risk: computedRisk, result: "error", error: message, ...decidedBy() });
         logger?.warn("MCP tool error", { tool: name, risk: computedRisk, message, blockedBy: envelope.blockedBy });
         return {
           isError: true,
@@ -756,9 +758,16 @@ function jsonObjectFrom(value: unknown): JsonObject | undefined {
   return Object.fromEntries(entries);
 }
 
-export function runtimeStatus(config: ReturnType<typeof loadConfig>): ToolResult {
+export async function runtimeStatus(config: ReturnType<typeof loadConfig>, controller?: RuntimeController): Promise<ToolResult> {
   const approvals = loadApprovalSettings(config);
+  const access = await controller?.workspaceAccess().catch(() => undefined);
+  const runtimeBypass = runtimeBypassGrant();
   return json({
+    // True means nobody reviews what agents do here: no sandbox and no approval prompts.
+    bypass: Boolean(runtimeBypass || access?.bypass),
+    bypassUntil: runtimeBypass?.until ?? access?.bypassUntil,
+    workspace: access,
+    policyIntegrity: await controller?.policyIntegrity(),
     approvals: approvals.policy.enabled ? "enabled" : "disabled",
     approvalPolicy: approvals.policy,
     audit: "enabled",
@@ -867,4 +876,9 @@ export function requiredNumber(value: number | undefined | null, name: string): 
     throw new MissingArgumentError(name);
   }
   return value;
+}
+
+function decidedBy(): { rule?: string; bypass?: boolean } {
+  const actor = currentActor();
+  return { rule: actor.matchedRule || undefined, bypass: actor.bypass };
 }

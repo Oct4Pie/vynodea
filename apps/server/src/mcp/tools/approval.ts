@@ -99,6 +99,6 @@ export function registerApprovalTools(
     "runtime.status",
     "Return local runtime subsystem status and capability flags. Use this at the start of a session to learn which subsystems are enabled, how container hardening is configured, and where runtime state is stored. This is read-only.",
     {},
-    async () => runtimeStatus(config)
+    async () => runtimeStatus(config, controller)
   );
 }
