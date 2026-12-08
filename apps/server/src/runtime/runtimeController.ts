@@ -387,7 +387,7 @@ export class RuntimeController {
     return this.service.restartService(input);
   }
 
-  async listPreviews(input: { workspaceId?: string } = {}): Promise<Preview[]> {
+  async listPreviews(input: { workspaceId?: string; probeTimeoutMs?: number } = {}): Promise<Preview[]> {
     return this.service.listPreviews(input);
   }
 

@@ -149,7 +149,7 @@ export function registerProcessTools(
     server,
     audit,
     "preview.manage",
-    "Open, list, close, and verify local preview URLs for workspace services. Pass workspaceId explicitly or attach this MCP session first. Use port_status or verify when a dev server restarts, because host ports can change. Public previews are not created by this tool; it only exposes local runtime URLs.",
+    "Open, list, close, and verify local preview URLs for workspace services. Pass workspaceId explicitly or attach this MCP session first. list probes each open preview and reports reachable and checkedAt. Use port_status or verify when a dev server restarts, because host ports can change. Public previews are not created by this tool; it only exposes local runtime URLs.",
     {
       action: z.enum(["list", "port_status", "verify", "open", "close"]).describe("Preview operation to perform."),
       port: z.number().int().min(1).max(65535).optional().describe("Container port to map or inspect, for example 5173 for Vite."),
@@ -161,7 +161,7 @@ export function registerProcessTools(
       switch (args.action) {
         case "list":
           requireScope("preview:read");
-          return json(await controller.listPreviews({ workspaceId: args.workspaceId }));
+          return json(await controller.listPreviews({ workspaceId: args.workspaceId, probeTimeoutMs: args.timeoutMs }));
         case "port_status":
           requireScope("preview:read");
           return json(await controller.portStatus({ workspaceId: args.workspaceId, port: required(args.port, "port"), timeoutMs: args.timeoutMs }));
@@ -179,7 +179,7 @@ export function registerProcessTools(
     },
     (args) => (["open", "close"].includes(args.action) ? "medium" : "safe"),
     {
-      list: [],
+      list: ["timeoutMs"],
       port_status: ["port", "timeoutMs"],
       verify: ["port", "previewId", "timeoutMs"],
       open: ["port"],

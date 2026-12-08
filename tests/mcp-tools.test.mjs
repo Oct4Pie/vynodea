@@ -593,6 +593,31 @@ test("character caps keep grapheme clusters whole", async () => {
   });
 });
 
+test("preview list reports whether each open preview answers", async () => {
+  const app = http.createServer((req, res) => res.end("ok"));
+  await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
+  try {
+    await withClient(async ({ call, provider }) => {
+      await createWorkspace(call);
+      provider.ports = [
+        { containerPort: 3000, host: "127.0.0.1", hostPort: app.address().port },
+        { containerPort: 5173, host: "127.0.0.1", hostPort: 1 }
+      ];
+      await call("preview_manage", { action: "open", port: 3000 });
+      await call("preview_manage", { action: "open", port: 5173 });
+      const listed = JSON.parse((await call("preview_manage", { action: "list", timeoutMs: 500 })).content[0].text);
+      const byPort = Object.fromEntries(listed.map((preview) => [preview.port, preview]));
+      assert.equal(byPort[3000].status, "open");
+      assert.equal(byPort[3000].reachable, true);
+      assert.equal(byPort[3000].httpStatus, 200);
+      assert.equal(byPort[5173].reachable, false);
+      assert.ok(Date.parse(byPort[5173].checkedAt) > Date.now() - 10_000);
+    });
+  } finally {
+    app.close();
+  }
+});
+
 test("audit results separate failed commands, timeouts and errors", async () => {
   await withClient(async ({ call, provider }) => {
     await createWorkspace(call);

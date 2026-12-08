@@ -127,11 +127,20 @@ export class ServiceManager {
     return this.controller.provider.listServices(workspace);
   }
 
-  async listPreviews(input: { workspaceId?: string } = {}): Promise<Preview[]> {
+  async listPreviews(input: { workspaceId?: string; probeTimeoutMs?: number } = {}): Promise<Preview[]> {
     const state = await this.controller.store.read();
     const workspace = this.findWorkspace(state, input.workspaceId);
     await this.syncPreviewMappings(state, workspace);
-    return state.previews.filter((preview) => preview.workspaceId === workspace.id).map((preview) => withPreviewHints(preview, state));
+    const previews = state.previews.filter((preview) => preview.workspaceId === workspace.id).map((preview) => withPreviewHints(preview, state));
+    const { probeTimeoutMs } = input;
+    if (probeTimeoutMs === undefined) return previews;
+    return Promise.all(
+      previews.map(async (preview) => {
+        if (preview.status !== "open") return preview;
+        const probe = await probeHttpUrl(preview.url, probeTimeoutMs);
+        return { ...preview, reachable: probe.reachable, httpStatus: probe.statusCode ?? null, checkedAt: new Date().toISOString() };
+      })
+    );
   }
 
   async openPreview(input: { port: number; workspaceId?: string }): Promise<Preview> {

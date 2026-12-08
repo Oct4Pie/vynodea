@@ -258,6 +258,9 @@ export interface Preview {
   status: "open" | "closed";
   createdAt: string;
   closedAt?: string;
+  reachable?: boolean;
+  httpStatus?: number | null;
+  checkedAt?: string;
   authRequired?: boolean;
   authHint?: string;
   tokenParamSupported?: boolean;
