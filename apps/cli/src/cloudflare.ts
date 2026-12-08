@@ -401,14 +401,7 @@ export async function registerConnectorTarget(input: ResolvedCloudflareExposeOpt
       );
     }
     if (error.status === 429) {
-      throw new Error(
-        [
-          "Vynodea Remote is not accepting another hosted connector right now.",
-          `Details: ${error.message}`,
-          "Use `vynodea tunnel cloudflare --quick --bootstrap-secret <secret>` for a short-lived Cloudflare URL.",
-          "For a durable custom domain, use `vynodea tunnel cloudflare --hostname <hostname> --bootstrap-secret <secret>` with your own Cloudflare account."
-        ].join("\n")
-      );
+      throw new ConnectorRateLimitedError(`Vynodea is limiting connector updates from this machine (${error.message}).`);
     }
     throw new Error(`Failed to register connector target with Vynodea (${error.status}): ${error.message}`);
   }
@@ -433,16 +426,26 @@ async function startQuickTunnelWithRetry(input: ResolvedCloudflareExposeOptions)
 }
 
 // A new quick tunnel hostname can take a few seconds to answer, and the control plane checks it before accepting it.
+class ConnectorRateLimitedError extends Error {}
+
 async function registerWhenReachable(input: ResolvedCloudflareExposeOptions, targetUrl: string): Promise<void> {
-  const deadline = Date.now() + 90_000;
-  for (let attempt = 1; ; attempt += 1) {
+  const deadline = Date.now() + 180_000;
+  let waitingForTunnel = false;
+  for (;;) {
     try {
       await registerConnectorTarget(input, targetUrl);
       return;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (Date.now() > deadline || !message.includes("health check failed")) throw error;
-      if (attempt === 1) process.stderr.write("Waiting for the Cloudflare tunnel to come online...\n");
+      if (Date.now() > deadline) throw error;
+      if (error instanceof ConnectorRateLimitedError) {
+        process.stderr.write(`${message} Retrying in 30s...\n`);
+        await sleep(30_000);
+        continue;
+      }
+      if (!message.includes("health check failed")) throw error;
+      if (!waitingForTunnel) process.stderr.write("Waiting for the Cloudflare tunnel to come online...\n");
+      waitingForTunnel = true;
       await sleep(5_000);
     }
   }
