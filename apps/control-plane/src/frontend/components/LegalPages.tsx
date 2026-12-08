@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, type ReactNode } from "react";
 import { legalPagePaths, TERMS_VERSION } from "@vynodea/shared";
-import { getInitialTheme } from "./shared";
+import { Logo } from "./shared/Brand";
 
 export type LegalPage = keyof typeof legalPagePaths;
 
@@ -23,7 +23,7 @@ export function legalPageForPath(pathname: string): LegalPage | undefined {
 
 export function LegalLinks({ className = "" }: { className?: string }) {
   return (
-    <span className={`flex items-center gap-4 ${className}`}>
+    <span className={`flex flex-wrap items-center gap-x-4 gap-y-1 ${className}`}>
       <a href={legalPagePaths.terms} className="hover:text-foreground">Terms</a>
       <a href={legalPagePaths.acceptableUse} className="hover:text-foreground">Acceptable use</a>
       <a href={legalPagePaths.privacy} className="hover:text-foreground">Privacy</a>
@@ -33,31 +33,27 @@ export function LegalLinks({ className = "" }: { className?: string }) {
 
 export function LegalPageView({ page }: { page: LegalPage }) {
   useEffect(() => {
-    document.documentElement.setAttribute("data-theme", getInitialTheme() ? "dark" : "light");
     document.title = `${titles[page]} - Vynodea`;
   }, [page]);
 
   return (
-    <div className="min-h-screen bg-background">
-      <header className="flex justify-center border-b px-4">
-        <div className="flex h-14 w-full max-w-3xl items-center">
-          <a href="/" className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm">V</div>
-            <span className="font-semibold text-lg tracking-tight">Vynodea</span>
-          </a>
+    <div className="flex min-h-screen flex-col">
+      <header className="border-b">
+        <div className="mx-auto flex h-16 w-full max-w-3xl items-center px-4 sm:px-6">
+          <Logo href="/" />
         </div>
       </header>
-      <main className="flex justify-center px-4 py-12">
-        <article className="flex w-full max-w-3xl flex-col gap-4 text-[15px] leading-7">
-          <div className="flex flex-col gap-1 pb-4">
-            <h1 className="text-3xl font-bold tracking-tight">{titles[page]}</h1>
+      <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-12 sm:px-6 sm:py-16">
+        <article className="flex flex-col gap-4 text-[15px] leading-7 text-foreground/90">
+          <div className="flex flex-col gap-2 pb-6">
+            <h1 className="text-3xl font-semibold tracking-tight text-foreground">{titles[page]}</h1>
             <p className="text-sm text-muted-foreground">Last updated {lastUpdated}</p>
           </div>
           {content[page]}
         </article>
       </main>
-      <footer className="flex justify-center border-t px-4">
-        <div className="flex h-14 w-full max-w-3xl items-center justify-between text-xs text-muted-foreground">
+      <footer className="border-t">
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 py-6 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <span>Run by oct4pie</span>
           <LegalLinks />
         </div>
@@ -73,7 +69,7 @@ const titles: Record<LegalPage, string> = {
 };
 
 function H2({ children }: { children: ReactNode }) {
-  return <h2 className="pt-4 text-lg font-semibold">{children}</h2>;
+  return <h2 className="pt-6 text-lg font-semibold text-foreground">{children}</h2>;
 }
 
 function List({ children }: { children: ReactNode }) {

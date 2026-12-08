@@ -1,243 +1,183 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
-import {
-  Home,
-  Server,
-  Plus,
-  User,
-  Settings,
-  LogOut,
-  Moon,
-  Sun,
-  Menu,
-  ChevronRight,
-  ShieldCheck,
-} from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { BookOpen, LogOut, Menu, Monitor, Moon, Plug, Server, ShieldCheck, Sun, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
+import { GithubIcon, Logo, REPO_URL } from "./shared/Brand";
+import type { ThemeChoice } from "./shared/theme";
+import type { Route } from "./shared";
 import { LegalLinks } from "./LegalPages";
 
-export type Page = "home" | "runtimes" | "runtime-detail" | "runtime-create" | "github" | "account" | "settings" | "admin";
+type NavPage = "home" | "clients" | "github" | "account" | "admin";
+
+const navItems: { page: NavPage; href: string; icon: ReactNode; label: string }[] = [
+  { page: "home", href: "#/", icon: <Server />, label: "Runtimes" },
+  { page: "clients", href: "#/clients", icon: <Plug />, label: "Connect a client" },
+  { page: "github", href: "#/github", icon: <GithubIcon />, label: "GitHub" },
+  { page: "account", href: "#/account", icon: <User />, label: "Account" },
+];
+
+const adminItem = { page: "admin" as const, href: "#/admin", icon: <ShieldCheck />, label: "Admin" };
+
+function activePage(route: Route): NavPage | null {
+  if (route.page === "runtime-detail" || route.page === "runtime-create") return "home";
+  if (route.page === "home" || route.page === "clients" || route.page === "github" || route.page === "account" || route.page === "admin") return route.page;
+  return null;
+}
 
 interface DashboardLayoutProps {
-  children: React.ReactNode;
-  currentPage: Page;
-  onNavigate: (page: Page, id?: string) => void;
+  children: ReactNode;
+  route: Route;
   userName?: string;
   userEmail?: string;
   isAdmin?: boolean;
-  banner?: React.ReactNode;
-  darkMode: boolean;
-  onToggleDarkMode: () => void;
+  banner?: ReactNode;
+  theme: ThemeChoice;
+  onThemeChange: (theme: ThemeChoice) => void;
   onLogout: () => void;
 }
 
-function GithubIcon({ className }: { className?: string }) {
+export function DashboardLayout({ children, route, userName, userEmail, isAdmin, banner, theme, onThemeChange, onLogout }: DashboardLayoutProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const items = isAdmin ? [...navItems, adminItem] : navItems;
+  const active = activePage(route);
+
+  const nav = (
+    <nav aria-label="Main" className="flex flex-col gap-0.5">
+      {items.map((item) => (
+        <a
+          key={item.page}
+          href={item.href}
+          onClick={() => setMenuOpen(false)}
+          aria-current={active === item.page ? "page" : undefined}
+          className={cn(
+            "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors [&_svg]:size-4 [&_svg]:shrink-0",
+            active === item.page
+              ? "bg-secondary font-medium text-foreground"
+              : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+          )}
+        >
+          {item.icon}
+          {item.label}
+        </a>
+      ))}
+    </nav>
+  );
+
+  const userMenu = (
+    <UserMenu userName={userName} userEmail={userEmail} theme={theme} onThemeChange={onThemeChange} onLogout={onLogout} />
+  );
+
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
-      <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z" />
-    </svg>
+    <div className="min-h-screen lg:grid lg:grid-cols-[248px_1fr]">
+      <aside className="sticky top-0 hidden h-screen flex-col border-r lg:flex">
+        <div className="flex h-16 items-center px-5">
+          <Logo />
+        </div>
+        <div className="flex-1 overflow-y-auto px-3 py-2">{nav}</div>
+        <div className="flex flex-col gap-3 border-t p-3">
+          <a
+            href={REPO_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+          >
+            <BookOpen className="size-4" />
+            Docs on GitHub
+          </a>
+          {userMenu}
+        </div>
+      </aside>
+
+      <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b bg-background/90 px-4 backdrop-blur lg:hidden">
+        <Logo />
+        <Button variant="ghost" size="icon" aria-label="Open menu" onClick={() => setMenuOpen(true)}>
+          <Menu className="size-5" />
+        </Button>
+      </header>
+
+      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+        <SheetContent side="left" className="flex w-72 flex-col gap-0 p-0">
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          <div className="flex h-14 items-center px-5">
+            <Logo />
+          </div>
+          <div className="flex-1 px-3 py-2">{nav}</div>
+          <div className="border-t p-3">{userMenu}</div>
+        </SheetContent>
+      </Sheet>
+
+      <div className="flex min-w-0 flex-col">
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 sm:px-8 sm:py-10">
+          {banner ? <div className="flex flex-col gap-3 pb-8">{banner}</div> : null}
+          {children}
+        </main>
+        <footer className="mx-auto w-full max-w-5xl px-4 pb-8 text-xs text-muted-foreground sm:px-8">
+          <LegalLinks />
+        </footer>
+      </div>
+    </div>
   );
 }
 
-const navItems: { page: Page; icon: React.ReactNode; label: string }[] = [
-  { page: "home", icon: <Home className="h-4 w-4" />, label: "Home" },
-  { page: "runtimes", icon: <Server className="h-4 w-4" />, label: "Runtimes" },
-  { page: "github", icon: <GithubIcon className="h-4 w-4" />, label: "GitHub" },
-  { page: "account", icon: <User className="h-4 w-4" />, label: "Account" },
-  { page: "settings", icon: <Settings className="h-4 w-4" />, label: "Settings" },
-];
-
-const adminNavItem = { page: "admin" as const, icon: <ShieldCheck className="h-4 w-4" />, label: "Admin" };
-
-export function DashboardLayout({
-  children,
-  currentPage,
-  onNavigate,
+function UserMenu({
   userName,
   userEmail,
-  isAdmin,
-  banner,
-  darkMode,
-  onToggleDarkMode,
+  theme,
+  onThemeChange,
   onLogout,
-}: DashboardLayoutProps) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const items = isAdmin ? [...navItems, adminNavItem] : navItems;
-
-  const userInitial = (userName || userEmail || "U").charAt(0).toUpperCase();
-
+}: {
+  userName?: string;
+  userEmail?: string;
+  theme: ThemeChoice;
+  onThemeChange: (theme: ThemeChoice) => void;
+  onLogout: () => void;
+}) {
+  const initial = (userName || userEmail || "U").charAt(0).toUpperCase();
   return (
-    <TooltipProvider>
-      <div className="flex h-screen overflow-hidden bg-background">
-        <aside className="hidden w-56 shrink-0 border-r bg-sidebar lg:flex lg:flex-col">
-          <div className="flex h-14 items-center gap-2.5 border-b px-4">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-xs font-bold">
-              V
-            </div>
-            <div>
-              <div className="text-sm font-semibold leading-none">Vynodea</div>
-              <div className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-primary">
-                Runtime Dashboard
-              </div>
-            </div>
-          </div>
-
-          <nav className="flex-1 space-y-0.5 p-3">
-            {items.map((item) => (
-              <Tooltip key={item.page}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(item.page)}
-                    className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors ${
-                      currentPage === item.page
-                        ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                        : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-                    }`}
-                  >
-                    {item.icon}
-                    {item.label}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right">{item.label}</TooltipContent>
-              </Tooltip>
-            ))}
-
-            <Separator className="my-2" />
-
-            <Button
-              variant="ghost"
-              className="w-full justify-start gap-2.5 text-sm font-medium"
-              onClick={() => onNavigate("runtime-create")}
-            >
-              <Plus className="h-4 w-4" />
-              New runtime
-            </Button>
-          </nav>
-
-          <div className="border-t p-3">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button type="button" className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm hover:bg-sidebar-accent/50 transition-colors">
-                  <Avatar className="h-7 w-7">
-                    <AvatarFallback className="bg-primary/10 text-primary text-xs font-semibold">
-                      {userInitial}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="flex-1 text-left truncate">
-                    <div className="text-sm font-medium truncate">{userName || "User"}</div>
-                    {userEmail && <div className="text-[11px] text-muted-foreground truncate">{userEmail}</div>}
-                  </div>
-                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="start" className="w-48">
-                <DropdownMenuLabel>My account</DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => onNavigate("settings")}>
-                  <Settings className="h-4 w-4" />
-                  Settings
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={onToggleDarkMode}>
-                  {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                  {darkMode ? "Light mode" : "Dark mode"}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={onLogout} className="text-destructive">
-                  <LogOut className="h-4 w-4" />
-                  Sign out
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </aside>
-
-        <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
-          <SheetContent side="left" className="w-56 p-0">
-            <SheetHeader className="border-b px-4 py-3">
-              <SheetTitle className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-xs font-bold">
-                  V
-                </div>
-                Vynodea
-              </SheetTitle>
-            </SheetHeader>
-            <nav className="space-y-0.5 p-3">
-              {items.map((item) => (
-                <button
-                  key={item.page}
-                  type="button"
-                  onClick={() => {
-                    onNavigate(item.page);
-                    setSidebarOpen(false);
-                  }}
-                  className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors ${
-                    currentPage === item.page
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                      : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-                  }`}
-                >
-                  {item.icon}
-                  {item.label}
-                </button>
-              ))}
-              <Separator className="my-2" />
-              <button
-                type="button"
-                onClick={() => {
-                  onNavigate("runtime-create");
-                  setSidebarOpen(false);
-                }}
-                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-              >
-                <Plus className="h-4 w-4" />
-                New runtime
-              </button>
-            </nav>
-          </SheetContent>
-        </Sheet>
-
-        <div className="flex flex-1 flex-col overflow-hidden">
-          <header className="flex h-12 items-center gap-3 border-b px-4 lg:hidden">
-            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setSidebarOpen(true)}>
-              <Menu className="h-4 w-4" />
-            </Button>
-            <div className="flex items-center gap-2">
-              <div className="flex h-6 w-6 items-center justify-center rounded bg-primary text-primary-foreground text-[10px] font-bold">
-                V
-              </div>
-              <span className="text-sm font-semibold">Vynodea</span>
-            </div>
-          </header>
-
-          <main className="flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-4xl p-4 lg:p-6">
-              {banner && <div className="pb-6">{banner}</div>}
-              {children}
-            </div>
-            <footer className="mx-auto flex max-w-4xl justify-end px-4 pb-6 text-xs text-muted-foreground lg:px-6">
-              <LegalLinks />
-            </footer>
-          </main>
-        </div>
-      </div>
-    </TooltipProvider>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-secondary/60">
+          <Avatar className="size-8">
+            <AvatarFallback className="bg-accent text-xs font-semibold text-accent-foreground">{initial}</AvatarFallback>
+          </Avatar>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-sm font-medium">{userName || "Your account"}</span>
+            {userEmail ? <span className="truncate text-xs text-muted-foreground">{userEmail}</span> : null}
+          </span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-60">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Theme</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={theme} onValueChange={(value) => onThemeChange(value as ThemeChoice)}>
+          <DropdownMenuRadioItem value="system">
+            <Monitor className="size-4" /> System
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="light">
+            <Sun className="size-4" /> Light
+          </DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="dark">
+            <Moon className="size-4" /> Dark
+          </DropdownMenuRadioItem>
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onLogout}>
+          <LogOut className="size-4" />
+          Sign out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

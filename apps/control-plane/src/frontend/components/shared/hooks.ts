@@ -1,24 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Route, ToastMessage } from "./types";
+import type { Route } from "./types";
 import { parseRoute } from "./utils";
-
-let toastId = 0;
-
-export function useToasts() {
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-
-  const addToast = useCallback((message: string, type: ToastMessage["type"] = "info") => {
-    const id = ++toastId;
-    setToasts((prev) => [...prev, { id, message, type }]);
-    const duration = type === "error" ? 6000 : 3200;
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, duration);
-  }, []);
-
-  return { toasts, addToast };
-}
 
 export function useActionTracker() {
   const pendingActions = useRef(new Set<string>());
@@ -47,38 +30,13 @@ export function useRouter() {
   useEffect(() => {
     function handleHashChange() {
       setRoute(parseRoute(window.location.hash));
+      window.scrollTo(0, 0);
     }
     window.addEventListener("hashchange", handleHashChange);
     return () => window.removeEventListener("hashchange", handleHashChange);
   }, []);
 
   return route;
-}
-
-export function useOnlineStatus() {
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
-
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
-    };
-  }, []);
-
-  return isOnline;
-}
-
-export function useLiveTime(intervalMs = 10_000) {
-  const [, setTick] = useState(0);
-
-  useEffect(() => {
-    const timer = setInterval(() => setTick((v) => v + 1), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
 }
 
 export function useDebounce<T>(value: T, delay: number): T {
@@ -90,4 +48,27 @@ export function useDebounce<T>(value: T, delay: number): T {
   }, [value, delay]);
 
   return debounced;
+}
+
+// Re-renders every few seconds so "12s ago" labels stay current.
+export function useTick(intervalMs: number) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setTick((v) => v + 1), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+}
+
+export function useInterval(callback: () => void, intervalMs: number | null) {
+  const saved = useRef(callback);
+  useEffect(() => {
+    saved.current = callback;
+  }, [callback]);
+  useEffect(() => {
+    if (intervalMs === null) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) saved.current();
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
 }

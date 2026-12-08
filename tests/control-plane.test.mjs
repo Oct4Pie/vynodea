@@ -118,7 +118,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
   const handle = await startControlPlaneServer({ config, service });
   try {
     const html = await fetch(`${handle.url}/`).then((response) => response.text());
-    assert.match(html, /Vynodea Runtime Dashboard/);
+    assert.match(html, /<title>Vynodea<\/title>/);
 
     const created = await fetch(`${handle.url}/api/runtimes`, {
       method: "POST",

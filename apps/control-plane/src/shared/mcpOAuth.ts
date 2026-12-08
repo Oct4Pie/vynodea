@@ -467,7 +467,7 @@ function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuth
         <button class="primary" type="submit" name="decision" value="approve">Approve</button>
         <button class="secondary" type="submit" name="decision" value="cancel">Cancel</button>
       </form>
-      <p class="meta">Risky actions still need your approval on your machine. You can disconnect this app any time from Account on vynodea.dev.</p>`
+      <p class="meta">Actions you set to need approval still wait for you on your machine. You can disconnect this app from Account on vynodea.dev.</p>`
   );
 }
 

@@ -4,7 +4,6 @@ import { MoreHorizontal, RefreshCw } from "lucide-react";
 import {
   ADMIN_PAGE_SIZE,
   adminRoutes,
-  callRoute,
   relativeTime,
   type AdminOverview,
   type AdminRuntime,
@@ -17,7 +16,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { friendlyErrorMessage, useDebounce } from "./shared";
+import { Notice, PageHeader } from "./shared/Layout";
+import { call, friendlyErrorMessage, useDebounce } from "./shared";
 
 interface Page<T> {
   items: T[];
@@ -31,8 +31,6 @@ interface PendingAction {
   needsReason?: boolean;
   run: (reason: string) => Promise<unknown>;
 }
-
-const origin = () => window.location.origin;
 
 export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
   const [overview, setOverview] = useState<AdminOverview | null>(null);
@@ -50,7 +48,7 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
 
   const loadOverview = useCallback(async () => {
     try {
-      setOverview(await callRoute(origin(), adminRoutes.overview, {}));
+      setOverview(await call(adminRoutes.overview, {}));
     } catch (e) {
       setError(friendlyErrorMessage(e, "admin overview"));
     }
@@ -58,7 +56,7 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
 
   const loadUsers = useCallback(async () => {
     try {
-      setUsers(await callRoute(origin(), adminRoutes.users, { query: { q: userQuery || undefined, offset: userOffset } }));
+      setUsers(await call(adminRoutes.users, { query: { q: userQuery || undefined, offset: userOffset } }));
     } catch (e) {
       setError(friendlyErrorMessage(e, "users"));
     }
@@ -66,7 +64,7 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
 
   const loadRuntimes = useCallback(async () => {
     try {
-      setRuntimes(await callRoute(origin(), adminRoutes.runtimes, { query: { q: runtimeQuery || undefined, offset: runtimeOffset } }));
+      setRuntimes(await call(adminRoutes.runtimes, { query: { q: runtimeQuery || undefined, offset: runtimeOffset } }));
     } catch (e) {
       setError(friendlyErrorMessage(e, "runtimes"));
     }
@@ -89,25 +87,26 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
   }
 
   function updateSettings(patch: Partial<ServiceSettings>, label: string) {
-    return act(label, () => callRoute(origin(), adminRoutes.updateSettings, { body: patch }));
+    return act(label, () => call(adminRoutes.updateSettings, { body: patch }));
   }
 
   const settings = overview?.settings;
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">Admin</h2>
-          <p className="text-sm text-muted-foreground">Accounts, runtimes and service switches.</p>
-        </div>
-        <Button variant="ghost" size="icon" onClick={() => void Promise.all([loadOverview(), loadUsers(), loadRuntimes()])} aria-label="Refresh">
-          <RefreshCw className="h-4 w-4" />
-        </Button>
-      </div>
+      <PageHeader
+        title="Admin"
+        description="Accounts, runtimes and service switches."
+        actions={
+          <Button variant="outline" onClick={() => void Promise.all([loadOverview(), loadUsers(), loadRuntimes()])}>
+            <RefreshCw />
+            Refresh
+          </Button>
+        }
+      />
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {notice && <p className="text-sm text-muted-foreground">{notice}</p>}
+      {error && <Notice tone="error">{error}</Notice>}
+      {notice && <Notice tone="success">{notice}</Notice>}
 
       <div className="flex flex-wrap gap-3">
         <Stat label="Users" value={overview?.users} />
@@ -188,7 +187,7 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
                 <td className="py-2 text-right">
                   <RowMenu>
                     {user.suspendedAt ? (
-                      <DropdownMenuItem onClick={() => void act("User unsuspended.", () => callRoute(origin(), adminRoutes.unsuspendUser, { params: { id: user.id } }))}>
+                      <DropdownMenuItem onClick={() => void act("User unsuspended.", () => call(adminRoutes.unsuspendUser, { params: { id: user.id } }))}>
                         Unsuspend
                       </DropdownMenuItem>
                     ) : (
@@ -202,14 +201,14 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
                             confirmLabel: "Suspend",
                             needsReason: true,
                             run: (reason) =>
-                              act("User suspended.", () => callRoute(origin(), adminRoutes.suspendUser, { params: { id: user.id }, body: { reason } })),
+                              act("User suspended.", () => call(adminRoutes.suspendUser, { params: { id: user.id }, body: { reason } })),
                           })
                         }
                       >
                         Suspend
                       </DropdownMenuItem>
                     )}
-                    <DropdownMenuItem onClick={() => void act("Sessions revoked.", () => callRoute(origin(), adminRoutes.revokeSessions, { params: { id: user.id } }))}>
+                    <DropdownMenuItem onClick={() => void act("Sessions revoked.", () => call(adminRoutes.revokeSessions, { params: { id: user.id } }))}>
                       Revoke sessions
                     </DropdownMenuItem>
                   </RowMenu>
@@ -252,7 +251,7 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
                 <td className="py-2 text-right">
                   <RowMenu>
                     <DropdownMenuItem
-                      onClick={() => void act("Runtime disconnected.", () => callRoute(origin(), adminRoutes.disconnectRuntime, { params: { id: runtime.id } }))}
+                      onClick={() => void act("Runtime disconnected.", () => call(adminRoutes.disconnectRuntime, { params: { id: runtime.id } }))}
                     >
                       Disconnect
                     </DropdownMenuItem>
@@ -263,7 +262,7 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
                           title: `Delete ${runtime.slug}?`,
                           description: "The URL stops working and its tokens and grants are revoked. The owner can't undo this.",
                           confirmLabel: "Delete runtime",
-                          run: () => act("Runtime deleted.", () => callRoute(origin(), adminRoutes.deleteRuntime, { params: { id: runtime.id } })),
+                          run: () => act("Runtime deleted.", () => call(adminRoutes.deleteRuntime, { params: { id: runtime.id } })),
                         })
                       }
                     >
@@ -287,7 +286,7 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
           {overview && overview.audit.length === 0 && <p className="text-sm text-muted-foreground">No admin actions yet.</p>}
           <div className="flex flex-col gap-2">
             {overview?.audit.map((entry) => (
-              <div key={entry.id} className="flex flex-col gap-1 rounded-md border p-3 text-sm">
+              <div key={entry.id} className="flex flex-col gap-1 rounded-lg border p-3 text-sm">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <span>
                     <span className="font-mono text-xs">{entry.action}</span> {entry.target}
@@ -311,8 +310,8 @@ export function AdminPanel({ currentUserId }: { currentUserId?: string }) {
 function Stat({ label, value }: { label: string; value?: number }) {
   return (
     <Card className="min-w-36 flex-1">
-      <CardContent className="flex flex-col gap-1 p-4">
-        <div className="text-xs text-muted-foreground">{label}</div>
+      <CardContent className="flex flex-col gap-1 p-4 sm:p-4">
+        <div className="text-sm text-muted-foreground">{label}</div>
         <div className="text-2xl font-semibold tabular-nums">{value ?? "-"}</div>
       </CardContent>
     </Card>
@@ -321,7 +320,7 @@ function Stat({ label, value }: { label: string; value?: number }) {
 
 function Switch(props: { title: string; detail: string; actionLabel: string; destructive?: boolean; disabled: boolean; onClick: () => void }) {
   return (
-    <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+    <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
       <div>
         <div className="text-sm font-medium">{props.title}</div>
         <div className="text-xs text-muted-foreground">{props.detail}</div>
@@ -356,8 +355,8 @@ function RowMenu({ children }: { children: React.ReactNode }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Actions">
-          <MoreHorizontal className="h-4 w-4" />
+        <Button variant="ghost" size="icon-sm" aria-label="Actions">
+          <MoreHorizontal />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">{children}</DropdownMenuContent>

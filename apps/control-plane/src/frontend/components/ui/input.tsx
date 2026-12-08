@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { InputHTMLAttributes } from "react";
+import type { InputHTMLAttributes, LabelHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
 function Input({ className, type, ...props }: InputHTMLAttributes<HTMLInputElement>) {
@@ -7,7 +7,7 @@ function Input({ className, type, ...props }: InputHTMLAttributes<HTMLInputEleme
     <input
       type={type}
       className={cn(
-        "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+        "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm shadow-xs transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive",
         className
       )}
       {...props}
@@ -15,4 +15,9 @@ function Input({ className, type, ...props }: InputHTMLAttributes<HTMLInputEleme
   );
 }
 
-export { Input };
+function Label({ className, ...props }: LabelHTMLAttributes<HTMLLabelElement>) {
+  // eslint-disable-next-line jsx-a11y/label-has-associated-control -- callers pass htmlFor
+  return <label className={cn("text-sm font-medium", className)} {...props} />;
+}
+
+export { Input, Label };
