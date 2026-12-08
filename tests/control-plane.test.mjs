@@ -258,6 +258,27 @@ test("central MCP OAuth supports DCR, PKCE authorization code exchange, refresh,
     assert.match(consentHtml, /127\.0\.0\.1/);
     assert.match(consentHtml, /workspace:read/);
 
+    const signedOut = await fetch(authorizationUrl, { redirect: "manual" });
+    assert.equal(signedOut.status, 302);
+    const signIn = new URL(signedOut.headers.get("location"), handle.url);
+    assert.equal(signIn.pathname, "/");
+    assert.equal(signIn.searchParams.get("returnTo"), authorizationUrl.pathname + authorizationUrl.search);
+
+    const badClientUrl = new URL(authorizationUrl);
+    badClientUrl.searchParams.set("client_id", "client_missing");
+    for (const headers of [{}, { cookie }]) {
+      const badClient = await fetch(badClientUrl, { headers, redirect: "manual" });
+      assert.equal(badClient.status, 400);
+      assert.match(badClient.headers.get("content-type"), /text\/html/);
+      assert.match(await badClient.text(), /Unknown OAuth client/);
+    }
+
+    const otherResource = new URL(authorizationUrl);
+    otherResource.searchParams.set("resource", "https://someone-else-rt.vynodea.dev/mcp");
+    const forbidden = await fetch(otherResource, { headers: { cookie }, redirect: "manual" });
+    assert.equal(forbidden.status, 403);
+    assert.match(await forbidden.text(), /different Vynodea account/);
+
     const denied = await fetch(`${handle.url}/oauth/authorize`, {
       method: "POST",
       headers: { cookie },
@@ -552,9 +573,14 @@ test("password auth redirects interactive MCP OAuth users back through the dashb
   };
   const handle = await startControlPlaneServer({ config });
   try {
+    const registered = await fetch(`${handle.url}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "Password client", redirect_uris: ["http://127.0.0.1:7777/callback"] })
+    }).then((response) => response.json());
     const authorizationUrl = new URL(`${handle.url}/oauth/authorize`);
     authorizationUrl.searchParams.set("response_type", "code");
-    authorizationUrl.searchParams.set("client_id", "client_missing");
+    authorizationUrl.searchParams.set("client_id", registered.client_id);
     authorizationUrl.searchParams.set("redirect_uri", "http://127.0.0.1:7777/callback");
     authorizationUrl.searchParams.set("resource", "https://alice-rt.vynodea.dev/mcp");
     authorizationUrl.searchParams.set("code_challenge", "challenge");
