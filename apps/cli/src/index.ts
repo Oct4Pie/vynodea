@@ -7,6 +7,7 @@ import { registerAuditCommand } from "./commands/audit.js";
 import { registerCloudCommands } from "./commands/cloud.js";
 import { registerDashboardCommands } from "./commands/dashboard.js";
 import { registerGitCommands } from "./commands/git.js";
+import { registerPermissionCommands } from "./commands/permissions.js";
 import { registerRuntimeCommands } from "./commands/runtime.js";
 import { registerSecretsCommands } from "./commands/secrets.js";
 import { printHome } from "./commands/status.js";
@@ -33,7 +34,7 @@ function subcommandTerm(command: Command): string {
 
 program
   .name("vynodea")
-  .description("Sandboxed workspaces for MCP coding agents, with approvals and an audit log.")
+  .description("Workspaces for MCP coding agents, in your folders or in containers, with approvals and an audit log.")
   .version(version, "-V, --version", "Show the version")
   .helpOption("-h, --help", "Show help")
   .configureHelp({ subcommandTerm })
@@ -52,6 +53,7 @@ registerApprovalCommands(program);
 registerCloudCommands(program);
 registerDashboardCommands(program);
 registerGitCommands(program);
+registerPermissionCommands(program);
 registerRuntimeCommands(program);
 registerSecretsCommands(program);
 registerWorkspacesCommand(program);
@@ -75,7 +77,7 @@ program
 
 const helpGroups: Array<[string, string[]]> = [
   ["Getting started:", ["doctor", "onboard", "start", "status"]],
-  ["Daily use:", ["approvals", "workspaces", "tasks", "audit", "dashboard"]],
+  ["Daily use:", ["approvals", "workspaces", "allow", "permissions", "tasks", "audit", "dashboard"]],
   ["Remote access:", ["remote", "tunnel"]],
   ["Advanced:", ["runtime", "git", "github", "secrets", "template", "connect", "connection", "proxy", "mcp"]]
 ];

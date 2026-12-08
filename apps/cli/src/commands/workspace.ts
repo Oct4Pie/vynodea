@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Command } from "commander";
+import { Command, Option } from "commander";
+import type { ApprovalMode, PermissionMode, WorkspaceAccess } from "@vynodea/shared";
 import { confirm, isInteractive } from "../prompts.js";
-import { CliError, createCliRuntimeController, printColumnTable, printJson, printServiceTable, resolveWorkspaceId, type CliWorkspace } from "../shared.js";
-import { ago, print, printNote, printSuccess, printTable, shortId } from "../terminal.js";
+import path from "node:path";
+import { CliError, createCliRuntimeController, findByPrefix, printColumnTable, printJson, printServiceTable, resolveWorkspaceId, type CliWorkspace } from "../shared.js";
+import { ago, print, printNote, printSuccess, printTable, printWarning, shortId } from "../terminal.js";
+import { parseDuration } from "@vynodea/server";
+import { confirmBypass } from "./bypass.js";
 
 export function registerWorkspacesCommand(program: Command): void {
   const ws = program
@@ -17,6 +21,7 @@ A workspace can be named by its name or any unique id prefix.
 
 Examples:
   vynodea ws
+  vynodea ws open ~/code/app
   vynodea ws create demo --template blank-fullstack
   vynodea ws show demo
   vynodea ws delete demo`
@@ -50,6 +55,7 @@ Examples:
         ["Network", workspace.networkPolicy],
         ["Source", workspace.source ? `${workspace.source.fullName} (${workspace.source.workBranch})` : "-"],
         ["Files", workspace.repoPath],
+        ...accessRows(workspace.access),
         ["Created", ago(workspace.createdAt)],
         ["Last used", ago(workspace.lastUsedAt)],
         ["Tasks", `${openTasks} open, ${tasks.length - openTasks} done`],
@@ -71,6 +77,158 @@ Examples:
       else printSuccess(`Created ${workspace.name} (${shortId(workspace.id)}) at ${workspace.repoPath}`);
     });
 
+  ws.command("open [path]")
+    .description("Let agents work in an existing folder, in place")
+    .option("--name <name>", "Workspace name (default: the folder name)")
+    .addOption(new Option("--mode <mode>", "What commands may do").choices(permissionModes).default("workspace-write"))
+    .addOption(new Option("--approvals <policy>", "When to ask you").choices(approvalModes).default("ask-risky"))
+    .option("--network", "Let commands use the network")
+    .option("--docker", "Run commands in a Docker container with the folder mounted")
+    .option("--json", "Print JSON")
+    .addHelpText(
+      "after",
+      `
+The folder is used as is: nothing is copied, and removing the workspace later keeps the folder.
+
+Modes:
+  read-only        commands can read but not write
+  workspace-write  commands can write only inside the folder and temp (default)
+  full-access      no OS sandbox; rules and approvals still apply
+
+Examples:
+  vynodea ws open
+  vynodea ws open ~/code/app --mode read-only
+  vynodea ws open ~/code/app --network`
+    )
+    .action(async (folder: string | undefined, options: { name?: string; mode: PermissionMode; approvals: ApprovalMode; network?: boolean; docker?: boolean; json?: boolean }) => {
+      const controller = createCliRuntimeController();
+      const workspace = await controller.openFolder({
+        path: folder ?? process.cwd(),
+        cwd: process.cwd(),
+        name: options.name,
+        permissionMode: options.mode,
+        approvalMode: options.approvals,
+        network: options.network,
+        docker: options.docker
+      });
+      if (options.json) {
+        printJson(workspace);
+        return;
+      }
+      if (workspace.reused) printNote(`${workspace.folderPath} is already open as ${workspace.name}.`);
+      else printSuccess(`Opened ${workspace.folderPath} as ${workspace.name} (${shortId(workspace.id)}).`);
+      printTable(accessRows(await controller.workspaceAccess(workspace.id)));
+    });
+
+  ws.command("access <workspace>")
+    .description("Show or change what agents may do in a workspace")
+    .addOption(new Option("--mode <mode>", "What commands may do").choices(permissionModes))
+    .addOption(new Option("--approvals <policy>", "When to ask you").choices(approvalModes))
+    .addOption(new Option("--network <state>", "Network for commands").choices(["on", "off"]))
+    .option("--read <dir...>", "Extra folders agents may read (replaces the list)")
+    .option("--write <dir...>", "Extra folders agents may write (replaces the list)")
+    .option("--json", "Print JSON")
+    .action(async (selector: string, options: { mode?: PermissionMode; approvals?: ApprovalMode; network?: "on" | "off"; read?: string[]; write?: string[]; json?: boolean }) => {
+      const controller = createCliRuntimeController();
+      const workspaceId = await resolveWorkspaceId(controller, selector);
+      const changing = options.mode || options.approvals || options.network || options.read || options.write;
+      if (changing) {
+        await controller.updateWorkspaceAccess({
+          workspaceId,
+          permissionMode: options.mode,
+          approvalMode: options.approvals,
+          network: options.network ? options.network === "on" : undefined,
+          readableDirs: options.read?.map((dir) => path.resolve(dir)),
+          writableDirs: options.write?.map((dir) => path.resolve(dir))
+        });
+      }
+      const access = await controller.workspaceAccess(workspaceId);
+      if (options.json) printJson(access);
+      else printTable(accessRows(access));
+    });
+
+  ws.command("mode <workspace> <mode>")
+    .description("Set what commands may do: read-only, workspace-write, full-access or bypass")
+    .option("--for <duration>", "With bypass: turn it off again after this long, like 30m or 2h")
+    .addHelpText(
+      "after",
+      `
+bypass means no OS sandbox and no approval prompts. Only your own deny rules still apply.
+Only you can turn it on, here or in the dashboard; agents can't. It asks for the approval password.
+Any other mode turns bypass off.
+
+Examples:
+  vynodea ws mode app read-only
+  vynodea ws mode app bypass --for 2h`
+    )
+    .action(async (selector: string, mode: string, options: { for?: string }) => {
+      const controller = createCliRuntimeController();
+      const workspaceId = await resolveWorkspaceId(controller, selector);
+      if (mode === "bypass") {
+        const forMs = options.for ? parseDuration(options.for) : undefined;
+        const workspace = await controller.status(workspaceId);
+        const password = await confirmBypass(workspace.name);
+        const updated = await controller.enableBypass({ workspaceId, forMs, password });
+        printWarning(`Bypass is on for ${updated.name}${updated.bypassGrant?.until ? ` until ${new Date(updated.bypassGrant.until).toLocaleString()}` : ""}. Turn it off with \`vynodea ws mode ${updated.name} workspace-write\`.`);
+        return;
+      }
+      if (!permissionModes.includes(mode as PermissionMode)) {
+        throw new CliError(`Unknown mode: ${mode}`, "Use read-only, workspace-write, full-access or bypass.");
+      }
+      await controller.disableBypass({ workspaceId });
+      const workspace = await controller.status(workspaceId);
+      if (workspace.runtimeProvider === "device" && workspace.permissionMode !== mode) {
+        await controller.updateWorkspaceAccess({ workspaceId, permissionMode: mode as PermissionMode });
+      }
+      printSuccess(`${workspace.name} is now ${mode}.`);
+    });
+
+  ws.command("checkpoints <workspace>")
+    .description("List or restore the checkpoints taken before agent writes")
+    .option("--restore <id>", "Restore the folder to this checkpoint")
+    .option("--create", "Take a checkpoint now (git repos only)")
+    .option("--json", "Print JSON")
+    .action(async (selector: string, options: { restore?: string; create?: boolean; json?: boolean }) => {
+      const controller = createCliRuntimeController();
+      const workspaceId = await resolveWorkspaceId(controller, selector);
+      if (options.create) {
+        const checkpoint = await controller.createCheckpoint({ workspaceId });
+        if (options.json) printJson(checkpoint);
+        else printSuccess(`Took checkpoint ${checkpoint.id}.`);
+        return;
+      }
+      const checkpoints = await controller.listCheckpoints({ workspaceId });
+      if (options.restore) {
+        const checkpoint = findByPrefix(checkpoints, options.restore, "checkpoint", `vynodea ws checkpoints ${selector}`);
+        const result = await controller.restoreCheckpoint({ workspaceId, checkpointId: checkpoint.id });
+        if (options.json) {
+          printJson(result);
+          return;
+        }
+        printSuccess(`Restored ${checkpoint.id}: ${result.restoredFiles.length} files restored, ${result.removedFiles.length} removed.`);
+        if (result.before) printNote(`The state before the restore is saved as ${result.before}.`);
+        if (result.note) printNote(result.note);
+        return;
+      }
+      if (options.json) {
+        printJson(checkpoints);
+        return;
+      }
+      if (!checkpoints.length) {
+        print("No checkpoints yet. One is taken before the first write of each agent session.");
+        return;
+      }
+      printColumnTable(
+        ["ID", "KIND", "TAKEN", "FILES"],
+        checkpoints.map((checkpoint) => [
+          checkpoint.id,
+          checkpoint.kind,
+          ago(checkpoint.createdAt),
+          checkpoint.kind === "git" ? "whole tree" : String(checkpoint.files?.length ?? 0)
+        ])
+      );
+    });
+
   ws.command("start <workspace>")
     .description("Start a workspace container")
     .action(async (selector: string) => {
@@ -89,7 +247,7 @@ Examples:
 
   ws.command("delete <workspace>")
     .alias("rm")
-    .description("Delete a workspace and its files")
+    .description("Delete a workspace and its files (an opened folder is kept)")
     .option("-y, --yes", "Don't ask for confirmation")
     .action(async (selector: string, options: { yes?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -97,14 +255,15 @@ Examples:
       const workspace = await controller.status(workspaceId);
       if (!options.yes) {
         if (!isInteractive()) throw new CliError(`Refusing to delete ${workspace.name} without confirmation.`, "Pass --yes.");
-        print(`This deletes ${workspace.name}, its container and everything in ${workspace.repoPath}.`);
-        if (!(await confirm(`Delete ${workspace.name}?`, false))) {
+        if (workspace.folderPath) print(`This removes ${workspace.name} from Vynodea. ${workspace.folderPath} stays as it is.`);
+        else print(`This deletes ${workspace.name}, its container and everything in ${workspace.repoPath}.`);
+        if (!(await confirm(workspace.folderPath ? `Remove ${workspace.name}?` : `Delete ${workspace.name}?`, false))) {
           print("Nothing deleted.");
           return;
         }
       }
       await controller.deleteWorkspace({ workspaceId });
-      printSuccess(`Deleted ${workspace.name}.`);
+      printSuccess(workspace.folderPath ? `Removed ${workspace.name}. Folder kept: ${workspace.folderPath}` : `Deleted ${workspace.name}.`);
     });
 
   ws.command("storage <workspace>")
@@ -150,15 +309,38 @@ async function listWorkspaces(options: { json?: boolean }): Promise<void> {
   }
   if (!workspaces.length) {
     print("No workspaces yet.");
-    printNote("Agents create them through MCP, or run `vynodea ws create <name>`.");
+    printNote("Run `vynodea ws open` in a project folder, or `vynodea ws create <name>` for a container.");
     return;
   }
   printColumnTable(
-    ["NAME", "STATUS", "NETWORK", "LAST USED", "ID"],
+    ["NAME", "STATUS", "MODE", "NETWORK", "LAST USED", "ID"],
     workspaces
       .sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt))
-      .map((workspace) => [workspace.name, workspace.status, workspace.networkPolicy, ago(workspace.lastUsedAt), shortId(workspace.id)])
+      .map((workspace) => [
+        workspace.name,
+        workspace.status,
+        workspace.access?.mode ?? workspace.runtimeProvider,
+        workspace.networkPolicy,
+        ago(workspace.lastUsedAt),
+        shortId(workspace.id)
+      ])
   );
+}
+
+const permissionModes: PermissionMode[] = ["read-only", "workspace-write", "full-access"];
+const approvalModes: ApprovalMode[] = ["ask-risky", "ask-writes", "rules-only"];
+
+export function accessRows(access: WorkspaceAccess | undefined): Array<[string, string]> {
+  if (!access) return [];
+  return [
+    ...(access.folder ? [["Folder", access.folder] as [string, string]] : []),
+    ["Mode", access.bypass ? `bypass: no sandbox, no approvals${access.bypassUntil ? ` until ${new Date(access.bypassUntil).toLocaleString()}` : ""}` : access.mode],
+    ["Approvals", access.approvals],
+    ["Network", access.network ? "on" : "off"],
+    ["Sandbox", access.sandbox.enforced ? "on" : access.sandbox.available ? "off" : `unavailable: ${access.sandbox.detail}`],
+    ["Readable", access.readableRoots.join(", ") || "-"],
+    ["Writable", access.writableRoots.join(", ") || "-"]
+  ];
 }
 
 export function registerTemplateCommands(program: Command): void {

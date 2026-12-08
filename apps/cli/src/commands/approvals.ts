@@ -119,13 +119,14 @@ Examples:
       .command(`${decision} <id>`)
       .description(decision === "approve" ? "Approve a pending request" : "Deny a pending request")
       .option("--password-stdin", "Read the approval password from stdin")
-      .action(async (id: string, options: { passwordStdin?: boolean }) => {
+      .option("--allow-root", decision === "approve" ? "For an open-folder request, also add the folder to the allowed roots" : "Ignored")
+      .action(async (id: string, options: { passwordStdin?: boolean; allowRoot?: boolean }) => {
         requireOnboarding();
         const controller = createCliRuntimeController();
         const pending = (await controller.listApprovals()).filter((item) => item.status === "pending");
         const approval = findByPrefix(pending, id, "pending approval", "vynodea approvals");
         const password = options.passwordStdin ? await readStdinLine() : await promptPassword();
-        await answer(controller, approval, decision, password);
+        await answer(controller, approval, decision, password, decision === "approve" && options.allowRoot);
       });
   }
 }
@@ -178,6 +179,8 @@ function printApproval(approval: Approval, names: Map<string, string>): void {
     ["Risk", approval.risk],
     ["Asked by", approval.clientId],
     ["Asked", ago(approval.createdAt)],
+    ...(approval.rule ? [["Rule", approval.rule] as [string, string]] : []),
+    ...(typeof approval.request.path === "string" ? [["Path", approval.request.path] as [string, string]] : []),
     [approval.status === "pending" ? "Expires" : "Valid until", `${timeLeft(approval.expiresAt)} (${approval.expiresAt})`],
     ["Request", JSON.stringify(approval.request)]
   ]);
@@ -205,12 +208,14 @@ async function promptPassword(): Promise<string> {
   return askHidden("Approval password");
 }
 
-async function answer(controller: Controller, approval: Approval, decision: "approve" | "deny", password: string): Promise<void> {
+async function answer(controller: Controller, approval: Approval, decision: "approve" | "deny", password: string, allowRoot?: boolean): Promise<void> {
   const result = await controller.respondApproval({
     approvalId: approval.id,
     decision: decision === "approve" ? "approved" : "denied",
-    password
+    password,
+    allowRoot
   });
+  if (allowRoot && approval.action === "workspace.openFolder") printSuccess(`Added ${String(approval.request.path)} to the allowed folders.`);
   if (decision === "approve") {
     printSuccess(`Approved ${shortId(result.id)}. The agent can retry the request; this expires ${timeLeft(result.expiresAt)}.`);
   } else {
@@ -249,7 +254,9 @@ async function reviewApprovals(): Promise<void> {
     if (choice !== "s") {
       password ??= await askHidden("Approval password");
       try {
-        await answer(controller, approval, choice === "a" ? "approve" : "deny", password);
+        const allowRoot = choice === "a" && approval.action === "workspace.openFolder"
+          && await confirm(`Also allow agents to open folders under ${String(approval.request.path)}?`, false);
+        await answer(controller, approval, choice === "a" ? "approve" : "deny", password, allowRoot);
       } catch (error) {
         if (error instanceof Error && /password/iu.test(error.message)) password = undefined;
         printWarning(error instanceof Error ? error.message : String(error));

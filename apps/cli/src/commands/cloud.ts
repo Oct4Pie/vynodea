@@ -1,5 +1,6 @@
 import { Command, Option } from "commander";
-import { loadConfig, onboardingState, runHttpMcpServer } from "@vynodea/server";
+import { loadConfig, onboardingState, parseDuration, runHttpMcpServer } from "@vynodea/server";
+import { confirmBypass } from "./bypass.js";
 import {
   doctorCloudProfile,
   loadCloudProfile,
@@ -17,6 +18,7 @@ import { offerOnboarding } from "./approvals.js";
 import { clearRunningState, printStatus, writeRunningState } from "./status.js";
 import {
   checkCommand,
+  createCliRuntimeController,
   checkDockerSecurity,
   checkPlaywrightChromium,
   checkPort,
@@ -72,8 +74,14 @@ async function runCloudLogin(options: LoginCliOptions): Promise<void> {
   printNote("Next: run `vynodea remote connect` to connect this machine.");
 }
 
-async function runLocalStart(options: CloudStartCliOptions): Promise<void> {
+async function runLocalStart(options: CloudStartCliOptions & { bypass?: boolean; for?: string }): Promise<void> {
   await offerOnboarding();
+  let bypass: { until?: string } | undefined;
+  if (options.bypass) {
+    const forMs = options.for ? parseDuration(options.for) : undefined;
+    const password = await confirmBypass("every workspace");
+    bypass = await createCliRuntimeController().enableRuntimeBypass({ forMs, password });
+  }
   if (options.runtimeLogLevel) process.env.VYNODEA_LOG_LEVEL = options.runtimeLogLevel;
   const localPort = parseRequiredPortOption(options.port, "--port");
   process.env.VYNODEA_HTTP_HOST = options.host;
@@ -94,8 +102,9 @@ async function runLocalStart(options: CloudStartCliOptions): Promise<void> {
     throw error;
   }
 
-  writeRunningState({ mcpUrl: runtime.url, dashboardUrl: dashboard?.url });
+  writeRunningState({ mcpUrl: runtime.url, dashboardUrl: dashboard?.url, bypass });
   printSuccess(`Runtime listening at ${runtime.url}`);
+  if (bypass) printWarning(`Bypass is on for every workspace${bypass.until ? ` until ${new Date(bypass.until).toLocaleString()}` : " until the runtime stops"}: no sandbox, no approvals.`);
   if (dashboard) {
     printPair("Dashboard", dashboard.existing ? `${dashboard.url} (already running)` : dashboard.url);
     printPair("Sign in", dashboard.loginUrl);
@@ -591,6 +600,8 @@ Examples:
     .addOption(hiddenOption("--runtime-log-level <level>", "Runtime log level: error, warn, info, debug, verbose"))
     .addOption(hiddenOption("--dashboard-host <host>", "Dashboard bind host", "127.0.0.1"))
     .addOption(hiddenOption("--dashboard-token <token>", "Dashboard access token required for remote/non-loopback access"))
+    .option("--bypass", "No sandbox and no approvals for every workspace until the runtime stops")
+    .option("--for <duration>", "With --bypass: end it after this long, like 30m or 2h")
     .addHelpText(
       "after",
       `

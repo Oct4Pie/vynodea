@@ -3,13 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadConfig, onboardingState } from "@vynodea/server";
 import { createCliRuntimeController, isDashboardHealthy, loadCloudProfileIfPresent, printJson } from "../shared.js";
-import { brightCyan, brightGreen, brightWhite, brightYellow, gray, print, style } from "../terminal.js";
+import { brightCyan, brightGreen, brightRed, brightWhite, brightYellow, gray, print, style } from "../terminal.js";
 
 type RunningState = {
   pid: number;
   mcpUrl: string;
   dashboardUrl?: string;
   remoteUrl?: string;
+  bypass?: { until?: string };
   startedAt: string;
 };
 
@@ -20,6 +21,9 @@ export type StatusSummary = {
   remote: { state: "not set up" | "signed in" | "connected"; mcpUrl?: string };
   approvals: { pending: number };
   workspaces: { total: number; running: number };
+  folders: Array<{ name: string; path: string; mode: string }>;
+  bypass: Array<{ name: string; until?: string }>;
+  problems: string[];
   paths: { dataDir: string; runtimeLog: string; auditLog: string };
 };
 
@@ -41,7 +45,7 @@ export function clearRunningState(): void {
   }
 }
 
-async function readRunningState(): Promise<RunningState | undefined> {
+export async function readRunningState(): Promise<RunningState | undefined> {
   let state: RunningState;
   try {
     state = JSON.parse(fs.readFileSync(runningStatePath(), "utf8")) as RunningState;
@@ -60,11 +64,12 @@ async function readRunningState(): Promise<RunningState | undefined> {
 export async function collectStatus(version: string): Promise<StatusSummary> {
   const config = loadConfig();
   const controller = createCliRuntimeController();
-  const [running, profile, approvals, workspaces] = await Promise.all([
+  const [running, profile, approvals, workspaces, integrity] = await Promise.all([
     readRunningState(),
     loadCloudProfileIfPresent(),
     controller.listApprovals(),
-    controller.listWorkspaces()
+    controller.listWorkspaces(),
+    controller.policyIntegrity()
   ]);
   const remoteState = running?.remoteUrl ? "connected" : profile ? "signed in" : "not set up";
   return {
@@ -76,6 +81,16 @@ export async function collectStatus(version: string): Promise<StatusSummary> {
     remote: { state: remoteState, mcpUrl: running?.remoteUrl ?? profile?.mcpUrl },
     approvals: { pending: approvals.filter((approval) => approval.status === "pending").length },
     workspaces: { total: workspaces.length, running: workspaces.filter((workspace) => workspace.status === "running").length },
+    folders: workspaces
+      .filter((workspace) => workspace.folderPath)
+      .map((workspace) => ({ name: workspace.name, path: workspace.folderPath ?? "", mode: workspace.permissionMode ?? "workspace-write" })),
+    bypass: [
+      ...(running?.bypass ? [{ name: "every workspace (vynodea start --bypass)", until: running.bypass.until }] : []),
+      ...workspaces
+        .filter((workspace) => workspace.bypassGrant && (!workspace.bypassGrant.until || Date.parse(workspace.bypassGrant.until) > Date.now()))
+        .map((workspace) => ({ name: workspace.name, until: workspace.bypassGrant?.until }))
+    ],
+    problems: integrity.problems,
     paths: { dataDir: config.dataDir, runtimeLog: config.runtimeLogPath, auditLog: config.auditLogPath }
   };
 }
@@ -92,6 +107,18 @@ function printSummary(status: StatusSummary): void {
   row("Remote", remote, status.remote.state === "connected" ? brightGreen : gray);
   row("Approvals", `${status.approvals.pending} pending`, status.approvals.pending ? brightYellow : gray);
   row("Workspaces", `${status.workspaces.total} (${status.workspaces.running} running)`, brightWhite);
+  for (const item of status.bypass) {
+    row("Bypass", `${item.name}: no sandbox, no approvals${item.until ? ` until ${new Date(item.until).toLocaleString()}` : ""}`, brightRed);
+  }
+  for (const problem of status.problems) row("Warning", problem, brightRed);
+}
+
+function printFolders(status: StatusSummary): void {
+  if (!status.folders.length) return;
+  print("");
+  print("Open folders:");
+  const width = Math.max(...status.folders.map((folder) => folder.name.length));
+  for (const folder of status.folders) print(`  ${folder.name.padEnd(width)}  ${style(folder.path, brightWhite)}  ${style(folder.mode, gray)}`);
 }
 
 export function nextSteps(status: StatusSummary): Array<[string, string]> {
@@ -109,6 +136,7 @@ export function nextSteps(status: StatusSummary): Array<[string, string]> {
   if (!status.runtime.running) steps.push(["vynodea start", "Start the runtime and dashboard"]);
   else if (status.remote.state === "not set up") steps.push(["vynodea remote login", "Reach this machine from ChatGPT or claude.ai"]);
   else if (status.remote.state === "signed in") steps.push(["vynodea remote connect", "Connect this machine to Vynodea Remote"]);
+  if (!status.folders.length) steps.push(["vynodea ws open", "Let agents work in the current folder"]);
   if (status.workspaces.total) steps.push(["vynodea ws", "List workspaces"]);
   return steps.slice(0, 3);
 }
@@ -128,6 +156,7 @@ export async function printHome(version: string): Promise<void> {
     print(`Vynodea ${version}`);
     print("");
     printSummary(status);
+    printFolders(status);
   }
   printNextSteps([...nextSteps(status), ["vynodea --help", "See all commands"]]);
 }
