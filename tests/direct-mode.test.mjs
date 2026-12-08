@@ -267,6 +267,7 @@ test("permissions.json can be edited by hand and resealed", async () => {
     await gate("npm publish");
     await gate("make deploy");
     await assert.rejects(operator(() => controller.addRule(parseRule("deny", "exec(ls*)"))), /permissions reseal/);
+    await assert.rejects(operator(() => controller.updateWorkspaceAccess({ workspaceId: ws.id, permissionMode: "workspace-write" })), /permissions reseal/);
 
     await operator(() => controller.resealPolicy(PASSWORD));
     assert.equal((await operator(() => controller.policyIntegrity())).ok, true);

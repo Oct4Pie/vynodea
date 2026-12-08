@@ -129,6 +129,10 @@ export class WorkspaceFolderManager {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     assertAgentOutsideBypass(workspace);
+    // While settings fail their signature every workspace is forced read-only, so a change here would not take effect.
+    if (!(await this.controller.policyIntegrity()).ok) {
+      throw new PolicyDeniedError("Permission settings were changed outside Vynodea, so access can't be changed. Check them and run `vynodea permissions reseal` first.");
+    }
     if (input.permissionMode && input.permissionMode !== permissionMode(workspace)) {
       await gatePermissionMode(this.controller, workspace, input.permissionMode, input.approvalId);
       workspace.permissionMode = input.permissionMode;
