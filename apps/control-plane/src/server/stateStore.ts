@@ -50,7 +50,6 @@ const runtimeRegistrationSchema: z.ZodType<RuntimeRegistration> = z.object({
   slug: z.string(),
   hostname: z.string(),
   publicUrl: z.string(),
-  connectorTokenHash: z.string(),
   targetUrl: z.string().optional(),
   targetUpdatedAt: z.string().optional(),
   localService: z.string(),

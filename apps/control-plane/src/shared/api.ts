@@ -23,7 +23,7 @@ import type { ControlPlaneGitHubAppService } from "./githubApp.js";
 import { RedirectError, type ControlPlaneMcpOAuthService } from "./mcpOAuth.js";
 import type { ControlPlaneRateLimiters, RateLimiter } from "./rateLimit.js";
 import { createRuntimeRequestSchema } from "./validation.js";
-import { connectorRuntimeView, HttpError, redactedRuntime, redactedRuntimes, type ControlPlaneService } from "./controlPlane.js";
+import { connectorRuntimeView, HttpError, type ControlPlaneService } from "./controlPlane.js";
 import type { AuthenticatedUser, AuthStatus, ControlPlaneUser, RuntimeRegistration } from "./types.js";
 
 interface ControlPlaneApiDeps {
@@ -245,7 +245,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     .get("/api/summary", async (c) => {
       const user = await requireUser(c, deps);
       const summary = await deps.service.summary(user.id);
-      return c.json({ ...summary, runtimes: redactedRuntimes(summary.runtimes) });
+      return c.json(summary);
     })
     .get(remoteRoutes.capacity.path, async (c) => {
       const query = parseRouteQuery(remoteRoutes.capacity, { slug: c.req.query("slug") });
@@ -253,7 +253,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     })
     .get("/api/runtimes", async (c) => {
       const user = await requireUser(c, deps);
-      const runtimes = redactedRuntimes(await deps.service.listRuntimes(user.id));
+      const runtimes = await deps.service.listRuntimes(user.id);
       const limitParam = c.req.query("limit");
       const offsetParam = c.req.query("offset");
       if (limitParam != null || offsetParam != null) {
@@ -267,7 +267,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const user = await requireVerifiedUser(c, deps);
       const runtime = await deps.service.createRuntime({ ...c.req.valid("json"), userId: user.id });
       await deps.afterRuntimeReserved?.(runtime);
-      return c.json(redactedRuntime(runtime), 201);
+      return c.json(runtime, 201);
     })
     .get("/api/runtimes/check-slug/:slug", async (c) => {
       const user = deps.auth ? (await deps.auth.authenticate(c.req.raw))?.user : anonymousUser(deps);
@@ -276,7 +276,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     })
     .get("/api/runtimes/:id", async (c) => {
       const user = await requireUser(c, deps);
-      return c.json(redactedRuntime(await deps.service.getRuntime(user.id, c.req.param("id"))));
+      return c.json(await deps.service.getRuntime(user.id, c.req.param("id")));
     })
     .get("/api/runtimes/:id/connection-bundle", async (c) => {
       const user = await requireVerifiedUser(c, deps);
@@ -289,17 +289,17 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     .post("/api/runtimes/:id/revoke", async (c) => {
       const user = await requireUser(c, deps);
       const runtime = await deps.service.revokeRuntime(user.id, c.req.param("id"));
-      return c.json(redactedRuntime(runtime));
+      return c.json(runtime);
     })
     .delete("/api/runtimes/:id", async (c) => {
       const user = await requireUser(c, deps);
       const runtime = await deps.service.revokeRuntime(user.id, c.req.param("id"));
-      return c.json(redactedRuntime(runtime));
+      return c.json(runtime);
     })
     .patch("/api/runtimes/:id", validJson(runtimePatchSchema), async (c) => {
       const user = await requireUser(c, deps);
       const runtime = await deps.service.updateRuntimeLocalService(user.id, c.req.param("id"), c.req.valid("json").localService);
-      return c.json(redactedRuntime(runtime));
+      return c.json(runtime);
     })
     .get(connectorRoutes.runtime.path, async (c) => {
       const runtime = await deps.service.connectorRuntime({ slug: c.req.param("slug"), connectorToken: bearerToken(c) });

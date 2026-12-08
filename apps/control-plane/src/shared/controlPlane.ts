@@ -13,11 +13,8 @@ import {
   generateId as id,
   type ConnectorRuntime
 } from "@vynodea/shared";
-import { z } from "zod/v4";
 
 export const REVOKED_SLUG_COOLDOWN_MS = 90 * 24 * 60 * 60 * 1000;
-
-const legacyConnectorTokenHashesSchema = z.array(z.string());
 
 export class ControlPlaneService {
   constructor(
@@ -102,7 +99,6 @@ export class ControlPlaneService {
       slug,
       hostname,
       publicUrl: `https://${hostname}`,
-      connectorTokenHash: "",
       localService,
       status: "reserved",
       createdAt: now,
@@ -164,10 +160,7 @@ export class ControlPlaneService {
     const token = connectorTokenFor(runtime.slug);
     const tokenHash = await hashSecret(token);
     const now = new Date().toISOString();
-    if (options.revokeExisting) {
-      await this.repository.revokeRuntimeConnectorTokens(runtime.id, now);
-      await this.repository.updateRuntime({ ...runtime, connectorTokenHash: "", updatedAt: now });
-    }
+    if (options.revokeExisting) await this.repository.revokeRuntimeConnectorTokens(runtime.id, now);
     await this.repository.createRuntimeConnectorToken({
       tokenHash,
       runtimeId: runtime.id,
@@ -231,23 +224,11 @@ export class ControlPlaneService {
     if (!runtime) throw notFound("Runtime connector not found.");
     const tokenHash = await hashSecret(input.connectorToken);
     const token = await this.repository.findRuntimeConnectorToken(runtime.id, tokenHash);
-    const legacyToken = legacyConnectorTokenHashes(runtime).includes(tokenHash);
-    if (!token && !legacyToken) {
-      throw new HttpError(401, "Invalid connector token.");
-    }
+    if (!token) throw new HttpError(401, "Invalid connector token.");
     const owner = await this.repository.findUserById(runtime.userId);
     if (owner?.suspendedAt) throw new HttpError(403, "This account is suspended.");
     const now = new Date().toISOString();
-    if (token) await this.repository.markRuntimeConnectorTokenUsed(tokenHash, now);
-    else {
-      await this.repository.createRuntimeConnectorToken({
-        tokenHash,
-        runtimeId: runtime.id,
-        createdAt: runtime.createdAt,
-        lastUsedAt: now,
-        revokedAt: null
-      });
-    }
+    await this.repository.markRuntimeConnectorTokenUsed(tokenHash, now);
     return runtime;
   }
 
@@ -288,17 +269,6 @@ export function connectorIsStale(runtime: RuntimeRegistration, now = Date.now())
 export function withLiveness(runtime: RuntimeRegistration, now = Date.now()): RuntimeRegistration {
   if (!connectorIsStale(runtime, now)) return runtime;
   return { ...runtime, status: "error", lastError: `No connector heartbeat since ${runtime.targetUpdatedAt}.` };
-}
-
-export function redactedRuntime(runtime: RuntimeRegistration): RuntimeRegistration & { connectorTokenHash: string } {
-  return {
-    ...runtime,
-    connectorTokenHash: runtime.connectorTokenHash ? "<redacted>" : ""
-  };
-}
-
-export function redactedRuntimes(runtimes: RuntimeRegistration[]): Array<RuntimeRegistration & { connectorTokenHash: string }> {
-  return runtimes.map(redactedRuntime);
 }
 
 export function normalizeSlug(input: string): string {
@@ -387,18 +357,6 @@ export { isReservedRuntimeSlug };
 
 function connectorTokenFor(slug: string): string {
   return `vyn_rt_${slug}_${crypto.randomUUID().replaceAll("-", "")}`;
-}
-
-function legacyConnectorTokenHashes(runtime: RuntimeRegistration): string[] {
-  const value = runtime.connectorTokenHash.trim();
-  if (!value) return [];
-  if (!value.startsWith("[")) return [value];
-  try {
-    const parsed = legacyConnectorTokenHashesSchema.safeParse(JSON.parse(value));
-    return parsed.success ? parsed.data : [];
-  } catch {
-    return [value];
-  }
 }
 
 async function hmacBase64Url(key: string, message: string): Promise<string> {

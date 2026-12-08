@@ -29,7 +29,6 @@ test("control plane D1 migration is generated from the Drizzle schema shape", as
       "slug",
       "hostname",
       "public_url",
-      "connector_token_hash",
       "target_url",
       "target_updated_at",
       "local_service",
@@ -39,7 +38,7 @@ test("control plane D1 migration is generated from the Drizzle schema shape", as
       "last_error"
     ]
   );
-  assert.match(migrationSql, /ADD `connector_token_hash` text NOT NULL DEFAULT ''/);
+  assert.match(migrationSql, /DROP COLUMN `connector_token_hash`/);
   assert.match(migrationSql, /DROP COLUMN `tunnel_token`/);
   assert.match(migrationSql, /DROP COLUMN `dns_record_id`/);
 
@@ -127,7 +126,7 @@ test("control plane API provisions runtime slugs and returns connection bundles"
     }).then((response) => response.json());
     assert.equal(created.slug, "user-2738");
     assert.equal(created.publicUrl, "https://user-2738-rt.vynodea.dev");
-    assert.equal(created.connectorTokenHash, "");
+    assert.equal("connectorTokenHash" in created, false);
     assert.equal(created.status, "reserved");
 
     const summary = await fetch(`${handle.url}/api/summary`).then((response) => response.json());
@@ -944,7 +943,7 @@ test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindi
   const runtime = await created.json();
   assert.equal(runtime.slug, "worker-user");
   assert.equal(runtime.publicUrl, "https://worker-user-rt.vynodea.dev");
-  assert.equal(runtime.connectorTokenHash, "");
+  assert.equal("connectorTokenHash" in runtime, false);
   assert.equal(runtime.status, "reserved");
 
   const summary = await worker.fetch(new Request("https://vynodea.dev/api/summary", { headers: { cookie } }), env, ctx).then((response) => response.json());
@@ -1385,25 +1384,24 @@ class FakeD1 {
         return selectRows()[0] ?? null;
       },
       async run() {
-        if (sql.startsWith('insert into "runtime_registrations"') || sql.startsWith("insert into runtime_registrations")) {
+        if (sql.startsWith('insert into "runtime_registrations"')) {
           db.runtimeRows.push({
             id: params[0],
             user_id: params[1],
             slug: params[2],
             hostname: params[3],
             public_url: params[4],
-            connector_token_hash: params[5],
-            target_url: params[6],
-            target_updated_at: params[7],
-            local_service: params[8],
-            status: params[9],
-            created_at: params[10],
-            updated_at: params[11],
+            target_url: params[5],
+            target_updated_at: params[6],
+            local_service: params[7],
+            status: params[8],
+            created_at: params[9],
+            updated_at: params[10],
             last_error: null
           });
           return { success: true, meta: {} };
         }
-        if (sql.startsWith('update "runtime_registrations"') || sql.startsWith("update runtime_registrations set tunnel_token = ?")) {
+        if (sql.startsWith('update "runtime_registrations"')) {
           const row = db.runtimeRows.find((item) => item.id === params[params.length - 1]);
           if (row) {
             row.id = params[0];
@@ -1411,14 +1409,13 @@ class FakeD1 {
             row.slug = params[2];
             row.hostname = params[3];
             row.public_url = params[4];
-            row.connector_token_hash = params[5];
-            row.target_url = params[6];
-            row.target_updated_at = params[7];
-            row.local_service = params[8];
-            row.status = params[9];
-            row.created_at = params[10];
-            row.updated_at = params[11];
-            row.last_error = params[12];
+            row.target_url = params[5];
+            row.target_updated_at = params[6];
+            row.local_service = params[7];
+            row.status = params[8];
+            row.created_at = params[9];
+            row.updated_at = params[10];
+            row.last_error = params[11];
           }
           return { success: true, meta: {} };
         }
@@ -1559,7 +1556,6 @@ function rowToRuntimeRegistrationValues(row) {
     row.slug,
     row.hostname,
     row.public_url,
-    row.connector_token_hash,
     row.target_url,
     row.target_updated_at,
     row.local_service,

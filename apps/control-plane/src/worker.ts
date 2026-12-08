@@ -3,7 +3,7 @@ import { ControlPlaneAdminService, usageDay } from "./shared/admin.js";
 import { createControlPlaneApi } from "./shared/api.js";
 import { DEFAULT_AI_SCOPES, runtimePaths } from "@vynodea/shared";
 import { ControlPlaneAuthService } from "./shared/auth.js";
-import { ControlPlaneService, connectorIsStale, isReservedRuntimeSlug, redactedRuntime, runtimeDomain, runtimeHostnameSuffix, withLiveness } from "./shared/controlPlane.js";
+import { ControlPlaneService, connectorIsStale, isReservedRuntimeSlug, runtimeDomain, runtimeHostnameSuffix, withLiveness } from "./shared/controlPlane.js";
 import type { Mailer } from "./shared/email.js";
 import { ControlPlaneGitHubAppService } from "./shared/githubApp.js";
 import { pruneExpiredState } from "./shared/maintenance.js";
@@ -91,10 +91,10 @@ export default {
         service,
         rateLimiters,
         afterRuntimeReserved(runtime) {
-          ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/reserved.json`, redactedRuntime(runtime)));
+          ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/reserved.json`, runtime));
         },
         afterConnectorTargetUpdated(runtime) {
-          ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/connected.json`, redactedRuntime(runtime)));
+          ctx.waitUntil(writeArtifact(env, `runtimes/${runtime.id}/connected.json`, runtime));
         }
       });
       return api.fetch(request);
@@ -330,7 +330,7 @@ function isAllowedRuntimePath(pathname: string): boolean {
   return pathname === runtimePaths.mcp || pathname === runtimePaths.health || pathname === runtimePaths.protectedResourceMetadata;
 }
 
-async function writeArtifact(env: Env, key: string, body: RuntimeRegistration | (RuntimeRegistration & { connectorTokenHash: string })): Promise<void> {
+async function writeArtifact(env: Env, key: string, body: RuntimeRegistration): Promise<void> {
   if (!env.ARTIFACTS) return;
   await env.ARTIFACTS.put(key, JSON.stringify(body, null, 2), {
     httpMetadata: {

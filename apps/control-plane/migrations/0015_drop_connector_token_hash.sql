@@ -1,0 +1,1 @@
+ALTER TABLE `runtime_registrations` DROP COLUMN `connector_token_hash`;

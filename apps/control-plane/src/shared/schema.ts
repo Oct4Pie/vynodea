@@ -32,7 +32,6 @@ export const runtimeRegistrations = sqliteTable(
     slug: text("slug").notNull(),
     hostname: text("hostname").notNull(),
     publicUrl: text("public_url").notNull(),
-    connectorTokenHash: text("connector_token_hash").notNull(),
     targetUrl: text("target_url"),
     targetUpdatedAt: text("target_updated_at"),
     localService: text("local_service").notNull(),

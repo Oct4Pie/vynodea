@@ -9,7 +9,6 @@ const runtime = {
   slug: "demo",
   hostname: "demo-rt.vynodea.dev",
   publicUrl: "https://demo-rt.vynodea.dev",
-  connectorTokenHash: "",
   localService: "http://127.0.0.1:3939",
   status: "connected",
   targetUrl: "https://a.trycloudflare.com",

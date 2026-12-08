@@ -103,7 +103,6 @@ export class ControlPlaneAdminService {
     await this.repository.revokeRuntimeConnectorTokens(runtime.id, now);
     await this.repository.updateRuntime({
       ...runtime,
-      connectorTokenHash: "",
       status: "reserved",
       targetUrl: undefined,
       targetUpdatedAt: undefined,
