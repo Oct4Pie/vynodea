@@ -16,9 +16,11 @@ node apps/cli/dist/index.js start --open-dashboard
 
 The CLI is also on npm as `@vynodea/cli` (`npm install -g @vynodea/cli`, then `vynodea start --open-dashboard`). The examples below use `vynodea`.
 
-The first run asks for an approval password and an Ask, Allow or Block rule for each risky category: shell commands above a risk level, recursive deletes, discarding git changes, running a workspace on the host, loosening network policy, deleting workspaces, restoring snapshots and changing secrets. You can also do this with `vynodea onboard`. Approvals show up in the dashboard and in `vynodea approvals list`.
+The first run asks for an approval password and an Ask, Allow or Block rule for each risky category: shell commands above a risk level, recursive deletes, discarding git changes, running a workspace on the host, loosening network policy, deleting workspaces, restoring snapshots and changing secrets. You can also do this with `vynodea onboard`. Approvals show up in the dashboard, and `vynodea approvals` lists them in the terminal and lets you approve or deny each one.
 
 The runtime listens on `127.0.0.1:3939` and the dashboard on `127.0.0.1:3941`. `vynodea doctor` checks that Node, Docker and the rest of the local setup are ready.
+
+Run `vynodea` with no arguments to see what is running and what needs attention. `vynodea ws`, `vynodea tasks` and `vynodea audit` list workspaces, the tasks agents are tracking and recent tool calls.
 
 ## Connect a client
 

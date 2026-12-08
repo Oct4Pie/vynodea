@@ -4,6 +4,10 @@
 
 - Approvals are on by default. First run sets an approval password and an Ask, Allow or Block rule per category (`vynodea onboard`). Each approval covers one exact request.
 - Added `vynodea approvals list|approve|deny` and an approvals inbox in the dashboard.
+- `vynodea` with no arguments shows what is running and what to do next. `vynodea approvals` lets you pick requests from a list in a terminal, and ids can be shortened to a unique prefix.
+- New `vynodea ws`, `vynodea tasks` and `vynodea audit`. List commands and `status` take `--json`.
+- CLI help is grouped, errors are one line plus a fix (`--verbose` for the stack), and color is off when output isn't a terminal or `NO_COLOR` is set.
+- `vynodea doctor` prints the right stdio command for the install.
 - The local dashboard needs a session from `vynodea dashboard --open`, checks the Host header and rejects cross-origin writes.
 - On-device workspaces no longer inherit the host environment. The macOS sandbox hides the Vynodea data directory and common credential folders.
 - Browser tools only open the workspace's own preview URLs.
