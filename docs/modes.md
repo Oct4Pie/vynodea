@@ -1,6 +1,6 @@
-# Direct mode
+# Modes
 
-Direct mode lets agents work in a folder you already have, in place. Nothing is copied. Docker workspaces are still there when you want full isolation; direct mode is for when you want the agent in your real checkout.
+`vynodea ws open` lets agents work in a folder you already have, in place. Nothing is copied. Commands run on this machine by default, or in a container with the folder mounted at `/workspace/repo` with `--docker`. On macOS with Colima or Docker Desktop, the folder must be under your home folder.
 
 ```bash
 cd ~/code/app
@@ -21,22 +21,35 @@ The OS sandbox limits writes, not reads, so sandboxed commands can still read fi
 
 ## Modes
 
-| Mode | Commands | What asks |
-| --- | --- | --- |
-| `read-only` | OS sandbox, no writes | rules |
-| `workspace-write` (default) | OS sandbox, writes only to the folder, extra writable folders and temp, network off unless turned on | rules |
-| `full-access` | no OS sandbox | rules |
-| `bypass` | no OS sandbox | none; only deny rules |
+A workspace runs either on this machine or in a Docker container, and the same four modes apply in both.
 
-Without the sandbox, commands reach the network whatever the network setting says. `workspace_inspect access` then reports `network: true` and keeps the setting in `savedNetworkPolicy`. Commands run with `/bin/sh -c`, which reads no profile or rc file; `PATH` is the runtime's own plus `/etc/paths`.
+| Mode | On this machine | In Docker | Network |
+| --- | --- | --- | --- |
+| `read-only` | OS sandbox, no writes | folder mounted read-only | the setting |
+| `workspace-write` (default) | OS sandbox, writes only to the folder, extra writable folders and temp | read-only root filesystem, writes to the folder and a small `/tmp` | the setting |
+| `full-access` | no OS sandbox | writable root filesystem, `/tmp` allows exec | on |
+| `bypass` | no OS sandbox, no approvals | as `full-access`, no approvals | on |
 
-The sandbox is `sandbox-exec` on macOS and bubblewrap on Linux. Child processes inherit it, so an agent that starts another agent (say `claude --dangerously-skip-permissions`) stays inside the outer folder's limits. Without a sandbox on the machine, only `full-access` and Docker are available. Switching to `full-access` needs an approval when an agent asks.
+In every mode rules decide what asks; in bypass only deny rules apply. In `read-only` the file tools and git writes are refused up front in both environments. Containers always run as a non-root user with all capabilities dropped and `no-new-privileges`, never privileged.
 
-Vynodea doesn't judge commands. The mode is the safety decision: sandboxed modes keep commands inside the folder, and giving an agent `full-access` is your call. Within a mode, only rules decide. A classifier or a local approval model may come later.
+The network setting is on or off (`open` or `offline` in the API), and means the same in both places: in the sandbox or the container's network, nothing matches command text, so `cat go.mod` runs offline. With the network off, the container has only a loopback interface, and installs, previews and sidecar services are refused up front. `full-access` and bypass always have the network; `workspace_inspect access` then reports `network: true` and keeps the setting in `savedNetworkPolicy`.
+
+On the machine, commands run with `/bin/sh -c`, which reads no profile or rc file; `PATH` is the runtime's own plus `/etc/paths`. The sandbox is `sandbox-exec` on macOS and bubblewrap on Linux. Child processes inherit it, so an agent that starts another agent (say `claude --dangerously-skip-permissions`) stays inside the outer folder's limits. Without a sandbox on the machine, only `full-access` and Docker are available.
+
+In Docker the mount, root filesystem and network are fixed when the container is made, so changing the mode or the network replaces the container. The folder is a bind mount and caches are named volumes, so files and caches stay; running processes stop. Bypass starting or running out does the same at the next command.
+
+Vynodea doesn't judge commands. The mode is the safety decision, and within a mode only rules decide. Switching to `full-access` needs an approval when an agent asks.
 
 The approval policy is per workspace: `rules-only` (default; only rules ask) or `ask-writes` (every edit and command asks).
 
-Change both with `vynodea ws access <ws> --mode <mode> --approvals <policy> --network on`, or from the Access card on the workspace page.
+Choose the environment and mode when you create or open a workspace, and change them later from the Access card on the workspace page or the CLI:
+
+```bash
+vynodea ws open ~/code/app --docker --mode read-only
+vynodea ws create demo --machine --mode workspace-write
+vynodea ws mode app full-access
+vynodea ws access app --approvals ask-writes --network on
+```
 
 ## Rules
 
@@ -63,7 +76,7 @@ The file is signed. After editing it, run `vynodea permissions reseal` (it asks 
 
 Default rules: deny `sudo` and `git push --force`, deny reads and writes under `$VYNODEA_HOME`, ask before `git push` and `rm -rf` (cleaning build output such as `dist` or `node_modules` is allowed), and ask before starting an agent CLI in its own no-approval mode (`claude --dangerously-skip-permissions`, `claude --permission-mode bypassPermissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `codex -s danger-full-access`, `agy --dangerously-skip-permissions`).
 
-Without a sandbox, path rules can only be checked against the command text. A command run by a plain reader such as `cat`, `grep` or `ls` only meets read rules; anything else meets write rules too. The data folder is always off limits. This catches `cat ~/.vynodea/approval.json` but not a determined workaround.
+On the machine without a sandbox, path rules can only be checked against the command text. A command run by a plain reader such as `cat`, `grep` or `ls` only meets read rules; anything else meets write rules too. The data folder is always off limits. This catches `cat ~/.vynodea/approval.json` but not a determined workaround.
 
 ## Checkpoints
 
@@ -78,7 +91,7 @@ Restoring saves the current state as a new checkpoint first. Agents need approva
 
 ## Bypass
 
-Bypass is Vynodea's version of `--dangerously-skip-permissions`: no OS sandbox and no approval prompts.
+Bypass is Vynodea's version of `--dangerously-skip-permissions`: `full-access` with no approval prompts.
 
 ```bash
 vynodea ws mode app bypass --for 2h
@@ -90,7 +103,7 @@ Only you can turn it on, from the CLI or the dashboard, with the approval passwo
 
 What still applies: your own deny rules (allow rules don't matter), the built-in deny rules unless you run `vynodea permissions keep-defaults off`, the audit log, checkpoints, and the folder limits of the file tools. Agents can't change any access setting while bypass is on, and get a `BYPASS_USER_ONLY` error naming the command that can. When `--for` runs out, the workspace goes back to its previous mode.
 
-Bypass shows as a red banner on the dashboard, a line in `vynodea`, `bypass: true` in workspace status, and in `runtime_status`, which lists every workspace in bypass and any runtime-wide bypass with their end times. Turning it on, off or letting it expire is logged, and every audit entry made during bypass carries `bypass: true`. Audit entries for on-device workspaces also record the mode in effect.
+Bypass shows as a red banner on the dashboard, a line in `vynodea`, `bypass: true` in workspace status, and in `runtime_status`, which lists every workspace in bypass and any runtime-wide bypass with their end times. Turning it on, off or letting it expire is logged, and every audit entry made during bypass carries `bypass: true`. Audit entries also record the mode in effect.
 
 `vynodea permissions lock-bypass` blocks every way of turning bypass on until `vynodea permissions unlock-bypass`; both need the password. Bypass and `full-access` are refused when Vynodea runs as root or under sudo, unless it is inside a container.
 
@@ -98,8 +111,4 @@ Bypass shows as a red banner on the dashboard, a line in `vynodea`, `bypass: tru
 
 Modes, rules, allowed folders, the bypass lock and the approval settings are signed with a key in the data folder. If they change outside Vynodea, the runtime ignores them: every workspace becomes read-only with bypass locked, approvals fall back to the strict preset, and the dashboard and `vynodea` show a warning. After checking, run `vynodea onboard` (for approval settings) and `vynodea permissions reseal`. A hand edit to `permissions.json` only resets the rules to the defaults until you reseal.
 
-Sandboxed commands can't see the data folder at all. In `full-access` and bypass they run as your user and could read the key, so the signature catches mistakes and simple attempts, not a determined agent with an unsandboxed shell.
-
-## Docker
-
-`vynodea ws open --docker` runs commands in a container with the folder mounted at `/workspace/repo`. On macOS with Colima or Docker Desktop, the folder must be under your home folder.
+Sandboxed commands can't see the data folder at all, and containers only see the folder. On the machine in `full-access` and bypass, commands run as your user and could read the key, so the signature catches mistakes and simple attempts, not a determined agent with an unsandboxed shell.

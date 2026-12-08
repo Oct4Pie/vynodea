@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Docker workspaces take the same modes as workspaces on the machine. `read-only` mounts the folder read-only, `full-access` and bypass get the network and a writable root filesystem, and a mode or network change replaces the container and keeps the files. `vynodea ws create|open` take `--docker`, `--machine` and `--mode`, the dashboard Access card can switch the environment, and `workspace_inspect access` reports `environment`. See [docs/modes.md](docs/modes.md).
+- The network policy is `offline` or `open`. `deps` and `dev` are gone (stored values read as `open`), commands are no longer blocked by their text, and `VYNODEA_STRICT_CONTAINERS` is replaced by the mode.
 - Commands are decided by permission rules only, kept in `$VYNODEA_HOME/permissions.json`. The risk classifier, the command risk threshold and the `ask-risky` approval mode are gone. Rules match each part of a compound command from its first word, so `cat docker-compose.yml` no longer trips a docker rule.
 - `git_manage commit` and other git writes fail up front in a read-only workspace.
 - Each MCP session gets an agent id (`agt_` plus six characters), returned by `runtime_status` and stored in every audit entry with the client name from `initialize`. Agents active in the same workspace in the last 10 minutes show up as `otherAgents`: in full on attach, open and create, as a short summary on later calls, and through `workspace_inspect agents`. The dashboard workspace page, `vynodea ws show` and `vynodea` list them.
