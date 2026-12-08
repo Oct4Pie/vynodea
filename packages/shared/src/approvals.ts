@@ -49,7 +49,7 @@ export const approvalCategoryLabels: Record<ApprovalCategory, { label: string; d
   file_access: { label: "File reads and edits", description: "Reads and edits an ask rule matches. Other file access goes ahead." },
   file_delete: { label: "Deleting folders", description: "Deleting a folder and everything in it." },
   git_discard: { label: "Discarding git changes", description: "git restore, stash pop and stash drop, which can lose uncommitted work." },
-  host_access: { label: "Folders and modes", description: "An agent opening a folder on this machine, or changing a workspace's mode or folders." },
+  host_access: { label: "Folders and modes", description: "An agent opening a folder outside the ones you allowed, or changing a workspace's mode or folders." },
   network: { label: "Turning the network on", description: "An agent turning on the network for a workspace." },
   workspace_delete: { label: "Deleting workspaces", description: "Deleting or archiving a workspace." },
   snapshot_restore: { label: "Restoring snapshots", description: "Replacing files with an earlier snapshot or checkpoint." },

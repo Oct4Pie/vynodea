@@ -6,36 +6,41 @@ The point is to let a coding agent work on a real repo without giving it your sh
 
 ## Quick start
 
-You need Node 22+, pnpm 9 and Docker.
+You need Node 22 or newer. Docker is optional; only container workspaces use it.
 
 ```bash
-pnpm install
-pnpm build
-node apps/cli/dist/index.js start --open-dashboard
+npm install -g @vynodea/cli
+vynodea onboard
 ```
 
-The CLI is also on npm as `@vynodea/cli` (`npm install -g @vynodea/cli`, then `vynodea start --open-dashboard`). The examples below use `vynodea`.
+Onboarding takes a minute. It asks whether to protect approvals with a password (off by default) and which preset to use. A few actions then wait for your OK: commands an ask rule matches (by default `git push`, `rm -rf` and an agent starting in its own no-approval mode), deleting folders, discarding git changes, an agent opening a folder outside the ones you allowed or changing a workspace's mode, turning the network on, deleting workspaces, restoring snapshots and changing secrets. Everything else runs without asking. Approvals show up in the dashboard and in `vynodea approvals`.
 
-The first run asks for an Ask, Allow or Block rule for each gated category: commands an ask rule stops, recursive deletes, discarding git changes, running a workspace on the host, loosening network policy, deleting workspaces, restoring snapshots and changing secrets. You can also do this with `vynodea onboard`. Approvals show up in the dashboard, and `vynodea approvals` lists them in the terminal and lets you approve or deny each one.
+Then add Vynodea to your agent. It starts Vynodea itself:
 
-Onboarding also asks whether to use an approval password, off by default. It protects approving from the CLI, bypass and its lock, resealing rules, and changing approval settings. Without one, anything running as you outside the sandbox (in `full-access` or bypass) could answer approvals with the CLI, so it is worth turning on if you use those modes; sandboxed commands can't see the data folder. Add, change or remove it later with `vynodea onboard` or in the dashboard settings.
+```bash
+claude mcp add vynodea -- vynodea mcp --stdio
+codex mcp add vynodea -- vynodea mcp --stdio
+agy mcp add vynodea vynodea mcp --stdio
+```
 
-The runtime listens on `127.0.0.1:3939` and the dashboard on `127.0.0.1:3941`. `vynodea doctor` checks that Node, Docker and the rest of the local setup are ready.
+Ask the agent to open your project folder, or run `vynodea ws open` in it. New folders start in `workspace-write`: commands can write only inside the folder and read only the folder and toolchain paths, in an OS sandbox. `vynodea start --open-dashboard` starts the dashboard, where you answer approvals and see what agents did.
 
-Run `vynodea` with no arguments to see what is running and what needs attention. `vynodea ws`, `vynodea tasks` and `vynodea audit` list workspaces, the tasks agents are tracking and recent tool calls.
+Without a password, anything running as you outside the sandbox (in `full-access` or bypass) could answer approvals with the CLI, so a password is worth turning on if you use those modes. Sandboxed commands can't see the data folder. Add, change or remove it later with `vynodea onboard` or in the dashboard settings.
+
+`vynodea doctor` checks this machine and prints the setup command for each client. `vynodea` with no arguments shows what is running and what needs attention.
 
 ## Connect a client
 
-For clients that launch a local process:
+Clients that launch a local process run `vynodea mcp --stdio`. For other clients:
 
 ```json
 {
-  "command": "node",
-  "args": ["/path/to/vynodea/apps/cli/dist/index.js", "mcp", "--stdio"]
+  "command": "vynodea",
+  "args": ["mcp", "--stdio"]
 }
 ```
 
-For clients that speak HTTP, use `http://127.0.0.1:3939/mcp`. The dashboard has a setup card for each client with the exact config to paste. Remote clients like ChatGPT need a public HTTPS URL; see [docs/clients.md](docs/clients.md).
+While `vynodea start` runs, clients that speak HTTP can use `http://127.0.0.1:3939/mcp`. The dashboard has a setup card for each client. ChatGPT and claude.ai on the web need a public HTTPS URL; see below and [docs/clients.md](docs/clients.md).
 
 ## Public access
 
@@ -47,6 +52,16 @@ vynodea remote connect
 ```
 
 It is optional. You can expose the runtime through your own Cloudflare tunnel, put it on a VPS behind Caddy, or deploy the control plane yourself. See [docs/self-hosting.md](docs/self-hosting.md).
+
+## Build from source
+
+```bash
+pnpm install
+pnpm build
+node apps/cli/dist/index.js onboard
+```
+
+Use `node /path/to/vynodea/apps/cli/dist/index.js` wherever this README says `vynodea`.
 
 ## What agents get
 
