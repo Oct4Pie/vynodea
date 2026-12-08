@@ -69,6 +69,9 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
     name: "vynodea",
     version: JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../package.json"), "utf8")).version
   });
+  // The SDK reports schema failures as bare text with no next step. Skip its check so
+  // registerTool can validate and answer with the usual error envelope.
+  Reflect.set(server, "validateToolInput", async (_tool: unknown, args: unknown) => args);
   serverContexts.set(server, {
     authContext: auth,
     logger,
@@ -124,11 +127,19 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
       outputSchema,
       annotations: annotationsForTool(name)
     },
-    async (args): Promise<ToolResult> => runAsAgent({ clientId: authContext.clientId, sessionId: session?.id }, async () => {
+    async (input: unknown): Promise<ToolResult> => runAsAgent({ clientId: authContext.clientId, sessionId: session?.id }, async () => {
+      const workspaceId = controller ? mcpSessionWorkspaceId(session, explicitWorkspaceId(input)) : undefined;
+      const parsed = toolInputSchema.safeParse(input ?? {});
+      if (!parsed.success) {
+        const envelope = invalidArgumentsEnvelope(parsed.error, publicName);
+        await audit.record({ tool: publicName, args: input, workspaceId, risk: "safe", result: "error", error: String(envelope.message) });
+        logger?.warn("MCP tool rejected arguments", { tool: name, fields: envelope.fields });
+        return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(envelope, null, 2) }], structuredContent: envelope };
+      }
+      const args = parsed.data;
       const computedRisk = risk(args);
       logger?.info("MCP tool call", { tool: name, risk: computedRisk });
       logger?.verbose("MCP tool args", { tool: name, args });
-      const workspaceId = controller ? mcpSessionWorkspaceId(session, explicitWorkspaceId(args)) : undefined;
       try {
         const result = await handler(args);
         const normalized = "toolResult" in result ? result : { toolResult: result, auditResult: "success" as const };
@@ -170,6 +181,20 @@ interface ErrorClassification {
   missingArgument?: string;
 }
 
+function invalidArgumentsEnvelope(error: z.ZodError, publicName: string): JsonObject {
+  const fields = [...new Set(error.issues.map((issue) => issue.path.join(".")).filter(Boolean))];
+  return {
+    toolStatus: "error",
+    code: "INVALID_ARGUMENTS",
+    blockedBy: "invalid_arguments",
+    retryable: false,
+    tool: publicName,
+    message: error.issues.map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message)).join("; "),
+    fields,
+    nextAction: `call ${publicName} again with ${fields.length ? fields.join(", ") : "the arguments"} fixed to match its input schema`
+  };
+}
+
 function toolErrorEnvelope(error: unknown, tool: string, args: unknown = {}): JsonObject {
   const message = error instanceof Error ? error.message : String(error);
   const { code, blockedBy, retryable, nextAction, missingScope, missingArgument } = classifyToolError(error, message, tool, args);
@@ -186,6 +211,75 @@ function toolErrorEnvelope(error: unknown, tool: string, args: unknown = {}): Js
   if (missingArgument) envelope.missingArgument = missingArgument;
   return envelope;
 }
+
+const policyHints: Array<{ pattern: RegExp; code: string; blockedBy: string; nextAction: string }> = [
+  {
+    pattern: /^cwd must be relative/,
+    code: "INVALID_CWD",
+    blockedBy: "invalid_arguments",
+    nextAction: 'call {call} again with cwd relative to the workspace root, e.g. "." or "src"'
+  },
+  {
+    pattern: /^(Absolute paths are not allowed|Path traversal outside|Resolved path leaves the workspace|cwd must stay inside)/,
+    code: "PATH_OUTSIDE_WORKSPACE",
+    blockedBy: "invalid_arguments",
+    nextAction: 'call {call} again with a workspace-relative path, e.g. "src/index.ts"'
+  },
+  {
+    pattern: /^Access to \S+ is denied/,
+    code: "PATH_DENIED",
+    blockedBy: "vynodea_policy",
+    nextAction: "this path is off limits; use git_inspect for history and secrets_manage for secrets"
+  },
+  {
+    pattern: /^Network policy is/,
+    code: "NETWORK_POLICY_BLOCKED",
+    blockedBy: "vynodea_policy",
+    nextAction: "check network_manage action=status; ask the user before changing it with network_manage action=set_policy"
+  },
+  {
+    pattern: /^File is too large/,
+    code: "FILE_TOO_LARGE",
+    blockedBy: "invalid_arguments",
+    nextAction: "read a slice with startLine and endLine, or pass a larger maxBytes"
+  },
+  {
+    pattern: /^Binary files cannot be read/,
+    code: "BINARY_FILE",
+    blockedBy: "invalid_arguments",
+    nextAction: "use fs_inspect action=attach for binary files"
+  },
+  {
+    pattern: /^Folders cannot be/,
+    code: "IS_DIRECTORY",
+    blockedBy: "invalid_arguments",
+    nextAction: "use fs_inspect action=tree to list the folder, then pass a file path"
+  },
+  {
+    pattern: /^browser (tools are limited|URLs must)/,
+    code: "BROWSER_URL_NOT_ALLOWED",
+    blockedBy: "vynodea_policy",
+    nextAction: "open the app with preview_manage action=open, then pass its previewId or port to browser_manage action=open"
+  },
+  {
+    pattern: /^Approval \S+ is pending/,
+    code: "APPROVAL_PENDING",
+    blockedBy: "vynodea_policy",
+    nextAction: "ask the user to approve it in the Vynodea dashboard, then retry the same call"
+  },
+  {
+    pattern: /^Approval \S+ (is \w+|was granted for a different request)/,
+    code: "APPROVAL_UNUSABLE",
+    blockedBy: "vynodea_policy",
+    nextAction: "retry {call} without approvalId to request a new approval; approvals only cover identical arguments"
+  },
+  {
+    pattern: /are blocked by the approval policy/,
+    code: "APPROVAL_POLICY_BLOCKED",
+    blockedBy: "vynodea_policy",
+    nextAction: "this runtime never allows this action; ask the user to do it or to change the approval policy"
+  }
+];
 
 function classifyToolError(error: unknown, message: string, tool: string, args: unknown): ErrorClassification {
   const publicTool = publicToolName(tool);
@@ -281,12 +375,21 @@ function classifyToolError(error: unknown, message: string, tool: string, args: 
       nextAction: `retry ${call} with a larger timeoutMs, or check service_manage action=logs if a server is slow to respond`
     };
   }
-  if (message.includes("Approval ") || message.includes("Network policy") || message.includes("Path traversal") || message.includes("Unsafe") || error instanceof PolicyDeniedError) {
+  const policyHint = policyHints.find((hint) => hint.pattern.test(message));
+  if (policyHint) {
+    return {
+      code: policyHint.code,
+      blockedBy: policyHint.blockedBy,
+      retryable: policyHint.code === "APPROVAL_PENDING",
+      nextAction: policyHint.nextAction.replace("{call}", call)
+    };
+  }
+  if (error instanceof PolicyDeniedError) {
     return {
       code: "POLICY_DENIED",
       blockedBy: "vynodea_policy",
       retryable: false,
-      nextAction: "check policy limits or request admin policy exception"
+      nextAction: "read the message and change the arguments; if the policy itself is in the way, ask the user"
     };
   }
   if (error instanceof NotFoundError || message.includes("ENOENT") || message.includes("no such file") || message.includes("not found")) {

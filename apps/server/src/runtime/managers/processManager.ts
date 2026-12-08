@@ -44,9 +44,7 @@ export class ProcessManager {
     assertExecAllowedByNetworkPolicy(workspace.networkPolicy, cmd);
     const risk = classifyCommandRisk(cmd);
     await this.controller.approval.gate({ approvalId: input.approvalId, action: "exec.run", risk, workspaceId: workspace.id, request: { cmd, cwd: input.cwd ?? "." } });
-    if (input.cwd && input.cwd !== ".") {
-      await resolveWorkspacePath(workspace.repoPath, input.cwd, { mustExist: true });
-    }
+    await assertWorkspaceCwd(workspace.repoPath, input.cwd ?? ".");
     await ensureRuntimeGitExcludes(workspace.repoPath);
     await ensurePackageManagerShims(workspace.repoPath);
     const status = await this.controller.provider.getWorkspaceStatus(workspace);
@@ -68,9 +66,7 @@ export class ProcessManager {
     const risk = classifyCommandRisk(cmd);
     await this.controller.approval.gate({ approvalId: input.approvalId, action: "exec.start", risk, workspaceId: workspace.id, request: { cmd, cwd: input.cwd ?? "." } });
     const cwd = input.cwd ?? ".";
-    if (cwd !== ".") {
-      await resolveWorkspacePath(workspace.repoPath, cwd, { mustExist: true });
-    }
+    await assertWorkspaceCwd(workspace.repoPath, cwd);
     await ensureRuntimeGitExcludes(workspace.repoPath);
     await ensurePackageManagerShims(workspace.repoPath);
     const status = await this.controller.provider.getWorkspaceStatus(workspace);
@@ -277,6 +273,14 @@ export class ProcessManager {
     }
     if (changed) await this.controller.store.write(state);
   }
+}
+
+async function assertWorkspaceCwd(repoPath: string, cwd: string): Promise<void> {
+  if (cwd === ".") return;
+  if (path.isAbsolute(cwd)) {
+    throw new PolicyDeniedError(`cwd must be relative to the workspace root, got ${cwd}.`);
+  }
+  await resolveWorkspacePath(repoPath, cwd, { mustExist: true });
 }
 
 function detectPortFromText(text: string): number | null {

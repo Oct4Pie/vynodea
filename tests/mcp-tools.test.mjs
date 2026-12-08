@@ -407,6 +407,37 @@ test("exec_inspect has no cross-workspace listing", async () => {
   });
 });
 
+test("path and policy errors name what to fix", async () => {
+  await withClient(async ({ call }) => {
+    await createWorkspace(call);
+    const cwd = (await call("exec_manage", { action: "run", cmd: "ls", cwd: "/workspace/repo" })).structuredContent;
+    assert.equal(cwd.code, "INVALID_CWD");
+    assert.match(cwd.nextAction, /relative to the workspace root/);
+
+    const read = (await call("fs_inspect", { action: "read", path: "/etc/passwd" })).structuredContent;
+    assert.equal(read.code, "PATH_OUTSIDE_WORKSPACE");
+    assert.match(read.nextAction, /workspace-relative path/);
+
+    const offline = await call("network_manage", { action: "set_policy", policy: "offline" });
+    assert.ok(!offline.isError, offline.content[0].text);
+    const blocked = (await call("exec_manage", { action: "run", cmd: "curl example.com" })).structuredContent;
+    assert.equal(blocked.code, "NETWORK_POLICY_BLOCKED");
+    assert.match(blocked.nextAction, /network_manage/);
+  });
+});
+
+test("schema errors come back as the error envelope", async () => {
+  await withClient(async ({ call }) => {
+    const result = await call("exec_manage", { action: "run", cmd: 42, timeoutMs: 5 });
+    assert.equal(result.isError, true);
+    const envelope = result.structuredContent;
+    assert.equal(envelope.code, "INVALID_ARGUMENTS");
+    assert.equal(envelope.tool, "exec_manage");
+    assert.deepEqual(envelope.fields.sort(), ["cmd", "timeoutMs"]);
+    assert.match(envelope.nextAction, /exec_manage/);
+  });
+});
+
 test("audit entries use public tool names", async () => {
   await withClient(async ({ call, dataDir }) => {
     await createWorkspace(call);

@@ -54,7 +54,7 @@ export function registerProcessTools(
     {
       action: z.enum(["run", "start", "stop", "cleanup"]).describe("Command/process operation to perform."),
       cmd: z.string().optional().describe("Shell command to run inside the workspace service container."),
-      cwd: z.string().default(".").describe("Workspace-relative working directory."),
+      cwd: z.string().default(".").describe("Working directory relative to the workspace root, e.g. \".\" or \"packages/app\"."),
       timeoutMs: z.number().int().min(1000).max(300_000).optional(),
       workspaceId: readShape.workspaceId,
       processId: readShape.processId,
