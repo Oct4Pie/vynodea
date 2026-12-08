@@ -2,7 +2,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export type Actor =
-  | { kind: "agent"; clientId?: string; sessionId?: string; matchedRule?: string; bypass?: boolean }
+  | { kind: "agent"; clientId?: string; sessionId?: string; agentId?: string; matchedRule?: string; bypass?: boolean; warnings?: string[] }
   | { kind: "operator"; matchedRule?: string; bypass?: boolean };
 
 const storage = new AsyncLocalStorage<Actor>();
@@ -16,7 +16,7 @@ export function runAsOperator<T>(fn: () => T): T {
   return storage.run({ kind: "operator" }, fn);
 }
 
-export function runAsAgent<T>(actor: { clientId?: string; sessionId?: string }, fn: () => T): T {
+export function runAsAgent<T>(actor: { clientId?: string; sessionId?: string; agentId?: string }, fn: () => T): T {
   return storage.run({ kind: "agent", ...actor }, fn);
 }
 
@@ -30,4 +30,10 @@ export function noteMatchedRule(rule: string): void {
 export function noteBypass(): void {
   const actor = storage.getStore();
   if (actor) actor.bypass = true;
+}
+
+// Warnings for the agent that made the call, added to the tool response.
+export function noteWarning(warning: string): void {
+  const actor = storage.getStore();
+  if (actor?.kind === "agent") (actor.warnings ??= []).push(warning);
 }

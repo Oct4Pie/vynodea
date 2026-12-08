@@ -119,7 +119,7 @@ export class ApprovalManager {
   private async create(input: ApprovalGate & { risk: Exclude<RiskLevel, "safe">; requestHash: string; clientId?: string; sessionId?: string }, expiryMinutes: number): Promise<Approval> {
     const now = new Date();
     const state = await this.controller.store.read();
-    const existing = state.approvals.find((item) => item.requestHash === input.requestHash && withExpiry(item, now.getTime()).status === "pending");
+    const existing = state.approvals.find((item) => item.requestHash === input.requestHash && item.sessionId === input.sessionId && withExpiry(item, now.getTime()).status === "pending");
     if (existing) return existing;
     const approval: Approval = {
       id: id("appr"),
@@ -151,9 +151,7 @@ export class ApprovalManager {
     if (approval.action !== action || approval.workspaceId !== workspaceId || approval.requestHash !== requestHash) {
       throw new PolicyDeniedError(`Approval ${approvalId} was granted for a different request.`);
     }
-    approval.status = "used";
-    approval.usedAt = new Date().toISOString();
-    await this.controller.store.write(state);
+    if (!(await this.controller.store.useApproval(approvalId))) throw new PolicyDeniedError(`Approval ${approvalId} is used.`);
   }
 }
 

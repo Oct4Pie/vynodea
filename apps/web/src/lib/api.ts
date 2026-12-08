@@ -31,6 +31,7 @@ export type RuntimeOrphanResources = InferResponseType<DashboardRoutes["runtime-
 export type RuntimeOrphanResource = RuntimeOrphanResources["resources"][number];
 export type PreviewRecord = InferResponseType<DashboardRoutes["previews"]["$get"], 200>[number];
 export type WorkspaceTask = InferResponseType<WorkspaceRoutes["tasks"]["$get"], 200>[number];
+export type WorkspaceAgent = InferResponseType<WorkspaceRoutes["agents"]["$get"], 200>[number];
 export type WorkspaceFilesResponse = InferResponseType<WorkspaceRoutes["files"]["$get"], 200>;
 export type WorkspaceFileEntry = Extract<WorkspaceFilesResponse, { type: "directory" }>["entries"][number];
 export type ExecResult = InferResponseType<WorkspaceRoutes["dependencies"]["install"]["$post"], 200>;

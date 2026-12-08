@@ -13,6 +13,17 @@ export const DEFAULT_IGNORED_NAMES = new Set([".git", "node_modules", ".npm-cach
 
 export { id, formatBytes };
 
+// Runs fn after earlier calls with the same key have finished. Orders callers in this process only.
+export async function serialized<T>(locks: Map<string, Promise<unknown>>, key: string, fn: () => Promise<T>): Promise<T> {
+  const run = (locks.get(key) ?? Promise.resolve()).catch(() => undefined).then(fn);
+  locks.set(key, run);
+  try {
+    return await run;
+  } finally {
+    if (locks.get(key) === run) locks.delete(key);
+  }
+}
+
 export function slugify(value: string): string {
   return value
     .trim()

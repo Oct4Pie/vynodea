@@ -4,6 +4,7 @@ import type { RuntimeController } from "../runtime/runtimeController.js";
 
 export interface McpSessionState {
   id?: string;
+  agentId?: string;
   attachedWorkspaceId?: string;
 }
 
@@ -44,6 +45,7 @@ const objectWorkspaceInputMethods = new Set([
   "gitStashPop",
   "gitStashShow",
   "insertAround",
+  "listAgents",
   "listCheckpoints",
   "listPreviews",
   "listProcesses",
@@ -78,6 +80,7 @@ const objectWorkspaceInputMethods = new Set([
   "stopProcess",
   "stopService",
   "storageStatus",
+  "taskClaim",
   "taskComplete",
   "taskCreate",
   "taskDelete",
@@ -127,6 +130,13 @@ export function createSessionRuntimeController(controller: RuntimeController, se
           const workspace = await findWorkspace(controller, workspaceIdOrName);
           session.attachedWorkspaceId = workspace.id;
           return { ...workspace, attached: true };
+        };
+      }
+      if (prop === "detachWorkspace") {
+        return async () => {
+          session.attachedWorkspaceId = undefined;
+          if (session.agentId) await controller.agents.leave(session.agentId);
+          return detachedWorkspaceStatus();
         };
       }
       if (prop === "createWorkspace") {

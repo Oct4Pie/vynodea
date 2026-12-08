@@ -292,6 +292,9 @@ export interface ManagedProcess {
   startNote?: string;
   lifecycleNote?: string;
   runtimeOwned?: boolean;
+  agentId?: string;
+  // pid and controller instance of the runtime that holds the child process.
+  owner?: string;
   stopToolCall?: { tool: "exec_manage"; arguments: { action: "stop"; processId: string } };
   logsToolCall?: { tool: "exec_inspect"; arguments: { action: "logs"; processId: string } };
 }
@@ -431,6 +434,7 @@ export interface SecretMetadata {
 export interface AuditLogEntry {
   timestamp: string;
   clientId: string;
+  agentId?: string;
   projectId?: string;
   workspaceId?: string;
   tool: string;
@@ -442,4 +446,17 @@ export interface AuditLogEntry {
   rule?: string;
   bypass?: boolean;
   mode?: PermissionMode | "bypass";
+}
+
+export interface AgentPresence {
+  id: string;
+  client: string;
+  clientVersion?: string;
+  clientId?: string;
+  workspaceId?: string;
+  since: string;
+  lastActive: string;
+  task: { id: string; title: string } | null;
+  recentFiles: string[];
+  processes: Array<{ id: string; command: string }>;
 }

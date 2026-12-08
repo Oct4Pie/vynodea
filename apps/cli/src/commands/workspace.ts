@@ -36,13 +36,14 @@ Examples:
     .action(async (selector: string, options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
       const workspace = await controller.status(await resolveWorkspaceId(controller, selector));
-      const [services, tasks, approvals] = await Promise.all([
+      const [services, tasks, approvals, agents] = await Promise.all([
         controller.listServices({ workspaceId: workspace.id }).catch(() => []),
         controller.taskList({ workspaceId: workspace.id }),
-        controller.listApprovals()
+        controller.listApprovals(),
+        controller.listAgents({ workspaceId: workspace.id })
       ]);
       if (options.json) {
-        printJson({ workspace, services, tasks });
+        printJson({ workspace, services, tasks, agents });
         return;
       }
       const pending = approvals.filter((item) => item.workspaceId === workspace.id && item.status === "pending").length;
@@ -63,6 +64,10 @@ Examples:
       ]);
       print("");
       printServiceTable(services);
+      if (agents.length) {
+        print("");
+        printTable(agents.map((agent) => [agent.id, `${agent.client}, active ${ago(agent.lastActive)}${agent.task ? `, on ${agent.task.title}` : ""}`]));
+      }
     });
 
   ws.command("create <name>")

@@ -4,6 +4,11 @@
 
 - Commands are decided by permission rules only, kept in `$VYNODEA_HOME/permissions.json`. The risk classifier, the command risk threshold and the `ask-risky` approval mode are gone. Rules match each part of a compound command from its first word, so `cat docker-compose.yml` no longer trips a docker rule.
 - `git_manage commit` and other git writes fail up front in a read-only workspace.
+- Each MCP session gets an agent id (`agt_` plus six characters), returned by `runtime_status` and stored in every audit entry with the client name from `initialize`. Agents active in the same workspace in the last 10 minutes show up as `otherAgents`: in full on attach, open and create, as a short summary on later calls, and through `workspace_inspect agents`. The dashboard workspace page, `vynodea ws show` and `vynodea` list them.
+- Writing a file another agent changed since you last read or wrote it still works but returns a warning naming that agent.
+- Tasks record `createdBy`, `updatedBy` and `owner`. `task_manage claim` marks a task in progress and makes you its owner. `workspace_manage detach` clears the session's workspace.
+- Concurrent sessions no longer lose each other's state: database writes only touch changed rows, task and checkpoint index updates take turns, edits to one file wait for each other, and an approval can only be spent once. Each agent gets its own browser page per workspace, and a runtime no longer marks processes another live runtime started as `unknown`.
+
 - Approvals are on by default. First run sets an approval password and an Ask, Allow or Block rule per category (`vynodea onboard`). Each approval covers one exact request.
 - Added `vynodea approvals list|approve|deny` and an approvals inbox in the dashboard.
 - `vynodea` with no arguments shows what is running and what to do next. `vynodea approvals` lets you pick requests from a list in a terminal, and ids can be shortened to a unique prefix.

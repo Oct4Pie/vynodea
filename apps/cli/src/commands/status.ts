@@ -21,6 +21,7 @@ export type StatusSummary = {
   remote: { state: "not set up" | "signed in" | "connected"; mcpUrl?: string };
   approvals: { pending: number };
   workspaces: { total: number; running: number };
+  agents: number;
   folders: Array<{ name: string; path: string; mode: string }>;
   bypass: Array<{ name: string; until?: string }>;
   problems: string[];
@@ -68,12 +69,13 @@ function activeBypass(workspace: { bypassGrant?: { until?: string } }): boolean 
 export async function collectStatus(version: string): Promise<StatusSummary> {
   const config = loadConfig();
   const controller = createCliRuntimeController();
-  const [running, profile, approvals, workspaces, integrity] = await Promise.all([
+  const [running, profile, approvals, workspaces, integrity, agents] = await Promise.all([
     readRunningState(),
     loadCloudProfileIfPresent(),
     controller.listApprovals(),
     controller.listWorkspaces(),
-    controller.policyIntegrity()
+    controller.policyIntegrity(),
+    controller.listAgents()
   ]);
   const remoteState = running?.remoteUrl ? "connected" : profile ? "signed in" : "not set up";
   return {
@@ -85,6 +87,7 @@ export async function collectStatus(version: string): Promise<StatusSummary> {
     remote: { state: remoteState, mcpUrl: running?.remoteUrl ?? profile?.mcpUrl },
     approvals: { pending: approvals.filter((approval) => approval.status === "pending").length },
     workspaces: { total: workspaces.length, running: workspaces.filter((workspace) => workspace.status === "running").length },
+    agents: agents.length,
     folders: workspaces
       .filter((workspace) => workspace.folderPath)
       .map((workspace) => ({ name: workspace.name, path: workspace.folderPath ?? "", mode: activeBypass(workspace) ? "bypass" : workspace.permissionMode ?? "workspace-write" })),
@@ -111,6 +114,7 @@ function printSummary(status: StatusSummary): void {
   row("Remote", remote, status.remote.state === "connected" ? brightGreen : gray);
   row("Approvals", `${status.approvals.pending} pending`, status.approvals.pending ? brightYellow : gray);
   row("Workspaces", `${status.workspaces.total} (${status.workspaces.running} running)`, brightWhite);
+  row("Agents", `${status.agents} active`, status.agents ? brightWhite : gray);
   for (const item of status.bypass) {
     row("Bypass", `${item.name}: no sandbox, no approvals${item.until ? ` until ${new Date(item.until).toLocaleString()}` : ""}`, brightRed);
   }
