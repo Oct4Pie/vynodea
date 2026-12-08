@@ -6,7 +6,7 @@ import test from "node:test";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
 import { runAsAgent, runAsOperator } from "../apps/server/dist/runtime/actorContext.js";
 import { completeOnboarding } from "../apps/server/dist/policy/approvalSettings.js";
-import { notify, setNotifyRunner } from "../apps/server/dist/runtime/notify.js";
+import { notify, setNotifySender } from "../apps/server/dist/runtime/notify.js";
 import { approvalPolicyPresets } from "../packages/shared/dist/index.js";
 
 const PASSWORD = "approval-password";
@@ -27,7 +27,7 @@ class FakeProvider {
   }
 }
 
-async function setup() {
+async function setup({ password = true } = {}) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-notify-"));
   const config = {
     dataDir,
@@ -42,18 +42,18 @@ async function setup() {
     snapshotRetentionCount: 5,
     approvalSecretPath: path.join(dataDir, "approval.json")
   };
-  completeOnboarding(config, { password: PASSWORD, policy: approvalPolicyPresets.recommended });
+  completeOnboarding(config, { password: password ? PASSWORD : undefined, policy: approvalPolicyPresets.recommended });
   const controller = new RuntimeController(config, new FakeProvider());
   const workspace = await runAsOperator(() => controller.createWorkspace({ name: "demo" }));
   const calls = [];
-  setNotifyRunner((command, args) => calls.push({ command, args }));
+  setNotifySender((message, onChoice) => calls.push({ message, onChoice }));
   const agent = { clientId: "mcp", sessionId: "s1", agentId: "agt_abc123" };
   await controller.agents.touch({ id: agent.agentId, clientName: "claude-code", startedAt: new Date().toISOString() });
   const ask = (cmd, approvalId) => runAsAgent(agent, () => controller.approval.gate({
     action: "exec.run", risk: "high", force: true, rule: "ask exec(git push*)", workspaceId: workspace.id, request: { cmd }, approvalId
   }));
   const cleanup = async () => {
-    setNotifyRunner();
+    setNotifySender();
     await fs.rm(dataDir, { recursive: true, force: true });
   };
   return { config, controller, calls, ask, cleanup };
@@ -69,8 +69,13 @@ function withEnv(value, fn) {
   });
 }
 
-function bodyOf(call) {
-  return call.args.at(-1);
+async function waitFor(check) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail("timed out");
 }
 
 test("a new pending approval sends one notification and a retry does not", () => withEnv(undefined, async () => {
@@ -78,12 +83,11 @@ test("a new pending approval sends one notification and a retry does not", () =>
   try {
     await assert.rejects(ask("git push origin main"), /Approval required/);
     assert.equal(calls.length, 1);
-    const expectedCommand = process.platform === "darwin" ? "osascript" : process.platform === "linux" ? "notify-send" : undefined;
-    if (expectedCommand) {
-      assert.equal(calls[0].command, expectedCommand);
-      assert.equal(calls[0].args.at(-2), "Vynodea: approval needed");
-      assert.equal(bodyOf(calls[0]), "claude-code in workspace demo\nRun: git push origin main");
-    }
+    assert.equal(calls[0].message.title, "Vynodea: approval needed");
+    assert.equal(calls[0].message.body, "claude-code in workspace demo\nRun: git push origin main");
+    assert.match(calls[0].message.url, /^http:\/\/127\.0\.0\.1:\d+\/#approvals$/);
+    // A password is set, so a click can't approve: no buttons.
+    assert.equal(calls[0].message.actions, undefined);
 
     // Same request again before an answer reuses the pending approval.
     await assert.rejects(ask("git push origin main"), /Approval required/);
@@ -93,7 +97,37 @@ test("a new pending approval sends one notification and a retry does not", () =>
     const [approval] = await controller.listApprovals();
     await runAsOperator(() => controller.respondApproval({ approvalId: approval.id, decision: "approved", password: PASSWORD }));
     await ask("git push origin main", approval.id);
-    assert.equal(calls.length, expectedCommand ? 1 : 0);
+    assert.equal(calls.length, 1);
+  } finally {
+    await cleanup();
+  }
+}));
+
+test("without a password the notification's buttons approve or deny", () => withEnv(undefined, async () => {
+  const { controller, calls, ask, cleanup } = await setup({ password: false });
+  try {
+    await assert.rejects(ask("git push origin main"), /Approval required/);
+    await assert.rejects(ask("git push origin dev"), /Approval required/);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[0].message.actions, ["Approve", "Deny"]);
+    assert.ok(calls[0].message.timeoutSeconds > 0);
+    calls[0].onChoice("Approve");
+    calls[1].onChoice("Deny");
+    const status = async () => Object.fromEntries((await controller.listApprovals()).map((item) => [item.request.cmd, item.status]));
+    await waitFor(async () => (await status())["git push origin main"] === "approved" && (await status())["git push origin dev"] === "denied");
+    await ask("git push origin main", (await controller.listApprovals()).find((item) => item.request.cmd === "git push origin main").id);
+  } finally {
+    await cleanup();
+  }
+}));
+
+test("a request too long to show in full gets no buttons", () => withEnv(undefined, async () => {
+  const { calls, ask, cleanup } = await setup({ password: false });
+  try {
+    await assert.rejects(ask(`git push origin main ${"x".repeat(200)}`), /Approval required/);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].message.actions, undefined);
+    assert.ok(calls[0].message.body.endsWith("..."));
   } finally {
     await cleanup();
   }
@@ -118,7 +152,7 @@ test("the setting and VYNODEA_NOTIFICATIONS=off turn notifications off", async (
     const { calls, ask, cleanup } = await setup();
     try {
       await assert.rejects(ask("git push origin main"), /Approval required/);
-      notify({ title: "t", body: "b" }, "darwin");
+      notify({ title: "t", body: "b" });
       assert.equal(calls.length, 0);
     } finally {
       await cleanup();
@@ -136,40 +170,14 @@ test("the setting and VYNODEA_NOTIFICATIONS=off turn notifications off", async (
   });
 });
 
-test("title and body are passed as arguments, not through a shell", () => withEnv(undefined, async () => {
+test("the body reaches the notifier unchanged", () => withEnv(undefined, async () => {
   const calls = [];
-  setNotifyRunner((command, args) => calls.push({ command, args }));
+  setNotifySender((message) => calls.push(message));
   try {
     const body = `Run: echo "hi" 'there' $(touch pwned) \`id\` \\ done`;
-    notify({ title: "Vynodea: approval needed", body }, "darwin");
-    notify({ title: "Vynodea: approval needed", body }, "linux");
-    notify({ title: "Vynodea: approval needed", body }, "win32");
-    assert.equal(calls.length, 2);
-    assert.equal(calls[0].command, "osascript");
-    assert.deepEqual(calls[0].args.slice(-2), ["Vynodea: approval needed", body]);
-    assert.ok(calls[0].args.slice(0, -2).every((arg) => !arg.includes(body)));
-    assert.deepEqual(calls[1], { command: "notify-send", args: ["--", "Vynodea: approval needed", body] });
+    notify({ title: "Vynodea: approval needed", body });
+    assert.deepEqual(calls, [{ title: "Vynodea: approval needed", body }]);
   } finally {
-    setNotifyRunner();
-  }
-
-  // The real runner, pointed at a fake notify-send, gets the body verbatim and runs no shell.
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-notify-bin-"));
-  const previousPath = process.env.PATH;
-  try {
-    const out = path.join(dir, "args.json");
-    const marker = path.join(dir, "pwned");
-    const fake = path.join(dir, "notify-send");
-    await fs.writeFile(fake, `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify(process.argv.slice(2)));\n`, { mode: 0o755 });
-    process.env.PATH = `${dir}${path.delimiter}${previousPath}`;
-    const body = `echo "x" $(touch ${marker}) \`touch ${marker}\` ; touch ${marker}`;
-    notify({ title: "Vynodea: approval needed", body }, "linux");
-    const deadline = Date.now() + 5000;
-    while (Date.now() < deadline && !(await fs.stat(out).catch(() => null))) await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.deepEqual(JSON.parse(await fs.readFile(out, "utf8")), ["--", "Vynodea: approval needed", body]);
-    await assert.rejects(fs.stat(marker));
-  } finally {
-    process.env.PATH = previousPath;
-    await fs.rm(dir, { recursive: true, force: true });
+    setNotifySender();
   }
 }));

@@ -13,7 +13,7 @@ npm install -g @vynodea/cli
 vynodea onboard
 ```
 
-Onboarding takes a minute. It asks whether to protect approvals with a password (off by default) and which preset to use. A few actions then wait for your OK: commands an ask rule matches (by default `git push`, `rm -rf` and an agent starting in its own no-approval mode), deleting folders, discarding git changes, an agent opening a folder outside the ones you allowed or changing a workspace's mode, turning the network on, deleting workspaces, restoring snapshots and changing secrets. Everything else runs without asking. Approvals show up in the dashboard and in `vynodea approvals`, and on macOS and Linux a desktop notification tells you one is waiting (turn it off in the dashboard Settings or with `VYNODEA_NOTIFICATIONS=off`).
+Onboarding takes a minute. It asks whether to protect approvals with a password (off by default) and which preset to use. A few actions then wait for your OK: commands an ask rule matches (by default `git push`, `rm -rf` and an agent starting in its own no-approval mode), deleting folders, discarding git changes, an agent opening a folder outside the ones you allowed or changing a workspace's mode, turning the network on, deleting workspaces, restoring snapshots and changing secrets. Everything else runs without asking. Approvals show up in the dashboard and in `vynodea approvals`, and a desktop notification tells you one is waiting. Clicking it opens the approvals page; without a password it also has Approve and Deny buttons. Turn it off in the dashboard Settings or with `VYNODEA_NOTIFICATIONS=off`.
 
 Then add Vynodea to your agent. It starts Vynodea itself:
 

@@ -5,7 +5,7 @@
 - New folders on this machine limit command reads to the folder, its extra folders, temp and toolchain paths. When the sandbox blocks a command, the output says how to allow another folder. Onboarding no longer asks how long approvals stay valid; change it in Settings.
 - Setup explains more. Onboarding says what each approval covers in plain words, and onboarding, `vynodea start` and `vynodea doctor` print the exact command to add Vynodea to Claude Code, Codex or Antigravity. `doctor` treats Docker and the browser as optional and checks the folder sandbox. `start` no longer prints runtime info logs to the terminal; they stay in the runtime log. The vynodea.dev approval page says in plain words what a client can and can't do.
 - The approval password is optional and off by default. Onboarding asks whether to use one, `vynodea onboard --preset <name>` works without one, and with none set, approving, bypass, its lock, reseal and approval settings ask for no password. Add, change or remove it later with `vynodea onboard` or in the dashboard settings.
-- A new approval shows a desktop notification on macOS (osascript) and Linux (notify-send). Turn it off in the dashboard Settings or with `VYNODEA_NOTIFICATIONS=off`.
+- A new approval shows a desktop notification on macOS, Windows and Linux (through node-notifier). Clicking it opens the approvals page. With no approval password set, it has Approve and Deny buttons, unless the request is too long to show in full. Turn it off in the dashboard Settings or with `VYNODEA_NOTIFICATIONS=off`.
 - Gemini CLI is gone from the dashboard, vynodea.dev and the docs. Antigravity (`agy`) replaces it.
 
 ## 0.2.0 (2026-12-08)
