@@ -13,7 +13,7 @@ Agents can also ask for a folder with `workspace_manage action=open path=/abs/pa
 
 `vynodea allow add ~/code` lets agents open folders under `~/code` without asking. Any other folder needs your approval, and the approval card shows the full path. Approving can add the folder to the list (`vynodea approvals approve <id> --allow-root`, or the checkbox on the card).
 
-Paths are resolved with realpath, so a symlink inside the folder that points outside it is refused. Each workspace can have extra readable and writable folders: `vynodea ws access app --read ~/notes --write ~/scratch`. The Vynodea data folder, the filesystem root and secret folders can't be opened or added.
+Paths are resolved with realpath, so a symlink inside the folder that points outside it is refused. Each workspace can have extra readable and writable folders: `vynodea ws access app --read ~/notes --write ~/scratch`, or Extra folders on the Access card. In Docker only file tools reach them; commands see just the container. The Vynodea data folder, the filesystem root and secret folders can't be opened or added.
 
 Reads of `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, `~/.docker`, `~/.kube`, the keychains and `.env*` files (except `.env.example` and friends) are denied unless a rule allows them.
 
@@ -59,6 +59,8 @@ vynodea permissions add allow "exec(npm test*)"
 vynodea permissions add deny "write(**/migrations/**)" --workspace app
 ```
 
+In the dashboard, add rules under Settings, Permissions (for all workspaces or one), or on the Rules card of a workspace page.
+
 Rules live in `$VYNODEA_HOME/permissions.json`, which you can also edit by hand:
 
 ```json
@@ -72,7 +74,7 @@ Rules live in `$VYNODEA_HOME/permissions.json`, which you can also edit by hand:
 
 The file is signed. After editing it, run `vynodea permissions reseal` (it asks for the approval password if you set one); until then the default rules apply.
 
-`exec(...)` matches commands from their first word, with `*` matching anything. Commands are split with a small shell tokenizer, so every part of `a && b | c` is checked, and so is what runs inside `$(...)`, backticks, subshells and `sh -c`. `cat docker-compose.yml` is a `cat` command, not a `docker` one. `read(...)` and `write(...)` match paths; relative patterns are relative to the folder. deny beats ask, and ask beats allow. A command no rule matches runs. Approval cards and the audit log name the rule that decided.
+`exec(...)` matches commands from their first word, with `*` matching anything. Commands are split with a small shell tokenizer, so every part of `a && b | c` is checked, and so is what runs inside `$(...)`, backticks, subshells and `sh -c`. `cat docker-compose.yml` is a `cat` command, not a `docker` one. `read(...)` and `write(...)` match paths; relative patterns are relative to the folder. deny beats ask, and ask beats allow. Rules for one workspace are checked together with the rules for all workspaces, so an allow for one workspace can't override an ask or deny for all. A command no rule matches runs. Approval cards and the audit log name the rule that decided.
 
 Default rules: deny `sudo` and `git push --force`, deny reads and writes under `$VYNODEA_HOME`, ask before `git push` and `rm -rf` (cleaning build output such as `dist` or `node_modules` is allowed), and ask before starting an agent CLI in its own no-approval mode (`claude --dangerously-skip-permissions`, `claude --permission-mode bypassPermissions`, `codex --dangerously-bypass-approvals-and-sandbox`, `codex -s danger-full-access`, `agy --dangerously-skip-permissions`).
 

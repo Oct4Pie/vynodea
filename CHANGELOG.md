@@ -8,6 +8,7 @@
 - A new approval shows a desktop notification on macOS, Windows and Linux (through node-notifier). Clicking it opens the approvals page in the dashboard, where you see the whole request. Turn it off in the dashboard Settings or with `VYNODEA_NOTIFICATIONS=off`.
 - New Apps page in the dashboard and `vynodea apps` to limit which workspaces each OAuth app can use, or block it. Apps can use every workspace until you change that. See [docs/clients.md](docs/clients.md).
 - Gemini CLI is gone from the dashboard, vynodea.dev and the docs. Antigravity (`agy`) replaces it.
+- The dashboard Access card can add and remove extra readable and writable folders. Workspace pages have a Rules card for rules that apply to that workspace only, and the Settings rule form can add a rule for one workspace.
 
 ## 0.2.0 (2026-12-08)
 
