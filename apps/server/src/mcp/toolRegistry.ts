@@ -463,11 +463,11 @@ function clipOutput(value: string, limits: OutputLimits): { text: string; sizes?
 export async function boundedText(
   controller: RuntimeController,
   value: string,
-  opts: OutputLimits & { prefix: string; extension?: string }
+  opts: OutputLimits & { prefix: string; extension?: string; workspaceId?: string }
 ): Promise<ToolResult> {
   const clipped = clipOutput(value, opts);
   if (!clipped.sizes) return text(value);
-  const saved = await controller.saveToolOutput({ content: value, prefix: opts.prefix, extension: opts.extension ?? "txt" });
+  const saved = await controller.saveToolOutput({ workspaceId: opts.workspaceId, content: value, prefix: opts.prefix, extension: opts.extension ?? "txt" });
   const notice = `[Truncated: kept ${clipped.sizes.keptChars} of ${clipped.sizes.originalChars} characters. Full output saved to ${saved.path}]`;
   return {
     content: [{ type: "text" as const, text: `${clipped.text}\n\n${notice}` }],

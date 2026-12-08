@@ -38,17 +38,17 @@ export function registerGitTools(
       case "status":
         return text(await controller.gitStatus({ workspaceId: args.workspaceId }));
       case "diff":
-        return boundedText(controller, await controller.gitDiff(args.workspaceId ? await controller.status(args.workspaceId) : undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-diff", extension: "diff" });
+        return boundedText(controller, await controller.gitDiff(args.workspaceId ? await controller.status(args.workspaceId) : undefined, { path: args.path }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-diff", extension: "diff" });
       case "branch":
         return json(await controller.gitBranch({ workspaceId: args.workspaceId }));
       case "log":
         return json(await controller.gitLog({ workspaceId: args.workspaceId, maxCount: args.maxCount }));
       case "show":
-        return boundedText(controller, await controller.gitShow({ workspaceId: args.workspaceId, ref: required(args.ref, "ref") }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-show", extension: "diff" });
+        return boundedText(controller, await controller.gitShow({ workspaceId: args.workspaceId, ref: required(args.ref, "ref") }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-show", extension: "diff" });
       case "stash_list":
         return json(await controller.gitStashList({ workspaceId: args.workspaceId }));
       case "stash_show":
-        return boundedText(controller, await controller.gitStashShow({ workspaceId: args.workspaceId, ref: args.ref }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-stash-show", extension: "diff" });
+        return boundedText(controller, await controller.gitStashShow({ workspaceId: args.workspaceId, ref: args.ref }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-stash-show", extension: "diff" });
     }
   };
 

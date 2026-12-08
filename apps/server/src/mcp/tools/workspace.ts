@@ -44,9 +44,9 @@ export function registerWorkspaceTools(
       case "templates":
         return json(await controller.listTemplates());
       case "setup_log":
-        return boundedText(controller, (await controller.workspaceSetupLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-setup-log", extension: "log" });
+        return boundedText(controller, (await controller.workspaceSetupLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "workspace-setup-log", extension: "log" });
       case "maintenance_log":
-        return boundedText(controller, (await controller.workspaceMaintenanceLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-maintenance-log", extension: "log" });
+        return boundedText(controller, (await controller.workspaceMaintenanceLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "workspace-maintenance-log", extension: "log" });
       case "setup_doctor":
         return json(await controller.workspaceSetupDoctor({ workspaceId: args.workspaceId }));
       case "setup_cache_list":

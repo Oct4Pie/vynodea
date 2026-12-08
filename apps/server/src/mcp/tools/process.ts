@@ -34,7 +34,7 @@ export function registerProcessTools(
   const readProcesses = async (args: ReadArgs): Promise<ToolResult> => {
     requireScope("exec:long_running");
     if (args.action === "list") return json(await controller.listProcesses({ workspaceId: args.workspaceId, all: args.all }));
-    return boundedText(controller, await controller.processLogs({ workspaceId: args.workspaceId, processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }), { maxOutputChars: args.maxOutputChars, prefix: "process-logs" });
+    return boundedText(controller, await controller.processLogs({ workspaceId: args.workspaceId, processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "process-logs" });
   };
 
   registerTool(

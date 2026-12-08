@@ -43,10 +43,10 @@ export function registerFsTools(
     switch (args.action) {
       case "tree":
         requireScope("fs:read");
-        return boundedText(controller, (await controller.tree({ workspaceId: args.workspaceId, path: args.path, maxEntries: args.maxEntries, includeIgnored: args.includeIgnored })).join("\n"), { maxOutputChars: args.maxOutputChars, prefix: "fs-tree" });
+        return boundedText(controller, (await controller.tree({ workspaceId: args.workspaceId, path: args.path, maxEntries: args.maxEntries, includeIgnored: args.includeIgnored })).join("\n"), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "fs-tree" });
       case "read":
         requireScope("fs:read");
-        return boundedText(controller, await controller.readFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), maxBytes: args.maxBytes, startLine: args.startLine, endLine: args.endLine }), { maxOutputChars: args.maxOutputChars, prefix: "fs-read" });
+        return boundedText(controller, await controller.readFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), maxBytes: args.maxBytes, startLine: args.startLine, endLine: args.endLine }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "fs-read" });
       case "attach":
         requireScope("fs:read");
         return attachedFileResult(await controller.attachFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), maxBytes: args.maxBytes }));
@@ -55,7 +55,7 @@ export function registerFsTools(
         return json(await controller.statFile({ workspaceId: args.workspaceId, path: required(args.path, "path") }));
       case "search":
         requireScope("fs:search");
-        return boundedText(controller, await controller.search({ workspaceId: args.workspaceId, query: required(args.query, "query"), path: args.path, maxResults: args.maxResults, timeoutMs: args.timeoutMs, includeIgnored: args.includeIgnored, literal: args.literal }), { maxOutputChars: args.maxOutputChars, prefix: "fs-search", extension: "json" });
+        return boundedText(controller, await controller.search({ workspaceId: args.workspaceId, query: required(args.query, "query"), path: args.path, maxResults: args.maxResults, timeoutMs: args.timeoutMs, includeIgnored: args.includeIgnored, literal: args.literal }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "fs-search", extension: "json" });
     }
   };
 
