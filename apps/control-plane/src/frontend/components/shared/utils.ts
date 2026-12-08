@@ -100,7 +100,6 @@ export function parseRoute(hash: string): Route {
     case "/github":
       return { page: "github" };
     case "/account":
-    case "/settings":
       return { page: "account" };
     case "/admin":
       return { page: "admin" };
