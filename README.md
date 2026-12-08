@@ -1,6 +1,6 @@
 # Vynodea
 
-Vynodea gives MCP clients (Claude, ChatGPT, Cursor, Gemini CLI) a workspace to edit files, run commands, check previews and draft pull requests. Agent actions go through a policy layer, risky ones wait for your approval, and everything is written to an audit log.
+Vynodea gives MCP clients (Claude, ChatGPT, Cursor, Gemini CLI) a workspace to edit files, run commands, check previews and draft pull requests. Each workspace is a folder on your machine or a Docker container with an access mode you pick. Commands that match your approval rules wait for a yes, and everything is written to an audit log.
 
 The point is to let a coding agent work on a real repo without giving it your shell, your credentials or your GitHub token. A workspace is either a Docker container, with no git remote and no tokens inside, or a folder you already have, opened in place with `vynodea ws open`. Either way the same modes, from read-only to bypass, decide what commands may do (see [modes](docs/modes.md)). Publishing a PR uses a short-lived GitHub App token that stays in the runtime.
 

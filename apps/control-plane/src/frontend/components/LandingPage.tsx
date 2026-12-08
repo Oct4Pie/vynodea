@@ -48,7 +48,7 @@ export function LandingPage() {
             </h1>
             <p className="max-w-xl text-lg leading-relaxed text-muted-foreground">
               Vynodea runs on your machine and gives Claude, ChatGPT, Codex and other MCP clients tools to edit files, run commands and open
-              pull requests. Work happens in Docker sandboxes, and risky actions wait for your approval.
+              pull requests. Agents work in your folders or in Docker containers, in the access mode you pick.
             </p>
             <div className="flex flex-col gap-3 sm:flex-row">
               <Button size="lg" asChild>
@@ -87,11 +87,11 @@ export function LandingPage() {
             </p>
           </div>
           <div className="mt-12 grid gap-4 sm:grid-cols-2">
-            <Feature icon={<Box />} title="Docker workspaces">
-              Each project runs in a container with no git remote and no tokens inside. Network access is set per workspace.
+            <Feature icon={<Box />} title="Your folders or containers">
+              Open a folder on your machine or run it in a container. Read-only, workspace-write or full access, your choice per workspace.
             </Feature>
             <Feature icon={<ShieldCheck />} title="Approvals">
-              You choose which actions need a yes from you, such as risky shell commands or deleting files.
+              Rules in a config file decide which commands need a yes from you, like git push or rm -rf. Edit them to fit.
             </Feature>
             <Feature icon={<ScrollText />} title="Audit log">
               Every tool call is recorded with its arguments and result. Read it in the local dashboard.
