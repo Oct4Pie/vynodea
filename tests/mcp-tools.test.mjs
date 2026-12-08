@@ -83,16 +83,17 @@ async function createWorkspace(call) {
   return created.structuredContent.repoPath;
 }
 
-test("exec timeout reports timed_out without an exit code", async () => {
+test("exec timeout is a tool error with the partial output", async () => {
   await withClient(async ({ call, provider }) => {
     await createWorkspace(call);
     provider.execResult = () => ({ exitCode: null, stdout: "partial", stderr: "", timedOut: true, risk: "safe" });
     const result = await call("exec_manage", { action: "run", cmd: "sleep 30", timeoutMs: 1000 });
-    assert.ok(!result.isError);
+    assert.equal(result.isError, true);
+    assert.equal(result.structuredContent.code, "TIMED_OUT");
+    assert.match(result.structuredContent.nextAction, /timeoutMs/);
     assert.equal(result.structuredContent.commandStatus, "timed_out");
     assert.equal(result.structuredContent.exitCode, null);
-    assert.equal(result.structuredContent.timedOut, true);
-    assert.equal(result.structuredContent.failureKind, "timeout");
+    assert.equal(result.structuredContent.stdout, "partial");
 
     const audit = await call("audit_list", { tool: "exec_manage" });
     const [entry] = JSON.parse(audit.content[0].text);
@@ -383,6 +384,18 @@ test("output limits keep surrogate pairs and UTF-8 characters whole", async () =
     const kept = bytes.structuredContent.stdout;
     assert.equal(Buffer.byteLength(kept), 1023);
     assert.doesNotMatch(kept, /�/);
+  });
+});
+
+test("non-zero exits are results marked ok false", async () => {
+  await withClient(async ({ call, provider }) => {
+    await createWorkspace(call);
+    provider.execResult = () => ({ exitCode: 1, stdout: "", stderr: "boom", timedOut: false, risk: "safe" });
+    const failed = await call("exec_manage", { action: "run", cmd: "false" });
+    assert.ok(!failed.isError);
+    assert.equal(failed.structuredContent.ok, false);
+    assert.equal(failed.structuredContent.commandStatus, "failed");
+    assert.match(failed.structuredContent.summary, /exited with code 1/);
   });
 });
 

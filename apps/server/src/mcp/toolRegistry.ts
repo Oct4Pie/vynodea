@@ -584,30 +584,48 @@ export async function commandResult<T extends { exitCode: number | null; timedOu
   const truncation: JsonObject = {};
   if (stdout.sizes) truncation.stdout = stdout.sizes;
   if (stderr.sizes) truncation.stderr = stderr.sizes;
-  const auditError = value.timedOut
-    ? "Command timed out"
-    : value.exitCode === 0
-      ? undefined
-      : value.stderr || `Command exited with code ${value.exitCode}`;
+  const output = {
+    commandStatus,
+    ...value,
+    stdout: stdout.text,
+    stderr: stderr.text,
+    stdoutTruncated: stdout.truncated,
+    stderrTruncated: stderr.truncated,
+    stdoutSavedTo: stdout.savedTo,
+    stderrSavedTo: stderr.savedTo,
+    stdoutChars: value.stdout.length,
+    stderrChars: value.stderr.length,
+    truncation: Object.keys(truncation).length ? truncation : undefined
+  };
+  // A timeout means the tool could not finish the job, so it is an MCP error. A
+  // non-zero exit is a normal answer (a failing test run), so it stays a result.
+  if (value.timedOut) {
+    const envelope = structuredFromValue({
+      toolStatus: "error",
+      code: "TIMED_OUT",
+      blockedBy: "timeout",
+      retryable: true,
+      message: "Command timed out and was killed. Output so far is included.",
+      nextAction: "retry with a larger timeoutMs (up to 300000), or run it with exec_manage action=start and read exec_inspect logs",
+      ...output
+    });
+    return {
+      toolResult: { isError: true, content: [{ type: "text", text: JSON.stringify(envelope, null, 2) }], structuredContent: envelope },
+      auditResult: "error",
+      auditError: "Command timed out"
+    };
+  }
+  const ok = value.exitCode === 0;
   return {
     toolResult: json({
       toolStatus: "success",
-      commandStatus,
-      summary: `tool call succeeded, command ${commandStatus.replace("_", " ")}`,
-      failureKind: value.timedOut ? "timeout" : value.exitCode === 0 ? undefined : classifyCommandFailure(`${value.stderr}\n${value.stdout}`),
-      ...value,
-      stdout: stdout.text,
-      stderr: stderr.text,
-      stdoutTruncated: stdout.truncated,
-      stderrTruncated: stderr.truncated,
-      stdoutSavedTo: stdout.savedTo,
-      stderrSavedTo: stderr.savedTo,
-      stdoutChars: value.stdout.length,
-      stderrChars: value.stderr.length,
-      truncation: Object.keys(truncation).length ? truncation : undefined
+      ok,
+      summary: ok ? "command succeeded" : `command exited with code ${value.exitCode}`,
+      failureKind: ok ? undefined : classifyCommandFailure(`${value.stderr}\n${value.stdout}`),
+      ...output
     }),
-    auditResult: auditError ? "error" : "success",
-    auditError
+    auditResult: ok ? "success" : "error",
+    auditError: ok ? undefined : value.stderr || `Command exited with code ${value.exitCode}`
   };
 }
 
