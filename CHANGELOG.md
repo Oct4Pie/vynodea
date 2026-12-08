@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-08)
 
 - Docker workspaces take the same modes as workspaces on the machine. `read-only` mounts the folder read-only, `full-access` and bypass get the network and a writable root filesystem, and a mode or network change replaces the container and keeps the files. `vynodea ws create|open` take `--docker`, `--machine` and `--mode`, the dashboard Access card can switch the environment, and `workspace_inspect access` reports `environment`. See [docs/modes.md](docs/modes.md).
 - The network policy is `offline` or `open`. `deps` and `dev` are gone (stored values read as `open`), commands are no longer blocked by their text, and `VYNODEA_STRICT_CONTAINERS` is replaced by the mode.
