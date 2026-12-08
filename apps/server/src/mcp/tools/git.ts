@@ -7,6 +7,7 @@ import { RuntimeScope } from "../../policy/scopes.js";
 import { PolicyDeniedError } from "@vynodea/shared";
 import {
   registerTool,
+  type ToolResult,
   json,
   text,
   boundedText,
@@ -21,6 +22,47 @@ export function registerGitTools(
   requireScope: (scope: RuntimeScope) => void,
   toolProfile: string
 ): void {
+  const readShape = {
+    path: z.string().optional().describe("Optional workspace-relative path for diff or required path for restore."),
+    ref: z.string().optional(),
+    workspaceId: z.string().optional(),
+    maxCount: z.number().int().min(1).max(100).optional(),
+    maxBytes: z.number().int().min(1).optional(),
+    maxOutputChars: z.number().int().min(1).optional()
+  };
+  const readActions = ["status", "diff", "branch", "log", "show", "stash_list", "stash_show"] as const;
+  type ReadArgs = z.infer<z.ZodObject<typeof readShape>> & { action: (typeof readActions)[number] };
+
+  const readGit = async (args: ReadArgs): Promise<ToolResult> => {
+    requireScope("git:read");
+    switch (args.action) {
+      case "status":
+        return text(await controller.gitStatus({ workspaceId: args.workspaceId }));
+      case "diff":
+        return boundedText(controller, await controller.gitDiff(args.workspaceId ? await controller.status(args.workspaceId) : undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-diff", extension: "diff" });
+      case "branch":
+        return json(await controller.gitBranch({ workspaceId: args.workspaceId }));
+      case "log":
+        return json(await controller.gitLog({ workspaceId: args.workspaceId, maxCount: args.maxCount }));
+      case "show":
+        return boundedText(controller, await controller.gitShow({ workspaceId: args.workspaceId, ref: required(args.ref, "ref") }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-show", extension: "diff" });
+      case "stash_list":
+        return json(await controller.gitStashList({ workspaceId: args.workspaceId }));
+      case "stash_show":
+        return boundedText(controller, await controller.gitStashShow({ workspaceId: args.workspaceId, ref: args.ref }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-stash-show", extension: "diff" });
+    }
+  };
+
+  registerTool(
+    server,
+    audit,
+    "git.inspect",
+    "Read-only git in a workspace: status, diff, branch, log, show, stash_list and stash_show. Clients that auto-approve read-only tools run this without asking. Use git_manage for commits, branches and stashes. Pass workspaceId or attach this MCP session first.",
+    { action: z.enum(readActions).describe("Read operation to perform."), ...readShape },
+    readGit,
+    () => "safe"
+  );
+
   registerTool(
     server,
     audit,
@@ -32,28 +74,22 @@ export function registerGitTools(
       create: z.boolean().default(false),
       message: z.string().optional(),
       paths: z.array(z.string()).max(100).optional(),
-      path: z.string().optional().describe("Optional workspace-relative path for diff or required path for restore."),
       staged: z.boolean().default(false),
       includeUntracked: z.boolean().default(false),
       forceRuntimeArtifacts: z.boolean().default(false),
-      ref: z.string().optional(),
-      workspaceId: z.string().optional(),
-      maxCount: z.number().int().min(1).max(100).optional(),
-      maxBytes: z.number().int().min(1).optional(),
-      maxOutputChars: z.number().int().min(1).optional(),
+      ...readShape,
       approvalId: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
         case "status":
-          requireScope("git:read");
-          return text(await controller.gitStatus({ workspaceId: args.workspaceId }));
         case "diff":
-          requireScope("git:read");
-          return boundedText(controller, await controller.gitDiff(args.workspaceId ? await controller.status(args.workspaceId) : undefined, { path: args.path }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-diff", extension: "diff" });
         case "branch":
-          requireScope("git:read");
-          return json(await controller.gitBranch({ workspaceId: args.workspaceId }));
+        case "log":
+        case "show":
+        case "stash_list":
+        case "stash_show":
+          return readGit({ ...args, action: args.action });
         case "checkout":
           requireScope("git:write");
           return text(await controller.gitCheckout({ workspaceId: args.workspaceId, branch: required(args.branch, "branch"), create: args.create }));
@@ -66,24 +102,12 @@ export function registerGitTools(
         case "stash":
           requireScope("git:write");
           return json(await controller.gitStash({ workspaceId: args.workspaceId, message: args.message, includeUntracked: args.includeUntracked }));
-        case "stash_list":
-          requireScope("git:read");
-          return json(await controller.gitStashList({ workspaceId: args.workspaceId }));
-        case "stash_show":
-          requireScope("git:read");
-          return boundedText(controller, await controller.gitStashShow({ workspaceId: args.workspaceId, ref: args.ref }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-stash-show", extension: "diff" });
         case "stash_pop":
           requireScope("git:write");
           return text(await controller.gitStashPop({ workspaceId: args.workspaceId, ref: args.ref, approvalId: args.approvalId }));
         case "stash_drop":
           requireScope("git:write");
           return text(await controller.gitStashDrop({ workspaceId: args.workspaceId, ref: args.ref, approvalId: args.approvalId }));
-        case "log":
-          requireScope("git:read");
-          return json(await controller.gitLog({ workspaceId: args.workspaceId, maxCount: args.maxCount }));
-        case "show":
-          requireScope("git:read");
-          return boundedText(controller, await controller.gitShow({ workspaceId: args.workspaceId, ref: required(args.ref, "ref") }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-show", extension: "diff" });
       }
       throw new PolicyDeniedError(`Unsupported git_manage action: ${args.action}`);
     },

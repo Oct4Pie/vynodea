@@ -8,6 +8,7 @@ import { PolicyDeniedError } from "@vynodea/shared";
 import { buildWorkspaceProfileUpdateInput, hasWorkspaceProfileUpdateFields } from "../../runtime/workspaceProfileUpdate.js";
 import {
   registerTool,
+  type ToolResult,
   json,
   boundedText,
   required } from "../toolRegistry.js";
@@ -19,6 +20,60 @@ export function registerWorkspaceTools(
   requireScope: (scope: RuntimeScope) => void,
   toolProfile: string
 ): void {
+  const readActions = ["list", "attached", "status", "profile", "storage", "snapshots", "templates", "setup_log", "maintenance_log", "setup_doctor", "setup_cache_list", "runtime_capabilities", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "runtime_orphans"] as const;
+  const readShape = {
+    workspaceId: z.string().optional(),
+    maxBytes: z.number().int().min(1).max(1_000_000).optional(),
+    maxOutputChars: z.number().int().min(1).optional()
+  };
+  type ReadArgs = z.infer<z.ZodObject<typeof readShape>> & { action: (typeof readActions)[number] };
+
+  const readWorkspace = async (args: ReadArgs): Promise<ToolResult> => {
+    requireScope("workspace:read");
+    switch (args.action) {
+      case "list":
+        return json(await controller.listWorkspaces());
+      case "attached":
+        return json(await controller.workspaceAttachmentStatus());
+      case "status":
+      case "profile":
+        return json(await controller.status(args.workspaceId));
+      case "storage":
+        return json(await controller.storageStatus({ workspaceId: args.workspaceId }));
+      case "snapshots":
+        return json(await controller.snapshots({ workspaceId: args.workspaceId }));
+      case "templates":
+        return json(await controller.listTemplates());
+      case "setup_log":
+        return boundedText(controller, (await controller.workspaceSetupLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-setup-log", extension: "log" });
+      case "maintenance_log":
+        return boundedText(controller, (await controller.workspaceMaintenanceLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-maintenance-log", extension: "log" });
+      case "setup_doctor":
+        return json(await controller.workspaceSetupDoctor({ workspaceId: args.workspaceId }));
+      case "setup_cache_list":
+        return json(await controller.listWorkspaceSetupCaches());
+      case "runtime_capabilities":
+        return json(await controller.runtimeCapabilities());
+      case "runtime_image_presets":
+        return json(controller.listRuntimeImagePresets());
+      case "setup_package_presets":
+        return json(controller.listSetupPackagePresets());
+      case "setup_script_templates":
+        return json(controller.listSetupScriptTemplates());
+      case "runtime_orphans":
+        return json(await controller.listRuntimeOrphanResources());
+    }
+  };
+
+  registerTool(
+    server,
+    audit,
+    "workspace.inspect",
+    "Read-only workspace information: list, attached, status, profile, storage, snapshots, templates, setup and maintenance logs, setup_doctor, caches, runtime capabilities and presets. Clients that auto-approve read-only tools run this without asking. Use workspace_manage to create, attach, start, stop or change workspaces.",
+    { action: z.enum(readActions).describe("Read operation to perform."), ...readShape },
+    readWorkspace
+  );
+
   registerTool(
     server,
     audit,
@@ -27,14 +82,12 @@ export function registerWorkspaceTools(
     {
       action: z.enum(["list", "attached", "create", "attach", "status", "profile", "update_profile", "source_status", "storage", "start", "stop", "recreate", "setup_log", "setup_doctor", "runtime_capabilities", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "maintenance_log", "setup_cache_list", "runtime_orphans", "runtime_prune_orphans", "archive", "delete", "templates", "snapshots", "snapshot", "restore"]).describe("Workspace operation to perform."),
       workspace: z.string().optional(),
-      workspaceId: z.string().optional(),
       name: z.string().min(1).max(80).optional(),
       projectName: z.string().min(1).max(80).optional(),
       template: z.string().min(1).max(80).optional(),
       snapshotId: z.string().optional(),
       label: z.string().min(1).max(120).optional(),
-      maxBytes: z.number().int().min(1).max(1_000_000).optional(),
-      maxOutputChars: z.number().int().min(1).optional(),
+      ...readShape,
       runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
       deviceAccessMode: z.enum(["sandboxed", "limited", "full"]).optional(),
       runtimeImage: z.string().optional(),
@@ -48,23 +101,28 @@ export function registerWorkspaceTools(
     async (args) => {
       switch (args.action) {
         case "list":
-          requireScope("workspace:read");
-          return json(await controller.listWorkspaces());
         case "attached":
-          requireScope("workspace:read");
-          return json(await controller.workspaceAttachmentStatus());
+        case "status":
+        case "profile":
+        case "storage":
+        case "snapshots":
+        case "templates":
+        case "setup_log":
+        case "maintenance_log":
+        case "setup_doctor":
+        case "setup_cache_list":
+        case "runtime_capabilities":
+        case "runtime_image_presets":
+        case "setup_package_presets":
+        case "setup_script_templates":
+        case "runtime_orphans":
+          return readWorkspace({ ...args, action: args.action });
         case "create":
           requireScope("workspace:create");
           return json(await controller.createWorkspace({ name: required(args.name, "name"), projectName: args.projectName, template: args.template, runtimeProvider: args.runtimeProvider, deviceAccessMode: args.deviceAccessMode }));
         case "attach":
           requireScope("workspace:attach");
           return json(await controller.attachWorkspace(required(args.workspace ?? args.workspaceId, "workspace")));
-        case "status":
-          requireScope("workspace:read");
-          return json(await controller.status(args.workspaceId));
-        case "profile":
-          requireScope("workspace:read");
-          return json(await controller.status(args.workspaceId));
         case "update_profile":
           requireScope(args.networkPolicy ? "network:write" : "workspace:start");
           {
@@ -74,9 +132,6 @@ export function registerWorkspaceTools(
         case "source_status":
           requireScope("github:read");
           return json(await controller.sourceStatus({ workspaceId: args.workspaceId }));
-        case "storage":
-          requireScope("workspace:read");
-          return json(await controller.storageStatus({ workspaceId: args.workspaceId }));
         case "start":
           requireScope("workspace:start");
           return json(await controller.startWorkspace(args.workspaceId));
@@ -86,36 +141,6 @@ export function registerWorkspaceTools(
         case "recreate":
           requireScope("workspace:start");
           return json(await controller.recreateWorkspace({ workspaceId: args.workspaceId }));
-        case "setup_log":
-          requireScope("workspace:read");
-          return boundedText(controller, (await controller.workspaceSetupLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-setup-log", extension: "log" });
-        case "setup_doctor":
-          requireScope("workspace:read");
-          return json(await controller.workspaceSetupDoctor({ workspaceId: args.workspaceId }));
-        case "runtime_capabilities":
-          requireScope("workspace:read");
-          return json(await controller.runtimeCapabilities());
-        case "runtime_image_presets":
-          requireScope("workspace:read");
-          return json(controller.listRuntimeImagePresets());
-        case "setup_package_presets":
-          requireScope("workspace:read");
-          return json(controller.listSetupPackagePresets());
-        case "setup_script_templates":
-          requireScope("workspace:read");
-          return json(controller.listSetupScriptTemplates());
-        case "maintenance_log":
-          requireScope("workspace:read");
-          return boundedText(controller, (await controller.workspaceMaintenanceLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { maxOutputChars: args.maxOutputChars, prefix: "workspace-maintenance-log", extension: "log" });
-        case "setup_cache_list":
-          requireScope("workspace:read");
-          return json(await controller.listWorkspaceSetupCaches());
-        case "setup_cache_list":
-          requireScope("workspace:read");
-          return json(await controller.listWorkspaceSetupCaches());
-        case "runtime_orphans":
-          requireScope("workspace:read");
-          return json(await controller.listRuntimeOrphanResources());
         case "runtime_prune_orphans":
           requireScope("workspace:start");
           return json(await controller.pruneRuntimeOrphanResources());
@@ -125,12 +150,6 @@ export function registerWorkspaceTools(
         case "delete":
           requireScope("workspace:delete");
           return json(await controller.deleteWorkspace({ workspaceId: args.workspaceId, approvalId: args.approvalId }));
-        case "templates":
-          requireScope("workspace:read");
-          return json(await controller.listTemplates());
-        case "snapshots":
-          requireScope("workspace:read");
-          return json(await controller.snapshots({ workspaceId: args.workspaceId }));
         case "snapshot":
           requireScope("workspace:read");
           return json(await controller.createSnapshot({ workspaceId: args.workspaceId, label: args.label }));

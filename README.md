@@ -48,7 +48,7 @@ It is optional. You can expose the runtime through your own Cloudflare tunnel, p
 
 ## What agents get
 
-The default profile has one MCP tool per area, such as `workspace_manage`, `fs_manage`, `exec_manage`, `git_manage`, `github_manage` and `browser_manage`. Each takes an `action` argument. Set `VYNODEA_TOOL_PROFILE=full` to also expose one tool per action.
+The default profile has one MCP tool per area, such as `workspace_manage`, `fs_manage`, `exec_manage`, `git_manage`, `github_manage` and `browser_manage`. Each takes an `action` argument. Reads also have their own tools (`workspace_inspect`, `fs_inspect`, `git_inspect`, `exec_inspect`, `audit_list`, `runtime_status`), marked read-only so clients can run them without asking. Set `VYNODEA_TOOL_PROFILE=full` to also expose one tool per action.
 
 A few rules hold no matter what the client asks for:
 

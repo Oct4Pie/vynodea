@@ -8,7 +8,7 @@ import { Client } from "../apps/server/node_modules/@modelcontextprotocol/sdk/di
 import { InMemoryTransport } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js";
 import { createMcpServer } from "../apps/server/dist/mcp/toolRegistry.js";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
-import { ALL_SCOPES } from "../packages/shared/dist/index.js";
+import { ALL_SCOPES, DEFAULT_AI_SCOPES } from "../packages/shared/dist/index.js";
 
 class FakeProvider {
   ports = [];
@@ -69,7 +69,7 @@ async function withClient(fn, { scopes = [...ALL_SCOPES] } = {}) {
   await client.connect(clientTransport);
   const call = (name, args) => client.callTool({ name, arguments: args });
   try {
-    await fn({ call, provider, controller, dataDir });
+    await fn({ call, client, provider, controller, dataDir });
   } finally {
     await client.close();
     if (previousHome === undefined) delete process.env.VYNODEA_HOME;
@@ -251,4 +251,103 @@ test("slow tool calls do not block other calls in a session", async () => {
     ]);
     assert.deepEqual(order, ["status", "exec"]);
   });
+});
+
+test("default profile annotations", async () => {
+  await withClient(async ({ client }) => {
+    const { tools } = await client.listTools();
+    const hints = Object.fromEntries(
+      tools.map((tool) => [tool.name, [tool.annotations.readOnlyHint, tool.annotations.destructiveHint, tool.annotations.openWorldHint]])
+    );
+    const read = [true, false, false];
+    const local = [false, false, false];
+    const destructive = [false, true, false];
+    const command = [false, true, true];
+    assert.deepEqual(hints, {
+      workspace_inspect: read,
+      fs_inspect: read,
+      git_inspect: read,
+      exec_inspect: read,
+      audit_list: read,
+      runtime_status: read,
+      workspace_manage: destructive,
+      fs_manage: destructive,
+      git_manage: destructive,
+      exec_manage: command,
+      secrets_manage: command,
+      service_manage: local,
+      preview_manage: local,
+      browser_manage: local,
+      network_manage: local,
+      approval_manage: local,
+      task_manage: local,
+      github_manage: [false, false, true]
+    });
+  });
+});
+
+test("inspect tools serve reads and reject writes", async () => {
+  await withClient(async ({ call }) => {
+    await createWorkspace(call);
+    await call("fs_manage", { action: "write", path: "notes.txt", content: "hello\n" });
+
+    const read = await call("fs_inspect", { action: "read", path: "notes.txt" });
+    assert.ok(!read.isError, read.content[0].text);
+    assert.equal(read.content[0].text, "hello\n");
+    const tree = await call("fs_inspect", { action: "tree" });
+    assert.match(tree.content[0].text, /notes\.txt/);
+    const diff = await call("git_inspect", { action: "diff" });
+    assert.ok(!diff.isError, diff.content[0].text);
+    const status = await call("workspace_inspect", { action: "status" });
+    assert.equal(status.structuredContent.name, "tools");
+    const processes = await call("exec_inspect", { action: "list" });
+    assert.ok(!processes.isError, processes.content[0].text);
+
+    const write = await call("fs_inspect", { action: "write", path: "notes.txt", content: "x" });
+    assert.equal(write.isError, true);
+  });
+});
+
+test("default scopes allow file deletes and git branches, stash pop needs approval", async () => {
+  assert.ok(DEFAULT_AI_SCOPES.includes("fs:delete"));
+  assert.ok(DEFAULT_AI_SCOPES.includes("git:write"));
+  await withClient(
+    async ({ call }) => {
+      await createWorkspace(call);
+      await call("fs_manage", { action: "write", path: "gone.txt", content: "x" });
+      const deleted = await call("fs_manage", { action: "delete", path: "gone.txt" });
+      assert.ok(!deleted.isError, deleted.content[0].text);
+
+      for (const action of ["stash_pop", "stash_drop"]) {
+        const result = await call("git_manage", { action });
+        assert.equal(result.structuredContent.code, "APPROVAL_REQUIRED", `${action}: ${result.content[0].text}`);
+      }
+    },
+    { scopes: [...DEFAULT_AI_SCOPES] }
+  );
+});
+
+test("full profile preview_verify accepts previewId", async () => {
+  const app = http.createServer((req, res) => res.end("ok"));
+  await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
+  const previous = process.env.VYNODEA_TOOL_PROFILE;
+  process.env.VYNODEA_TOOL_PROFILE = "full";
+  try {
+    await withClient(async ({ call, provider }) => {
+      await createWorkspace(call);
+      provider.ports = [
+        { containerPort: 3000, host: "127.0.0.1", hostPort: app.address().port },
+        { containerPort: 5173, host: "127.0.0.1", hostPort: 1 }
+      ];
+      const opened = await call("preview_open", { port: 3000 });
+      const verified = await call("preview_verify", { previewId: opened.structuredContent.id });
+      assert.ok(!verified.isError, verified.content[0].text);
+      assert.equal(verified.structuredContent.port, 3000);
+      assert.equal(verified.structuredContent.status, "reachable");
+    });
+  } finally {
+    if (previous === undefined) delete process.env.VYNODEA_TOOL_PROFILE;
+    else process.env.VYNODEA_TOOL_PROFILE = previous;
+    app.close();
+  }
 });

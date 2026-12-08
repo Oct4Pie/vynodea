@@ -33,7 +33,9 @@ With Vynodea Remote, `vynodea remote connect` prints a URL like `https://alice-r
 
 On your own domain, run the runtime with local OAuth (see [self-hosting](self-hosting.md)). The runtime then serves its own `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token` and `/oauth/jwks`.
 
-Both modes support dynamic client registration and require PKCE with S256. `tools/list` only returns the tools the token's scopes allow, and calls to other tools fail. Changing a workspace's network policy needs the extra `network:write` scope.
+Both modes support dynamic client registration and require PKCE with S256. `tools/list` only returns the tools the token's scopes allow, and calls to other tools fail. OAuth clients get the default scopes, which cover reading, editing and deleting files, running commands, local git (commit, branch, stash) and previews. Deleting workspaces, managing secrets, changing a workspace's network policy (`network:write`) and pushing are not offered to OAuth clients; do those from the dashboard or CLI. A call that needs a missing scope fails with code `MISSING_SCOPE` and names the scope.
+
+Clients such as Codex and ChatGPT run tools marked read-only without asking and ask the user before tools marked destructive or open-world. Reads therefore have their own tools: `workspace_inspect`, `fs_inspect`, `git_inspect`, `exec_inspect`, `audit_list` and `runtime_status`. The `*_manage` tools do the writes.
 
 For the Claude API connector, your code does the OAuth flow and passes the access token as `authorization_token`.
 

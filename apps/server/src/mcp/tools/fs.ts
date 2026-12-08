@@ -7,6 +7,7 @@ import { RuntimeScope } from "../../policy/scopes.js";
 import { PolicyDeniedError } from "@vynodea/shared";
 import {
   registerTool,
+  type ToolResult,
   json,
   text,
   boundedText,
@@ -23,6 +24,52 @@ export function registerFsTools(
   requireScope: (scope: RuntimeScope) => void,
   toolProfile: string
 ): void {
+  const readShape = {
+    workspaceId: z.string().optional(),
+    path: z.string().optional().describe("Workspace-relative path. Absolute host paths and parent-directory escapes are rejected."),
+    query: z.string().optional(),
+    maxBytes: z.number().int().min(1).optional(),
+    startLine: z.number().int().min(1).optional(),
+    endLine: z.number().int().min(1).optional(),
+    maxOutputChars: z.number().int().min(1).optional(),
+    maxEntries: z.number().int().min(1).max(1000).optional(),
+    maxResults: z.number().int().min(1).max(1000).optional(),
+    timeoutMs: z.number().int().min(100).max(60_000).optional(),
+    includeIgnored: z.boolean().default(false),
+    literal: z.boolean().default(true)
+  };
+  const readActions = ["tree", "read", "attach", "stat", "search"] as const;
+  type ReadArgs = z.infer<z.ZodObject<typeof readShape>> & { action: (typeof readActions)[number] };
+
+  const readFs = async (args: ReadArgs): Promise<ToolResult> => {
+    switch (args.action) {
+      case "tree":
+        requireScope("fs:read");
+        return boundedText(controller, (await controller.tree({ workspaceId: args.workspaceId, path: args.path, maxEntries: args.maxEntries, includeIgnored: args.includeIgnored })).join("\n"), { maxOutputChars: args.maxOutputChars, prefix: "fs-tree" });
+      case "read":
+        requireScope("fs:read");
+        return boundedText(controller, await controller.readFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), maxBytes: args.maxBytes, startLine: args.startLine, endLine: args.endLine }), { maxOutputChars: args.maxOutputChars, prefix: "fs-read" });
+      case "attach":
+        requireScope("fs:read");
+        return attachedFileResult(await controller.attachFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), maxBytes: args.maxBytes }));
+      case "stat":
+        requireScope("fs:read");
+        return json(await controller.statFile({ workspaceId: args.workspaceId, path: required(args.path, "path") }));
+      case "search":
+        requireScope("fs:search");
+        return boundedText(controller, await controller.search({ workspaceId: args.workspaceId, query: required(args.query, "query"), path: args.path, maxResults: args.maxResults, timeoutMs: args.timeoutMs, includeIgnored: args.includeIgnored, literal: args.literal }), { maxOutputChars: args.maxOutputChars, prefix: "fs-search", extension: "json" });
+    }
+  };
+
+  registerTool(
+    server,
+    audit,
+    "fs.inspect",
+    "Read-only file access in a workspace: tree, read, attach, stat and search. Clients that auto-approve read-only tools run this without asking. Use fs_manage to change files. Pass workspaceId or attach this MCP session first.",
+    { action: z.enum(readActions).describe("Read operation to perform."), ...readShape },
+    readFs
+  );
+
   registerTool(
     server,
     audit,
@@ -30,8 +77,7 @@ export function registerFsTools(
     "Read, search, attach, and edit files in a workspace. Pass workspaceId explicitly or attach this MCP session first. All paths are workspace-relative and are checked against traversal and symlink escapes. Prefer search/tree before reading many files; write/patch/apply_patch/replace_lines/patch_regex/insert_before/insert_after/move/delete return bounded diffs when they change files.",
     {
       action: z.enum(["tree", "read", "attach", "write", "patch", "apply_patch", "replace_lines", "patch_regex", "insert_before", "insert_after", "move", "delete", "stat", "search"]).describe("Filesystem operation to perform."),
-      workspaceId: z.string().optional(),
-      path: z.string().optional().describe("Workspace-relative path. Absolute host paths and parent-directory escapes are rejected."),
+      ...readShape,
       from: z.string().optional(),
       to: z.string().optional(),
       content: z.string().optional(),
@@ -41,30 +87,17 @@ export function registerFsTools(
       replacement: z.string().optional(),
       flags: z.string().optional(),
       patch: z.string().optional().describe("Unified diff patch for apply_patch."),
-      query: z.string().optional(),
-      maxBytes: z.number().int().min(1).optional(),
-      startLine: z.number().int().min(1).optional(),
-      endLine: z.number().int().min(1).optional(),
-      maxOutputChars: z.number().int().min(1).optional(),
-      maxEntries: z.number().int().min(1).max(1000).optional(),
-      maxResults: z.number().int().min(1).max(1000).optional(),
-      timeoutMs: z.number().int().min(100).max(60_000).optional(),
-      includeIgnored: z.boolean().default(false),
-      literal: z.boolean().default(true),
       recursive: z.boolean().default(false),
       approvalId: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
         case "tree":
-          requireScope("fs:read");
-          return boundedText(controller, (await controller.tree(args)).join("\n"), { maxOutputChars: args.maxOutputChars, prefix: "fs-tree" });
         case "read":
-          requireScope("fs:read");
-          return boundedText(controller, await controller.readFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), maxBytes: args.maxBytes, startLine: args.startLine, endLine: args.endLine }), { maxOutputChars: args.maxOutputChars, prefix: "fs-read" });
         case "attach":
-          requireScope("fs:read");
-          return attachedFileResult(await controller.attachFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), maxBytes: args.maxBytes }));
+        case "stat":
+        case "search":
+          return readFs({ ...args, action: args.action });
         case "write":
           requireScope("fs:write");
           return json(diffResult("fs.write", required(args.path, "path"), await controller.writeFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), content: args.content ?? "" })));
@@ -92,12 +125,6 @@ export function registerFsTools(
         case "delete":
           requireScope("fs:delete");
           return json(diffResult("fs.delete", required(args.path, "path"), await controller.deleteFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), recursive: args.recursive, approvalId: args.approvalId })));
-        case "stat":
-          requireScope("fs:read");
-          return json(await controller.statFile({ workspaceId: args.workspaceId, path: required(args.path, "path") }));
-        case "search":
-          requireScope("fs:search");
-          return boundedText(controller, await controller.search({ workspaceId: args.workspaceId, query: required(args.query, "query"), path: args.path, maxResults: args.maxResults, timeoutMs: args.timeoutMs, includeIgnored: args.includeIgnored, literal: args.literal }), { maxOutputChars: args.maxOutputChars, prefix: "fs-search", extension: "json" });
       }
       throw new PolicyDeniedError(`Unsupported fs_manage action: ${args.action}`);
     },

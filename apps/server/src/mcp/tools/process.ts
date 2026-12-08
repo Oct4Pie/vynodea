@@ -8,6 +8,7 @@ import { PolicyDeniedError } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../policy/riskClassifier.js";
 import {
   registerTool,
+  type ToolResult,
   json,
   text,
   boundedText,
@@ -22,6 +23,31 @@ export function registerProcessTools(
   requireScope: (scope: RuntimeScope) => void,
   toolProfile: string
 ): void {
+  const readShape = {
+    workspaceId: z.string().optional(),
+    processId: z.string().optional(),
+    all: z.boolean().default(false),
+    maxOutputBytes: z.number().int().min(1024).optional(),
+    maxOutputChars: z.number().int().min(1).optional()
+  };
+  type ReadArgs = z.infer<z.ZodObject<typeof readShape>> & { action: "list" | "logs" };
+
+  const readProcesses = async (args: ReadArgs): Promise<ToolResult> => {
+    requireScope("exec:long_running");
+    if (args.action === "list") return json(await controller.listProcesses({ workspaceId: args.workspaceId, all: args.all }));
+    return boundedText(controller, await controller.processLogs({ workspaceId: args.workspaceId, processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }), { maxOutputChars: args.maxOutputChars, prefix: "process-logs" });
+  };
+
+  registerTool(
+    server,
+    audit,
+    "exec.inspect",
+    "Read-only view of tracked long-running processes: list them or read a process log. Clients that auto-approve read-only tools run this without asking. Use exec_manage to run, start or stop commands.",
+    { action: z.enum(["list", "logs"]).describe("Read operation to perform."), ...readShape },
+    readProcesses,
+    () => "safe"
+  );
+
   registerTool(
     server,
     audit,
@@ -32,12 +58,8 @@ export function registerProcessTools(
       cmd: z.string().optional().describe("Shell command to run inside the workspace service container."),
       cwd: z.string().default(".").describe("Workspace-relative working directory."),
       timeoutMs: z.number().int().min(1000).max(300_000).optional(),
-      maxOutputBytes: z.number().int().min(1024).optional(),
-      maxOutputChars: z.number().int().min(1).optional(),
+      ...readShape,
       service: z.string().optional(),
-      processId: z.string().optional(),
-      workspaceId: z.string().optional(),
-      all: z.boolean().default(false),
       approvalId: z.string().optional()
     },
     async (args) => {
@@ -49,11 +71,8 @@ export function registerProcessTools(
           requireScope("exec:long_running");
           return json(await controller.startProcess({ workspaceId: args.workspaceId, cmd: required(args.cmd, "cmd"), cwd: args.cwd, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
         case "list":
-          requireScope("exec:long_running");
-          return json(await controller.listProcesses({ workspaceId: args.workspaceId, all: args.all }));
         case "logs":
-          requireScope("exec:long_running");
-          return boundedText(controller, await controller.processLogs({ workspaceId: args.workspaceId, processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }), { maxOutputChars: args.maxOutputChars, prefix: "process-logs" });
+          return readProcesses({ ...args, action: args.action });
         case "stop":
           requireScope("exec:long_running");
           return json(await controller.stopProcess({ workspaceId: args.workspaceId, processId: required(args.processId, "processId") }));
@@ -328,9 +347,10 @@ export function registerProcessTools(
       server,
       audit,
       "preview.verify",
-      "Verify the current host URL and reachability for a workspace preview port using live service port mappings.",
+      "Verify the current host URL and reachability for a workspace preview, by previewId or container port, using live service port mappings.",
       {
         workspaceId: z.string().optional(),
+        previewId: z.string().optional(),
         port: z.number().int().min(1).max(65535).optional(),
         timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
       },

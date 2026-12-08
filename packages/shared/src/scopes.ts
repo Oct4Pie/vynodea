@@ -58,6 +58,10 @@ export const TOOL_SCOPES = {
   "secrets.manage": "secrets:list",
   "approval.manage": "approval:request",
   "network.manage": "network:read",
+  "workspace.inspect": "workspace:read",
+  "fs.inspect": "fs:read",
+  "git.inspect": "git:read",
+  "exec.inspect": "exec:long_running",
 
   "workspace.list": "workspace:read",
   "workspace.attached": "workspace:read",

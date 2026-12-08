@@ -313,91 +313,83 @@ function titleForTool(name: string): string {
   return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
 }
 
+const READ_ONLY_TOOLS = new Set<string>([
+  "workspace.inspect",
+  "fs.inspect",
+  "git.inspect",
+  "exec.inspect",
+  "audit.list",
+  "runtime.status",
+  "workspace.list",
+  "workspace.attached",
+  "workspace.status",
+  "workspace.storage",
+  "workspace.snapshots",
+  "workspace.setup_log",
+  "workspace.setup_cache_list",
+  "template.list",
+  "fs.tree",
+  "fs.read",
+  "fs.attach",
+  "fs.stat",
+  "fs.search",
+  "exec.list",
+  "exec.logs",
+  "service.list",
+  "service.logs",
+  "devserver.detect",
+  "network.status",
+  "preview.list",
+  "port.status",
+  "preview.verify",
+  "browser.snapshot",
+  "browser.console",
+  "browser.network",
+  "secrets.list",
+  "git.status",
+  "git.diff",
+  "git.branch",
+  "approval.status",
+  "approval.list",
+  "task.list"
+]);
+
+// Can lose data: overwrites or deletes files, discards git work, removes workspaces, secrets or containers.
+const DESTRUCTIVE_TOOLS = new Set<string>([
+  "workspace.manage",
+  "fs.manage",
+  "git.manage",
+  "workspace.recreate",
+  "workspace.delete",
+  "workspace.restore",
+  "fs.write",
+  "fs.move",
+  "fs.patch",
+  "fs.apply_patch",
+  "fs.delete",
+  "git.restore",
+  "secrets.delete",
+  "task.delete"
+]);
+
+// Runs arbitrary commands, which can reach the network and change anything in the workspace.
+const COMMAND_TOOLS = new Set<string>(["exec.manage", "exec.run", "exec.start", "secrets.manage", "secrets.use"]);
+
 function annotationsForTool(name: string): ToolAnnotations {
   const title = titleForTool(name);
-  const readOnlyTools = new Set([
-    "workspace.list",
-    "workspace.attached",
-    "workspace.status",
-    "workspace.storage",
-    "workspace.snapshots",
-    "template.list",
-    "runtime.status",
-    "fs.tree",
-    "fs.read",
-    "fs.attach",
-    "fs.stat",
-    "fs.search",
-    "exec.list",
-    "exec.logs",
-    "service.list",
-    "service.logs",
-    "devserver.detect",
-    "network.status",
-    "preview.list",
-    "port.status",
-    "preview.verify",
-    "browser.snapshot",
-    "browser.screenshot",
-    "browser.console",
-    "browser.network",
-    "secrets.list",
-    "git.status",
-    "git.diff",
-    "git.branch",
-    "approval.status",
-    "approval.list",
-    "audit.list"
-  ]);
-  if (readOnlyTools.has(name)) {
+  if (READ_ONLY_TOOLS.has(name)) {
     return { title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   }
-
-  if (name === "fs.manage" || name === "workspace.manage" || name === "git.manage") {
-    return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
+  if (COMMAND_TOOLS.has(name)) {
+    return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
   }
-
-  if (name.startsWith("fs.")) {
-    return { title, readOnlyHint: false, destructiveHint: ["fs.write", "fs.move", "fs.patch", "fs.delete"].includes(name), idempotentHint: false, openWorldHint: false };
-  }
-
-  if (name.startsWith("workspace.")) {
-    return { title, readOnlyHint: false, destructiveHint: ["workspace.delete", "workspace.restore"].includes(name), idempotentHint: false, openWorldHint: false };
-  }
-
-  if (name.startsWith("git.")) {
-    return { title, readOnlyHint: false, destructiveHint: name === "git.restore", idempotentHint: false, openWorldHint: false };
-  }
-
-  if (name.startsWith("fs.delete") || name.startsWith("workspace.delete") || name.startsWith("workspace.restore") || name.startsWith("git.restore")) {
-    return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
-  }
-
-  if (name === "exec.manage" || name.startsWith("exec.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
-  }
-
-  if (name === "browser.manage" || name.startsWith("browser.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
-  }
-
-  if (name === "network.manage" || name.startsWith("network.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
-  }
-
-  if (name === "secrets.manage" || name.startsWith("secrets.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
-  }
-
-  if (name === "approval.manage" || name.startsWith("approval.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
-  }
-
-  if (name === "service.manage" || name.startsWith("service.") || name === "preview.manage" || name.startsWith("preview.")) {
-    return { title, readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
-  }
-
-  return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+  return {
+    title,
+    readOnlyHint: false,
+    destructiveHint: DESTRUCTIVE_TOOLS.has(name),
+    idempotentHint: false,
+    openWorldHint: name === "github.manage"
+  };
 }
 
 function explicitWorkspaceId(args: unknown): string | undefined {
