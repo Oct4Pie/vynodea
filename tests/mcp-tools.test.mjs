@@ -449,3 +449,21 @@ test("audit entries use public tool names", async () => {
     assert.deepEqual(listed.map((entry) => entry.tool), ["browser_manage"]);
   });
 });
+
+test("edit diffs cover only the edit for untracked and tracked files", async () => {
+  await withClient(async ({ call }) => {
+    await createWorkspace(call);
+    const lines = Array.from({ length: 40 }, (_, index) => `line ${index + 1}`);
+    await call("fs_manage", { action: "write", path: "notes.txt", content: `${lines.join("\n")}\n` });
+    const untracked = (await call("fs_manage", { action: "patch", path: "notes.txt", oldText: "line 20\n", newText: "line twenty\n" })).structuredContent;
+    assert.equal(untracked.diff.trimEnd(), ["--- a/notes.txt", "+++ b/notes.txt", "@@ -17,7 +17,7 @@", " line 17", " line 18", " line 19", "-line 20", "+line twenty", " line 21", " line 22", " line 23"].join("\n"));
+
+    await call("git_manage", { action: "commit", message: "notes", paths: ["notes.txt"], includeUntracked: true });
+    const tracked = (await call("fs_manage", { action: "replace_lines", path: "notes.txt", startLine: 2, endLine: 2, content: "line two\n" })).structuredContent;
+    assert.match(tracked.diff, /^-line 2\n\+line two$/m);
+    assert.doesNotMatch(tracked.diff, /twenty/);
+
+    const created = (await call("fs_manage", { action: "write", path: "new.txt", content: "a\n" })).structuredContent;
+    assert.equal(created.diff.trimEnd(), "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+a");
+  });
+});

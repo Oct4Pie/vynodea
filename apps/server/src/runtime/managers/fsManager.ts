@@ -14,7 +14,8 @@ import {
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
 import { resolveWorkspacePath, normalizeWorkspaceRelativePath } from "../../policy/pathPolicy.js";
-import { formatBytes, diffDelta, defaultIgnoreArgs, DEFAULT_IGNORED_NAMES } from "../helpers/sharedHelpers.js";
+import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff";
+import { formatBytes, defaultIgnoreArgs, DEFAULT_IGNORED_NAMES } from "../helpers/sharedHelpers.js";
 
 type PatchBackup =
   | { resolved: string; kind: "missing" }
@@ -129,7 +130,6 @@ export class FSManager {
       if (hasErrorCode(error, "ENOENT")) return undefined;
       throw error;
     });
-    const before = await this.controller.git.gitDiff(workspace, { path: input.path });
     const tmp = `${resolved}.${process.pid}.tmp`;
     try {
       await fs.writeFile(tmp, input.content, "utf8");
@@ -144,8 +144,7 @@ export class FSManager {
       }
       throw error;
     }
-    const after = await this.controller.git.gitDiff(workspace, { path: input.path });
-    return diffDelta(before, after);
+    return editDiff(input.path, backup, input.content);
   }
 
   async patchFile(input: { path: string; oldText: string; newText: string; workspaceId?: string }): Promise<string> {
@@ -188,7 +187,6 @@ export class FSManager {
     const paths = extractUnifiedDiffPaths(input.patch);
     if (!paths.length) throw new PolicyDeniedError("Patch must include file changes in standard diff format.");
     const backups = await backupPatchPaths(workspace.repoPath, paths);
-    const before = await this.controller.git.gitDiff(workspace);
     const patchPath = path.join(workspace.rootPath, ".runtime", `patch-${Date.now()}-${crypto.randomUUID()}.diff`);
     await fs.mkdir(path.dirname(patchPath), { recursive: true });
     await fs.writeFile(patchPath, input.patch, "utf8");
@@ -204,15 +202,20 @@ export class FSManager {
     } finally {
       await fs.rm(patchPath, { force: true }).catch(() => undefined);
     }
-    const after = await this.controller.git.gitDiff(workspace);
-    return diffDelta(before, after);
+    const diffs = await Promise.all(
+      paths.map(async (filePath, index) => {
+        const backup = backups[index];
+        const after = await fs.readFile(backup.resolved, "utf8").catch(() => undefined);
+        return editDiff(filePath, backup.kind === "file" ? backup.data : undefined, after);
+      })
+    );
+    return diffs.join("");
   }
 
   async moveFile(input: { from: string; to: string; workspaceId?: string }): Promise<string> {
     const workspace = await this.workspace(input.workspaceId);
     const source = await resolveWorkspacePath(workspace.repoPath, input.from, { mustExist: true });
     const target = await resolveWorkspacePath(workspace.repoPath, input.to);
-    const before = await this.controller.git.gitDiff(workspace);
     await fs.mkdir(path.dirname(target), { recursive: true });
     try {
       await fs.rename(source, target);
@@ -225,8 +228,7 @@ export class FSManager {
       }
       throw error;
     }
-    const after = await this.controller.git.gitDiff(workspace);
-    return diffDelta(before, after);
+    return `rename from ${input.from}\nrename to ${input.to}\n`;
   }
 
   async deleteFile(input: { path: string; recursive?: boolean; approvalId?: string; workspaceId?: string }): Promise<string> {
@@ -245,10 +247,10 @@ export class FSManager {
         request: { path: input.path, recursive: true }
       });
     }
-    const before = await this.controller.git.gitDiff(workspace);
+    const before = stat.isFile() ? await fs.readFile(resolved) : undefined;
     await fs.rm(resolved, { recursive: input.recursive ?? false, force: false });
-    const after = await this.controller.git.gitDiff(workspace);
-    return diffDelta(before, after);
+    if (!before) return `deleted ${stat.isDirectory() ? "folder" : "link"} ${input.path}\n`;
+    return editDiff(input.path, before, undefined);
   }
 
   async statFile(input: { path: string; workspaceId?: string }): Promise<JsonObject> {
@@ -436,6 +438,22 @@ function splitPatchHeaderArgs(input: string): string[] {
     args.push(input.slice(start, i));
   }
   return args;
+}
+
+// The diff covers this edit only, so it is the same for tracked and untracked files.
+function editDiff(filePath: string, before: Buffer | undefined, after: string | undefined): string {
+  const oldText = before?.toString("utf8");
+  if (oldText === after) return "";
+  if (before?.includes(0)) return `Binary file ${filePath} changed\n`;
+  return createTwoFilesPatch(
+    oldText === undefined ? "/dev/null" : `a/${filePath}`,
+    after === undefined ? "/dev/null" : `b/${filePath}`,
+    oldText ?? "",
+    after ?? "",
+    undefined,
+    undefined,
+    { context: 3, headerOptions: FILE_HEADERS_ONLY }
+  );
 }
 
 async function backupPatchPaths(repoPath: string, paths: string[]): Promise<PatchBackup[]> {

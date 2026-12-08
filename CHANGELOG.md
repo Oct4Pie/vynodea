@@ -21,6 +21,7 @@
 - Each workspace gets its own browser session, up to four at once, closed after 15 idle minutes.
 - Schema errors, bad paths and policy blocks return the error envelope with a specific code and `nextAction`.
 - The audit log stores public tool names such as `browser_manage`.
+- `fs_manage` diffs show only the edit, for tracked and untracked files alike.
 - `exec_manage run` answers about one `docker exec` after its timeout. The command gets SIGTERM, then SIGKILL a second later if it is still running.
 
 ## 0.1.2 (2026-06-12)
