@@ -30,7 +30,7 @@
   "scripts": {
     "build": "pnpm --filter @vynodea/shared build && pnpm --filter @vynodea/server build:ts && pnpm --filter @vynodea/web build && pnpm --filter @vynodea/server build:web && pnpm --filter @vynodea/cli build && pnpm --filter @vynodea/control-plane build",
     "typecheck": "pnpm build && pnpm -r typecheck",
-    "test": "pnpm build && node --no-warnings --test tests/*.test.mjs",
+    "test": "pnpm build && VYNODEA_NOTIFICATIONS=off node --no-warnings --test tests/*.test.mjs",
     "smoke": "pnpm smoke:local && pnpm smoke:oauth && pnpm smoke:proxy",
     "smoke:local": "pnpm build && node --no-warnings scripts/smoke-local.mjs",
     "smoke:oauth": "pnpm build && node --no-warnings scripts/smoke-oauth.mjs",

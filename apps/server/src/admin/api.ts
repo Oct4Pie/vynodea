@@ -61,7 +61,8 @@ const runtimeSummarySchema = z.object({
 
 const generalConfigSchema = z.object({
   branchFormat: z.string().min(1).max(160).default("vynodea/{name}"),
-  diffDisplay: z.enum(["unified", "split"]).default("unified")
+  diffDisplay: z.enum(["unified", "split"]).default("unified"),
+  notifications: z.boolean().default(true)
 });
 
 const execResultSchema = z.object({

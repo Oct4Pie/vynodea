@@ -4,6 +4,7 @@ import {
   APPROVAL_ACTIONS,
   approvalCategoryLabels,
   decideApproval,
+  describeApproval,
   type Approval,
   type ApprovalAction,
   type JsonObject,
@@ -17,6 +18,7 @@ import { currentActor, noteBypass, noteMatchedRule } from "../actorContext.js";
 import { bypassActive, runtimeBypassGrant } from "../../policy/permissions.js";
 import { assertApprovalPassword, loadApprovalSettings } from "../../policy/approvalSettings.js";
 import { id } from "../helpers/sharedHelpers.js";
+import { notificationsOn, notify } from "../notify.js";
 
 export interface ApprovalGate {
   approvalId?: string;
@@ -139,7 +141,22 @@ export class ApprovalManager {
     state.approvals.push(approval);
     await this.controller.store.write(state);
     this.controller.logger.info("Approval requested", { approvalId: approval.id, action: approval.action, workspaceId: approval.workspaceId, risk: approval.risk });
+    await this.notifyPending(approval, state.workspaces.find((item) => item.id === approval.workspaceId)?.name).catch(() => undefined);
     return approval;
+  }
+
+  // One desktop notification per new approval, so a waiting agent isn't forgotten.
+  private async notifyPending(approval: Approval, workspaceName: string | undefined): Promise<void> {
+    if (!(await notificationsOn(this.controller.config.dataDir))) return;
+    const actor = currentActor();
+    const agentId = actor.kind === "agent" ? actor.agentId : undefined;
+    const clientName = agentId ? (await this.controller.store.listAgents()).find((item) => item.id === agentId)?.clientName : undefined;
+    const who = clientName ?? agentId;
+    const where = workspaceName ? `workspace ${workspaceName}` : undefined;
+    const first = who && where ? `${who} in ${where}` : who ?? (where && `In ${where}`);
+    const what = describeApproval(approval);
+    const detail = what.length > 120 ? `${what.slice(0, 117)}...` : what;
+    notify({ title: "Vynodea: approval needed", body: first ? `${first}\n${detail}` : detail });
   }
 
   private async consume(approvalId: string, action: ApprovalAction, workspaceId: string | undefined, requestHash: string): Promise<void> {
