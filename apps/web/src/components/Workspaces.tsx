@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState, useEffect } from "react";
 import { PageHeader } from "@/components/shared/Page";
-import { Boxes, Plus, RefreshCw, ChevronDown, ChevronRight, Image, Package, Settings, Globe, Monitor, Shield } from "lucide-react";
+import { Boxes, FolderOpen, Plus, RefreshCw, ChevronDown, ChevronRight, Image, Package, Settings, Globe, Monitor, Shield } from "lucide-react";
 import { GithubIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Separator } from "@/components/ui/separator";
 import { api, apiJson } from "@/lib/api";
+import { useToast } from "@/components/ui/toast";
 import type { GitHubRepo, RuntimeImagePreset, RuntimeProviderCapability, SetupPackagePreset, Workspace } from "@/lib/api";
 
 interface WorkspacesProps {
@@ -54,6 +55,7 @@ function firstAvailableDeviceMode(capability: RuntimeProviderCapability | undefi
 export function Workspaces({ workspaces, loading, onRefresh }: WorkspacesProps) {
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
+  const [showOpen, setShowOpen] = useState(false);
 
   const filtered = workspaces.filter((w) =>
     w.name.toLowerCase().includes(search.toLowerCase())
@@ -63,11 +65,15 @@ export function Workspaces({ workspaces, loading, onRefresh }: WorkspacesProps) 
     <div className="space-y-6">
       <PageHeader
         title="Workspaces"
-        description="Create and manage project workspaces. Each one runs in its own container."
+        description="Open a folder on this computer for agents to work in, or create a workspace in a container."
         actions={
           <>
             <Button variant="outline" size="icon" aria-label="Refresh" onClick={onRefresh} disabled={loading}>
               <RefreshCw className={loading ? "animate-spin" : undefined} />
+            </Button>
+            <Button variant="outline" onClick={() => setShowOpen(!showOpen)}>
+              <FolderOpen />
+              {showOpen ? "Cancel" : "Open folder"}
             </Button>
             <Button onClick={() => setShowCreate(!showCreate)}>
               <Plus />
@@ -76,6 +82,10 @@ export function Workspaces({ workspaces, loading, onRefresh }: WorkspacesProps) 
           </>
         }
       />
+
+      {showOpen && (
+        <OpenFolderForm onOpened={() => { setShowOpen(false); onRefresh(); }} />
+      )}
 
       {showCreate && (
         <CreateWorkspaceForm onCreated={() => { setShowCreate(false); onRefresh(); }} />
@@ -507,6 +517,50 @@ function CreateWorkspaceForm({ onCreated }: { onCreated: () => void }) {
           <Button onClick={handleCreate} disabled={creating || !name}>
             {creating ? "Creating..." : "Create workspace"}
           </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function OpenFolderForm({ onOpened }: { onOpened: () => void }) {
+  const { toast, toastError } = useToast();
+  const [folder, setFolder] = useState("");
+  const [mode, setMode] = useState<"read-only" | "workspace-write" | "full-access">("workspace-write");
+  const [busy, setBusy] = useState(false);
+
+  async function open() {
+    setBusy(true);
+    try {
+      const ws = await apiJson(api.api.folders.open.$post({ json: { path: folder.trim(), permissionMode: mode } }));
+      toast(`Opened ${ws.folderPath ?? folder}`, "success");
+      onOpened();
+    } catch (e) {
+      toastError(e, "opening folder");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Open folder</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        <p className="text-muted-foreground">Agents work in the folder itself. Nothing is copied, and removing the workspace later keeps the folder.</p>
+        <Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/Users/you/code/app" />
+        <select
+          className="rounded-md border bg-background px-3 py-1.5 max-w-xs w-full"
+          value={mode}
+          onChange={(e) => setMode(e.target.value === "read-only" ? "read-only" : e.target.value === "full-access" ? "full-access" : "workspace-write")}
+        >
+          <option value="read-only">Read-only: commands can&apos;t write</option>
+          <option value="workspace-write">Workspace write: writes stay in the folder</option>
+          <option value="full-access">Full access: no sandbox, approvals still apply</option>
+        </select>
+        <div>
+          <Button disabled={busy || !folder.trim()} onClick={() => void open()}>{busy ? "Opening..." : "Open folder"}</Button>
         </div>
       </CardContent>
     </Card>

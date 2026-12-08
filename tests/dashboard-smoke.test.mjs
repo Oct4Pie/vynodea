@@ -142,7 +142,7 @@ test("dashboard playwright smoke test", async (t) => {
     assert.equal(approval.status, "approved");
 
     await page.click("text=Workspaces");
-    await page.waitForSelector("text=Create and manage project workspaces", { timeout: 10000 });
+    await page.waitForSelector("text=Open a folder on this computer for agents to work in", { timeout: 10000 });
 
     await page.click("text=Settings");
     await page.waitForSelector("text=Manage your Vynodea runtime", { timeout: 10000 });

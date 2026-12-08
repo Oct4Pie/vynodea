@@ -16,6 +16,7 @@ import { PageHeader } from "@/components/shared/Page";
 import { api, apiJson } from "@/lib/api";
 import { useToast } from "@/components/ui/toast";
 import { ApprovalPolicyForm } from "@/components/approvals/ApprovalPolicyForm";
+import { PermissionSettings } from "@/components/PermissionSettings";
 import type { ApprovalPolicy, OnboardingState } from "@vynodea/shared";
 import type { ThemeChoice } from "@/components/shared/theme";
 import type {
@@ -29,7 +30,7 @@ import type {
   SetupScriptTemplate
 } from "@/lib/api";
 
-type SettingsTab = "general" | "cloud" | "github" | "runtime" | "security";
+type SettingsTab = "general" | "cloud" | "github" | "runtime" | "security" | "permissions";
 type DiffDisplay = GeneralConfig["diffDisplay"];
 type RuntimeSubTab = "images" | "packages" | "scripts" | "caches" | "orphans";
 
@@ -38,7 +39,7 @@ const runtimeSubTabs: RuntimeSubTab[] = ["images", "packages", "scripts", "cache
 interface SettingsProps { initialTab?: string | null; theme: ThemeChoice; onThemeChange: (theme: ThemeChoice) => void; }
 
 function isSettingsTab(value: string | null | undefined): value is SettingsTab {
-  return value === "general" || value === "cloud" || value === "github" || value === "runtime" || value === "security";
+  return value === "general" || value === "cloud" || value === "github" || value === "runtime" || value === "security" || value === "permissions";
 }
 
 function themeFromValue(value: string): ThemeChoice {
@@ -78,6 +79,7 @@ export function Settings({ initialTab, theme, onThemeChange }: SettingsProps) {
           <TabBtn active={tab === "github"} onClick={() => setTab("github")} icon={<GithubIcon className="h-4 w-4" />}>GitHub</TabBtn>
           <TabBtn active={tab === "runtime"} onClick={() => setTab("runtime")} icon={<Boxes className="h-4 w-4" />}>Runtime</TabBtn>
           <TabBtn active={tab === "security"} onClick={() => setTab("security")} icon={<Shield className="h-4 w-4" />}>Security</TabBtn>
+          <TabBtn active={tab === "permissions"} onClick={() => setTab("permissions")} icon={<Key className="h-4 w-4" />}>Permissions</TabBtn>
         </nav>
         <div className="flex-1 min-w-0 space-y-6">
           {tab === "general" && <GeneralTab config={config} theme={theme} onThemeChange={onThemeChange} />}
@@ -85,6 +87,7 @@ export function Settings({ initialTab, theme, onThemeChange }: SettingsProps) {
           {tab === "github" && <GitHubTab />}
           {tab === "runtime" && <RuntimeTab />}
           {tab === "security" && <SecurityTab config={config} />}
+          {tab === "permissions" && <PermissionSettings />}
         </div>
       </div>
     </div>

@@ -12,6 +12,7 @@ import { DiffBlock } from "@/components/workspace/DiffBlock";
 import { FilesTab } from "@/components/workspace/FilesTab";
 import { GitStashes } from "@/components/workspace/GitStashes";
 import { OverviewTab } from "@/components/workspace/OverviewTab";
+import { BypassBanner, useWorkspaceAccess } from "@/components/workspace/AccessCard";
 import { PrDraftsTab } from "@/components/workspace/PrDraftsTab";
 import { SecretsTab } from "@/components/workspace/SecretsTab";
 import { ServicesTab } from "@/components/workspace/ServicesTab";
@@ -43,6 +44,7 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
   const [tab, setTab] = useState<Tab>("overview");
   const ws = workspaces.find((w) => w.id === workspaceId);
   const { withLock } = useActionLock();
+  const { access, reload: reloadAccess } = useWorkspaceAccess(ws?.id, ws);
 
   const [services, setServices] = useState<WorkspaceService[]>([]);
   const [processes, setProcesses] = useState<WorkspaceProcess[]>([]);
@@ -142,6 +144,8 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
         </div>
       </div>
 
+      <BypassBanner access={access} />
+
       <div className="flex items-center gap-1 border-b overflow-x-auto">
         <TabButton active={tab === "overview"} onClick={() => setTab("overview")} icon={<FileText className="h-3.5 w-3.5" />}>Overview</TabButton>
         <TabButton active={tab === "services"} onClick={() => setTab("services")} icon={<Terminal className="h-3.5 w-3.5" />}>Services</TabButton>
@@ -155,7 +159,9 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
         <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FolderOpen className="h-3.5 w-3.5" />}>Files</TabButton>
       </div>
 
-      {tab === "overview" && <OverviewTab ws={ws} services={services} processes={processes} onWorkspaceChanged={onRefresh} />}
+      {tab === "overview" && (
+        <OverviewTab ws={ws} access={access} services={services} processes={processes} onWorkspaceChanged={() => { onRefresh(); void reloadAccess(); }} />
+      )}
       {tab === "services" && <ServicesTab workspaceId={ws.id} services={services} processes={processes} loading={loadingDetail} onRefresh={loadDetail} />}
       {tab === "dependencies" && <DependenciesTab workspaceId={ws.id} toastError={toastError} />}
       {tab === "git" && <GitTab workspaceId={ws.id} gitStatus={gitStatus} gitDiff={gitDiff} loading={loadingDetail} onRefresh={loadDetail} toastError={toastError} />}

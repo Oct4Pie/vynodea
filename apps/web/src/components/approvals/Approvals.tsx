@@ -37,7 +37,7 @@ export function Approvals({ workspaces, onChanged }: { workspaces: Workspace[]; 
     return () => clearInterval(timer);
   }, [load]);
 
-  async function respond(item: Approval, decision: "approve" | "deny") {
+  async function respond(item: Approval, decision: "approve" | "deny", allowRoot?: boolean) {
     if (!password) {
       setPasswordMissing(true);
       passwordRef.current?.focus();
@@ -46,7 +46,7 @@ export function Approvals({ workspaces, onChanged }: { workspaces: Workspace[]; 
     setBusy(item.id);
     try {
       const route = api.api.approvals[":id"][decision];
-      await apiJson(route.$post({ param: { id: item.id }, json: { password } }));
+      await apiJson(route.$post({ param: { id: item.id }, json: { password, allowRoot } }));
       toast(decision === "approve" ? "Approved. The agent can retry it once." : "Denied.", decision === "approve" ? "success" : "info");
       await load();
       onChanged();
@@ -102,7 +102,7 @@ export function Approvals({ workspaces, onChanged }: { workspaces: Workspace[]; 
                 item={item}
                 workspace={workspaceName(item.workspaceId)}
                 busy={busy === item.id}
-                onApprove={() => void respond(item, "approve")}
+                onApprove={(allowRoot) => void respond(item, "approve", allowRoot)}
                 onDeny={() => void respond(item, "deny")}
               />
             ))
@@ -186,11 +186,13 @@ function PendingCard({
   item: Approval;
   workspace?: string;
   busy: boolean;
-  onApprove: () => void;
+  onApprove: (allowRoot?: boolean) => void;
   onDeny: () => void;
 }) {
+  const [allowRoot, setAllowRoot] = useState(false);
   const isCommand = item.action === "exec.run" || item.action === "exec.start";
   const command = typeof item.request.cmd === "string" ? item.request.cmd : null;
+  const folder = typeof item.request.path === "string" ? item.request.path : null;
   return (
     <Card className="flex flex-col gap-4 p-5 sm:p-6">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -219,7 +221,26 @@ function PendingCard({
         <dd className="min-w-0 truncate">{workspace ?? "None"}</dd>
         <dt className="text-muted-foreground">Asked by</dt>
         <dd className="min-w-0 truncate">{item.clientId}</dd>
+        {folder && (
+          <>
+            <dt className="text-muted-foreground">Path</dt>
+            <dd className="min-w-0 break-all font-mono text-xs">{folder}</dd>
+          </>
+        )}
+        {item.rule && (
+          <>
+            <dt className="text-muted-foreground">Rule</dt>
+            <dd className="min-w-0 break-all font-mono text-xs">{item.rule}</dd>
+          </>
+        )}
       </dl>
+
+      {item.action === "workspace.openFolder" && folder && (
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={allowRoot} onChange={(e) => setAllowRoot(e.target.checked)} />
+          Also let agents open folders under {folder} without asking
+        </label>
+      )}
 
       <details className="group text-sm">
         <summary className="flex w-fit cursor-pointer list-none items-center gap-1 text-muted-foreground hover:text-foreground">
@@ -234,7 +255,7 @@ function PendingCard({
           <X />
           Deny
         </Button>
-        <Button disabled={busy} onClick={onApprove}>
+        <Button disabled={busy} onClick={() => onApprove(allowRoot)}>
           <Check />
           Approve
         </Button>

@@ -9,16 +9,18 @@ import { useToast } from "@/components/ui/toast";
 import { DetailRow } from "@/components/workspace/DetailRow";
 import { SourceCard } from "@/components/workspace/SourceCard";
 import { api, apiJson } from "@/lib/api";
-import type { Workspace, WorkspaceProcess, WorkspaceService } from "@/lib/api";
+import type { Workspace, WorkspaceAccess, WorkspaceProcess, WorkspaceService } from "@/lib/api";
+import { AccessCard } from "@/components/workspace/AccessCard";
 
 interface OverviewTabProps {
   ws: Workspace;
+  access: WorkspaceAccess | null;
   services: WorkspaceService[];
   processes: WorkspaceProcess[];
   onWorkspaceChanged: () => void;
 }
 
-export function OverviewTab({ ws, services, processes, onWorkspaceChanged }: OverviewTabProps) {
+export function OverviewTab({ ws, access, services, processes, onWorkspaceChanged }: OverviewTabProps) {
   const { toast, toastError } = useToast();
   const [confirmRecreate, setConfirmRecreate] = useState(false);
 
@@ -34,6 +36,8 @@ export function OverviewTab({ ws, services, processes, onWorkspaceChanged }: Ove
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <AccessCard ws={ws} access={access} onChanged={onWorkspaceChanged} />
+
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-sm">Details</CardTitle>
@@ -43,7 +47,6 @@ export function OverviewTab({ ws, services, processes, onWorkspaceChanged }: Ove
           <DetailRow label="ID" value={ws.id} mono />
           <DetailRow label="Root path" value={ws.rootPath} mono />
           <DetailRow label="Runtime" value={ws.runtimeProvider} />
-          {ws.access && <DetailRow label="Folder" value={ws.access.folder} mono />}
           {ws.runtimeImage && <DetailRow label="Image" value={ws.runtimeImage} mono />}
           {ws.networkPolicy && <DetailRow label="Network" value={ws.networkPolicy} />}
           <DetailRow label="Created" value={ws.createdAt ? new Date(ws.createdAt).toLocaleString() : "-"} />
@@ -69,7 +72,7 @@ export function OverviewTab({ ws, services, processes, onWorkspaceChanged }: Ove
           </div>
         </CardHeader>
         <CardContent className="flex items-center justify-between gap-3 flex-wrap text-sm">
-          <p className="text-muted-foreground">Rebuild the runtime from the current profile. Repo files are kept.</p>
+          <p className="text-muted-foreground">Rebuild the runtime from the current profile. {ws.folderPath ? "The folder is kept." : "Repo files are kept."}</p>
           <Button size="sm" variant="outline" onClick={() => setConfirmRecreate(true)}>
             <RotateCcw className="h-3.5 w-3.5" /> Recreate
           </Button>

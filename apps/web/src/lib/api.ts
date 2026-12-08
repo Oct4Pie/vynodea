@@ -41,6 +41,9 @@ export type GitHubBranchesResponse = InferResponseType<GithubRepoRoutes["branche
 export type WorkspaceSecret = InferResponseType<WorkspaceRoutes["secrets"]["$get"], 200>[number];
 export type SetupDoctor = InferResponseType<WorkspaceRoutes["setup"]["doctor"]["$get"], 200>;
 export type SourceStatus = InferResponseType<WorkspaceRoutes["source-status"]["$get"], 200>;
+export type WorkspaceAccess = InferResponseType<WorkspaceRoutes["access"]["$get"], 200>;
+export type WorkspaceCheckpoint = InferResponseType<WorkspaceRoutes["checkpoints"]["$get"], 200>[number];
+export type PermissionRule = InferResponseType<DashboardRoutes["permissions"]["rules"]["$get"], 200>[number];
 export type GitStash = InferResponseType<WorkspaceRoutes["git-stashes"]["$get"], 200>[number];
 export type PrDraftDetail = InferResponseType<DashboardRoutes["pr-drafts"][":id"]["$get"], 200>;
 

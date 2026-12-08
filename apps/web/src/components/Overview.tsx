@@ -25,6 +25,8 @@ export function Overview({ summary, workspaces, loading }: OverviewProps) {
     <div className="flex flex-col gap-8">
       <PageHeader title="Home" description="The Vynodea runtime on this computer." />
 
+      {summary ? <SafetyAlerts summary={summary} /> : null}
+
       {waiting > 0 ? <ApprovalsWaiting count={waiting} /> : null}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -163,6 +165,36 @@ function ClientConfigs({ items }: { items: RuntimeSummary["clientSetup"] }) {
       </div>
       <p className="text-xs text-muted-foreground">{current.mode}</p>
       <CodeBlock code={current.value} />
+    </div>
+  );
+}
+
+function SafetyAlerts({ summary }: { summary: RuntimeSummary }) {
+  const { runtime, workspaces } = summary.bypass;
+  const lines = [
+    ...(runtime ? [`Every workspace${runtime.until ? ` until ${new Date(runtime.until).toLocaleString()}` : " until the runtime stops"}`] : []),
+    ...workspaces.map((item) => `${item.name}${item.until ? ` until ${new Date(item.until).toLocaleString()}` : ""}`)
+  ];
+  if (!lines.length && summary.integrity.ok) return null;
+  return (
+    <div className="flex flex-col gap-3">
+      {lines.length > 0 && (
+        <div className="flex items-start gap-3 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+          <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+          <div>
+            <p className="font-semibold">Bypass: no sandbox, no approvals</p>
+            <ul className="mt-1 list-disc pl-4">
+              {lines.map((line) => <li key={line}>{line}</li>)}
+            </ul>
+          </div>
+        </div>
+      )}
+      {summary.integrity.problems.map((problem) => (
+        <div key={problem} className="flex items-start gap-3 rounded-lg border border-destructive bg-destructive/10 p-4 text-sm text-destructive">
+          <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+          <p>{problem}</p>
+        </div>
+      ))}
     </div>
   );
 }
