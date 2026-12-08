@@ -61,7 +61,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@vynodea/shared": "workspace:*",
     "diff": "^9.0.0",
-    "execa": "^9.6.1",
+    "execa": "^10.2.1",
     "hono": "^4.13.23",
     "jose": "^6.2.3",
     "node-notifier": "^12.1.0",
