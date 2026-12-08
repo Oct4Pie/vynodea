@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 
 export interface RuntimeConfig {
   dataDir: string;
-  statePath: string;
   dbPath: string;
   auditLogPath: string;
   runtimeLogPath: string;
@@ -51,7 +50,6 @@ export function loadConfig(): RuntimeConfig {
   const approvalSecretPath = path.join(dataDir, "approval.json");
   return {
     dataDir,
-    statePath: path.join(dataDir, "state.json"),
     dbPath: path.join(dataDir, "runtime.sqlite"),
     auditLogPath: path.join(dataDir, "audit.log"),
     runtimeLogPath: path.join(dataDir, "runtime.log"),

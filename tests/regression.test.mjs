@@ -61,7 +61,6 @@ class FakeProvider {
 function configFor(dataDir) {
   return {
     dataDir,
-    statePath: path.join(dataDir, "state.json"),
     dbPath: path.join(dataDir, "runtime.sqlite"),
     auditLogPath: path.join(dataDir, "audit.log"),
     runtimeLogPath: path.join(dataDir, "runtime.log"),

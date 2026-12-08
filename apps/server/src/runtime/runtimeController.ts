@@ -66,7 +66,7 @@ export class RuntimeController {
     public readonly provider: RuntimeProvider,
     public readonly logger: Logger = createNoopLogger()
   ) {
-    this.store = new StateStore(config.dbPath, config.statePath);
+    this.store = new StateStore(config.dbPath);
     this.secrets = new SecretsStore(config.secretsPath);
 
     this.workspace = new WorkspaceManager(this);

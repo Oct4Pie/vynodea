@@ -608,7 +608,6 @@ test("dashboard GitHub Remote requires a linked installation before sync", async
 function configFor(dataDir, port) {
   return {
     dataDir,
-    statePath: path.join(dataDir, "state.json"),
     dbPath: path.join(dataDir, "runtime.sqlite"),
     auditLogPath: path.join(dataDir, "audit.log"),
     runtimeLogPath: path.join(dataDir, "runtime.log"),

@@ -27,21 +27,9 @@ import { sqliteSchema } from "../db/schema.js";
 
 type Database = import("node:sqlite").DatabaseSync;
 
-const emptyState: RuntimeState = {
-  projects: [],
-  workspaces: [],
-  approvals: [],
-  processes: [],
-  previews: [],
-  githubRepoSources: [],
-  gitWorkspaceSources: [],
-  pullRequestDrafts: []
-};
-
 const workspaceStatusSchema = z.enum(["created", "running", "stopped", "error"]);
 const setupCacheStatusSchema = z.enum(["empty", "ready", "failed", "stale"]);
 const workspaceSetupStatusSchema = z.enum(["not_configured", "skipped", "running", "success", "failed"]);
-const workspaceRuntimeProfileStatusSchema = z.enum(["applied", "recreate_required"]);
 const riskLevelSchema = z.enum(["safe", "medium", "high", "blocked"]);
 const approvalRiskSchema = z.enum(["medium", "high", "blocked"]);
 const approvalStatusSchema = z.enum(["pending", "approved", "denied", "expired", "used"]);
@@ -53,189 +41,12 @@ const pullRequestDraftStatusSchema = z.enum(["draft", "rejected", "published"]);
 const pullRequestDraftCreatedBySchema = z.enum(["agent", "user"]);
 const dbScalarSchema = z.union([z.string(), z.number(), z.null(), z.undefined()]);
 const dbRowSchema = z.object({}).catchall(dbScalarSchema);
-const pragmaColumnSchema = z.object({ name: z.string().optional() });
 const settingRowSchema = z.object({ value: z.string().optional() });
-
-const jsonObjectSchema = z.unknown().transform((value, context): JsonObject => {
-  if (isJsonObject(value)) return value;
-  context.addIssue({ code: z.ZodIssueCode.custom, message: "Expected JSON object" });
-  return z.NEVER;
-});
-const projectSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  slug: z.string(),
-  createdAt: z.string(),
-  archivedAt: z.string().optional()
-});
-const workspaceSchema = z.object({
-  id: z.string(),
-  projectId: z.string(),
-  name: z.string(),
-  slug: z.string(),
-  runtimeProvider: runtimeProviderNameSchema,
-  rootPath: z.string(),
-  repoPath: z.string(),
-  status: workspaceStatusSchema,
-  createdAt: z.string(),
-  lastUsedAt: z.string(),
-  networkPolicy: workspaceNetworkPolicySchema,
-  deviceAccessMode: deviceAccessModeSchema.optional(),
-  runtimeImage: z.string().optional(),
-  runtimeEnv: z.record(z.string(), z.string()).optional(),
-  containerName: z.string().optional(),
-  networkName: z.string().optional(),
-  setupScript: z.string().optional(),
-  setupScriptEnabled: z.boolean().optional(),
-  maintenanceScript: z.string().optional(),
-  maintenanceScriptEnabled: z.boolean().optional(),
-  maintenanceFailurePolicy: z.enum(["continue", "fail"]).optional(),
-  setupPackagePresets: z.array(z.string()).optional(),
-  setupPackages: z.array(z.string()).optional(),
-  setupSecretNames: z.array(z.string()).optional(),
-  setupCacheEnabled: z.boolean().optional(),
-  setupCacheImage: z.string().optional(),
-  setupCacheCreatedAt: z.string().optional(),
-  setupCacheStatus: setupCacheStatusSchema.optional(),
-  setupCacheStaleReason: z.string().optional(),
-  setupCacheFingerprint: z.string().optional(),
-  runtimeProfileAppliedFingerprint: z.string().optional(),
-  runtimeProfileStatus: workspaceRuntimeProfileStatusSchema.optional(),
-  setupLastStatus: workspaceSetupStatusSchema.optional(),
-  setupLastRunAt: z.string().optional(),
-  setupLastExitCode: z.number().nullable().optional(),
-  setupLastLogPath: z.string().optional(),
-  maintenanceLastStatus: workspaceSetupStatusSchema.optional(),
-  maintenanceLastRunAt: z.string().optional(),
-  maintenanceLastExitCode: z.number().nullable().optional(),
-  maintenanceLastLogPath: z.string().optional()
-});
-const approvalSchema = z.object({
-  id: z.string(),
-  clientId: z.string(),
-  sessionId: z.string().optional(),
-  workspaceId: z.string().optional(),
-  action: approvalActionSchema,
-  risk: approvalRiskSchema,
-  request: jsonObjectSchema,
-  requestHash: z.string(),
-  status: approvalStatusSchema,
-  reason: z.string(),
-  createdAt: z.string(),
-  expiresAt: z.string(),
-  resolvedAt: z.string().optional(),
-  resolvedBy: z.enum(["operator", "agent"]).optional(),
-  usedAt: z.string().optional()
-});
-const managedProcessSchema = z.object({
-  id: z.string(),
-  workspaceId: z.string(),
-  cmd: z.string(),
-  cwd: z.string(),
-  status: managedProcessStatusSchema,
-  risk: riskLevelSchema,
-  startedAt: z.string(),
-  endedAt: z.string().optional(),
-  exitCode: z.number().nullable().optional(),
-  logPath: z.string(),
-  portHint: z.number().optional(),
-  urlHint: z.string().optional(),
-  startNote: z.string().optional(),
-  lifecycleNote: z.string().optional(),
-  runtimeOwned: z.boolean().optional()
-});
-const previewSchema = z.object({
-  id: z.string(),
-  workspaceId: z.string(),
-  port: z.number(),
-  host: z.string(),
-  hostPort: z.number(),
-  url: z.string(),
-  status: previewStatusSchema,
-  createdAt: z.string(),
-  closedAt: z.string().optional(),
-  authRequired: z.boolean().optional(),
-  authHint: z.string().optional(),
-  tokenParamSupported: z.boolean().optional(),
-  loginSelector: z.string().optional()
-});
-const githubRepoSourceSchema = z.object({
-  id: z.string(),
-  provider: z.literal("github"),
-  owner: z.string(),
-  repo: z.string(),
-  fullName: z.string(),
-  cloneUrl: z.string(),
-  htmlUrl: z.string(),
-  defaultBranch: z.string(),
-  targetBranch: z.string(),
-  installationId: z.string().optional(),
-  visibility: githubVisibilitySchema.optional(),
-  status: githubRepoSourceStatusSchema,
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  lastFetchedAt: z.string().optional(),
-  lastError: z.string().optional()
-});
-const gitWorkspaceSourceSchema = z.object({
-  workspaceId: z.string(),
-  repoSourceId: z.string(),
-  targetBranch: z.string(),
-  workBranch: z.string(),
-  baseSha: z.string(),
-  sourceHeadSha: z.string(),
-  mirrorPath: z.string(),
-  preparedAt: z.string(),
-  lastFetchedAt: z.string().optional()
-});
-const pullRequestDraftSchema = z.object({
-  id: z.string(),
-  workspaceId: z.string(),
-  title: z.string(),
-  description: z.string(),
-  branchName: z.string(),
-  targetBranch: z.string(),
-  baseSha: z.string(),
-  workRef: z.string().optional(),
-  sourceRepo: z.string().optional(),
-  diffPath: z.string(),
-  paths: z.array(z.string()).optional(),
-  status: pullRequestDraftStatusSchema,
-  createdBy: pullRequestDraftCreatedBySchema,
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  publishedAt: z.string().optional(),
-  publishedUrl: z.string().optional(),
-  publishedNumber: z.number().optional(),
-  publishedBranch: z.string().optional(),
-  publishedHeadSha: z.string().optional(),
-  generatedArtifactGroups: z.array(z.object({ source: z.string(), artifacts: z.array(z.string()) })).optional(),
-  baseOutdated: z.boolean().optional(),
-  conflictCheck: z.string().optional()
-});
-const partialRuntimeStateSchema = z.object({
-  projects: z.array(projectSchema).optional().catch([]),
-  workspaces: z.array(workspaceSchema).optional().catch([]),
-  approvals: z.array(z.unknown()).optional().catch([]).transform((items) => (items ?? []).flatMap((item) => {
-    const parsed = approvalSchema.safeParse(item);
-    return parsed.success ? [parsed.data] : [];
-  })),
-  processes: z.array(managedProcessSchema).optional().catch([]),
-  previews: z.array(previewSchema).optional().catch([]),
-  githubRepoSources: z.array(githubRepoSourceSchema).optional().catch([]),
-  gitWorkspaceSources: z.array(gitWorkspaceSourceSchema).optional().catch([]),
-  pullRequestDrafts: z.array(pullRequestDraftSchema).optional().catch([])
-});
-
-type PartialRuntimeStateInput = z.infer<typeof partialRuntimeStateSchema>;
 
 export class StateStore {
   private db?: Database;
 
-  constructor(
-    private readonly dbPath: string,
-    private readonly legacyStatePath?: string
-  ) {}
+  constructor(private readonly dbPath: string) {}
 
   async read(): Promise<RuntimeState> {
     const db = await this.open();
@@ -511,92 +322,19 @@ export class StateStore {
     this.db.exec("pragma journal_mode = wal");
     this.db.exec("pragma foreign_keys = on");
     this.db.exec(sqliteSchema);
-    this.applyLightweightMigrations(this.db);
-    await this.migrateLegacyJsonIfNeeded();
     return this.db;
   }
 
-  private applyLightweightMigrations(db: Database): void {
-    addColumnIfMissing(db, "workspaces", "setup_script", "text");
-    addColumnIfMissing(db, "workspaces", "setup_script_enabled", "integer not null default 0");
-    addColumnIfMissing(db, "workspaces", "maintenance_script", "text");
-    addColumnIfMissing(db, "workspaces", "maintenance_script_enabled", "integer not null default 0");
-    addColumnIfMissing(db, "workspaces", "maintenance_failure_policy", "text");
-    addColumnIfMissing(db, "workspaces", "device_access_mode", "text");
-    addColumnIfMissing(db, "workspaces", "runtime_image", "text");
-    addColumnIfMissing(db, "workspaces", "runtime_env_json", "text");
-    addColumnIfMissing(db, "workspaces", "setup_package_presets_json", "text");
-    addColumnIfMissing(db, "workspaces", "setup_packages_json", "text");
-    addColumnIfMissing(db, "workspaces", "setup_secret_names_json", "text");
-    addColumnIfMissing(db, "workspaces", "setup_cache_enabled", "integer not null default 1");
-    addColumnIfMissing(db, "workspaces", "setup_cache_image", "text");
-    addColumnIfMissing(db, "workspaces", "setup_cache_created_at", "text");
-    addColumnIfMissing(db, "workspaces", "setup_cache_status", "text");
-    addColumnIfMissing(db, "workspaces", "setup_cache_stale_reason", "text");
-    addColumnIfMissing(db, "workspaces", "setup_cache_fingerprint", "text");
-    addColumnIfMissing(db, "workspaces", "runtime_profile_applied_fingerprint", "text");
-    addColumnIfMissing(db, "workspaces", "setup_last_status", "text");
-    addColumnIfMissing(db, "workspaces", "setup_last_run_at", "text");
-    addColumnIfMissing(db, "workspaces", "setup_last_exit_code", "integer");
-    addColumnIfMissing(db, "workspaces", "setup_last_log_path", "text");
-    addColumnIfMissing(db, "workspaces", "maintenance_last_status", "text");
-    addColumnIfMissing(db, "workspaces", "maintenance_last_run_at", "text");
-    addColumnIfMissing(db, "workspaces", "maintenance_last_exit_code", "integer");
-    addColumnIfMissing(db, "workspaces", "maintenance_last_log_path", "text");
-    addColumnIfMissing(db, "approvals", "session_id", "text");
-    addColumnIfMissing(db, "approvals", "request_hash", "text");
-    addColumnIfMissing(db, "approvals", "resolved_by", "text");
-    addColumnIfMissing(db, "approvals", "used_at", "text");
-    addColumnIfMissing(db, "pull_request_drafts", "published_url", "text");
-    addColumnIfMissing(db, "pull_request_drafts", "published_number", "integer");
-    addColumnIfMissing(db, "pull_request_drafts", "published_branch", "text");
-    addColumnIfMissing(db, "pull_request_drafts", "published_head_sha", "text");
-  }
-
-  private async migrateLegacyJsonIfNeeded(): Promise<void> {
-    if (!this.db || !this.legacyStatePath) return;
-    const existingProject = this.db.prepare("select id from projects limit 1").get();
-    if (existingProject) return;
-    try {
-      const raw = await fs.readFile(this.legacyStatePath, "utf8");
-      const parsed: unknown = JSON.parse(raw);
-      const legacy = normalizeState(partialRuntimeStateSchema.parse(parsed));
-      await this.write(legacy);
-      await fs.rename(this.legacyStatePath, `${this.legacyStatePath}.migrated`);
-    } catch (error) {
-      if (hasErrorCode(error, "ENOENT")) return;
-      throw error;
-    }
-  }
 }
 
 async function importSqlite(): Promise<typeof import("node:sqlite")> {
   return await import("node:sqlite");
 }
 
-function normalizeState(state: PartialRuntimeStateInput): RuntimeState {
-  return {
-    projects: state.projects ?? emptyState.projects,
-    workspaces: state.workspaces ?? emptyState.workspaces,
-    approvals: state.approvals ?? emptyState.approvals,
-    processes: state.processes ?? emptyState.processes,
-    previews: state.previews ?? emptyState.previews,
-    githubRepoSources: state.githubRepoSources ?? emptyState.githubRepoSources,
-    gitWorkspaceSources: state.gitWorkspaceSources ?? emptyState.gitWorkspaceSources,
-    pullRequestDrafts: state.pullRequestDrafts ?? emptyState.pullRequestDrafts
-  };
-}
-
 function getSetting(db: Database, key: string): string | undefined {
   const raw = db.prepare("select value from runtime_settings where key = ?").get(key);
   const row = raw === undefined ? undefined : settingRowSchema.parse(raw);
   return row?.value || undefined;
-}
-
-function addColumnIfMissing(db: Database, table: string, column: string, definition: string): void {
-  const columns = z.array(pragmaColumnSchema).parse(db.prepare(`pragma table_info(${table})`).all());
-  if (columns.some((item) => item.name === column)) return;
-  db.exec(`alter table ${table} add column ${column} ${definition}`);
 }
 
 function projectFromRow(row: unknown): Project {
@@ -886,10 +624,6 @@ function isJsonValue(value: unknown): value is JsonValue {
 function isJsonObject(value: unknown): value is JsonObject {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   return Object.values(value).every((item) => item === undefined || isJsonValue(item));
-}
-
-function hasErrorCode(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && Reflect.get(error, "code") === code;
 }
 
 function parseStringRecord(raw: string | undefined): Record<string, string> {

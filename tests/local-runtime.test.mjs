@@ -163,7 +163,6 @@ async function withController(fn, overrides = {}) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-test-"));
   const config = {
     dataDir,
-    statePath: path.join(dataDir, "state.json"),
     dbPath: path.join(dataDir, "runtime.sqlite"),
     auditLogPath: path.join(dataDir, "audit.log"),
     runtimeLogPath: path.join(dataDir, "runtime.log"),
@@ -1763,15 +1762,3 @@ test("approval settings require the current password to change", async () => {
   );
 });
 
-test("legacy plaintext approval settings migrate to a hashed password", async () => {
-  const { loadApprovalSettings, verifyApprovalPassword } = await import("../apps/server/dist/policy/approvalSettings.js");
-  await withController(async (_controller, config) => {
-    await fs.writeFile(config.approvalSecretPath, JSON.stringify({ secret: "legacy-secret", riskThreshold: "medium" }));
-    const settings = loadApprovalSettings(config);
-    assert.equal(settings.passwordSet, true);
-    assert.equal(settings.onboardedAt, undefined);
-    assert.equal(settings.policy.commandThreshold, "medium");
-    assert.equal(verifyApprovalPassword(config, "legacy-secret"), true);
-    assert.doesNotMatch(await fs.readFile(config.approvalSecretPath, "utf8"), /legacy-secret/);
-  });
-});

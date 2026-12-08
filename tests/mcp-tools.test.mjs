@@ -50,7 +50,6 @@ async function withClient(fn, { scopes = [...ALL_SCOPES] } = {}) {
   process.env.VYNODEA_HOME = dataDir;
   const config = {
     dataDir,
-    statePath: path.join(dataDir, "state.json"),
     dbPath: path.join(dataDir, "runtime.sqlite"),
     auditLogPath: path.join(dataDir, "audit.log"),
     secretsPath: path.join(dataDir, "secrets.json"),

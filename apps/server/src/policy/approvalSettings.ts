@@ -25,12 +25,6 @@ const storedSettingsSchema = z.object({
   updatedAt: z.string()
 });
 
-const legacySettingsSchema = z.object({
-  secret: z.string().optional(),
-  riskThreshold: z.enum(["never", "blocked", "high", "medium"]).optional(),
-  approvalRiskThreshold: z.enum(["never", "blocked", "high", "medium"]).optional()
-});
-
 type StoredSettings = z.infer<typeof storedSettingsSchema>;
 
 export interface ApprovalSettings {
@@ -124,28 +118,11 @@ function readStored(config: ApprovalSettingsConfig): StoredSettings {
   }
   const cached = cache.get(file);
   if (cached && cached.mtimeMs === stat.mtimeMs) return cached.settings;
-  const raw: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
-  const current = storedSettingsSchema.safeParse(raw);
-  const settings = current.success ? current.data : migrateLegacy(config, raw);
+  const parsed = storedSettingsSchema.safeParse(JSON.parse(fs.readFileSync(file, "utf8")));
+  if (!parsed.success) throw new Error(`Unreadable approval settings at ${file}.`);
+  const settings = parsed.data;
   cache.set(file, { mtimeMs: fs.statSync(file).mtimeMs, settings });
   return settings;
-}
-
-function migrateLegacy(config: ApprovalSettingsConfig, raw: unknown): StoredSettings {
-  const legacy = legacySettingsSchema.safeParse(raw);
-  if (!legacy.success) throw new Error(`Unreadable approval settings at ${approvalSettingsPath(config)}.`);
-  const threshold = legacy.data.riskThreshold ?? legacy.data.approvalRiskThreshold;
-  const policy: ApprovalPolicy = threshold === "never"
-    ? { ...DEFAULT_APPROVAL_POLICY, enabled: false }
-    : threshold ? { ...DEFAULT_APPROVAL_POLICY, commandThreshold: threshold } : DEFAULT_APPROVAL_POLICY;
-  const migrated: StoredSettings = {
-    version: 2,
-    passwordHash: legacy.data.secret ? hashPassword(legacy.data.secret) : undefined,
-    policy,
-    updatedAt: new Date().toISOString()
-  };
-  writeStored(config, migrated);
-  return migrated;
 }
 
 function defaultStored(): StoredSettings {

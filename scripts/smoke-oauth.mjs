@@ -45,7 +45,6 @@ const port = await freePort();
 const publicUrl = `http://127.0.0.1:${port}`;
 const config = {
   dataDir,
-  statePath: path.join(dataDir, "state.json"),
   dbPath: path.join(dataDir, "runtime.sqlite"),
   auditLogPath: path.join(dataDir, "audit.log"),
   workspaceRoot: path.join(dataDir, "workspaces"),
