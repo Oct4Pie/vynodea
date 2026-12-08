@@ -136,7 +136,8 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
       env: command.env,
       extendEnv: false,
       timeout: input.timeoutMs ?? 120_000,
-      reject: false
+      reject: false,
+      stripFinalNewline: false
     });
     return {
       exitCode: result.timedOut ? null : result.exitCode ?? null,

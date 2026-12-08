@@ -281,7 +281,7 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
     const result = await execa(
       "docker",
       ["exec", "-w", cwd, ...(options.root ? ["-u", "root"] : []), ...envArgs({ ...gitSafeDirectoryEnv, ...input.env }), container, "bash", "-lc", workspaceShellCommand(trackedCommand(input.cmd, pidFile))],
-      { timeout: input.timeoutMs ?? 120_000, reject: false }
+      { timeout: input.timeoutMs ?? 120_000, reject: false, stripFinalNewline: false }
     );
     if (result.timedOut) {
       // Killing the docker CLI leaves the command running in the container.

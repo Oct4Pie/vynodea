@@ -8,6 +8,7 @@ import path from "node:path";
 import test from "node:test";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
 import { RuntimeProviderRouter } from "../apps/server/dist/runtime/providers/router/RuntimeProviderRouter.js";
+import { DeviceProvider } from "../apps/server/dist/runtime/providers/device/DeviceProvider.js";
 import { runAsAgent, runAsOperator } from "../apps/server/dist/runtime/actorContext.js";
 import { completeOnboarding } from "../apps/server/dist/policy/approvalSettings.js";
 import { approvalPolicyPresets } from "../packages/shared/dist/index.js";
@@ -1125,6 +1126,20 @@ test("git show maxBytes cuts on a character boundary", async () => {
       assert.doesNotMatch(shown, /�/);
     }
   });
+});
+
+test("device exec keeps the final newline", async () => {
+  const repoPath = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-device-"));
+  try {
+    const provider = new DeviceProvider({ dataDir: repoPath });
+    const workspace = { id: "ws_device", repoPath, rootPath: repoPath, runtimeProvider: "device", deviceAccessMode: "full", networkPolicy: "dev" };
+    const short = await provider.exec({ workspaceId: workspace.id, cmd: "echo hi" }, workspace);
+    assert.equal(short.stdout, "hi\n");
+    const long = await provider.exec({ workspaceId: workspace.id, cmd: "head -c 2015 /dev/zero | tr '\\0' x; echo" }, workspace);
+    assert.equal(Buffer.byteLength(long.stdout), 2016);
+  } finally {
+    await fs.rm(repoPath, { recursive: true, force: true });
+  }
 });
 
 test("file move stat and delete preserve path policy", async () => {
