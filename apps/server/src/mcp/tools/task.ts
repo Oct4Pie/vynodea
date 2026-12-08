@@ -37,7 +37,8 @@ export function registerTaskTools(
           return json(await controller.taskCreate({
             workspaceId: args.workspaceId,
             title: required(args.title, "title"),
-            description: args.description
+            description: args.description,
+            status: args.status
           }));
         case "list":
           requireScope("workspace:read");
@@ -69,6 +70,13 @@ export function registerTaskTools(
       }
       throw new PolicyDeniedError(`Unsupported task_manage action: ${args.action}`);
     },
-    (args) => (args.action === "delete" ? "high" : "safe")
+    (args) => (args.action === "delete" ? "high" : "safe"),
+    {
+      create: ["title", "description", "status"],
+      list: ["status"],
+      update: ["taskId", "title", "description", "status"],
+      complete: ["taskId"],
+      delete: ["taskId"]
+    }
   );
 }

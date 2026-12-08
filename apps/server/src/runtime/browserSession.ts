@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import type { Browser, BrowserContext, ConsoleMessage, Page, Request } from "playwright";
 import type { JsonObject, JsonValue, Workspace } from "@vynodea/shared";
 import { PolicyDeniedError } from "@vynodea/shared";
-import { headChars } from "./helpers/text.js";
+import { clipText } from "./helpers/text.js";
 
 export interface BrowserOpenInput {
   url: string;
@@ -117,9 +117,8 @@ export class BrowserSessionManager {
     };
   }
 
-  async snapshot(input: { workspaceId: string; maxTextBytes?: number }): Promise<JsonObject> {
+  async snapshot(input: { workspaceId: string; maxChars?: number }): Promise<JsonObject> {
     const { page } = this.session(input.workspaceId);
-    const maxTextBytes = input.maxTextBytes ?? 20_000;
     const [title, bodyText, controls] = await Promise.all([
       page.title().catch(() => ""),
       page.locator("body").innerText({ timeout: 2_000 }).catch(() => ""),
@@ -145,12 +144,12 @@ export class BrowserSessionManager {
         .catch(() => [])
     ]);
 
-    const truncatedText = bodyText.length > maxTextBytes ? `${headChars(bodyText, maxTextBytes)}\n... text truncated ...` : bodyText;
+    const clipped = clipText(bodyText, { maxChars: input.maxChars ?? 20_000, keep: "head" });
     return {
       url: page.url(),
       title,
-      text: truncatedText,
-      textTruncated: bodyText.length > maxTextBytes,
+      text: clipped.text,
+      ...(clipped.truncation ? { truncation: clipped.truncation } : {}),
       controls
     };
   }

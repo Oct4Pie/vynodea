@@ -16,7 +16,7 @@ import { loadApprovalSettings } from "../policy/approvalSettings.js";
 import { runAsAgent } from "../runtime/actorContext.js";
 import { describeContainerHardening } from "../runtime/providers/docker/hardening.js";
 import { isDockerDaemonUnavailableMessage } from "../runtime/providers/docker/DockerProvider.js";
-import { headBytes, headChars } from "../runtime/helpers/text.js";
+import { clipText, type ClippedText, type KeptEnd, type Truncation } from "../runtime/helpers/text.js";
 import { createSessionRuntimeController, mcpSessionWorkspaceId, type McpSessionState } from "./sessionController.js";
 
 import { registerWorkspaceTools } from "./tools/workspace.js";
@@ -98,6 +98,10 @@ export function createMcpServer(controller: RuntimeController, auth: McpAuthCont
   return server;
 }
 
+// The arguments each action reads. Anything else is rejected, so a misnamed or misplaced
+// argument fails loudly instead of being ignored.
+export type ActionFields<TSchema> = Record<string, ReadonlyArray<Extract<keyof TSchema, string>>>;
+
 export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
   server: McpServer,
   audit: AuditLogger,
@@ -105,7 +109,8 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
   description: string,
   inputSchema: TSchema,
   handler: (args: z.infer<z.ZodObject<TSchema>>) => Promise<ToolResult | RegisteredToolResult>,
-  risk: (args: z.infer<z.ZodObject<TSchema>>) => RiskLevel = () => "safe"
+  risk: (args: z.infer<z.ZodObject<TSchema>>) => RiskLevel = () => "safe",
+  actionFields?: ActionFields<TSchema>
 ): void {
   const context = serverContexts.get(server);
   const logger = context?.logger;
@@ -129,14 +134,14 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
     },
     async (input: unknown): Promise<ToolResult> => runAsAgent({ clientId: authContext.clientId, sessionId: session?.id }, async () => {
       const workspaceId = controller ? mcpSessionWorkspaceId(session, explicitWorkspaceId(input)) : undefined;
-      const parsed = toolInputSchema.safeParse(input ?? {});
-      if (!parsed.success) {
-        const envelope = invalidArgumentsEnvelope(parsed.error, publicName);
+      const checked = checkArguments(toolInputSchema, actionFields, input, publicName);
+      if ("envelope" in checked) {
+        const { envelope } = checked;
         await audit.record({ tool: publicName, args: input, workspaceId, risk: "safe", result: "error", error: String(envelope.message) });
         logger?.warn("MCP tool rejected arguments", { tool: name, fields: envelope.fields });
         return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(envelope, null, 2) }], structuredContent: envelope };
       }
-      const args = parsed.data;
+      const { args } = checked;
       const computedRisk = risk(args);
       logger?.info("MCP tool call", { tool: name, risk: computedRisk });
       logger?.verbose("MCP tool args", { tool: name, args });
@@ -181,18 +186,115 @@ interface ErrorClassification {
   missingArgument?: string;
 }
 
-function invalidArgumentsEnvelope(error: z.ZodError, publicName: string): JsonObject {
+function checkArguments<TSchema extends Record<string, z.ZodTypeAny>>(
+  schema: z.ZodObject<TSchema>,
+  actionFields: ActionFields<TSchema> | undefined,
+  input: unknown,
+  publicName: string
+): { args: z.infer<z.ZodObject<TSchema>> } | { envelope: JsonObject } {
+  const unexpected = unexpectedArgumentsEnvelope(input, schema.shape, actionFields, publicName);
+  if (unexpected) return { envelope: unexpected };
+  const parsed = schema.safeParse(input ?? {});
+  return parsed.success ? { args: parsed.data } : { envelope: invalidArgumentsEnvelope(parsed.error, schema.shape, input, publicName) };
+}
+
+function invalidArgumentsEnvelope(error: z.ZodError, shape: Record<string, z.ZodTypeAny>, input: unknown, publicName: string): JsonObject {
   const fields = [...new Set(error.issues.map((issue) => issue.path.join(".")).filter(Boolean))];
+  const messages = error.issues.map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message));
+  const action = argumentValue(input, "action");
+  const actions = shape.action instanceof z.ZodEnum ? shape.action.options.map(String) : [];
+  const actionGuess = typeof action === "string" && actions.length && !actions.includes(action) ? suggestName(action, actions) : undefined;
+  if (actionGuess) messages.push(`did you mean action=${actionGuess}?`);
   return {
     toolStatus: "error",
     code: "INVALID_ARGUMENTS",
     blockedBy: "invalid_arguments",
     retryable: false,
     tool: publicName,
-    message: error.issues.map((issue) => (issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message)).join("; "),
+    message: messages.join("; "),
     fields,
-    nextAction: `call ${publicName} again with ${fields.length ? fields.join(", ") : "the arguments"} fixed to match its input schema`
+    nextAction: actionGuess
+      ? `call ${publicName} again with action=${actionGuess}`
+      : `call ${publicName} again with ${fields.length ? fields.join(", ") : "the arguments"} fixed to match its input schema`
   };
+}
+
+function unexpectedArgumentsEnvelope<TSchema extends Record<string, z.ZodTypeAny>>(
+  input: unknown,
+  shape: TSchema,
+  actionFields: ActionFields<TSchema> | undefined,
+  publicName: string
+): JsonObject | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const action = argumentValue(input, "action");
+  const perAction = typeof action === "string" ? actionFields?.[action] : undefined;
+  if (actionFields && !perAction) return undefined;
+  const allowed = perAction ? ["action", ...("workspaceId" in shape ? ["workspaceId"] : []), ...perAction] : Object.keys(shape);
+  const unexpected = Object.keys(input).filter((key) => !allowed.includes(key));
+  if (!unexpected.length) return undefined;
+
+  const scope = perAction ? `action=${String(action)}` : publicName;
+  const notes = unexpected.map((key) => {
+    if (key in shape) return `${key} is not used by ${scope}`;
+    const guess = suggestName(key, allowed) ?? suggestName(key, Object.keys(shape));
+    return guess ? `${key} is not an argument (did you mean ${guess}?)` : `${key} is not an argument`;
+  });
+  return {
+    toolStatus: "error",
+    code: "INVALID_ARGUMENTS",
+    blockedBy: "invalid_arguments",
+    retryable: false,
+    tool: publicName,
+    message: `${notes.join("; ")}. ${scope} accepts: ${allowed.join(", ")}`,
+    fields: unexpected,
+    allowedFields: allowed,
+    nextAction: `call ${publicName} again without ${unexpected.join(", ")}, using only the arguments ${scope} accepts`
+  };
+}
+
+// Names agents reach for that are too far from the real one for edit distance to catch.
+const commonGuesses: Record<string, string> = { list: "tree", ls: "tree", edit: "patch", name: "service" };
+
+function suggestName(guess: string, options: readonly string[]): string | undefined {
+  const known = commonGuesses[guess];
+  if (known && options.includes(known)) return known;
+  const lower = guess.toLowerCase();
+  const expanded = options.find((option) => abbreviates(lower, option.toLowerCase()) || abbreviates(option.toLowerCase(), lower));
+  if (expanded) return expanded;
+  let best: string | undefined;
+  let bestDistance = Infinity;
+  for (const option of options) {
+    const distance = editDistance(lower, option.toLowerCase());
+    if (distance < bestDistance) {
+      best = option;
+      bestDistance = distance;
+    }
+  }
+  return best && bestDistance <= Math.max(1, Math.floor(guess.length / 3)) ? best : undefined;
+}
+
+// cmd for command, maxBytes for maxOutputBytes.
+function abbreviates(short: string, long: string): boolean {
+  if (short.length < 3 || short.length >= long.length || short[0] !== long[0]) return false;
+  let index = 0;
+  for (const char of long) if (char === short[index]) index++;
+  return index === short.length;
+}
+
+function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+function argumentValue(input: unknown, key: string): unknown {
+  return typeof input === "object" && input !== null ? Reflect.get(input, key) : undefined;
 }
 
 function toolErrorEnvelope(error: unknown, tool: string, args: unknown = {}): JsonObject {
@@ -536,43 +638,50 @@ export function text(value: string): ToolResult {
 }
 
 export interface OutputLimits {
-  maxOutputChars?: number;
   maxBytes?: number;
+  maxChars?: number;
 }
 
-const defaultMaxOutputChars = 120_000;
+export const maxBytesArg = z.number().int().min(1).optional().describe("Byte cap on the returned output. Output past the cap is cut and described in truncation.");
+export const maxCharsArg = z.number().int().min(1).optional().describe("Character cap on the returned output, 120000 by default. Output past the cap is cut and described in truncation.");
 
-function clipOutput(value: string, limits: OutputLimits): { text: string; sizes?: JsonObject } {
-  const maxChars = limits.maxOutputChars ?? defaultMaxOutputChars;
-  const originalBytes = Buffer.byteLength(value);
-  if (value.length <= maxChars && (limits.maxBytes === undefined || originalBytes <= limits.maxBytes)) {
-    return { text: value };
+const defaultMaxChars = 120_000;
+
+// Clips text for a tool result. The full text is saved to the workspace when it was cut
+// here; text that was already cut while reading carries its own truncation.
+async function clipForResult(
+  controller: RuntimeController,
+  value: string | ClippedText,
+  opts: OutputLimits & { keep?: KeptEnd; prefix: string; extension?: string; workspaceId?: string }
+): Promise<ClippedText> {
+  const source = typeof value === "string" ? { text: value } : value;
+  const keep = source.truncation?.kept ?? opts.keep ?? "head";
+  const clipped = clipText(source.text, { maxBytes: opts.maxBytes, maxChars: opts.maxChars ?? defaultMaxChars, keep });
+  if (source.truncation) {
+    return { text: clipped.text, truncation: { ...source.truncation, keptBytes: Buffer.byteLength(clipped.text), keptChars: clipped.text.length } };
   }
-  let kept = headChars(value, maxChars);
-  if (limits.maxBytes !== undefined) kept = headBytes(kept, limits.maxBytes);
-  return {
-    text: kept,
-    sizes: {
-      originalChars: value.length,
-      keptChars: kept.length,
-      originalBytes,
-      keptBytes: Buffer.byteLength(kept)
-    }
-  };
+  if (!clipped.truncation) return source;
+  const saved = await controller.saveToolOutput({ workspaceId: opts.workspaceId, content: source.text, prefix: opts.prefix, extension: opts.extension ?? "txt" });
+  return { text: clipped.text, truncation: { ...clipped.truncation, savedTo: saved.path } };
+}
+
+function truncationNotice(truncation: Truncation): string {
+  const end = truncation.kept === "head" ? "first" : "last";
+  const where = truncation.savedTo ? ` Full output saved to ${truncation.savedTo}` : "";
+  return `[Truncated: kept the ${end} ${truncation.keptBytes} of ${truncation.originalBytes} bytes.${where}]`;
 }
 
 export async function boundedText(
   controller: RuntimeController,
-  value: string,
-  opts: OutputLimits & { prefix: string; extension?: string; workspaceId?: string }
+  value: string | ClippedText,
+  opts: OutputLimits & { keep?: KeptEnd; prefix: string; extension?: string; workspaceId?: string }
 ): Promise<ToolResult> {
-  const clipped = clipOutput(value, opts);
-  if (!clipped.sizes) return text(value);
-  const saved = await controller.saveToolOutput({ workspaceId: opts.workspaceId, content: value, prefix: opts.prefix, extension: opts.extension ?? "txt" });
-  const notice = `[Truncated: kept ${clipped.sizes.keptChars} of ${clipped.sizes.originalChars} characters. Full output saved to ${saved.path}]`;
+  const clipped = await clipForResult(controller, value, opts);
+  if (!clipped.truncation) return text(clipped.text);
+  const notice = truncationNotice(clipped.truncation);
   return {
-    content: [{ type: "text" as const, text: `${clipped.text}\n\n${notice}` }],
-    structuredContent: { text: clipped.text, truncated: true, savedTo: saved.path, ...clipped.sizes }
+    content: [{ type: "text" as const, text: clipped.truncation.kept === "head" ? `${clipped.text}\n\n${notice}` : `${notice}\n\n${clipped.text}` }],
+    structuredContent: { text: clipped.text, truncation: clipped.truncation }
   };
 }
 
@@ -679,26 +788,18 @@ function canExecutePath(filePath: string): boolean {
 export async function commandResult<T extends { exitCode: number | null; timedOut?: boolean; stderr: string; stdout: string }>(
   controller: RuntimeController,
   value: T,
-  limits: OutputLimits = {}
+  limits: OutputLimits & { workspaceId?: string } = {}
 ): Promise<RegisteredToolResult> {
   const commandStatus = value.timedOut ? "timed_out" : value.exitCode === 0 ? "succeeded" : "failed";
-  const stdout = await boundedCommandOutput(controller, value.stdout, "stdout", limits);
-  const stderr = await boundedCommandOutput(controller, value.stderr, "stderr", limits);
-  const truncation: JsonObject = {};
-  if (stdout.sizes) truncation.stdout = stdout.sizes;
-  if (stderr.sizes) truncation.stderr = stderr.sizes;
+  const stdout = await clipForResult(controller, value.stdout, { ...limits, prefix: "command-stdout" });
+  const stderr = await clipForResult(controller, value.stderr, { ...limits, prefix: "command-stderr" });
   const output = {
     commandStatus,
     ...value,
     stdout: stdout.text,
     stderr: stderr.text,
-    stdoutTruncated: stdout.truncated,
-    stderrTruncated: stderr.truncated,
-    stdoutSavedTo: stdout.savedTo,
-    stderrSavedTo: stderr.savedTo,
-    stdoutChars: value.stdout.length,
-    stderrChars: value.stderr.length,
-    truncation: Object.keys(truncation).length ? truncation : undefined
+    stdoutTruncation: stdout.truncation,
+    stderrTruncation: stderr.truncation
   };
   // A timeout means the tool could not finish the job, so it is an MCP error. A
   // non-zero exit is a normal answer (a failing test run), so it stays a result.
@@ -732,18 +833,6 @@ export async function commandResult<T extends { exitCode: number | null; timedOu
   };
 }
 
-async function boundedCommandOutput(
-  controller: RuntimeController,
-  value: string,
-  streamName: "stdout" | "stderr",
-  limits: OutputLimits
-): Promise<{ text: string; truncated: boolean; savedTo?: string; sizes?: JsonObject }> {
-  const clipped = clipOutput(value, limits);
-  if (!clipped.sizes) return { text: value, truncated: false };
-  const saved = await controller.saveToolOutput({ content: value, prefix: `command-${streamName}`, extension: "txt" });
-  return { text: clipped.text, truncated: true, savedTo: saved.path, sizes: clipped.sizes };
-}
-
 function classifyCommandFailure(output: string): string {
   const text = output.toLowerCase();
   if (text.includes("playwright") && (text.includes("install") || text.includes("chromium"))) return "environment_missing_browser";
@@ -754,16 +843,15 @@ function classifyCommandFailure(output: string): string {
   return "command_failure";
 }
 
-export function diffResult(operation: string, pathValue: string, diff: string): JsonObject {
-  const trimmed = diff.trim();
-  const diffTruncated = trimmed.length > 120_000;
+export async function diffResult(controller: RuntimeController, workspaceId: string | undefined, operation: string, pathValue: string, diff: string): Promise<JsonObject> {
+  const clipped = await clipForResult(controller, diff, { maxChars: 20_000, prefix: "fs-diff", extension: "diff", workspaceId });
   return {
     ok: true,
     operation,
     path: pathValue,
-    diff: diffTruncated ? `${headChars(trimmed, 120_000)}\n... diff truncated ...` : trimmed,
-    diffTruncated,
-    warnings: trimmed ? [] : ["No visible git diff was produced. The file may be ignored, unchanged, or only metadata moved."]
+    diff: clipped.text,
+    diffTruncation: clipped.truncation,
+    warnings: diff.trim() ? [] : ["The file content did not change."]
   };
 }
 

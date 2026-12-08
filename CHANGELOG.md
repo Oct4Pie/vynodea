@@ -21,8 +21,12 @@
 - Each workspace gets its own browser session, up to four at once, closed after 15 idle minutes.
 - Schema errors, bad paths and policy blocks return the error envelope with a specific code and `nextAction`.
 - The audit log stores public tool names such as `browser_manage`.
+- Tool arguments are checked per action. Unknown or misplaced ones return `INVALID_ARGUMENTS` with the accepted arguments and a "did you mean" hint, which also covers wrong action names.
+- Renamed `cmd` to `command` in `exec_manage` and `secrets_manage`, `maxOutputBytes` to `maxBytes`, and `maxOutputChars` and `maxTextBytes` to `maxChars`. `service_manage logs` takes `maxBytes` instead of `tail`. `service_manage`, `preview_manage` and `browser_manage` lost an unused `approvalId`.
+- Capped output reports `truncation`: which end was kept, original and kept sizes, and `savedTo` when the full output was saved. Logs keep their end and everything else its start. `fs_inspect read` past `maxBytes` returns the start of the file instead of failing. Character caps no longer split grapheme clusters.
 - `fs_manage` diffs show only the edit, for tracked and untracked files alike.
 - `exec_manage run` answers about one `docker exec` after its timeout. The command gets SIGTERM, then SIGKILL a second later if it is still running.
+- `task_manage create` takes `status`.
 
 ## 0.1.2 (2026-06-12)
 

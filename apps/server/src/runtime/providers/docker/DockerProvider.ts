@@ -508,7 +508,8 @@ export class DockerProvider implements RuntimeProvider, RuntimeProviderRegistry 
   }
 
   async getServiceLogs(input: { workspace: Workspace; service: string; tail?: number }): Promise<string> {
-    const result = await execa("docker", ["logs", "--tail", String(input.tail ?? 200), this.containerName(input.workspace, input.service)], { reject: false });
+    const tail = input.tail === undefined ? [] : ["--tail", String(input.tail)];
+    const result = await execa("docker", ["logs", ...tail, this.containerName(input.workspace, input.service)], { reject: false });
     return [result.stdout, result.stderr].filter(Boolean).join("\n");
   }
 

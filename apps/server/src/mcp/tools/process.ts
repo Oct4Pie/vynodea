@@ -13,7 +13,9 @@ import {
   text,
   boundedText,
   commandResult,
-  required
+  required,
+  maxBytesArg,
+  maxCharsArg
 } from "../toolRegistry.js";
 
 export function registerProcessTools(
@@ -25,15 +27,16 @@ export function registerProcessTools(
   const readShape = {
     workspaceId: z.string().optional(),
     processId: z.string().optional(),
-    maxOutputBytes: z.number().int().min(1024).optional(),
-    maxOutputChars: z.number().int().min(1).optional()
+    maxBytes: maxBytesArg.describe("Byte cap on the log, kept from its end. 100000 by default."),
+    maxChars: maxCharsArg
   };
   type ReadArgs = z.infer<z.ZodObject<typeof readShape>> & { action: "list" | "logs" };
 
   const readProcesses = async (args: ReadArgs): Promise<ToolResult> => {
     requireScope("exec:long_running");
     if (args.action === "list") return json(await controller.listProcesses({ workspaceId: args.workspaceId }));
-    return boundedText(controller, await controller.processLogs({ workspaceId: args.workspaceId, processId: required(args.processId, "processId"), maxBytes: args.maxOutputBytes }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "process-logs" });
+    const log = await controller.processLogs({ workspaceId: args.workspaceId, processId: required(args.processId, "processId"), maxBytes: args.maxBytes, saveTruncated: true });
+    return boundedText(controller, log, { workspaceId: args.workspaceId, maxChars: args.maxChars, keep: "tail", prefix: "process-logs" });
   };
 
   registerTool(
@@ -43,7 +46,8 @@ export function registerProcessTools(
     "Read-only view of tracked long-running processes: list them or read a process log. Clients that auto-approve read-only tools run this without asking. Use exec_manage to run, start or stop commands.",
     { action: z.enum(["list", "logs"]).describe("Read operation to perform."), ...readShape },
     readProcesses,
-    () => "safe"
+    () => "safe",
+    { list: [], logs: ["processId", "maxBytes", "maxChars"] }
   );
 
   registerTool(
@@ -53,24 +57,26 @@ export function registerProcessTools(
     "Run commands or manage tracked long-running processes inside the workspace container. Use run for bounded commands like tests and builds, start and stop for dev servers, and exec_inspect to list processes or read their logs. Commands are policy-checked, timed, audited, and high-risk commands require approval.",
     {
       action: z.enum(["run", "start", "stop", "cleanup"]).describe("Command/process operation to perform."),
-      cmd: z.string().optional().describe("Shell command to run inside the workspace service container."),
+      command: z.string().optional().describe("Shell command to run inside the workspace service container."),
       cwd: z.string().default(".").describe("Working directory relative to the workspace root, e.g. \".\" or \"packages/app\"."),
       timeoutMs: z.number().int().min(1000).max(300_000).optional(),
       workspaceId: readShape.workspaceId,
       processId: readShape.processId,
-      maxOutputBytes: readShape.maxOutputBytes,
-      maxOutputChars: readShape.maxOutputChars,
+      maxBytes: maxBytesArg,
+      maxChars: maxCharsArg,
       service: z.string().optional(),
       approvalId: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
-        case "run":
+        case "run": {
           requireScope("exec:run");
-          return commandResult(controller, await controller.exec({ workspaceId: args.workspaceId, cmd: required(args.cmd, "cmd"), cwd: args.cwd, timeoutMs: args.timeoutMs, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }), { maxOutputChars: args.maxOutputChars, maxBytes: args.maxOutputBytes });
+          const result = await controller.exec({ workspaceId: args.workspaceId, cmd: required(args.command, "command"), cwd: args.cwd, timeoutMs: args.timeoutMs, service: args.service, approvalId: args.approvalId });
+          return commandResult(controller, result, { maxChars: args.maxChars, maxBytes: args.maxBytes, workspaceId: args.workspaceId });
+        }
         case "start":
           requireScope("exec:long_running");
-          return json(await controller.startProcess({ workspaceId: args.workspaceId, cmd: required(args.cmd, "cmd"), cwd: args.cwd, maxOutputBytes: args.maxOutputBytes, service: args.service, approvalId: args.approvalId }));
+          return json(await controller.startProcess({ workspaceId: args.workspaceId, cmd: required(args.command, "command"), cwd: args.cwd, service: args.service, approvalId: args.approvalId }));
         case "stop":
           requireScope("exec:long_running");
           return json(await controller.stopProcess({ workspaceId: args.workspaceId, processId: required(args.processId, "processId") }));
@@ -80,46 +86,63 @@ export function registerProcessTools(
       }
       throw new PolicyDeniedError(`Unsupported exec_manage action: ${args.action}`);
     },
-    (args) => (args.action === "run" || args.action === "start" ? classifyCommandRisk(args.cmd ?? "") : "safe")
+    (args) => (args.action === "run" || args.action === "start" ? classifyCommandRisk(args.command ?? "") : "safe"),
+    {
+      run: ["command", "cwd", "timeoutMs", "service", "approvalId", "maxBytes", "maxChars"],
+      start: ["command", "cwd", "service", "approvalId"],
+      stop: ["processId"],
+      cleanup: ["processId"]
+    }
   );
 
   registerTool(
     server,
     audit,
     "service.manage",
-    "Inspect and control workspace services such as the dev container and template sidecars. Use list/logs to understand running services, restart when port mappings or dev servers become stale, and detect_devserver to find the currently reachable app URL. Lifecycle actions may change container state and are audited.",
+    "Inspect and control the workspace's containers: the dev container and any sidecars its template defines, such as a database. It does not run app processes; start a dev server or any other command with exec_manage action=start. Use list and logs to see container state, restart when port mappings go stale, and detect_devserver to find the reachable app URL.",
     {
       action: z.enum(["list", "logs", "start", "stop", "restart", "detect_devserver"]).describe("Service operation to perform."),
-      service: z.string().default("dev").describe("Workspace service name, usually dev unless a template defines sidecars."),
+      service: z.string().default("dev").describe("Container name from list, usually dev."),
       workspaceId: z.string().optional(),
-      tail: z.number().int().min(1).max(5000).default(200),
-      timeoutMs: z.number().int().min(100).max(10_000).default(2_000),
-      approvalId: z.string().optional()
+      maxBytes: maxBytesArg.describe("Byte cap on the log, kept from its end. 100000 by default."),
+      maxChars: maxCharsArg,
+      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
     },
     async (args) => {
       switch (args.action) {
         case "list":
           requireScope("service:read");
           return json(await controller.listServices({ workspaceId: args.workspaceId }));
-        case "logs":
+        case "logs": {
           requireScope("service:read");
-          return text((await controller.serviceLogs(args)) || "No logs available for this service yet.");
+          const logs = await controller.serviceLogs({ workspaceId: args.workspaceId, service: args.service });
+          if (!logs) return text("No logs available for this service yet.");
+          return boundedText(controller, logs, { workspaceId: args.workspaceId, maxBytes: args.maxBytes ?? 100_000, maxChars: args.maxChars, keep: "tail", prefix: "service-logs", extension: "log" });
+        }
         case "start":
           requireScope("service:lifecycle");
-          return json(await controller.startService(args));
+          return json(await controller.startService({ workspaceId: args.workspaceId, service: args.service }));
         case "stop":
           requireScope("service:lifecycle");
-          return json(await controller.stopService(args));
+          return json(await controller.stopService({ workspaceId: args.workspaceId, service: args.service }));
         case "restart":
           requireScope("service:lifecycle");
-          return json(await controller.restartService(args));
+          return json(await controller.restartService({ workspaceId: args.workspaceId, service: args.service }));
         case "detect_devserver":
           requireScope("service:read");
           return json(await controller.detectDevServer({ workspaceId: args.workspaceId, timeoutMs: args.timeoutMs }));
       }
       throw new PolicyDeniedError(`Unsupported service_manage action: ${args.action}`);
     },
-    (args) => (["start", "stop", "restart"].includes(args.action) ? "medium" : "safe")
+    (args) => (["start", "stop", "restart"].includes(args.action) ? "medium" : "safe"),
+    {
+      list: [],
+      logs: ["service", "maxBytes", "maxChars"],
+      start: ["service"],
+      stop: ["service"],
+      restart: ["service"],
+      detect_devserver: ["timeoutMs"]
+    }
   );
 
   registerTool(
@@ -132,8 +155,7 @@ export function registerProcessTools(
       port: z.number().int().min(1).max(65535).optional().describe("Container port to map or inspect, for example 5173 for Vite."),
       previewId: z.string().optional(),
       workspaceId: z.string().optional(),
-      timeoutMs: z.number().int().min(100).max(10_000).default(2_000),
-      approvalId: z.string().optional()
+      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
     },
     async (args) => {
       switch (args.action) {
@@ -155,6 +177,13 @@ export function registerProcessTools(
       }
       throw new PolicyDeniedError(`Unsupported preview_manage action: ${args.action}`);
     },
-    (args) => (["open", "close"].includes(args.action) ? "medium" : "safe")
+    (args) => (["open", "close"].includes(args.action) ? "medium" : "safe"),
+    {
+      list: [],
+      port_status: ["port", "timeoutMs"],
+      verify: ["port", "previewId", "timeoutMs"],
+      open: ["port"],
+      close: ["previewId", "port"]
+    }
   );
 }

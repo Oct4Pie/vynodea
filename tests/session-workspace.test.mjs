@@ -17,6 +17,6 @@ test("long output is saved in the workspace the call named", async () => {
   let saved;
   const fake = { saveToolOutput: async (input) => ((saved = input), { path: "/tmp/out.txt", bytes: 1 }) };
   const controller = createSessionRuntimeController(fake, {});
-  await boundedText(controller, "x".repeat(500), { maxOutputChars: 100, prefix: "git-show", workspaceId: "ws_named" });
+  await boundedText(controller, "x".repeat(500), { maxChars: 100, prefix: "git-show", workspaceId: "ws_named" });
   assert.equal(saved.workspaceId, "ws_named");
 });

@@ -29,7 +29,7 @@ export class BrowserManager {
     return { ...state };
   }
 
-  async browserSnapshot(input: { maxTextBytes?: number; workspaceId?: string } = {}): Promise<JsonObject> {
+  async browserSnapshot(input: { maxChars?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.controller.browser.snapshot({ ...input, workspaceId: requireWorkspaceId(input.workspaceId) });
   }
 

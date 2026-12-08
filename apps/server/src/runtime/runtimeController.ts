@@ -41,6 +41,8 @@ import { ServiceManager } from "./managers/serviceManager.js";
 import { BrowserManager } from "./managers/browserManager.js";
 import { TaskManager } from "./managers/taskManager.js";
 import type { TemplateMetadata } from "./templateMetadata.js";
+import type { WorkspaceLog, WorkspaceLogInput } from "./managers/workspace/profile.js";
+import type { ClippedText } from "./helpers/text.js";
 
 export class RuntimeController {
   public readonly store: StateStore;
@@ -187,11 +189,11 @@ export class RuntimeController {
     return this.workspace.runWorkspaceMaintenance(input);
   }
 
-  async workspaceSetupLog(input: { workspaceId?: string; maxBytes?: number } = {}): Promise<{ workspaceId: string; logPath?: string; content: string }> {
+  async workspaceSetupLog(input: WorkspaceLogInput = {}): Promise<WorkspaceLog> {
     return this.workspace.workspaceSetupLog(input);
   }
 
-  async workspaceMaintenanceLog(input: { workspaceId?: string; maxBytes?: number } = {}): Promise<{ workspaceId: string; logPath?: string; content: string }> {
+  async workspaceMaintenanceLog(input: WorkspaceLogInput = {}): Promise<WorkspaceLog> {
     return this.workspace.workspaceMaintenanceLog(input);
   }
 
@@ -251,7 +253,7 @@ export class RuntimeController {
     return this.workspace.runPackageScript(input);
   }
 
-  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number; workspaceId?: string }): Promise<string> {
+  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number; workspaceId?: string }): Promise<ClippedText> {
     return this.fs.readFile(input);
   }
 
@@ -327,7 +329,7 @@ export class RuntimeController {
     return this.process.listProcesses(input);
   }
 
-  async processLogs(input: { processId: string; maxBytes?: number; workspaceId?: string }): Promise<string> {
+  async processLogs(input: { processId: string; maxBytes?: number; workspaceId?: string; saveTruncated?: boolean }): Promise<ClippedText> {
     return this.process.processLogs(input);
   }
 
@@ -417,7 +419,7 @@ export class RuntimeController {
     return this.browserManager.browserNavigate(input);
   }
 
-  async browserSnapshot(input: { maxTextBytes?: number; workspaceId?: string } = {}): Promise<JsonObject> {
+  async browserSnapshot(input: { maxChars?: number; workspaceId?: string } = {}): Promise<JsonObject> {
     return this.browserManager.browserSnapshot(input);
   }
 
@@ -449,7 +451,7 @@ export class RuntimeController {
     return this.browserManager.browserEvaluate(input);
   }
 
-  async taskCreate(input: { workspaceId?: string; title: string; description?: string }): Promise<import("./managers/taskManager.js").Task> {
+  async taskCreate(input: { workspaceId?: string; title: string; description?: string; status?: "todo" | "in_progress" | "done" }): Promise<import("./managers/taskManager.js").Task> {
     return this.taskManager.create(input);
   }
 

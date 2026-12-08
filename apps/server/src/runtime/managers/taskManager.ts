@@ -57,7 +57,7 @@ export class TaskManager {
     return `task_${Math.random().toString(36).slice(2, 10)}`;
   }
 
-  async create(input: { workspaceId?: string; title: string; description?: string }): Promise<Task> {
+  async create(input: { workspaceId?: string; title: string; description?: string; status?: Task["status"] }): Promise<Task> {
     const { workspaceId, file } = await this.tasksFile(input.workspaceId);
     const tasks = await this.read(file);
     const now = new Date().toISOString();
@@ -66,9 +66,10 @@ export class TaskManager {
       workspaceId,
       title: input.title.trim(),
       description: input.description?.trim() || undefined,
-      status: "todo",
+      status: input.status ?? "todo",
       createdAt: now,
-      updatedAt: now
+      updatedAt: now,
+      completedAt: input.status === "done" ? now : undefined
     };
     tasks.push(task);
     await this.write(file, tasks);

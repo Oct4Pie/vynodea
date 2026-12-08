@@ -29,12 +29,25 @@ import {
   redactSecretValues,
   commandEnv,
   assertWorkspaceRuntimeLogPath,
-  readTextTail,
   workspaceSetupCacheImage,
   normalizeSetupScript,
 } from "../../helpers/sharedHelpers.js";
 import { SETUP_PACKAGE_PRESETS, RUNTIME_IMAGE_PRESETS, SETUP_SCRIPT_TEMPLATES, setupPackagePresetMap } from "../../setupPackages.js";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
+import { readFileTail, type Truncation } from "../../helpers/text.js";
+
+export interface WorkspaceLogInput {
+  workspaceId?: string;
+  maxBytes?: number;
+  saveTruncated?: boolean;
+}
+
+export interface WorkspaceLog {
+  workspaceId: string;
+  logPath?: string;
+  content: string;
+  truncation?: Truncation;
+}
 
 const WORKSPACE_SETUP_TIMEOUT_MS = 900_000;
 const WORKSPACE_SETUP_MAX_OUTPUT_BYTES = 1_000_000;
@@ -305,34 +318,31 @@ export class WorkspaceProfileManager {
     return this.runWorkspaceMaintenanceForWorkspace(workspace, { trigger: "manual", force: input.force ?? true });
   }
 
-  async workspaceSetupLog(input: { workspaceId?: string; maxBytes?: number } = {}): Promise<{
-    workspaceId: string;
-    logPath?: string;
-    content: string;
-  }> {
+  async workspaceSetupLog(input: WorkspaceLogInput = {}): Promise<WorkspaceLog> {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     if (!workspace.setupLastLogPath) return { workspaceId: workspace.id, content: "No workspace setup log is available yet." };
-    assertWorkspaceRuntimeLogPath(workspace, workspace.setupLastLogPath);
-    const maxBytes = Math.min(Math.max(input.maxBytes ?? 200_000, 1_000), 1_000_000);
-    const content = await readTextTail(workspace.setupLastLogPath, maxBytes);
-    return { workspaceId: workspace.id, logPath: workspace.setupLastLogPath, content };
+    return this.readWorkspaceLog(workspace, workspace.setupLastLogPath, "workspace-setup-log", input);
   }
 
-  async workspaceMaintenanceLog(input: { workspaceId?: string; maxBytes?: number } = {}): Promise<{
-    workspaceId: string;
-    logPath?: string;
-    content: string;
-  }> {
+  async workspaceMaintenanceLog(input: WorkspaceLogInput = {}): Promise<WorkspaceLog> {
     const state = await this.controller.store.read();
     const workspace = this.controller.workspace.findWorkspace(state, input.workspaceId);
     if (!workspace.maintenanceLastLogPath) {
       return { workspaceId: workspace.id, content: "No workspace maintenance log is available yet." };
     }
-    assertWorkspaceRuntimeLogPath(workspace, workspace.maintenanceLastLogPath);
-    const maxBytes = Math.min(Math.max(input.maxBytes ?? 200_000, 1_000), 1_000_000);
-    const content = await readTextTail(workspace.maintenanceLastLogPath, maxBytes);
-    return { workspaceId: workspace.id, logPath: workspace.maintenanceLastLogPath, content };
+    return this.readWorkspaceLog(workspace, workspace.maintenanceLastLogPath, "workspace-maintenance-log", input);
+  }
+
+  private async readWorkspaceLog(workspace: Workspace, logPath: string, prefix: string, input: WorkspaceLogInput): Promise<WorkspaceLog> {
+    assertWorkspaceRuntimeLogPath(workspace, logPath);
+    const log = await readFileTail(logPath, input.maxBytes ?? 200_000).catch(() => undefined);
+    if (!log) return { workspaceId: workspace.id, logPath, content: "The log file is no longer available." };
+    if (!log.truncation) return { workspaceId: workspace.id, logPath, content: log.text };
+    const saved = input.saveTruncated
+      ? await this.controller.fs.saveToolOutput({ workspaceId: workspace.id, sourcePath: logPath, prefix, extension: "log" })
+      : undefined;
+    return { workspaceId: workspace.id, logPath, content: log.text, truncation: { ...log.truncation, savedTo: saved?.path } };
   }
 
   async workspaceSetupDoctor(input: { workspaceId?: string } = {}): Promise<WorkspaceSetupDoctor> {

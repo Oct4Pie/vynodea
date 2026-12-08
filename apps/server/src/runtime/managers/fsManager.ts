@@ -16,6 +16,7 @@ import type { RuntimeController } from "../runtimeController.js";
 import { resolveWorkspacePath, normalizeWorkspaceRelativePath } from "../../policy/pathPolicy.js";
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff";
 import { formatBytes, defaultIgnoreArgs, DEFAULT_IGNORED_NAMES } from "../helpers/sharedHelpers.js";
+import { headBytes, readFileHead, truncation, type ClippedText } from "../helpers/text.js";
 
 type PatchBackup =
   | { resolved: string; kind: "missing" }
@@ -38,22 +39,29 @@ export class FSManager {
     return this.findWorkspace(state, workspaceId);
   }
 
-  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number; workspaceId?: string }): Promise<string> {
+  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number; workspaceId?: string }): Promise<ClippedText> {
     const workspace = await this.workspace(input.workspaceId);
     const resolved = await resolveWorkspacePath(workspace.repoPath, input.path, { mustExist: true });
     const stat = await fs.stat(resolved);
     if (!stat.isFile()) throw new PolicyDeniedError("Folders cannot be read — select a file instead.");
     if (input.startLine !== undefined || input.endLine !== undefined) {
-      return readTextFileLineRange(resolved, stat.size, input.startLine, input.endLine);
+      return { text: await readTextFileLineRange(resolved, stat.size, input.startLine, input.endLine) };
     }
     const maxBytes = input.maxBytes ?? 500_000;
-    if (stat.size > maxBytes) throw new PolicyDeniedError(`File is too large (${formatBytes(maxBytes)} limit). Use startLine/endLine to read a slice.`);
-    const buffer = await fs.readFile(resolved);
+    const { buffer, size } = await readFileHead(resolved, maxBytes);
     if (buffer.includes(0)) throw new PolicyDeniedError("Binary files cannot be read as text.");
-    return buffer.toString("utf8");
+    const window = buffer.toString("utf8");
+    if (size <= maxBytes) return { text: window };
+    const text = headBytes(window, maxBytes);
+    return { text, truncation: truncation(text, size, "head") };
   }
 
-  async saveToolOutput(input: { content: string; prefix?: string; extension?: string; workspaceId?: string }): Promise<{ path: string; bytes: number }> {
+  private async readText(input: { path: string; workspaceId?: string }): Promise<string> {
+    const workspace = await this.workspace(input.workspaceId);
+    return this.readWorkspaceFile(workspace.id, input.path, 5_000_000);
+  }
+
+  async saveToolOutput(input: { content?: string; sourcePath?: string; prefix?: string; extension?: string; workspaceId?: string }): Promise<{ path: string; bytes: number }> {
     const workspace = await this.workspace(input.workspaceId);
     const safePrefix = (input.prefix ?? "tool-output").replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "tool-output";
     const safeExtension = (input.extension ?? "txt").replace(/[^a-zA-Z0-9]+/g, "") || "txt";
@@ -61,8 +69,9 @@ export class FSManager {
     const relativePath = path.posix.join(".runtime", "tool-output", fileName);
     const resolved = await resolveWorkspacePath(workspace.repoPath, relativePath);
     await fs.mkdir(path.dirname(resolved), { recursive: true });
-    await fs.writeFile(resolved, input.content, "utf8");
-    return { path: relativePath, bytes: Buffer.byteLength(input.content, "utf8") };
+    if (input.sourcePath) await fs.copyFile(input.sourcePath, resolved);
+    else await fs.writeFile(resolved, input.content ?? "", "utf8");
+    return { path: relativePath, bytes: (await fs.stat(resolved)).size };
   }
 
   async readWorkspaceFile(workspaceId: string, filePath: string, maxBytes = 500_000): Promise<string> {
@@ -148,7 +157,7 @@ export class FSManager {
   }
 
   async patchFile(input: { path: string; oldText: string; newText: string; workspaceId?: string }): Promise<string> {
-    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000, workspaceId: input.workspaceId });
+    const current = await this.readText(input);
     if (!current.includes(input.oldText)) {
       throw new NotFoundError("The text to replace was not found in the file.");
     }
@@ -156,7 +165,7 @@ export class FSManager {
   }
 
   async replaceLines(input: { path: string; startLine: number; endLine: number; content: string; workspaceId?: string }): Promise<string> {
-    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000, workspaceId: input.workspaceId });
+    const current = await this.readText(input);
     const lines = splitPreserveNewlines(current);
     if (!Number.isInteger(input.startLine) || !Number.isInteger(input.endLine) || input.startLine < 1 || input.endLine < input.startLine || input.endLine > lines.length) {
       throw new PolicyDeniedError(`Line range must be within 1..${lines.length}.`);
@@ -167,14 +176,14 @@ export class FSManager {
   }
 
   async patchRegex(input: { path: string; pattern: string; replacement: string; flags?: string; workspaceId?: string }): Promise<string> {
-    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000, workspaceId: input.workspaceId });
+    const current = await this.readText(input);
     const regex = new RegExp(input.pattern, normalizeRegexFlags(input.flags ?? ""));
     if (!regex.test(current)) throw new NotFoundError("The regex pattern did not match the file.");
     return this.writeFile({ path: input.path, content: current.replace(regex, input.replacement), workspaceId: input.workspaceId });
   }
 
   async insertAround(input: { path: string; pattern: string; content: string; position: "before" | "after"; literal?: boolean; workspaceId?: string }): Promise<string> {
-    const current = await this.readFile({ path: input.path, maxBytes: 5_000_000, workspaceId: input.workspaceId });
+    const current = await this.readText(input);
     const match = input.literal === false ? regexMatchRange(current, input.pattern) : literalMatchRange(current, input.pattern);
     if (!match) throw new NotFoundError("The insertion anchor was not found in the file.");
     const index = input.position === "before" ? match.start : match.end;

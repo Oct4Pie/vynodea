@@ -11,7 +11,8 @@ import {
   type ToolResult,
   json,
   boundedText,
-  required
+  required,
+  maxCharsArg
 } from "../toolRegistry.js";
 
 export function registerWorkspaceTools(
@@ -23,8 +24,8 @@ export function registerWorkspaceTools(
   const readActions = ["list", "attached", "status", "storage", "snapshots", "templates", "setup_log", "maintenance_log", "setup_doctor", "setup_cache_list", "runtime_capabilities", "runtime_image_presets", "setup_package_presets", "setup_script_templates", "runtime_orphans"] as const;
   const readShape = {
     workspaceId: z.string().optional(),
-    maxBytes: z.number().int().min(1).max(1_000_000).optional(),
-    maxOutputChars: z.number().int().min(1).optional()
+    maxBytes: z.number().int().min(1).max(1_000_000).optional().describe("Byte cap on the log, kept from its end. 200000 by default, at most 1000000."),
+    maxChars: maxCharsArg
   };
   type ReadArgs = z.infer<z.ZodObject<typeof readShape>> & { action: (typeof readActions)[number] };
 
@@ -44,9 +45,11 @@ export function registerWorkspaceTools(
       case "templates":
         return json(await controller.listTemplates());
       case "setup_log":
-        return boundedText(controller, (await controller.workspaceSetupLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "workspace-setup-log", extension: "log" });
-      case "maintenance_log":
-        return boundedText(controller, (await controller.workspaceMaintenanceLog({ workspaceId: args.workspaceId, maxBytes: args.maxBytes })).content, { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "workspace-maintenance-log", extension: "log" });
+      case "maintenance_log": {
+        const input = { workspaceId: args.workspaceId, maxBytes: args.maxBytes, saveTruncated: true };
+        const log = args.action === "setup_log" ? await controller.workspaceSetupLog(input) : await controller.workspaceMaintenanceLog(input);
+        return boundedText(controller, { text: log.content, truncation: log.truncation }, { workspaceId: args.workspaceId, maxChars: args.maxChars, keep: "tail", prefix: `workspace-${args.action}`, extension: "log" });
+      }
       case "setup_doctor":
         return json(await controller.workspaceSetupDoctor({ workspaceId: args.workspaceId }));
       case "setup_cache_list":
@@ -70,7 +73,25 @@ export function registerWorkspaceTools(
     "workspace.inspect",
     "Read-only workspace information: list, attached, status, storage, snapshots, templates, setup and maintenance logs, setup_doctor, caches, runtime capabilities and presets. Clients that auto-approve read-only tools run this without asking. Use workspace_manage to create, attach, start, stop or change workspaces.",
     { action: z.enum(readActions).describe("Read operation to perform."), ...readShape },
-    readWorkspace
+    readWorkspace,
+    () => "safe",
+    {
+      list: [],
+      attached: [],
+      status: [],
+      storage: [],
+      snapshots: [],
+      templates: [],
+      setup_log: ["maxBytes", "maxChars"],
+      maintenance_log: ["maxBytes", "maxChars"],
+      setup_doctor: [],
+      setup_cache_list: [],
+      runtime_capabilities: [],
+      runtime_image_presets: [],
+      setup_package_presets: [],
+      setup_script_templates: [],
+      runtime_orphans: []
+    }
   );
 
   registerTool(
@@ -138,6 +159,19 @@ export function registerWorkspaceTools(
       }
       throw new PolicyDeniedError(`Unsupported workspace_manage action: ${args.action}`);
     },
-    (args) => (["delete", "restore"].includes(args.action) || (args.action === "create" && args.runtimeProvider === "device" && args.deviceAccessMode === "full") || (args.action === "update_profile" && (args.networkPolicy === "open" || args.runtimeProvider || args.deviceAccessMode === "full")) ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe")
+    (args) => (["delete", "restore"].includes(args.action) || (args.action === "create" && args.runtimeProvider === "device" && args.deviceAccessMode === "full") || (args.action === "update_profile" && (args.networkPolicy === "open" || args.runtimeProvider || args.deviceAccessMode === "full")) ? "high" : ["start", "stop", "recreate", "runtime_prune_orphans", "archive", "snapshot", "update_profile"].includes(args.action) ? "medium" : "safe"),
+    {
+      create: ["name", "projectName", "template", "runtimeProvider", "deviceAccessMode"],
+      attach: ["workspace"],
+      update_profile: ["approvalId", "runtimeProvider", "deviceAccessMode", "runtimeImage", "runtimeEnv", "networkPolicy", "setupPackagePresets", "setupPackages", "setupSecretNames"],
+      start: [],
+      stop: [],
+      recreate: [],
+      runtime_prune_orphans: [],
+      archive: [],
+      delete: ["approvalId"],
+      snapshot: ["label"],
+      restore: ["snapshotId", "approvalId"]
+    }
   );
 }

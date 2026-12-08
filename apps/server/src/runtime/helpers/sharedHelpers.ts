@@ -5,7 +5,6 @@ import fs from "node:fs/promises";
 import { execa } from "execa";
 import { PolicyDeniedError, formatBytes, generateId as id } from "@vynodea/shared";
 import type { Workspace, RuntimeState } from "@vynodea/shared";
-import { decodeTail } from "./text.js";
 
 export const WORKSPACE_SETUP_MAX_BYTES = 64_000;
 export const WORKSPACE_SETUP_TIMEOUT_MS = 900_000;
@@ -74,21 +73,6 @@ export function assertWorkspaceRuntimeLogPath(workspace: Workspace, logPath: str
   const relative = path.relative(logsRoot, logPath);
   if (relative.startsWith("..") || path.isAbsolute(relative)) {
     throw new PolicyDeniedError("Workspace setup log path is outside the runtime log directory.");
-  }
-}
-
-export async function readTextTail(filePath: string, maxBytes: number): Promise<string> {
-  const stat = await fs.stat(filePath).catch(() => undefined);
-  if (!stat) return "Workspace setup log file is no longer available.";
-  const start = Math.max(0, stat.size - maxBytes);
-  const handle = await fs.open(filePath, "r");
-  try {
-    const buffer = Buffer.alloc(stat.size - start);
-    await handle.read(buffer, 0, buffer.length, start);
-    const prefix = start > 0 ? `[showing last ${maxBytes} bytes]\n` : "";
-    return `${prefix}${decodeTail(buffer)}`;
-  } finally {
-    await handle.close();
   }
 }
 

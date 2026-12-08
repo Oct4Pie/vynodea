@@ -25,7 +25,7 @@ import {
   ensurePackageManagerShims,
   normalizePackageManagerCommand
 } from "../helpers/sharedHelpers.js";
-import { decodeTail } from "../helpers/text.js";
+import { readFileTail, type ClippedText } from "../helpers/text.js";
 
 export class ProcessManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -121,28 +121,20 @@ export class ProcessManager {
       .map((processRecord) => withProcessHints(processRecord, this.controller.runningProcesses.has(processRecord.id)));
   }
 
-  async processLogs(input: { processId: string; maxBytes?: number; workspaceId?: string }): Promise<string> {
+  async processLogs(input: { processId: string; maxBytes?: number; workspaceId?: string; saveTruncated?: boolean }): Promise<ClippedText> {
     const state = await this.controller.store.read();
     const processRecord = state.processes.find((item) => item.id === input.processId);
     if (!processRecord) throw new NotFoundError(`Process not found: ${input.processId}`);
     if (input.workspaceId && processRecord.workspaceId !== input.workspaceId) {
       throw new NotFoundError(`Process not found in workspace: ${input.processId}`);
     }
-    const maxBytes = input.maxBytes ?? 100_000;
-    const stat = await fs.stat(processRecord.logPath).catch((error: unknown) => {
-      if (hasErrorCode(error, "ENOENT")) return undefined;
+    const log = await readFileTail(processRecord.logPath, input.maxBytes ?? 100_000).catch((error: unknown): ClippedText => {
+      if (hasErrorCode(error, "ENOENT")) return { text: "" };
       throw error;
     });
-    if (!stat) return "";
-    const handle = await fs.open(processRecord.logPath, "r");
-    try {
-      const bytes = Math.min(stat.size, maxBytes);
-      const buffer = Buffer.alloc(bytes);
-      await handle.read(buffer, 0, bytes, Math.max(0, stat.size - bytes));
-      return decodeTail(buffer);
-    } finally {
-      await handle.close();
-    }
+    if (!log.truncation || !input.saveTruncated) return log;
+    const saved = await this.controller.fs.saveToolOutput({ workspaceId: processRecord.workspaceId, sourcePath: processRecord.logPath, prefix: "process-log", extension: "log" });
+    return { text: log.text, truncation: { ...log.truncation, savedTo: saved.path } };
   }
 
   async stopProcess(input: { processId: string; workspaceId?: string }): Promise<ManagedProcess> {

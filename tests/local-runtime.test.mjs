@@ -250,9 +250,9 @@ test("filesystem policy blocks traversal, symlink escape, and binary reads", asy
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "policy" });
     await controller.writeFile({ workspaceId: workspace.id, path: "src/app.txt", content: "hello" });
-    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/app.txt", maxBytes: 1000 }), "hello");
+    assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "src/app.txt", maxBytes: 1000 })).text, "hello");
     await controller.writeFile({ workspaceId: workspace.id, path: "src/lines.txt", content: "one\ntwo\nthree\nfour\n" });
-    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/lines.txt", startLine: 2, endLine: 3 }), "two\nthree\n");
+    assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "src/lines.txt", startLine: 2, endLine: 3 })).text, "two\nthree\n");
 
     await assert.rejects(() => controller.readFile({ workspaceId: workspace.id, path: "../state.json", maxBytes: 1000 }), /Path traversal/);
 
@@ -400,7 +400,7 @@ test("fs search returns structured matches and tree ignores cache directories by
 
     const saved = await controller.saveToolOutput({ workspaceId: workspace.id, content: "large output\n", prefix: "test-output" });
     assert.match(saved.path, /^\.runtime\/tool-output\/test-output-/);
-    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: saved.path }), "large output\n");
+    assert.equal((await controller.readFile({ workspaceId: workspace.id, path: saved.path })).text, "large output\n");
   });
 });
 
@@ -412,9 +412,9 @@ test("templates can seed new workspaces", async () => {
     assert.ok(templates.some((template) => template.name === "next-express-postgres"));
     assert.ok(templates.some((template) => template.name === "vite-fastapi-postgres"));
     const workspace = await controller.createWorkspace({ name: "templated", template: "blank-node" });
-    const packageJson = await controller.readFile({ workspaceId: workspace.id, path: "package.json", maxBytes: 10_000 });
+    const packageJson = (await controller.readFile({ workspaceId: workspace.id, path: "package.json", maxBytes: 10_000 })).text;
     assert.match(packageJson, /blank-node/);
-    assert.match(await controller.readFile({ workspaceId: workspace.id, path: ".gitignore", maxBytes: 10_000 }), /node_modules/);
+    assert.match((await controller.readFile({ workspaceId: workspace.id, path: ".gitignore", maxBytes: 10_000 })).text, /node_modules/);
     assertDependencyDetails(await controller.detectDependencies({ workspaceId: workspace.id }), {
       packageManager: "npm",
       evidence: ["package.json"]
@@ -465,7 +465,7 @@ test("workspace snapshots capture and restore repo state", async () => {
       await approve(controller, approval.id);
       const restored = await controller.restoreSnapshot({ workspaceId: workspace.id, approvalId: approval.id });
       assert.equal(restored.snapshot.id, snapshot.id);
-      assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "notes.txt", maxBytes: 1000 }), "before\n");
+      assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "notes.txt", maxBytes: 1000 })).text, "before\n");
       assert.deepEqual(JSON.parse(await fs.readFile(metadataPath, "utf8")), JSON.parse(metadata));
     },
     { actor: "agent", approvals: true }
@@ -507,7 +507,7 @@ test("workspace quota rejects oversized controller-managed writes and restores p
       const workspace = await controller.createWorkspace({ name: "quota" });
       await controller.writeFile({ workspaceId: workspace.id, path: "small.txt", content: "ok" });
       await assert.rejects(() => controller.writeFile({ workspaceId: workspace.id, path: "small.txt", content: "x".repeat(200_000) }), /quota exceeded/i);
-      assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "small.txt", maxBytes: 100 }), "ok");
+      assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "small.txt", maxBytes: 100 })).text, "ok");
 
       await assert.rejects(() => controller.writeFile({ workspaceId: workspace.id, path: "too-big.txt", content: "y".repeat(200_000) }), /quota exceeded/i);
       await assert.rejects(() => controller.readFile({ workspaceId: workspace.id, path: "too-big.txt", maxBytes: 100 }), /no such file/i);
@@ -1144,8 +1144,10 @@ test("process log tails start on a character boundary", async () => {
     const workspace = await controller.createWorkspace({ name: "utf8-logs" });
     const processRecord = await controller.startProcess({ workspaceId: workspace.id, cmd: "node -e \"process.stdout.write('\\u20ac'.repeat(1000) + 'end')\"" });
     await waitForLogs(controller, processRecord.id, /end$/);
-    const tail = await controller.processLogs({ workspaceId: workspace.id, processId: processRecord.id, maxBytes: 1025 });
+    const { text: tail, truncation } = await controller.processLogs({ workspaceId: workspace.id, processId: processRecord.id, maxBytes: 1025 });
     assert.ok(Buffer.byteLength(tail) <= 1025);
+    assert.equal(truncation.kept, "tail");
+    assert.equal(truncation.keptBytes, Buffer.byteLength(tail));
     assert.doesNotMatch(tail, /�/);
     assert.ok(tail.endsWith("€".repeat(10) + "end"));
   });
@@ -1186,7 +1188,7 @@ test("file move stat and delete preserve path policy", async () => {
       await controller.moveFile({ workspaceId: workspace.id, from: "a.txt", to: "nested/b.txt" });
       const stat = await controller.statFile({ workspaceId: workspace.id, path: "nested/b.txt" });
       assert.equal(stat.type, "file");
-      assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "nested/b.txt", maxBytes: 100 }), "a");
+      assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "nested/b.txt", maxBytes: 100 })).text, "a");
       await controller.deleteFile({ workspaceId: workspace.id, path: "nested/b.txt" });
       await assert.rejects(() => controller.readFile({ workspaceId: workspace.id, path: "nested/b.txt", maxBytes: 100 }), /no such file/i);
 
@@ -1236,8 +1238,8 @@ test("unified diff patches apply inside the workspace and reject escapes", async
       ].join("\n")
     });
 
-    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/app.txt", maxBytes: 100 }), "hello from patch\n");
-    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/new.txt", maxBytes: 100 }), "new file\n");
+    assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "src/app.txt", maxBytes: 100 })).text, "hello from patch\n");
+    assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "src/new.txt", maxBytes: 100 })).text, "new file\n");
     assert.match(diff, /src\/app\.txt/);
     assert.match(diff, /src\/new\.txt/);
 
@@ -1257,13 +1259,13 @@ test("safer file edit helpers support line range regex and anchored inserts", as
     await controller.writeFile({ workspaceId: workspace.id, path: "src/app.ts", content: "one\ntwo\nthree\n" });
 
     await controller.replaceLines({ workspaceId: workspace.id, path: "src/app.ts", startLine: 2, endLine: 2, content: "TWO\n" });
-    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\nthree\n");
+    assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "src/app.ts", maxBytes: 1000 })).text, "one\nTWO\nthree\n");
 
     await controller.patchRegex({ workspaceId: workspace.id, path: "src/app.ts", pattern: "^three$", replacement: "THREE", flags: "m" });
-    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\nTHREE\n");
+    assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "src/app.ts", maxBytes: 1000 })).text, "one\nTWO\nTHREE\n");
 
     await controller.insertAround({ workspaceId: workspace.id, path: "src/app.ts", pattern: "TWO\n", content: "inserted\n", position: "after" });
-    assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "src/app.ts", maxBytes: 1000 }), "one\nTWO\ninserted\nTHREE\n");
+    assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "src/app.ts", maxBytes: 1000 })).text, "one\nTWO\ninserted\nTHREE\n");
     await assert.rejects(() => controller.replaceLines({ workspaceId: workspace.id, path: "src/app.ts", startLine: 10, endLine: 10, content: "" }), /Line range/);
   });
 });
@@ -1618,7 +1620,7 @@ test("git branch checkout commit and restore approval flow", async () => {
       const [approval] = await controller.listApprovals();
       await approve(controller, approval.id);
       await controller.gitRestore({ workspaceId: workspace.id, path: "one.txt", approvalId: approval.id });
-      assert.equal(await controller.readFile({ workspaceId: workspace.id, path: "one.txt", maxBytes: 100 }), "one\n");
+      assert.equal((await controller.readFile({ workspaceId: workspace.id, path: "one.txt", maxBytes: 100 })).text, "one\n");
     },
     { actor: "agent", approvals: true }
   );
@@ -1649,7 +1651,7 @@ async function waitForLogs(controller, processId, pattern) {
   const deadline = Date.now() + 5000;
   let logs = "";
   while (Date.now() < deadline) {
-    logs = await controller.processLogs({ processId, maxBytes: 1000 });
+    logs = (await controller.processLogs({ processId, maxBytes: 1000 })).text;
     if (pattern.test(logs)) return logs;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }

@@ -45,7 +45,8 @@ export function registerApprovalTools(
       }
       throw new PolicyDeniedError(`Unsupported approval_manage action: ${String(args.action)}`);
     },
-    (args) => (args.action === "respond" ? "high" : "safe")
+    (args) => (args.action === "respond" ? "high" : "safe"),
+    { list: [], status: ["approvalId"], respond: ["approvalId", "decision", "password"] }
   );
 
   registerTool(
@@ -70,7 +71,8 @@ export function registerApprovalTools(
       }
       throw new PolicyDeniedError(`Unsupported network_manage action: ${args.action}`);
     },
-    (args) => (args.action === "set_policy" && args.policy === "open" ? "high" : args.action === "set_policy" ? "medium" : "safe")
+    (args) => (args.action === "set_policy" && args.policy === "open" ? "high" : args.action === "set_policy" ? "medium" : "safe"),
+    { status: [], set_policy: ["policy", "approvalId"] }
   );
 
   registerTool(

@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { Client } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js";
 import { InMemoryTransport } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js";
+import { spawn } from "node:child_process";
 import { createMcpServer } from "../apps/server/dist/mcp/toolRegistry.js";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
 import { ALL_SCOPES, DEFAULT_AI_SCOPES } from "../packages/shared/dist/index.js";
@@ -23,6 +24,10 @@ class FakeProvider {
   }
   async exec(input) {
     return this.execResult(input);
+  }
+  async startProcess(input) {
+    const child = spawn("bash", ["-c", input.cmd], { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    return { child, signal: async (signal) => process.kill(-child.pid, signal) };
   }
   async setupExec() {
     return { exitCode: 0, stdout: "", stderr: "", timedOut: false, risk: "safe" };
@@ -87,7 +92,7 @@ test("exec timeout is a tool error with the partial output", async () => {
   await withClient(async ({ call, provider }) => {
     await createWorkspace(call);
     provider.execResult = () => ({ exitCode: null, stdout: "partial", stderr: "", timedOut: true, risk: "safe" });
-    const result = await call("exec_manage", { action: "run", cmd: "sleep 30", timeoutMs: 1000 });
+    const result = await call("exec_manage", { action: "run", command: "sleep 30", timeoutMs: 1000 });
     assert.equal(result.isError, true);
     assert.equal(result.structuredContent.code, "TIMED_OUT");
     assert.match(result.structuredContent.nextAction, /timeoutMs/);
@@ -107,15 +112,16 @@ test("exec output limits cover text and structured content", async () => {
     const repoPath = await createWorkspace(call);
     const stdout = "x".repeat(1600);
     provider.execResult = () => ({ exitCode: 0, stdout, stderr: "", timedOut: false, risk: "safe" });
-    const result = await call("exec_manage", { action: "run", cmd: "print", maxOutputBytes: 1024, maxOutputChars: 500 });
+    const result = await call("exec_manage", { action: "run", command: "print", maxBytes: 1024, maxChars: 500 });
     const structured = result.structuredContent;
     assert.equal(structured.stdout.length, 500);
-    assert.equal(structured.stdoutTruncated, true);
-    assert.deepEqual(structured.truncation.stdout, { originalChars: 1600, keptChars: 500, originalBytes: 1600, keptBytes: 500 });
+    const { savedTo, ...sizes } = structured.stdoutTruncation;
+    assert.deepEqual(sizes, { truncated: true, kept: "head", originalBytes: 1600, keptBytes: 500, keptChars: 500 });
+    assert.equal(structured.stderrTruncation, undefined);
     assert.equal(JSON.parse(result.content[0].text).stdout.length, 500);
-    assert.equal(await fs.readFile(path.join(repoPath, structured.stdoutSavedTo), "utf8"), stdout);
+    assert.equal(await fs.readFile(path.join(repoPath, savedTo), "utf8"), stdout);
 
-    const bytesOnly = await call("exec_manage", { action: "run", cmd: "print", maxOutputBytes: 1024 });
+    const bytesOnly = await call("exec_manage", { action: "run", command: "print", maxBytes: 1024 });
     assert.equal(bytesOnly.structuredContent.stdout.length, 1024);
   });
 });
@@ -125,14 +131,15 @@ test("git diff maxBytes bounds text and structured output", async () => {
     const repoPath = await createWorkspace(call);
     await call("fs_manage", { action: "write", path: "big.txt", content: "line of text\n".repeat(100) });
     const result = await call("git_inspect", { action: "diff", maxBytes: 400 });
-    const structured = result.structuredContent;
-    assert.equal(structured.truncated, true);
-    assert.ok(Buffer.byteLength(structured.text) <= 400);
-    assert.equal(structured.keptBytes, Buffer.byteLength(structured.text));
-    assert.ok(structured.originalBytes > 1300);
-    assert.ok(result.content[0].text.startsWith(structured.text));
+    const { text, truncation } = result.structuredContent;
+    assert.equal(truncation.truncated, true);
+    assert.equal(truncation.kept, "head");
+    assert.ok(Buffer.byteLength(text) <= 400);
+    assert.equal(truncation.keptBytes, Buffer.byteLength(text));
+    assert.ok(truncation.originalBytes > 1300);
+    assert.ok(result.content[0].text.startsWith(text));
     assert.ok(result.content[0].text.length < 600);
-    assert.equal((await fs.readFile(path.join(repoPath, structured.savedTo), "utf8")).length, structured.originalChars);
+    assert.equal((await fs.stat(path.join(repoPath, truncation.savedTo))).size, truncation.originalBytes);
   });
 });
 
@@ -246,7 +253,7 @@ test("slow tool calls do not block other calls in a session", async () => {
     };
     const order = [];
     await Promise.all([
-      call("exec_manage", { action: "run", cmd: "slow" }).then(() => order.push("exec")),
+      call("exec_manage", { action: "run", command: "slow" }).then(() => order.push("exec")),
       call("runtime_status", {}).then(() => order.push("status"))
     ]);
     assert.deepEqual(order, ["status", "exec"]);
@@ -375,12 +382,12 @@ test("output limits keep surrogate pairs and UTF-8 characters whole", async () =
   await withClient(async ({ call, provider }) => {
     await createWorkspace(call);
     provider.execResult = () => ({ exitCode: 0, stdout: "\u{1F600}".repeat(100), stderr: "", timedOut: false, risk: "safe" });
-    const chars = await call("exec_manage", { action: "run", cmd: "emoji", maxOutputChars: 91 });
+    const chars = await call("exec_manage", { action: "run", command: "emoji", maxChars: 91 });
     assert.ok(chars.structuredContent.stdout.isWellFormed());
     assert.equal(chars.structuredContent.stdout.length, 90);
 
     provider.execResult = () => ({ exitCode: 0, stdout: "€".repeat(1000), stderr: "", timedOut: false, risk: "safe" });
-    const bytes = await call("exec_manage", { action: "run", cmd: "euro", maxOutputBytes: 1025 });
+    const bytes = await call("exec_manage", { action: "run", command: "euro", maxBytes: 1025 });
     const kept = bytes.structuredContent.stdout;
     assert.equal(Buffer.byteLength(kept), 1023);
     assert.doesNotMatch(kept, /�/);
@@ -391,7 +398,7 @@ test("non-zero exits are results marked ok false", async () => {
   await withClient(async ({ call, provider }) => {
     await createWorkspace(call);
     provider.execResult = () => ({ exitCode: 1, stdout: "", stderr: "boom", timedOut: false, risk: "safe" });
-    const failed = await call("exec_manage", { action: "run", cmd: "false" });
+    const failed = await call("exec_manage", { action: "run", command: "false" });
     assert.ok(!failed.isError);
     assert.equal(failed.structuredContent.ok, false);
     assert.equal(failed.structuredContent.commandStatus, "failed");
@@ -410,7 +417,7 @@ test("exec_inspect has no cross-workspace listing", async () => {
 test("path and policy errors name what to fix", async () => {
   await withClient(async ({ call }) => {
     await createWorkspace(call);
-    const cwd = (await call("exec_manage", { action: "run", cmd: "ls", cwd: "/workspace/repo" })).structuredContent;
+    const cwd = (await call("exec_manage", { action: "run", command: "ls", cwd: "/workspace/repo" })).structuredContent;
     assert.equal(cwd.code, "INVALID_CWD");
     assert.match(cwd.nextAction, /relative to the workspace root/);
 
@@ -420,7 +427,7 @@ test("path and policy errors name what to fix", async () => {
 
     const offline = await call("network_manage", { action: "set_policy", policy: "offline" });
     assert.ok(!offline.isError, offline.content[0].text);
-    const blocked = (await call("exec_manage", { action: "run", cmd: "curl example.com" })).structuredContent;
+    const blocked = (await call("exec_manage", { action: "run", command: "curl example.com" })).structuredContent;
     assert.equal(blocked.code, "NETWORK_POLICY_BLOCKED");
     assert.match(blocked.nextAction, /network_manage/);
   });
@@ -428,12 +435,12 @@ test("path and policy errors name what to fix", async () => {
 
 test("schema errors come back as the error envelope", async () => {
   await withClient(async ({ call }) => {
-    const result = await call("exec_manage", { action: "run", cmd: 42, timeoutMs: 5 });
+    const result = await call("exec_manage", { action: "run", command: 42, timeoutMs: 5 });
     assert.equal(result.isError, true);
     const envelope = result.structuredContent;
     assert.equal(envelope.code, "INVALID_ARGUMENTS");
     assert.equal(envelope.tool, "exec_manage");
-    assert.deepEqual(envelope.fields.sort(), ["cmd", "timeoutMs"]);
+    assert.deepEqual(envelope.fields.sort(), ["command", "timeoutMs"]);
     assert.match(envelope.nextAction, /exec_manage/);
   });
 });
@@ -447,6 +454,105 @@ test("audit entries use public tool names", async () => {
     assert.equal(JSON.parse(first).tool, "workspace_manage");
     const listed = JSON.parse((await call("audit_list", { tool: "browser.manage" })).content[0].text);
     assert.deepEqual(listed.map((entry) => entry.tool), ["browser_manage"]);
+  });
+});
+
+async function waitForExit(call, processId) {
+  for (let i = 0; i < 100; i++) {
+    const [record] = JSON.parse((await call("exec_inspect", { action: "list" })).content[0].text).filter((item) => item.id === processId);
+    if (record.status !== "running") return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+test("byte-capped logs say they were cut and where the rest is", async () => {
+  await withClient(async ({ call, provider, controller }) => {
+    const repoPath = await createWorkspace(call);
+    const line = "log line ".repeat(10) + "\n";
+    const started = await call("exec_manage", { action: "start", command: `for i in $(seq 1 60); do printf '${line}'; done` });
+    await waitForExit(call, started.structuredContent.id);
+
+    const logs = await call("exec_inspect", { action: "logs", processId: started.structuredContent.id, maxBytes: 1025 });
+    const { text, truncation } = logs.structuredContent;
+    assert.equal(truncation.truncated, true);
+    assert.equal(truncation.kept, "tail");
+    assert.equal(truncation.originalBytes, line.length * 60);
+    assert.equal(truncation.keptBytes, Buffer.byteLength(text));
+    assert.ok(truncation.keptBytes <= 1025);
+    assert.ok(text.endsWith(line));
+    assert.match(logs.content[0].text, /^\[Truncated: kept the last \d+ of 5460 bytes\. Full output saved to /);
+    assert.equal((await fs.readFile(path.join(repoPath, truncation.savedTo), "utf8")).length, line.length * 60);
+
+    const whole = await call("exec_inspect", { action: "logs", processId: started.structuredContent.id });
+    assert.equal(whole.structuredContent.truncation, undefined);
+
+    const state = await controller.store.read();
+    const workspace = state.workspaces[0];
+    workspace.setupLastLogPath = path.join(workspace.rootPath, ".runtime", "logs", "setup.log");
+    await controller.store.write(state);
+    await fs.mkdir(path.dirname(workspace.setupLastLogPath), { recursive: true });
+    await fs.writeFile(workspace.setupLastLogPath, "setup output\n".repeat(200));
+    const setup = (await call("workspace_inspect", { action: "setup_log", maxBytes: 100 })).structuredContent;
+    assert.deepEqual({ ...setup.truncation, savedTo: undefined }, { truncated: true, kept: "tail", originalBytes: 2600, keptBytes: 100, keptChars: 100, savedTo: undefined });
+    assert.ok(setup.truncation.savedTo);
+
+    provider.getServiceLogs = async () => "service line\n".repeat(100);
+    const service = (await call("service_manage", { action: "logs", maxBytes: 130 })).structuredContent;
+    assert.equal(service.text, "service line\n".repeat(10));
+    assert.equal(service.truncation.kept, "tail");
+    assert.equal(service.truncation.originalBytes, 1300);
+    assert.ok(service.truncation.savedTo);
+
+    await call("fs_manage", { action: "write", path: "big.txt", content: "0123456789".repeat(100) });
+    const read = await call("fs_inspect", { action: "read", path: "big.txt", maxBytes: 25 });
+    assert.equal(read.structuredContent.text, "0123456789012345678901234");
+    assert.deepEqual(read.structuredContent.truncation, { truncated: true, kept: "head", originalBytes: 1000, keptBytes: 25, keptChars: 25 });
+    assert.match(read.content[0].text, /\[Truncated: kept the first 25 of 1000 bytes\.\]$/);
+  });
+});
+
+test("unknown and misplaced arguments are rejected with the allowed ones", async () => {
+  await withClient(async ({ call }) => {
+    await createWorkspace(call);
+    const logs = (await call("exec_inspect", { action: "logs", processId: "proc_x", maxOutputBytes: 1025 })).structuredContent;
+    assert.equal(logs.code, "INVALID_ARGUMENTS");
+    assert.deepEqual(logs.fields, ["maxOutputBytes"]);
+    assert.deepEqual(logs.allowedFields, ["action", "workspaceId", "processId", "maxBytes", "maxChars"]);
+    assert.match(logs.message, /maxOutputBytes is not an argument \(did you mean maxBytes\?\)/);
+
+    const service = await call("service_manage", { action: "start", name: "web", cmd: "npm run dev", port: 3000 });
+    assert.equal(service.isError, true);
+    assert.deepEqual(service.structuredContent.fields, ["name", "cmd", "port"]);
+    assert.deepEqual(service.structuredContent.allowedFields, ["action", "workspaceId", "service"]);
+    assert.match(service.structuredContent.message, /name is not an argument \(did you mean service\?\)/);
+
+    const command = (await call("exec_manage", { action: "run", cmd: "ls" })).structuredContent;
+    assert.match(command.message, /cmd is not an argument \(did you mean command\?\)/);
+    const misplaced = (await call("exec_manage", { action: "run", command: "ls", processId: "proc_x" })).structuredContent;
+    assert.match(misplaced.message, /processId is not used by action=run/);
+
+    const tree = (await call("fs_inspect", { action: "list" })).structuredContent;
+    assert.equal(tree.code, "INVALID_ARGUMENTS");
+    assert.match(tree.message, /did you mean action=tree\?/);
+    assert.match(tree.nextAction, /action=tree/);
+    const edit = (await call("fs_manage", { action: "edit", path: "a.txt" })).structuredContent;
+    assert.match(edit.message, /did you mean action=patch\?/);
+
+    const status = await call("runtime_status", { verbose: true });
+    assert.deepEqual(status.structuredContent.fields, ["verbose"]);
+
+    const task = await call("task_manage", { action: "create", title: "started already", status: "in_progress" });
+    assert.equal(task.structuredContent.status, "in_progress");
+  });
+});
+
+test("advertised input schemas do not set additionalProperties", async () => {
+  await withClient(async ({ client }) => {
+    const { tools } = await client.listTools();
+    for (const tool of tools) {
+      assert.equal(tool.inputSchema.type, "object", tool.name);
+      assert.equal(tool.inputSchema.additionalProperties, undefined, tool.name);
+    }
   });
 });
 
@@ -465,5 +571,24 @@ test("edit diffs cover only the edit for untracked and tracked files", async () 
 
     const created = (await call("fs_manage", { action: "write", path: "new.txt", content: "a\n" })).structuredContent;
     assert.equal(created.diff.trimEnd(), "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,1 @@\n+a");
+
+    const big = (await call("fs_manage", { action: "write", path: "big.txt", content: "x".repeat(30_000) })).structuredContent;
+    assert.equal(big.diffTruncation.kept, "head");
+    assert.ok(big.diff.length <= 20_000);
+    assert.ok(big.diffTruncation.savedTo);
+  });
+});
+
+test("character caps keep grapheme clusters whole", async () => {
+  await withClient(async ({ call, provider }) => {
+    await createWorkspace(call);
+    const family = "\u{1F468}‍\u{1F469}‍\u{1F467}‍\u{1F466}";
+    provider.execResult = () => ({ exitCode: 0, stdout: family.repeat(10), stderr: "", timedOut: false, risk: "safe" });
+    const result = await call("exec_manage", { action: "run", command: "emoji", maxChars: 30 });
+    assert.equal(result.structuredContent.stdout, family.repeat(2));
+    assert.equal(result.structuredContent.stdoutTruncation.keptChars, 22);
+
+    const bytes = await call("exec_manage", { action: "run", command: "emoji", maxBytes: 30 });
+    assert.equal(bytes.structuredContent.stdout, family);
   });
 });

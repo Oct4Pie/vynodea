@@ -13,7 +13,9 @@ import {
   attachedFileResult,
   diffResult,
   required,
-  requiredNumber
+  requiredNumber,
+  maxBytesArg,
+  maxCharsArg
 } from "../toolRegistry.js";
 
 export function registerFsTools(
@@ -26,10 +28,10 @@ export function registerFsTools(
     workspaceId: z.string().optional(),
     path: z.string().optional().describe("Workspace-relative path. Absolute host paths and parent-directory escapes are rejected."),
     query: z.string().optional(),
-    maxBytes: z.number().int().min(1).optional(),
+    maxBytes: maxBytesArg.describe("Byte cap on the file content, read from its start. 500000 by default for read and 5000000 for attach, which fails instead of cutting."),
     startLine: z.number().int().min(1).optional(),
     endLine: z.number().int().min(1).optional(),
-    maxOutputChars: z.number().int().min(1).optional(),
+    maxChars: maxCharsArg,
     maxEntries: z.number().int().min(1).max(1000).optional(),
     maxResults: z.number().int().min(1).max(1000).optional(),
     timeoutMs: z.number().int().min(100).max(60_000).optional(),
@@ -41,21 +43,27 @@ export function registerFsTools(
 
   const readFs = async (args: ReadArgs): Promise<ToolResult> => {
     switch (args.action) {
-      case "tree":
+      case "tree": {
         requireScope("fs:read");
-        return boundedText(controller, (await controller.tree({ workspaceId: args.workspaceId, path: args.path, maxEntries: args.maxEntries, includeIgnored: args.includeIgnored })).join("\n"), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "fs-tree" });
-      case "read":
+        const entries = await controller.tree({ workspaceId: args.workspaceId, path: args.path, maxEntries: args.maxEntries, includeIgnored: args.includeIgnored });
+        return boundedText(controller, entries.join("\n"), { workspaceId: args.workspaceId, maxChars: args.maxChars, prefix: "fs-tree" });
+      }
+      case "read": {
         requireScope("fs:read");
-        return boundedText(controller, await controller.readFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), maxBytes: args.maxBytes, startLine: args.startLine, endLine: args.endLine }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "fs-read" });
+        const content = await controller.readFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), maxBytes: args.maxBytes, startLine: args.startLine, endLine: args.endLine });
+        return boundedText(controller, content, { workspaceId: args.workspaceId, maxChars: args.maxChars, prefix: "fs-read" });
+      }
       case "attach":
         requireScope("fs:read");
         return attachedFileResult(await controller.attachFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), maxBytes: args.maxBytes }));
       case "stat":
         requireScope("fs:read");
         return json(await controller.statFile({ workspaceId: args.workspaceId, path: required(args.path, "path") }));
-      case "search":
+      case "search": {
         requireScope("fs:search");
-        return boundedText(controller, await controller.search({ workspaceId: args.workspaceId, query: required(args.query, "query"), path: args.path, maxResults: args.maxResults, timeoutMs: args.timeoutMs, includeIgnored: args.includeIgnored, literal: args.literal }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, prefix: "fs-search", extension: "json" });
+        const matches = await controller.search({ workspaceId: args.workspaceId, query: required(args.query, "query"), path: args.path, maxResults: args.maxResults, timeoutMs: args.timeoutMs, includeIgnored: args.includeIgnored, literal: args.literal });
+        return boundedText(controller, matches, { workspaceId: args.workspaceId, maxChars: args.maxChars, prefix: "fs-search", extension: "json" });
+      }
     }
   };
 
@@ -65,14 +73,22 @@ export function registerFsTools(
     "fs.inspect",
     "Read-only file access in a workspace: tree, read, attach, stat and search. Clients that auto-approve read-only tools run this without asking. Use fs_manage to change files. Pass workspaceId or attach this MCP session first.",
     { action: z.enum(readActions).describe("Read operation to perform."), ...readShape },
-    readFs
+    readFs,
+    () => "safe",
+    {
+      tree: ["path", "maxEntries", "includeIgnored", "maxChars"],
+      read: ["path", "maxBytes", "startLine", "endLine", "maxChars"],
+      attach: ["path", "maxBytes"],
+      stat: ["path"],
+      search: ["query", "path", "maxResults", "timeoutMs", "includeIgnored", "literal", "maxChars"]
+    }
   );
 
   registerTool(
     server,
     audit,
     "fs.manage",
-    "Write, patch, move and delete files in a workspace. Use fs_inspect to read, search, tree, stat or attach files. Pass workspaceId explicitly or attach this MCP session first. All paths are workspace-relative and are checked against traversal and symlink escapes. Every action returns a bounded diff of what changed.",
+    "Write, patch, move and delete files in a workspace. Use fs_inspect to read, search, tree, stat or attach files. Pass workspaceId explicitly or attach this MCP session first. All paths are workspace-relative and are checked against traversal and symlink escapes. Every action returns a bounded diff of that edit alone, before against after.",
     {
       action: z.enum(["write", "patch", "apply_patch", "replace_lines", "patch_regex", "insert_before", "insert_after", "move", "delete"]).describe("Filesystem operation to perform."),
       workspaceId: readShape.workspaceId,
@@ -93,37 +109,63 @@ export function registerFsTools(
       approvalId: z.string().optional()
     },
     async (args) => {
+      const diff = (operation: string, pathValue: string, value: string) => diffResult(controller, args.workspaceId, operation, pathValue, value);
       switch (args.action) {
-        case "write":
+        case "write": {
           requireScope("fs:write");
-          return json(diffResult("fs.write", required(args.path, "path"), await controller.writeFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), content: args.content ?? "" })));
-        case "patch":
+          const target = required(args.path, "path");
+          return json(await diff("fs.write", target, await controller.writeFile({ workspaceId: args.workspaceId, path: target, content: args.content ?? "" })));
+        }
+        case "patch": {
           requireScope("fs:patch");
-          return json(diffResult("fs.patch", required(args.path, "path"), await controller.patchFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), oldText: required(args.oldText, "oldText"), newText: args.newText ?? "" })));
+          const target = required(args.path, "path");
+          return json(await diff("fs.patch", target, await controller.patchFile({ workspaceId: args.workspaceId, path: target, oldText: required(args.oldText, "oldText"), newText: args.newText ?? "" })));
+        }
         case "apply_patch":
           requireScope("fs:patch");
-          return json(diffResult("fs.apply_patch", "unified diff", await controller.applyPatch({ workspaceId: args.workspaceId, patch: required(args.patch, "patch") })));
-        case "replace_lines":
+          return json(await diff("fs.apply_patch", "unified diff", await controller.applyPatch({ workspaceId: args.workspaceId, patch: required(args.patch, "patch") })));
+        case "replace_lines": {
           requireScope("fs:patch");
-          return json(diffResult("fs.replace_lines", required(args.path, "path"), await controller.replaceLines({ workspaceId: args.workspaceId, path: required(args.path, "path"), startLine: requiredNumber(args.startLine, "startLine"), endLine: requiredNumber(args.endLine, "endLine"), content: args.content ?? "" })));
-        case "patch_regex":
+          const target = required(args.path, "path");
+          return json(await diff("fs.replace_lines", target, await controller.replaceLines({ workspaceId: args.workspaceId, path: target, startLine: requiredNumber(args.startLine, "startLine"), endLine: requiredNumber(args.endLine, "endLine"), content: args.content ?? "" })));
+        }
+        case "patch_regex": {
           requireScope("fs:patch");
-          return json(diffResult("fs.patch_regex", required(args.path, "path"), await controller.patchRegex({ workspaceId: args.workspaceId, path: required(args.path, "path"), pattern: required(args.pattern, "pattern"), replacement: args.replacement ?? "", flags: args.flags })));
+          const target = required(args.path, "path");
+          return json(await diff("fs.patch_regex", target, await controller.patchRegex({ workspaceId: args.workspaceId, path: target, pattern: required(args.pattern, "pattern"), replacement: args.replacement ?? "", flags: args.flags })));
+        }
         case "insert_before":
+        case "insert_after": {
           requireScope("fs:patch");
-          return json(diffResult("fs.insert_before", required(args.path, "path"), await controller.insertAround({ workspaceId: args.workspaceId, path: required(args.path, "path"), pattern: required(args.pattern, "pattern"), content: args.content ?? "", position: "before", literal: args.literal })));
-        case "insert_after":
-          requireScope("fs:patch");
-          return json(diffResult("fs.insert_after", required(args.path, "path"), await controller.insertAround({ workspaceId: args.workspaceId, path: required(args.path, "path"), pattern: required(args.pattern, "pattern"), content: args.content ?? "", position: "after", literal: args.literal })));
-        case "move":
+          const target = required(args.path, "path");
+          const position = args.action === "insert_before" ? "before" : "after";
+          return json(await diff(`fs.${args.action}`, target, await controller.insertAround({ workspaceId: args.workspaceId, path: target, pattern: required(args.pattern, "pattern"), content: args.content ?? "", position, literal: args.literal })));
+        }
+        case "move": {
           requireScope("fs:write");
-          return json(diffResult("fs.move", `${required(args.from, "from")} -> ${required(args.to, "to")}`, await controller.moveFile({ workspaceId: args.workspaceId, from: required(args.from, "from"), to: required(args.to, "to") })));
-        case "delete":
+          const from = required(args.from, "from");
+          const to = required(args.to, "to");
+          return json(await diff("fs.move", `${from} -> ${to}`, await controller.moveFile({ workspaceId: args.workspaceId, from, to })));
+        }
+        case "delete": {
           requireScope("fs:delete");
-          return json(diffResult("fs.delete", required(args.path, "path"), await controller.deleteFile({ workspaceId: args.workspaceId, path: required(args.path, "path"), recursive: args.recursive, approvalId: args.approvalId })));
+          const target = required(args.path, "path");
+          return json(await diff("fs.delete", target, await controller.deleteFile({ workspaceId: args.workspaceId, path: target, recursive: args.recursive, approvalId: args.approvalId })));
+        }
       }
       throw new PolicyDeniedError(`Unsupported fs_manage action: ${args.action}`);
     },
-    (args) => (args.action === "delete" && args.recursive ? "high" : "medium")
+    (args) => (args.action === "delete" && args.recursive ? "high" : "medium"),
+    {
+      write: ["path", "content"],
+      patch: ["path", "oldText", "newText"],
+      apply_patch: ["patch"],
+      replace_lines: ["path", "startLine", "endLine", "content"],
+      patch_regex: ["path", "pattern", "replacement", "flags"],
+      insert_before: ["path", "pattern", "content", "literal"],
+      insert_after: ["path", "pattern", "content", "literal"],
+      move: ["from", "to"],
+      delete: ["path", "recursive", "approvalId"]
+    }
   );
 }

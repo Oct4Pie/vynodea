@@ -19,7 +19,7 @@ import type { TemplateMetadata } from "../templateMetadata.js";
 import type { RuntimeController } from "../runtimeController.js";
 import { WorkspaceLifecycleManager } from "./workspace/lifecycle.js";
 import { WorkspaceSourceStatusManager } from "./workspace/sourceStatus.js";
-import { WorkspaceProfileManager } from "./workspace/profile.js";
+import { WorkspaceProfileManager, type WorkspaceLog, type WorkspaceLogInput } from "./workspace/profile.js";
 import { WorkspaceStorageManager } from "./workspace/storage.js";
 import {
   slugify,
@@ -214,19 +214,11 @@ export class WorkspaceManager {
     return this.profile.runWorkspaceMaintenance(input);
   }
 
-  async workspaceSetupLog(input: { workspaceId?: string; maxBytes?: number } = {}): Promise<{
-    workspaceId: string;
-    logPath?: string;
-    content: string;
-  }> {
+  async workspaceSetupLog(input: WorkspaceLogInput = {}): Promise<WorkspaceLog> {
     return this.profile.workspaceSetupLog(input);
   }
 
-  async workspaceMaintenanceLog(input: { workspaceId?: string; maxBytes?: number } = {}): Promise<{
-    workspaceId: string;
-    logPath?: string;
-    content: string;
-  }> {
+  async workspaceMaintenanceLog(input: WorkspaceLogInput = {}): Promise<WorkspaceLog> {
     return this.profile.workspaceMaintenanceLog(input);
   }
 

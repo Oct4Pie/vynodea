@@ -574,7 +574,7 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.cleanupProcesses({ workspaceId: wsId }));
   })
     .get("/processes/:id/logs", zValidator("query", workspaceIdQuerySchema), async (c) => {
-    return c.text(await controller.processLogs({ workspaceId: c.req.valid("query").workspaceId ?? "", processId: c.req.param("id") }));
+    return c.text((await controller.processLogs({ workspaceId: c.req.valid("query").workspaceId ?? "", processId: c.req.param("id") })).text);
   })
     .post("/processes/:id/stop", zValidator("query", workspaceIdQuerySchema), async (c) => {
     return c.json(await controller.stopProcess({ workspaceId: c.req.valid("query").workspaceId ?? "", processId: c.req.param("id") }));
@@ -593,7 +593,7 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     return c.json(await controller.restartService({ workspaceId: c.req.valid("query").workspaceId ?? "", service: c.req.param("service") }));
   })
     .get("/services/:service/logs", zValidator("query", workspaceIdQuerySchema), async (c) => {
-    return c.text(await controller.serviceLogs({ workspaceId: c.req.valid("query").workspaceId ?? "", service: c.req.param("service") }));
+    return c.text(await controller.serviceLogs({ workspaceId: c.req.valid("query").workspaceId ?? "", service: c.req.param("service"), tail: 200 }));
   })
 
     .get("/previews", zValidator("query", workspaceIdQuerySchema), async (c) => {

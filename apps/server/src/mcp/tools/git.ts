@@ -12,7 +12,9 @@ import {
   text,
   boundedText,
   diffResult,
-  required
+  required,
+  maxBytesArg,
+  maxCharsArg
 } from "../toolRegistry.js";
 
 export function registerGitTools(
@@ -26,8 +28,8 @@ export function registerGitTools(
     ref: z.string().optional(),
     workspaceId: z.string().optional(),
     maxCount: z.number().int().min(1).max(100).optional(),
-    maxBytes: z.number().int().min(1).optional(),
-    maxOutputChars: z.number().int().min(1).optional()
+    maxBytes: maxBytesArg,
+    maxChars: maxCharsArg
   };
   const readActions = ["status", "diff", "branch", "log", "show", "stash_list", "stash_show"] as const;
   type ReadArgs = z.infer<z.ZodObject<typeof readShape>> & { action: (typeof readActions)[number] };
@@ -38,17 +40,17 @@ export function registerGitTools(
       case "status":
         return text(await controller.gitStatus({ workspaceId: args.workspaceId }));
       case "diff":
-        return boundedText(controller, await controller.gitDiff(args.workspaceId ? await controller.status(args.workspaceId) : undefined, { path: args.path }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-diff", extension: "diff" });
+        return boundedText(controller, await controller.gitDiff(args.workspaceId ? await controller.status(args.workspaceId) : undefined, { path: args.path }), { workspaceId: args.workspaceId, maxChars: args.maxChars, maxBytes: args.maxBytes, prefix: "git-diff", extension: "diff" });
       case "branch":
         return json(await controller.gitBranch({ workspaceId: args.workspaceId }));
       case "log":
         return json(await controller.gitLog({ workspaceId: args.workspaceId, maxCount: args.maxCount }));
       case "show":
-        return boundedText(controller, await controller.gitShow({ workspaceId: args.workspaceId, ref: required(args.ref, "ref") }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-show", extension: "diff" });
+        return boundedText(controller, await controller.gitShow({ workspaceId: args.workspaceId, ref: required(args.ref, "ref") }), { workspaceId: args.workspaceId, maxChars: args.maxChars, maxBytes: args.maxBytes, prefix: "git-show", extension: "diff" });
       case "stash_list":
         return json(await controller.gitStashList({ workspaceId: args.workspaceId }));
       case "stash_show":
-        return boundedText(controller, await controller.gitStashShow({ workspaceId: args.workspaceId, ref: args.ref }), { workspaceId: args.workspaceId, maxOutputChars: args.maxOutputChars, maxBytes: args.maxBytes, prefix: "git-stash-show", extension: "diff" });
+        return boundedText(controller, await controller.gitStashShow({ workspaceId: args.workspaceId, ref: args.ref }), { workspaceId: args.workspaceId, maxChars: args.maxChars, maxBytes: args.maxBytes, prefix: "git-stash-show", extension: "diff" });
     }
   };
 
@@ -59,7 +61,16 @@ export function registerGitTools(
     "Read-only git in a workspace: status, diff, branch, log, show, stash_list and stash_show. Clients that auto-approve read-only tools run this without asking. Use git_manage for commits, branches and stashes. Pass workspaceId or attach this MCP session first.",
     { action: z.enum(readActions).describe("Read operation to perform."), ...readShape },
     readGit,
-    () => "safe"
+    () => "safe",
+    {
+      status: [],
+      diff: ["path", "maxBytes", "maxChars"],
+      branch: [],
+      log: ["maxCount"],
+      show: ["ref", "maxBytes", "maxChars"],
+      stash_list: [],
+      stash_show: ["ref", "maxBytes", "maxChars"]
+    }
   );
 
   registerTool(
@@ -91,7 +102,7 @@ export function registerGitTools(
           return text(await controller.gitCommit({ workspaceId: args.workspaceId, message: required(args.message, "message"), paths: args.paths, includeUntracked: args.includeUntracked, forceRuntimeArtifacts: args.forceRuntimeArtifacts }));
         case "restore":
           requireScope("git:write");
-          return json(diffResult("git.restore", required(args.path, "path"), await controller.gitRestore({ workspaceId: args.workspaceId, path: required(args.path, "path"), staged: args.staged, approvalId: args.approvalId })));
+          return json(await diffResult(controller, args.workspaceId, "git.restore", required(args.path, "path"), await controller.gitRestore({ workspaceId: args.workspaceId, path: required(args.path, "path"), staged: args.staged, approvalId: args.approvalId })));
         case "stash":
           requireScope("git:write");
           return json(await controller.gitStash({ workspaceId: args.workspaceId, message: args.message, includeUntracked: args.includeUntracked }));
@@ -104,7 +115,15 @@ export function registerGitTools(
       }
       throw new PolicyDeniedError(`Unsupported git_manage action: ${args.action}`);
     },
-    (args) => (["restore", "stash_pop", "stash_drop"].includes(args.action) ? "high" : "medium")
+    (args) => (["restore", "stash_pop", "stash_drop"].includes(args.action) ? "high" : "medium"),
+    {
+      checkout: ["branch", "create"],
+      commit: ["message", "paths", "includeUntracked", "forceRuntimeArtifacts"],
+      restore: ["path", "staged", "approvalId"],
+      stash: ["message", "includeUntracked"],
+      stash_pop: ["ref", "approvalId"],
+      stash_drop: ["ref", "approvalId"]
+    }
   );
 
   registerTool(
@@ -136,7 +155,15 @@ export function registerGitTools(
           return json(await controller.getPullRequestDraft({ draftId: required(args.draftId, "draftId") }));
       }
     },
-    () => "safe"
+    () => "safe",
+    {
+      status: [],
+      source_status: [],
+      list_repos: [],
+      list_branches: ["repoSourceId", "fullName"],
+      list_pr_drafts: [],
+      get_pr_draft: ["draftId"]
+    }
   );
 
   registerTool(
@@ -224,6 +251,14 @@ export function registerGitTools(
       }
       throw new PolicyDeniedError(`Unsupported github_manage action: ${args.action}`);
     },
-    (args) => (args.action === "prepare_workspace" && args.runtimeProvider === "device" && args.deviceAccessMode === "full" ? "high" : "medium")
+    (args) => (args.action === "prepare_workspace" && args.runtimeProvider === "device" && args.deviceAccessMode === "full" ? "high" : "medium"),
+    {
+      add_repo: ["fullName", "cloneUrl", "defaultBranch", "targetBranch"],
+      prepare_workspace: ["repoSourceId", "fullName", "workspaceName", "projectName", "targetBranch", "runtimeProvider", "deviceAccessMode"],
+      refresh_workspace: ["localChanges"],
+      draft_pr: ["title", "description", "branchName", "targetBranch", "sourceRepo", "paths"],
+      update_pr_draft: ["draftId", "title", "description", "branchName", "targetBranch", "paths"],
+      delete_pr_draft: ["draftId"]
+    }
   );
 }

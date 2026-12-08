@@ -32,10 +32,10 @@ export function registerBrowserTools(
       width: z.number().int().min(320).max(3840).default(1280),
       height: z.number().int().min(240).max(2160).default(800),
       timeoutMs: z.number().int().min(100).max(30_000).default(10_000),
-      maxTextBytes: z.number().int().min(1_000).max(100_000).default(20_000),
+      maxChars: z.number().int().min(1).max(100_000).default(20_000).describe("Character cap on the page text from snapshot. Cut text is described in truncation."),
       fullPage: z.boolean().default(false),
       attach: z.boolean().default(true),
-      maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000),
+      maxBytes: z.number().int().min(1).max(20_000_000).default(5_000_000).describe("Largest screenshot to return, in bytes. A bigger one fails."),
       saveToRepo: z.boolean().default(false),
       path: z.string().optional().describe("Optional workspace-relative PNG path when saving a screenshot into the repo."),
       level: z.enum(["log", "debug", "info", "warning", "error"]).optional(),
@@ -45,22 +45,21 @@ export function registerBrowserTools(
       text: z.string().optional(),
       expression: z.string().optional().describe("JavaScript expression to evaluate in the browser page context."),
       submit: z.boolean().default(false),
-      approvalId: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
         case "open":
           requireScope("browser:interact");
-          return json(await controller.browserOpen(args));
+          return json(await controller.browserOpen({ workspaceId: args.workspaceId, url: args.url, previewId: args.previewId, port: args.port, width: args.width, height: args.height, timeoutMs: args.timeoutMs }));
         case "navigate":
           requireScope("browser:interact");
           return json(await controller.browserNavigate({ workspaceId: args.workspaceId, url: required(args.url, "url"), timeoutMs: args.timeoutMs }));
         case "snapshot":
           requireScope("browser:read");
-          return json(await controller.browserSnapshot({ workspaceId: args.workspaceId, maxTextBytes: args.maxTextBytes }));
+          return json(await controller.browserSnapshot({ workspaceId: args.workspaceId, maxChars: args.maxChars }));
         case "screenshot":
           requireScope("browser:read");
-          return screenshotResult(await controller.browserScreenshot(args));
+          return screenshotResult(await controller.browserScreenshot({ workspaceId: args.workspaceId, fullPage: args.fullPage, attach: args.attach, maxBytes: args.maxBytes, saveToRepo: args.saveToRepo, path: args.path }));
         case "console":
           requireScope("browser:read");
           return json(await controller.browserConsole({ workspaceId: args.workspaceId, level: args.level, maxEntries: args.maxEntries }));
@@ -82,6 +81,18 @@ export function registerBrowserTools(
       }
       throw new PolicyDeniedError(`Unsupported browser_manage action: ${args.action}`);
     },
-    (args) => (["open", "navigate", "click", "type", "close"].includes(args.action) ? "medium" : "safe")
+    (args) => (["open", "navigate", "click", "type", "close"].includes(args.action) ? "medium" : "safe"),
+    {
+      open: ["url", "previewId", "port", "width", "height", "timeoutMs"],
+      navigate: ["url", "timeoutMs"],
+      snapshot: ["maxChars"],
+      screenshot: ["fullPage", "attach", "maxBytes", "saveToRepo", "path"],
+      console: ["level", "maxEntries"],
+      network: ["failedOnly", "maxEntries"],
+      click: ["selector", "text", "timeoutMs"],
+      type: ["selector", "text", "submit", "timeoutMs"],
+      evaluate: ["expression", "timeoutMs"],
+      close: []
+    }
   );
 }

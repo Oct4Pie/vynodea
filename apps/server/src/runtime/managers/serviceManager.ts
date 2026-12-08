@@ -285,7 +285,7 @@ export class ServiceManager {
       .filter((processRecord) => processRecord.status === "running")
       .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
     const processRecord = processes.find((process) => isLikelyDevServerCommand(process.cmd)) ?? processes[0];
-    const logs = processRecord ? await this.controller.process.processLogs({ processId: processRecord.id, maxBytes: 50_000 }).catch(() => "") : "";
+    const logs = processRecord ? (await this.controller.process.processLogs({ processId: processRecord.id, maxBytes: 50_000 }).catch(() => ({ text: "" }))).text : "";
     const packageJson = await fs.readFile(path.join(workspace.repoPath, "package.json"), "utf8").catch(() => "");
     const framework = detectFramework(packageJson, processRecord?.cmd, logs);
 

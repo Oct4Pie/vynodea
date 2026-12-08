@@ -137,7 +137,7 @@ test("MCP tool calls are gated as agent calls even when the server starts in an 
     await client.connect(transport);
     const created = await client.callTool({ name: "workspace_manage", arguments: { action: "create", name: "gated" } });
     const workspaceId = created.structuredContent?.result?.id ?? JSON.parse(created.content[0].text).id;
-    const risky = await client.callTool({ name: "exec_manage", arguments: { action: "run", workspaceId, cmd: "git push origin main" } });
+    const risky = await client.callTool({ name: "exec_manage", arguments: { action: "run", workspaceId, command: "git push origin main" } });
     assert.equal(risky.isError, true);
     assert.match(risky.content[0].text, /Approval required \(Commands\)/);
     const respond = await client.callTool({ name: "approval_manage", arguments: { action: "list" } });
@@ -192,7 +192,7 @@ test("streamable HTTP keeps attached workspace scoped per MCP session", async ()
       const pinnedAFromB = await clientB.callTool({ name: "fs_inspect", arguments: { action: "read", workspaceId: workspaceAId, path: "SESSION.txt" } });
       assert.equal(pinnedAFromB.structuredContent.text, "alpha");
 
-      const processA = await clientA.callTool({ name: "exec_manage", arguments: { action: "start", cmd: "printf alpha-process; sleep 30" } });
+      const processA = await clientA.callTool({ name: "exec_manage", arguments: { action: "start", command: "printf alpha-process; sleep 30" } });
       const processAId = processA.structuredContent.id;
       const logsAFromB = await clientB.callTool({ name: "exec_inspect", arguments: { action: "logs", processId: processAId } });
       assert.equal(logsAFromB.isError, true);
@@ -222,7 +222,7 @@ test("streamable HTTP keeps attached workspace scoped per MCP session", async ()
         assert.equal(pinnedRead.isError, undefined, JSON.stringify(pinnedRead.structuredContent ?? pinnedRead.content));
         assert.equal(pinnedRead.structuredContent.text, "alpha");
 
-        const pinnedExec = await clientC.callTool({ name: "exec_manage", arguments: { action: "run", workspaceId: workspaceAId, cmd: "printf pinned" } });
+        const pinnedExec = await clientC.callTool({ name: "exec_manage", arguments: { action: "run", workspaceId: workspaceAId, command: "printf pinned" } });
         assert.equal(pinnedExec.isError, undefined, JSON.stringify(pinnedExec.structuredContent ?? pinnedExec.content));
         assert.equal(pinnedExec.structuredContent.stdout, "ran:printf pinned");
 
