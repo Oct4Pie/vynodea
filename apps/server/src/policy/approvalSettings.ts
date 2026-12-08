@@ -135,7 +135,7 @@ function defaultStored(): StoredSettings {
 function writeStored(config: ApprovalSettingsConfig, settings: StoredSettings): void {
   const file = approvalSettingsPath(config);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
   const { seal: _seal, tampered: _tampered, ...body } = settings;
   const sealed = { ...storedSettingsSchema.parse(body), seal: sealOf(policyKey(config.dataDir).key, storedSettingsSchema.parse(body)) };
   fs.writeFileSync(tmp, `${JSON.stringify(sealed, null, 2)}\n`, { mode: 0o600 });

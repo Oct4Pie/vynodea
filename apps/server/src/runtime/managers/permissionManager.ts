@@ -128,7 +128,7 @@ export class PermissionManager {
     const { seal: _seal, ...body } = file;
     const sealed = { ...body, seal: sealOf(policyKey(this.controller.config.dataDir).key, body) };
     await fs.mkdir(path.dirname(target), { recursive: true });
-    const tmp = `${target}.${process.pid}.tmp`;
+    const tmp = `${target}.${process.pid}.${crypto.randomUUID()}.tmp`;
     await fs.writeFile(tmp, `${JSON.stringify(sealed, null, 2)}\n`, { mode: 0o600 });
     await fs.rename(tmp, target);
   }
