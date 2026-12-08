@@ -1,131 +1,135 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import type { Summary } from "./shared";
-import { navigate } from "./shared";
+import { Card } from "@/components/ui/card";
+import { Input, Label } from "@/components/ui/input";
+import { BackLink, Notice, PageHeader } from "./shared/Layout";
+import { activeRuntimes, api, friendlyErrorMessage, readResponse, useDebounce, type Summary } from "./shared";
+
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 
 interface RuntimeCreateProps {
   summary: Summary | null;
-  suggestedSlug: string;
-  isCreating: boolean;
-  onCreate: (slug: string, localService: string) => Promise<void>;
+  emailUnverified: boolean;
+  onCreate: (slug: string) => Promise<void>;
 }
 
-export function RuntimeCreate({ summary, suggestedSlug, isCreating, onCreate }: RuntimeCreateProps) {
-  const [slug, setSlug] = useState(suggestedSlug);
-  const [localService, setLocalService] = useState("http://127.0.0.1:3940");
+export function RuntimeCreate({ summary, emailUnverified, onCreate }: RuntimeCreateProps) {
+  const [slug, setSlug] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const availability = useSlugAvailability(slug);
 
-  const runtimeCount = summary?.runtimes.length ?? 0;
-  const runtimeLimit = summary?.maxRuntimesPerUser ?? 5;
-  const userAtLimit = runtimeCount >= runtimeLimit;
-  const remoteCapacity = summary?.remoteCapacity;
-  const remoteAtLimit = remoteCapacity?.available === false;
-  const atLimit = userAtLimit || remoteAtLimit;
+  const count = activeRuntimes(summary?.runtimes ?? []).length;
+  const limit = summary?.maxRuntimesPerUser ?? 0;
+  const capacity = summary?.remoteCapacity;
+  const host = (summary?.routing.runtimeWildcard ?? "*-rt.vynodea.dev").replace("*", slug || "your-name");
+  const validFormat = SLUG_PATTERN.test(slug);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setSubmitting(true);
     setError(null);
     try {
-      await onCreate(slug, localService);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to create runtime.");
+      await onCreate(slug);
+    } catch (e) {
+      setError(friendlyErrorMessage(e, "runtime creation"));
+      setSubmitting(false);
     }
   }
 
+  let blocked: { title: string; body: string } | null = null;
+  if (emailUnverified) blocked = { title: "Verify your email first", body: "We sent you a link when you signed up. Open it, then come back here. You can send a new link from Account." };
+  else if (summary && count >= limit) blocked = { title: "You've used all your runtimes", body: `Your account has ${limit}. Delete one you no longer use to make room.` };
+  else if (capacity?.available === false) blocked = { title: "Vynodea Remote is full right now", body: capacity.message };
+
   return (
-    <div className="space-y-6">
-      <div>
-        <Button variant="ghost" size="sm" onClick={() => navigate({ page: "runtimes" })} className="mb-2 -ml-2">
-          <ArrowLeft className="h-4 w-4" />
-          Back to runtimes
-        </Button>
-        <h2 className="text-2xl font-bold tracking-tight">Create runtime</h2>
-        <p className="text-sm text-muted-foreground">
-          Reserve a public URL and connect your local MCP server.
-        </p>
-      </div>
+    <div className="max-w-2xl">
+      <PageHeader
+        back={<BackLink href="#/">Runtimes</BackLink>}
+        title="Create a runtime"
+        description="Choose a name for the computer you'll connect. It becomes part of its public MCP URL."
+      />
 
-      {atLimit ? (
-        <Card className="border-destructive/30">
-          <CardContent className="p-6 text-center">
-            <p className="font-medium">{remoteAtLimit ? "Remote capacity reached" : "Runtime limit reached"}</p>
-            <p className="text-sm text-muted-foreground mt-1">
-              {remoteAtLimit
-                ? remoteCapacity?.message ?? "Vynodea Remote is at capacity. Use your own tunnel provider for now."
-                : `You have used all ${runtimeLimit} runtimes. Revoke one to create a new one.`}
-            </p>
-            <Button variant="outline" className="mt-4" onClick={() => navigate({ page: "runtimes" })}>
-              View runtimes
-            </Button>
-          </CardContent>
-        </Card>
+      {blocked ? (
+        <Notice tone="warning" title={blocked.title}>
+          {blocked.body}
+        </Notice>
       ) : (
-        <Card>
-          <CardHeader>
-            <CardTitle>Runtime details</CardTitle>
-            <CardDescription>
-              Choose a unique slug for your runtime. This becomes part of your public URL.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium" htmlFor="slug">
-                  Slug
-                </label>
-                <Input
-                  id="slug"
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
-                  placeholder="my-runtime"
-                  pattern="[a-z0-9][a-z0-9-]*[a-z0-9]"
-                  required
-                />
-                <p className="text-xs text-muted-foreground">
-                  Your URL will be <span className="font-mono">{slug || "..."}.vynodea.dev</span>
-                </p>
-              </div>
+        <Card className="p-5 sm:p-6">
+          <form onSubmit={submit} className="flex flex-col gap-6">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="slug">Name</Label>
+              <Input
+                id="slug"
+                value={slug}
+                onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))}
+                placeholder="ada-laptop"
+                maxLength={63}
+                autoFocus
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={availability === "taken" || undefined}
+                aria-describedby="slug-help"
+              />
+              <p id="slug-help" className="text-sm text-muted-foreground">
+                Lowercase letters, numbers and dashes. You can&apos;t rename it later.
+              </p>
+            </div>
 
-              <div className="space-y-2">
-                <label className="text-sm font-medium" htmlFor="local-service">
-                  Local MCP server URL
-                </label>
-                <Input
-                  id="local-service"
-                  value={localService}
-                  onChange={(e) => setLocalService(e.target.value)}
-                  placeholder="http://127.0.0.1:3940"
-                />
-                <p className="text-xs text-muted-foreground">
-                  The URL where your local MCP server is running.
-                </p>
-              </div>
+            <div className="flex flex-col gap-2 rounded-lg border bg-code p-4">
+              <span className="text-xs font-medium text-muted-foreground">MCP URL</span>
+              <code className="font-mono text-sm break-all">
+                https://{host}/mcp
+              </code>
+              {validFormat && availability !== "unknown" ? (
+                <span className={availability === "taken" ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
+                  {availabilityText[availability]}
+                </span>
+              ) : null}
+            </div>
 
-              {error && <p className="text-sm text-destructive">{error}</p>}
+            {error ? <p className="text-sm text-destructive">{error}</p> : null}
 
-              <div className="flex gap-3 pt-2">
-                <Button type="submit" disabled={isCreating || !slug}>
-                  {isCreating ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Creating...
-                    </>
-                  ) : (
-                    "Create runtime"
-                  )}
-                </Button>
-                <Button type="button" variant="ghost" onClick={() => navigate({ page: "runtimes" })}>
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          </CardContent>
+            <div className="flex flex-col-reverse gap-2 sm:flex-row">
+              <Button type="submit" size="lg" disabled={submitting || !validFormat || availability === "taken"}>
+                {submitting ? "Creating..." : "Create runtime"}
+              </Button>
+              <Button variant="ghost" size="lg" asChild>
+                <a href="#/">Cancel</a>
+              </Button>
+            </div>
+          </form>
         </Card>
       )}
     </div>
   );
+}
+
+type Availability = "checking" | "available" | "taken" | "unknown";
+
+const availabilityText = { checking: "Checking...", available: "Available", taken: "Taken. Try another name." };
+
+function useSlugAvailability(slug: string): Availability {
+  const debounced = useDebounce(slug, 300);
+  const [result, setResult] = useState<{ slug: string; value: Availability } | null>(null);
+
+  useEffect(() => {
+    if (!SLUG_PATTERN.test(debounced)) return;
+    let cancelled = false;
+    api.api.runtimes["check-slug"][":slug"]
+      .$get({ param: { slug: debounced } })
+      .then((response) => readResponse(response))
+      .then((body) => {
+        if (!cancelled) setResult({ slug: debounced, value: body.available ? "available" : "taken" });
+      })
+      .catch(() => {
+        if (!cancelled) setResult({ slug: debounced, value: "unknown" });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [debounced]);
+
+  return result?.slug === slug ? result.value : "checking";
 }

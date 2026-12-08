@@ -1,20 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Lock } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Command } from "@/components/shared/Copy";
+import { FocusedPage } from "@/components/shared/Page";
 
 export function SignIn() {
   return (
-    <div className="mx-auto max-w-md px-4 py-16">
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2"><Lock className="h-5 w-5" />Sign in required</CardTitle>
-          <CardDescription>The dashboard only accepts sessions opened from the CLI on this machine.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          <p>Run this in a terminal to open a fresh sign-in link:</p>
-          <pre className="rounded-md bg-muted px-3 py-2 text-xs">vynodea dashboard --open</pre>
-        </CardContent>
-      </Card>
-    </div>
+    <FocusedPage title="Sign in required" description="This dashboard only opens from the Vynodea CLI on this computer.">
+      <div className="flex flex-col gap-3 rounded-xl border bg-card p-5 text-sm">
+        <p>Run this in a terminal to get a new sign-in link:</p>
+        <Command command="vynodea dashboard --open" />
+        <p className="text-muted-foreground">Each link works once and expires after 10 minutes.</p>
+      </div>
+    </FocusedPage>
   );
 }

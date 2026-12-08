@@ -1,145 +1,150 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Server, Plus, ExternalLink, Trash2, Key, Settings } from "lucide-react";
+import type { ReactNode } from "react";
+import { ChevronRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import type { LocalSetupRequest, Summary, RuntimeListItem } from "./shared";
-import { navigate } from "./shared";
+import { Notice, PageHeader } from "./shared/Layout";
+import { StatusPill } from "./shared/StatusPill";
+import { activeRuntimes, mcpUrlFor, relativeTime, runtimeState, useTick, type RuntimeListItem, type Summary } from "./shared";
 
 interface RuntimeListProps {
   summary: Summary | null;
-  runtimes: RuntimeListItem[];
   loading: boolean;
-  localSetup: LocalSetupRequest;
-  localConfigured: boolean;
-  isActionPending: (key: string) => boolean;
-  onLoadBundle: (id: string) => void;
-  onConfigureRuntime: (id: string) => void;
-  onRotateToken: (id: string) => void;
-  onRevokeRuntime: (id: string) => void;
+  error: string | null;
+  onRetry: () => void;
 }
 
-export function RuntimeList({
-  summary,
-  runtimes,
-  loading,
-  isActionPending,
-  onLoadBundle,
-  onRotateToken,
-  onRevokeRuntime,
-}: RuntimeListProps) {
+export function RuntimeList({ summary, loading, error, onRetry }: RuntimeListProps) {
+  useTick(10_000);
+  const runtimes = activeRuntimes(summary?.runtimes ?? []);
+  const limit = summary?.maxRuntimesPerUser ?? 0;
+  const atLimit = summary ? runtimes.length >= limit : false;
+
+  const newButton = atLimit ? (
+    <Button disabled>
+      <Plus /> New runtime
+    </Button>
+  ) : (
+    <Button asChild>
+      <a href="#/runtimes/new">
+        <Plus /> New runtime
+      </a>
+    </Button>
+  );
+
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight">Runtimes</h2>
-          <p className="text-sm text-muted-foreground">
-            Manage your remote runtime URLs.
-          </p>
-        </div>
-        <Button onClick={() => navigate({ page: "runtime-create" })}>
-          <Plus className="h-4 w-4" />
-          New runtime
-        </Button>
-      </div>
+    <div>
+      <PageHeader
+        title="Runtimes"
+        description="A runtime is a public MCP URL for one of your computers. Clients like Claude and ChatGPT use it to reach Vynodea on that machine."
+        actions={runtimes.length > 0 ? newButton : undefined}
+      />
 
-      {summary && (
-        <div className="text-sm text-muted-foreground">
-          {runtimes.length} of {summary.maxRuntimesPerUser} runtimes used
-        </div>
-      )}
-
-      {loading && runtimes.length === 0 ? (
-        <div className="space-y-3">
-          {[1, 2, 3].map((i) => (
-            <Card key={i}>
-              <CardContent className="p-4 space-y-2">
-                <Skeleton className="h-4 w-24" />
-                <Skeleton className="h-3 w-48" />
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      ) : runtimes.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center p-12 text-center">
-            <Server className="h-10 w-10 text-muted-foreground mb-4" />
-            <p className="text-lg font-medium">No runtimes</p>
-            <p className="text-sm text-muted-foreground mb-6">Create your first runtime to expose your local MCP server.</p>
-            <Button onClick={() => navigate({ page: "runtime-create" })}>
-              <Plus className="h-4 w-4" />
-              Create runtime
+      {error ? (
+        <Notice
+          tone="error"
+          title="Couldn't load your runtimes"
+          className="mb-6"
+          action={
+            <Button size="sm" variant="outline" onClick={onRetry}>
+              Try again
             </Button>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {runtimes.map((runtime) => (
-            <Card
-              key={runtime.id}
-              className="cursor-pointer hover:border-primary/30 transition-colors"
-            >
-              <CardContent className="flex items-center justify-between p-4">
-                <div
-                  className="flex-1 min-w-0 cursor-pointer"
-                  onClick={() => navigate({ page: "runtime-detail", id: runtime.id })}
-                >
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="font-medium">{runtime.slug}</span>
-                    <Badge variant={runtime.status === "connected" ? "success" : runtime.status === "reserved" ? "warning" : "secondary"}>
-                      {runtime.status}
-                    </Badge>
-                  </div>
-                  {runtime.publicUrl && (
-                    <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                      <ExternalLink className="h-3 w-3" />
-                      <span className="truncate">{runtime.publicUrl}</span>
-                    </div>
-                  )}
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Created {new Date(runtime.createdAt).toLocaleDateString()}
-                    {runtime.targetUpdatedAt && ` · Last seen ${new Date(runtime.targetUpdatedAt).toLocaleString()}`}
-                  </p>
-                </div>
+          }
+        >
+          {error}
+        </Notice>
+      ) : null}
 
-                <div className="flex items-center gap-2 ml-4">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={(e) => { e.stopPropagation(); onLoadBundle(runtime.id); }}
-                  >
-                    View bundle
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={(e) => e.stopPropagation()}>
-                        <Settings className="h-4 w-4" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={() => onRotateToken(runtime.id)} disabled={isActionPending(`runtime:${runtime.id}:rotate`)}>
-                        <Key className="h-4 w-4" />
-                        Rotate token
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => onRevokeRuntime(runtime.id)} disabled={isActionPending(`runtime:${runtime.id}:revoke`)} className="text-destructive">
-                        <Trash2 className="h-4 w-4" />
-                        Revoke runtime
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              </CardContent>
-            </Card>
+      {loading && !summary ? (
+        <Card className="divide-y">
+          {[0, 1].map((i) => (
+            <div key={i} className="flex flex-col gap-2 p-5">
+              <Skeleton className="h-4 w-32" />
+              <Skeleton className="h-3 w-64" />
+            </div>
           ))}
-        </div>
+        </Card>
+      ) : runtimes.length === 0 && summary ? (
+        <GetStarted />
+      ) : (
+        <>
+          <Card className="divide-y overflow-hidden">
+            {runtimes.map((runtime) => (
+              <RuntimeRow key={runtime.id} runtime={runtime} />
+            ))}
+          </Card>
+          {summary ? (
+            <p className="mt-3 text-sm text-muted-foreground">
+              {runtimes.length} of {limit} runtimes used.{atLimit ? " Delete one to create another." : ""}
+            </p>
+          ) : null}
+        </>
       )}
     </div>
+  );
+}
+
+function RuntimeRow({ runtime }: { runtime: RuntimeListItem }) {
+  const state = runtimeState(runtime);
+  return (
+    <a href={`#/runtimes/${runtime.id}`} className="group flex items-center gap-4 px-5 py-4 transition-colors hover:bg-secondary/50">
+      <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-6">
+        <div className="flex min-w-0 flex-col gap-0.5 sm:flex-1">
+          <span className="font-medium">{runtime.slug}</span>
+          <span className="truncate font-mono text-[13px] text-muted-foreground">{mcpUrlFor(runtime)}</span>
+        </div>
+        <div className="flex items-center gap-3 sm:w-64 sm:justify-end">
+          <StatusPill state={state} short />
+          {state !== "waiting" ? <span className="text-xs text-muted-foreground">{relativeTime(runtime.targetUpdatedAt)}</span> : null}
+        </div>
+      </div>
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+    </a>
+  );
+}
+
+function GetStarted() {
+  return (
+    <Card className="p-6 sm:p-8">
+      <h2 className="text-lg font-semibold">Set up your first runtime</h2>
+      <p className="mt-1 text-[15px] text-muted-foreground">It takes about five minutes. You&apos;ll need a terminal on the computer you want to use.</p>
+      <ol className="mt-6 flex flex-col gap-5">
+        <Step n={1} title="Create a runtime URL" current>
+          Pick a name. It becomes part of the URL your clients use.
+        </Step>
+        <Step n={2} title="Link your computer">
+          Install the CLI and run two commands. The runtime page shows them.
+        </Step>
+        <Step n={3} title="Add the URL to your client">
+          Paste it into Claude, ChatGPT, Codex or another MCP client.
+        </Step>
+      </ol>
+      <Button size="lg" className="mt-8" asChild>
+        <a href="#/runtimes/new">
+          <Plus /> Create a runtime
+        </a>
+      </Button>
+    </Card>
+  );
+}
+
+function Step({ n, title, current, children }: { n: number; title: string; current?: boolean; children: ReactNode }) {
+  return (
+    <li className="flex gap-4">
+      <span
+        className={
+          current
+            ? "flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground"
+            : "flex size-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold text-muted-foreground"
+        }
+      >
+        {n}
+      </span>
+      <div className="flex flex-col gap-0.5 pt-0.5">
+        <span className="font-medium">{title}</span>
+        <span className="text-sm text-muted-foreground">{children}</span>
+      </div>
+    </li>
   );
 }

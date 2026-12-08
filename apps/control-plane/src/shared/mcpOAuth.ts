@@ -117,10 +117,17 @@ export class ControlPlaneMcpOAuthService {
   }
 
   async authorize(request: Request): Promise<Response> {
-    const user = await this.requireInteractiveUser(request);
-    const url = new URL(request.url);
-    const authorization = await this.validateAuthorizationRequest(user, url.searchParams);
-    return html(renderConsentPage(user, authorization));
+    const params = new URL(request.url).searchParams;
+    try {
+      // Check the client before asking a signed-out user to sign in, so a bad link fails here.
+      await this.validateClientRequest(params);
+      const user = await this.requireInteractiveUser(request);
+      const authorization = await this.validateAuthorizationRequest(user, params);
+      return html(renderConsentPage(user, authorization));
+    } catch (error) {
+      if (error instanceof HttpError && error.status < 500) return html(renderAuthorizeErrorPage(error), error.status);
+      throw error;
+    }
   }
 
   async approve(request: Request): Promise<Response> {
@@ -280,12 +287,12 @@ export class ControlPlaneMcpOAuthService {
     throw new HttpError(403, "You do not have access to this MCP runtime resource.");
   }
 
-  private async validateAuthorizationRequest(user: AuthenticatedUser, params: URLSearchParams): Promise<ValidatedAuthorizationRequest> {
+  private async validateClientRequest(params: URLSearchParams): Promise<McpOAuthClient> {
     const clientId = requiredParam(params, "client_id");
     const redirectUri = requiredParam(params, "redirect_uri");
     const responseType = requiredParam(params, "response_type");
-    const resource = requiredParam(params, "resource");
-    const codeChallenge = requiredParam(params, "code_challenge");
+    requiredParam(params, "resource");
+    requiredParam(params, "code_challenge");
     const codeChallengeMethod = params.get("code_challenge_method") ?? "plain";
     if (responseType !== "code") throw badRequest("Only response_type=code is supported.");
     if (codeChallengeMethod !== "S256") throw badRequest("PKCE S256 is required.");
@@ -293,6 +300,15 @@ export class ControlPlaneMcpOAuthService {
     if (!client) throw badRequest("Unknown OAuth client.");
     const redirectUris = redirectUrisJsonSchema.parse(JSON.parse(client.redirectUrisJson));
     if (!redirectUris.includes(redirectUri)) throw badRequest("redirect_uri is not registered for this client.");
+    return client;
+  }
+
+  private async validateAuthorizationRequest(user: AuthenticatedUser, params: URLSearchParams): Promise<ValidatedAuthorizationRequest> {
+    const client = await this.validateClientRequest(params);
+    const clientId = requiredParam(params, "client_id");
+    const redirectUri = requiredParam(params, "redirect_uri");
+    const resource = requiredParam(params, "resource");
+    const codeChallenge = requiredParam(params, "code_challenge");
     const runtime = await this.authorizedRuntime(user, resource);
     return {
       client,
@@ -302,7 +318,7 @@ export class ControlPlaneMcpOAuthService {
       resource,
       scope: normalizeScope(params.get("scope")),
       codeChallenge,
-      codeChallengeMethod,
+      codeChallengeMethod: "S256",
       state: params.get("state") ?? undefined
     };
   }
@@ -424,62 +440,97 @@ function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuth
     .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`)
     .join("\n");
 
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Authorize MCP Client · Vynodea</title>
-  <style>
-    :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #17201c; background: #f7f8f5; }
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; }
-    main { width: min(720px, 100%); }
-    .eyebrow { margin: 0 0 8px; color: #5a6b61; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
-    .panel { background: #ffffff; border: 1px solid #dce3dd; border-radius: 8px; padding: 28px; box-shadow: 0 18px 60px rgba(31, 43, 36, .10); }
-    h1 { margin: 0; font-size: 30px; line-height: 1.15; letter-spacing: 0; }
-    p { color: #4c5c53; line-height: 1.55; }
-    dl { display: grid; grid-template-columns: 150px 1fr; gap: 12px 18px; margin: 24px 0; padding: 18px; border: 1px solid #e4e9e5; border-radius: 8px; background: #fbfcfa; }
-    dt { color: #637269; font-size: 13px; font-weight: 700; }
-    dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-    .scopes { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 24px; }
-    .scope { border: 1px solid #dbe4dc; border-radius: 999px; padding: 6px 10px; background: #f4f7f4; font-size: 13px; color: #25342c; }
-    form { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
-    button, a.button { border: 0; border-radius: 6px; padding: 11px 16px; font: inherit; font-weight: 700; cursor: pointer; text-decoration: none; }
-    button[name="decision"][value="approve"] { background: #193f2b; color: #ffffff; }
-    button[name="decision"][value="cancel"] { background: #e7ece8; color: #213027; }
-    .meta { font-size: 13px; color: #637269; }
-    code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: .95em; }
-    @media (max-width: 620px) { .panel { padding: 22px; } dl { grid-template-columns: 1fr; } h1 { font-size: 25px; } form { flex-direction: column; } button { width: 100%; } }
-  </style>
-</head>
-<body>
-  <main>
-    <section class="panel">
-      <p class="eyebrow">Vynodea Remote</p>
-      <h1>Authorize ${escapeHtml(authorization.client.clientName)}</h1>
-      <p>${escapeHtml(authorization.client.clientName)} is asking to connect to your Vynodea MCP runtime.</p>
+  const rows = [
+    ["Signed in as", escapeHtml(user.email ?? user.name)],
+    ["Runtime", `<code>${escapeHtml(authorization.runtime.publicUrl)}</code>`],
+    ["Returns to", `<code>${escapeHtml(redirect.hostname)}</code>`],
+    ["Resource", `<code>${escapeHtml(resource.hostname + resource.pathname)}</code>`]
+  ]
+    .map(([label, value]) => `<div class="row"><dt>${label}</dt><dd>${value}</dd></div>`)
+    .join("\n");
+  const clientName = escapeHtml(authorization.client.clientName);
+
+  return oauthPage(
+    `Authorize ${clientName}`,
+    `<h1>Authorize ${clientName}</h1>
+      <p class="lead">${clientName} wants to use the tools on your Vynodea runtime. It will be able to work in your workspaces with the access below.</p>
       <dl>
-        <dt>Signed in as</dt>
-        <dd>${escapeHtml(user.email ?? user.name)}</dd>
-        <dt>Runtime</dt>
-        <dd><code>${escapeHtml(authorization.runtime.publicUrl)}</code></dd>
-        <dt>Client callback</dt>
-        <dd><code>${escapeHtml(redirect.hostname)}</code></dd>
-        <dt>Resource</dt>
-        <dd><code>${escapeHtml(resource.hostname + resource.pathname)}</code></dd>
+        ${rows}
       </dl>
-      <p class="meta">Requested access</p>
+      <p class="label">Requested access</p>
       <div class="scopes">
         ${scopePreview.map((scope) => `<span class="scope">${escapeHtml(scope)}</span>`).join("")}
         ${remainingScopes ? `<span class="scope">+${remainingScopes} more</span>` : ""}
       </div>
       <form method="post" action="${escapeHtml(oauthPaths.authorize)}">
         ${hiddenInputs}
-        <button type="submit" name="decision" value="approve">Approve</button>
-        <button type="submit" name="decision" value="cancel">Cancel</button>
+        <button class="primary" type="submit" name="decision" value="approve">Approve</button>
+        <button class="secondary" type="submit" name="decision" value="cancel">Cancel</button>
       </form>
-      <p class="meta">You will return to <code>${escapeHtml(redirect.hostname)}</code> after approving.</p>
+      <p class="meta">Actions you set to need approval still wait for you on your machine. You can disconnect this app from Account on vynodea.dev.</p>`
+  );
+}
+
+function renderAuthorizeErrorPage(error: HttpError): string {
+  const lead =
+    error.status === 403
+      ? "This runtime belongs to a different Vynodea account. Sign out, sign in with the account that owns it, and retry from your MCP client."
+      : "The sign-in link from your MCP client is not valid. Remove the server from the client, add it again, and retry.";
+  return oauthPage(
+    "Can't connect this app",
+    `<h1>Can't connect this app</h1>
+      <p class="lead">${lead}</p>
+      <p class="error">${escapeHtml(error.message)}</p>
+      <p class="meta"><a href="/">Go to vynodea.dev</a></p>`
+  );
+}
+
+function oauthPage(title: string, body: string): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>${title} · Vynodea</title>
+  <style>
+    :root { --bg: #f7f7f8; --card: #ffffff; --fg: #18181b; --muted: #52525b; --border: #e4e4e7; --soft: #f4f4f5; --accent: #4f46e5; --accent-fg: #ffffff; --error: #b91c1c; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #111114; --card: #19191d; --fg: #f4f4f5; --muted: #a1a1aa; --border: #2e2e34; --soft: #232328; --accent: #8b8cf8; --accent-fg: #111114; --error: #f87171; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px 16px; background: var(--bg); color: var(--fg); font: 15px/1.55 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    main { width: min(560px, 100%); }
+    .brand { display: flex; align-items: center; gap: 8px; margin: 0 0 20px; font-weight: 600; font-size: 15px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 28px; }
+    h1 { margin: 0 0 8px; font-size: 22px; line-height: 1.3; font-weight: 600; letter-spacing: -0.01em; }
+    p { margin: 0; }
+    .lead { color: var(--muted); }
+    dl { margin: 20px 0; border: 1px solid var(--border); border-radius: 8px; }
+    .row { display: grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--border); }
+    .row:first-child { border-top: 0; }
+    dt { color: var(--muted); font-size: 13px; }
+    dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+    .label { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+    .scopes { display: flex; flex-wrap: wrap; gap: 6px; }
+    .scope { border: 1px solid var(--border); background: var(--soft); border-radius: 6px; padding: 2px 8px; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    form { display: flex; gap: 8px; margin: 24px 0 16px; }
+    button { border: 1px solid transparent; border-radius: 8px; padding: 9px 18px; font: inherit; font-weight: 500; cursor: pointer; }
+    button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .primary { background: var(--accent); color: var(--accent-fg); }
+    .secondary { background: var(--card); color: var(--fg); border-color: var(--border); }
+    .meta { color: var(--muted); font-size: 13px; }
+    .error { margin-top: 16px; padding: 10px 14px; border-radius: 8px; background: var(--soft); color: var(--error); font-size: 14px; }
+    a { color: var(--accent); }
+    code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; }
+    @media (max-width: 520px) { .card { padding: 20px; } .row { grid-template-columns: 1fr; gap: 2px; } form { flex-direction: column; } }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="brand"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="var(--accent)"/><path d="M9 10 L16 23 L23 10" fill="none" stroke="var(--accent-fg)" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Vynodea</p>
+    <section class="card">
+      ${body}
     </section>
   </main>
 </body>

@@ -11,7 +11,7 @@ process.env.VYNODEA_HOME = home;
 process.env.VYNODEA_LOG_LEVEL = "error";
 
 const server = await import("../apps/server/dist/main.js");
-const { describeApproval } = await import("../apps/cli/dist/commands/approvals.js");
+const { describeApproval } = await import("../packages/shared/dist/index.js");
 const { stdioCommand } = await import("../apps/cli/dist/shared.js");
 
 const password = "correct-horse";

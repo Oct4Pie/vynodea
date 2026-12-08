@@ -1,69 +1,60 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { accountRoutes, callRoute, localSetupBodySchema, localSetupRoutes, type LocalSetupBody } from "@vynodea/shared";
-import { api } from "./components/shared/api";
-
-import { LandingPage } from "./components/LandingPage";
-import { DashboardLayout, type Page } from "./components/DashboardLayout";
-import { HomePage } from "./components/HomePage";
-import { RuntimeList } from "./components/RuntimeList";
-import { RuntimeDetail } from "./components/RuntimeDetail";
-import { RuntimeCreate } from "./components/RuntimeCreate";
-import { GitHubPanel } from "./components/GitHubPanel";
-import { AccountPanel } from "./components/AccountPanel";
+import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
+import { accountRoutes } from "@vynodea/shared";
+import { Button } from "@/components/ui/button";
+import { AccountPanel, ResendVerification } from "./components/AccountPanel";
 import { ResetPasswordPage, VerifyEmailPage } from "./components/AccountEmailPages";
 import { AdminPanel } from "./components/AdminPanel";
+import { AuthPage, ForgotPasswordPage } from "./components/AuthPages";
+import { ClientsPage } from "./components/ClientsPage";
+import { DashboardLayout } from "./components/DashboardLayout";
+import { GitHubPanel } from "./components/GitHubPanel";
+import { LandingPage } from "./components/LandingPage";
 import { LegalPageView, legalPageForPath } from "./components/LegalPages";
+import { LocalSetupPage } from "./components/LocalSetupPage";
+import { RuntimeCreate } from "./components/RuntimeCreate";
+import { RuntimeDetail } from "./components/RuntimeDetail";
+import { RuntimeList } from "./components/RuntimeList";
 import { TermsNotice } from "./components/TermsNotice";
-import { Skeleton } from "@/components/ui/skeleton";
-
-import type {
-  AuthStatus,
-  ConnectionBundle,
-  GitHubStatus,
-  LocalSetupRequest,
-  OAuthClientInfo,
-  SessionInfo,
-  Summary,
-} from "./components/shared";
+import { LogoMark } from "./components/shared/Brand";
+import { EmptyState, Notice } from "./components/shared/Layout";
+import { useSession } from "./components/shared/session";
+import { useTheme } from "./components/shared/theme";
 import {
+  api,
   authMethodsForStatus,
+  call,
   friendlyErrorMessage,
-  getInitialTheme,
-  isLoopbackSetupUrl,
   navigate,
   pendingOAuthFromReturnTo,
-  pickLocalSetupRuntime,
+  readLocalSetup,
   readResponse,
   redirectToReturnTo,
+  rememberReturnTo,
   safeReturnTo,
-  safeRuntimeSlug,
+  useInterval,
+  useRouter,
+  type AuthStatus,
+  type Route,
+  type Summary,
 } from "./components/shared";
-import { useActionTracker, useRouter } from "./components/shared/hooks";
 
-interface ErrorBoundaryState {
-  hasError: boolean;
-  error: Error | null;
-}
-
-class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryState> {
-  state: ErrorBoundaryState = { hasError: false, error: null };
-  static getDerivedStateFromError(error: Error) { return { hasError: true, error }; }
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
   render() {
-    if (this.state.hasError) {
-      return (
-        <div className="flex min-h-screen items-center justify-center p-8">
-          <div className="max-w-md text-center space-y-4">
-            <h1 className="text-2xl font-bold">Something went wrong</h1>
-            <p className="text-muted-foreground">{this.state.error?.message ?? "An unexpected error occurred."}</p>
-            <button type="button" className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground" onClick={() => this.setState({ hasError: false, error: null })}>
-              Try again
-            </button>
-          </div>
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="flex min-h-screen items-center justify-center p-8">
+        <div className="flex max-w-md flex-col items-center gap-4 text-center">
+          <h1 className="text-xl font-semibold">Something went wrong</h1>
+          <p className="text-muted-foreground">{this.state.error.message}</p>
+          <Button onClick={() => window.location.reload()}>Reload the page</Button>
         </div>
-      );
-    }
-    return this.props.children;
+      </div>
+    );
   }
 }
 
@@ -72,479 +63,222 @@ export function App() {
   return <ErrorBoundary>{legalPage ? <LegalPageView page={legalPage} /> : <AppInner />}</ErrorBoundary>;
 }
 
+const signedInOnly = new Set<Route["page"]>(["runtime-detail", "runtime-create", "clients", "github", "account", "admin"]);
+
 function AppInner() {
   const route = useRouter();
-  const darkMode = useDarkMode();
-  const { isActionPending, runAction: runPending } = useActionTracker();
+  const [theme, setTheme] = useTheme();
+  const session = useSession();
+  const auth = session.auth;
+  const signedIn = Boolean(auth?.authenticated);
+  const [localSetup] = useState(readLocalSetup);
+  const [pendingOAuth] = useState(pendingOAuthFromReturnTo);
 
-  const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [githubStatus, setGithubStatus] = useState<GitHubStatus | null>(null);
-  const [selectedBundle, setSelectedBundle] = useState<ConnectionBundle | null>(null);
-  const [localConfigured, setLocalConfigured] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [initLoading, setInitLoading] = useState(true);
-
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
-  const [sessions, setSessions] = useState<SessionInfo[]>([]);
-  const [oauthClients, setOauthClients] = useState<OAuthClientInfo[]>([]);
-  const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [clientsLoading, setClientsLoading] = useState(false);
-  const [sessionsError, setSessionsError] = useState<string | null>(null);
-  const [clientsError, setClientsError] = useState<string | null>(null);
-  const [githubLoading, setGithubLoading] = useState(false);
-  const [githubError, setGithubError] = useState<string | null>(null);
-
-  const authMethods = authMethodsForStatus(auth);
-  const runtimes = summary?.runtimes ?? [];
-  const pendingOAuth = useMemo(() => pendingOAuthFromReturnTo(), []);
-  const localSetupAttempted = useRef(false);
-
-  const localSetup: LocalSetupRequest = useMemo(() => {
-    const params = new URLSearchParams(window.location.search);
-    const setupUrl = params.get("localSetup");
-    const nonce = params.get("nonce");
-    const profileName = params.get("profile") ?? "default";
-    const runtimeSlug = params.get("runtime");
-    return setupUrl && nonce && isLoopbackSetupUrl(setupUrl)
-      ? { setupUrl, nonce, profileName, runtimeSlug: safeRuntimeSlug(runtimeSlug) }
-      : null;
-  }, []);
-
-  const [suggestedSlug] = useState(() => `user-${Math.random().toString(36).slice(2, 8)}`);
-
-  const loadAuth = useCallback(async () => {
-    return readResponse(await api.api.auth.me.$get());
-  }, []);
-
-  const loadBundle = useCallback(async (runtimeId: string) => {
-    return runPending(`bundle:load:${runtimeId}`, async () => {
-      try {
-        const bundle = await readResponse(
-          await api.api.runtimes[":id"]["connection-bundle"].$get({ param: { id: runtimeId } })
-        );
-        setSelectedBundle(bundle);
-        return bundle;
-      } catch (e) {
-        setSummaryError(friendlyErrorMessage(e, "connection bundle"));
-        return undefined;
-      }
-    });
-  }, [runPending]);
-
-  const configureRuntime = useCallback(async (runtimeId: string) => {
-    if (!localSetup) return;
-    await runPending(`runtime:${runtimeId}:configure`, async () => {
-      setSummaryError(null);
-      try {
-        const bundle = await loadBundle(runtimeId);
-        if (!bundle) throw new Error("Could not load the connection bundle for this runtime.");
-        const payload: LocalSetupBody = {
-          nonce: localSetup.nonce,
-          profileName: localSetup.profileName,
-          controlUrl: window.location.origin,
-          registerUrl: window.location.origin,
-          runtimeId: bundle.runtimeId,
-          slug: bundle.slug,
-          publicUrl: bundle.publicUrl,
-          mcpUrl: bundle.mcpUrl,
-          connectorToken: bundle.connectorToken,
-        };
-        const response = await fetch(localSetup.setupUrl, {
-          method: localSetupRoutes.configure.method,
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(localSetupBodySchema.parse(payload)),
-        });
-        if (!response.ok) throw new Error(`Configure failed: ${await response.text()}`);
-        setLocalConfigured(true);
-      } catch (e) {
-        setSummaryError(friendlyErrorMessage(e, "local setup"));
-      }
-    });
-  }, [loadBundle, localSetup, runPending]);
 
   const loadSummary = useCallback(async () => {
     setSummaryLoading(true);
-    setSummaryError(null);
     try {
-      const next = await readResponse(await api.api.summary.$get());
-      setSummary(next);
-      const localRuntime = pickLocalSetupRuntime(next.runtimes, localSetup);
-      if (localSetup && !localConfigured && !localSetupAttempted.current && localRuntime) {
-        localSetupAttempted.current = true;
-        await configureRuntime(localRuntime.id);
-      }
+      setSummary(await readResponse(await api.api.summary.$get()));
+      setSummaryError(null);
     } catch (e) {
-      setSummaryError(friendlyErrorMessage(e, "runtime summary"));
+      setSummaryError(friendlyErrorMessage(e, "runtimes"));
     } finally {
       setSummaryLoading(false);
     }
-  }, [configureRuntime, localConfigured, localSetup]);
-
-  const loadGitHub = useCallback(async () => {
-    setGithubLoading(true);
-    setGithubError(null);
-    try {
-      setGithubStatus(await readResponse(await api.api.github.status.$get()));
-    } catch (e) {
-      setGithubError(friendlyErrorMessage(e, "GitHub status"));
-    } finally {
-      setGithubLoading(false);
-    }
   }, []);
 
-  const loadSessions = useCallback(async () => {
-    setSessionsLoading(true);
-    try {
-      setSessions(await readResponse(await api.api.auth.sessions.$get()));
-    } catch (e) { setSessionsError(friendlyErrorMessage(e, "sessions")); } finally { setSessionsLoading(false); }
-  }, []);
-
-  const loadOAuthClients = useCallback(async () => {
-    setClientsLoading(true);
-    try {
-      setOauthClients(await readResponse(await api.api.oauth.clients.$get()));
-    } catch (e) { setClientsError(friendlyErrorMessage(e, "OAuth clients")); } finally { setClientsLoading(false); }
-  }, []);
-
-  const refreshAll = useCallback(async () => {
-    await Promise.all([loadSummary(), loadGitHub(), loadSessions(), loadOAuthClients()]);
-  }, [loadGitHub, loadOAuthClients, loadSessions, loadSummary]);
-
+  const userId = auth?.authenticated ? auth.user?.id : undefined;
   useEffect(() => {
-    void (async () => {
-      setInitLoading(true);
-      try {
-        const nextAuth = await loadAuth();
-        setAuth(nextAuth);
-        if (nextAuth.authenticated) {
-          if (redirectToReturnTo()) return;
-          await Promise.all([loadSummary(), loadGitHub(), loadSessions(), loadOAuthClients()]);
-        }
-      } catch (e) {
-        setAuthError(friendlyErrorMessage(e, "initialization"));
-      } finally {
-        setInitLoading(false);
-      }
-    })();
-  }, [loadAuth, loadGitHub, loadOAuthClients, loadSessions, loadSummary]);
-
-  useEffect(() => {
-    if (!auth?.authenticated) return;
-    let timer: number | undefined;
-    let errors = 0;
-    function schedule() {
-      timer = window.setTimeout(async () => {
-        if (!document.hidden) {
-          try { await loadSummary(); errors = 0; } catch { errors++; }
-        }
-        schedule();
-      }, Math.min(10_000 * Math.pow(2, errors), 120_000));
-    }
-    function onVis() { if (!document.hidden) { errors = 0; void loadSummary(); } }
-    schedule();
-    document.addEventListener("visibilitychange", onVis);
-    return () => { if (timer) clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); };
-  }, [auth?.authenticated, loadSummary]);
-
-  async function handleLogin(email: string, password: string) {
-    setAuthError(null);
-    try {
-      await readResponse(await api.api.auth.login.$post({ json: { email, password } }));
-      if (redirectToReturnTo()) return;
-      const nextAuth = await loadAuth();
-      setAuth(nextAuth);
-      if (nextAuth.authenticated) await refreshAll();
-    } catch (e) { setAuthError(friendlyErrorMessage(e, "sign-in")); throw e; }
-  }
-
-  async function handleSignup(email: string, password: string, name?: string) {
-    setAuthError(null);
-    try {
-      await readResponse(await api.api.auth.signup.$post({ json: { email, password, name } }));
-      if (redirectToReturnTo()) return;
-      const nextAuth = await loadAuth();
-      setAuth(nextAuth);
-      if (nextAuth.authenticated) await refreshAll();
-    } catch (e) { setAuthError(friendlyErrorMessage(e, "sign-up")); throw e; }
-  }
-
-  async function handleLogout() {
-    try { await readResponse(await api.api.auth.logout.$post()); } catch {}
-    setAuth(null);
-    setSelectedBundle(null);
     setSummary(null);
-    setGithubStatus(null);
+    if (userId) void loadSummary();
+  }, [userId, loadSummary]);
+
+  useInterval(() => void loadSummary(), userId ? 15_000 : null);
+
+  useEffect(() => {
+    if (signedIn && (route.page === "signin" || route.page === "signup" || route.page === "forgot")) navigate({ page: "home" });
+  }, [signedIn, route.page]);
+
+  async function afterSignIn() {
+    session.announce();
+    if (redirectToReturnTo()) return;
+    await session.refresh();
   }
 
-  async function createRuntime(slug: string, localService: string) {
-    await runPending("runtime:create", async () => {
-      setSummaryError(null);
-      try {
-        const runtime = await readResponse(
-          await api.api.runtimes.$post({ json: { slug, localService: localService || undefined } })
-        );
-        if (localSetup) {
-          localSetupAttempted.current = true;
-          await loadSummary();
-          await configureRuntime(runtime.id);
-          return;
-        }
-        await loadSummary();
-        const bundle = await loadBundle(runtime.id);
-        if (bundle) navigate({ page: "runtime-detail", id: runtime.id });
-      } catch (e) {
-        setSummaryError(friendlyErrorMessage(e, "runtime creation"));
-        throw e;
-      }
-    });
+  async function login(email: string, password: string) {
+    await readResponse(await api.api.auth.login.$post({ json: { email, password } }));
+    await afterSignIn();
   }
 
-  async function rotateConnectorToken(runtimeId: string) {
-    await runPending(`runtime:${runtimeId}:rotate`, async () => {
-      const bundle = await readResponse(
-        await api.api.runtimes[":id"]["rotate-connector-token"].$post({ param: { id: runtimeId } })
-      );
-      setSelectedBundle(bundle);
-      await refreshAll();
-    });
+  async function signup(email: string, password: string, name?: string) {
+    await readResponse(await api.api.auth.signup.$post({ json: { email, password, name } }));
+    rememberReturnTo();
+    await afterSignIn();
   }
 
-  async function revokeRuntime(runtimeId: string) {
-    await runPending(`runtime:${runtimeId}:revoke`, async () => {
-      await readResponse(await api.api.runtimes[":id"].revoke.$post({ param: { id: runtimeId } }));
-      if (selectedBundle?.runtimeId === runtimeId) setSelectedBundle(null);
-      await refreshAll();
-      navigate({ page: "runtimes" });
-    });
+  async function logout() {
+    try {
+      await readResponse(await api.api.auth.logout.$post());
+    } catch {
+      // Signed out on the server already, or offline; refresh below shows the real state.
+    }
+    session.signedOut();
+    session.announce();
+    navigate({ page: "home" });
+    await session.refresh();
   }
 
-  async function syncGitHub(installationId: string) {
-    await runPending(`github:sync:${installationId}`, async () => {
-      await readResponse(await api.api.github.installations[":installationId"].sync.$post({ param: { installationId } }));
-      await loadGitHub();
-    });
+  async function createRuntime(slug: string): Promise<string> {
+    const runtime = await readResponse(await api.api.runtimes.$post({ json: { slug } }));
+    await loadSummary();
+    return runtime.id;
   }
 
-  async function revokeSession(id: string) {
-    await readResponse(await api.api.auth.sessions[":id"].revoke.$post({ param: { id } }));
-    await loadSessions();
+  async function rotateToken(id: string) {
+    await readResponse(await api.api.runtimes[":id"]["rotate-connector-token"].$post({ param: { id } }));
+    await loadSummary();
   }
 
-  async function resendVerification() {
-    await callRoute(window.location.origin, accountRoutes.resendVerification, {});
+  async function deleteRuntime(id: string) {
+    await readResponse(await api.api.runtimes[":id"].revoke.$post({ param: { id } }));
+    navigate({ page: "home" });
+    await loadSummary();
   }
 
   async function acceptTerms() {
-    await callRoute(window.location.origin, accountRoutes.acceptTerms, {});
-    setAuth(await loadAuth());
-  }
-
-  async function revokeOAuthClient(clientId: string) {
-    await readResponse(await api.api.oauth.clients[":clientId"].revoke.$post({ param: { clientId } }));
-    await loadOAuthClients();
-  }
-
-  function handleNavigate(page: Page, id?: string) {
-    switch (page) {
-      case "runtime-detail":
-        if (id) navigate({ page, id });
-        break;
-      case "home":
-      case "runtimes":
-      case "runtime-create":
-      case "github":
-      case "account":
-      case "settings":
-      case "admin":
-        navigate({ page });
-        break;
-    }
+    await call(accountRoutes.acceptTerms, {});
+    await session.refresh();
   }
 
   if (route.page === "reset-password") return <ResetPasswordPage token={route.token} />;
   if (route.page === "verify-email") return <VerifyEmailPage token={route.token} />;
 
-  if (initLoading) {
+  if (session.loading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground font-bold text-lg">V</div>
-          <Skeleton className="h-3 w-32" />
+        <LogoMark className="size-10 animate-pulse" />
+      </div>
+    );
+  }
+
+  if (!auth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-6">
+        <div className="w-full max-w-md">
+          <Notice
+            tone="error"
+            title="Can't reach vynodea.dev"
+            action={
+              <Button size="sm" variant="outline" onClick={() => void session.refresh()}>
+                Try again
+              </Button>
+            }
+          >
+            {session.error ? friendlyErrorMessage(session.error) : "Check your connection."}
+          </Notice>
         </div>
       </div>
     );
   }
 
-  if (!auth?.authenticated) {
+  if (!signedIn) {
+    const methods = authMethodsForStatus(auth);
+    if (route.page === "forgot") return <ForgotPasswordPage />;
+    const wantsSignIn =
+      route.page === "signin" || route.page === "signup" || signedInOnly.has(route.page) || pendingOAuth || localSetup || session.signedOutElsewhere;
+    if (!wantsSignIn) return <LandingPage />;
     return (
-      <LandingPage
-        onLogin={handleLogin}
-        onSignup={handleSignup}
-        onGithubLogin={authMethods.github ? startGithubLogin : undefined}
-        githubEnabled={authMethods.github}
-        passwordEnabled={authMethods.password}
-        passwordResetEnabled={authMethods.password && auth?.emailEnabled}
-        error={authError}
-      />
+      <>
+        {session.signedOutElsewhere ? (
+          <div className="fixed inset-x-0 top-4 z-50 mx-auto w-fit max-w-[calc(100%-2rem)]">
+            <Notice tone="info">You were signed out. Sign in again to continue.</Notice>
+          </div>
+        ) : null}
+        <AuthPage
+          mode={route.page === "signup" ? "signup" : "signin"}
+          passwordEnabled={methods.password}
+          passwordResetEnabled={Boolean(methods.password && auth.emailEnabled)}
+          onGithubLogin={methods.github ? startGithubLogin : undefined}
+          onLogin={login}
+          onSignup={signup}
+          pendingOAuth={pendingOAuth}
+          localSetup={localSetup}
+        />
+      </>
     );
   }
 
+  const user = auth.user;
+  const emailUnverified = Boolean(auth.emailEnabled && user?.emailVerified === false);
+
+  if (localSetup) {
+    return <LocalSetupPage setup={localSetup} summary={summary} emailUnverified={emailUnverified} onCreate={createRuntime} />;
+  }
+
+  const termsPending = user?.termsAccepted === false;
+  const showVerify = emailUnverified && route.page !== "account";
+  const banner =
+    termsPending || showVerify ? (
+      <>
+        {termsPending ? <TermsNotice onAccept={acceptTerms} /> : null}
+        {showVerify ? <ResendVerification /> : null}
+      </>
+    ) : null;
+
   return (
     <DashboardLayout
-      currentPage={route.page}
-      onNavigate={handleNavigate}
-      userName={auth.user?.name}
-      userEmail={auth.user?.email}
-      isAdmin={auth.user?.admin}
-      banner={auth.user?.termsAccepted === false ? <TermsNotice onAccept={acceptTerms} /> : null}
-      darkMode={darkMode.value}
-      onToggleDarkMode={darkMode.toggle}
-      onLogout={handleLogout}
+      route={route}
+      userName={user?.name}
+      userEmail={user?.email}
+      isAdmin={user?.admin}
+      banner={banner}
+      theme={theme}
+      onThemeChange={setTheme}
+      onLogout={() => void logout()}
     >
       {renderPage(auth)}
     </DashboardLayout>
   );
 
-  function renderPage(user: AuthStatus) {
+  function renderPage(current: AuthStatus) {
     switch (route.page) {
-      case "home":
-        return (
-          <HomePage
-            auth={user}
-            summary={summary}
-            summaryLoading={summaryLoading}
-            summaryError={summaryError}
-            selectedBundle={selectedBundle}
-            localSetup={localSetup}
-            localConfigured={localConfigured}
-            pendingOAuth={pendingOAuth}
-            isActionPending={isActionPending}
-            onLoadSummary={loadSummary}
-            onConfigureRuntime={configureRuntime}
-          />
-        );
-      case "runtimes":
-        return (
-          <RuntimeList
-            summary={summary}
-            runtimes={runtimes}
-            loading={summaryLoading}
-            localSetup={localSetup}
-            localConfigured={localConfigured}
-            isActionPending={isActionPending}
-            onLoadBundle={loadBundle}
-            onConfigureRuntime={configureRuntime}
-            onRotateToken={rotateConnectorToken}
-            onRevokeRuntime={revokeRuntime}
-          />
-        );
       case "runtime-detail":
         return (
           <RuntimeDetail
-            runtimeId={route.id}
-            runtimes={runtimes}
-            loading={summaryLoading}
-            selectedBundle={selectedBundle}
-            localSetup={localSetup}
-            localConfigured={localConfigured}
-            isActionPending={isActionPending}
-            onLoadBundle={loadBundle}
-            onConfigureRuntime={configureRuntime}
-            onRotateToken={rotateConnectorToken}
-            onRevokeRuntime={revokeRuntime}
+            runtime={summary?.runtimes.find((r) => r.id === route.id && r.status !== "revoked")}
+            loading={!summary}
+            onRefresh={() => void loadSummary()}
+            onRotateToken={rotateToken}
+            onDelete={deleteRuntime}
           />
         );
       case "runtime-create":
         return (
           <RuntimeCreate
             summary={summary}
-            suggestedSlug={suggestedSlug}
-            isCreating={isActionPending("runtime:create")}
-            onCreate={createRuntime}
+            emailUnverified={emailUnverified}
+            onCreate={async (slug) => navigate({ page: "runtime-detail", id: await createRuntime(slug) })}
           />
         );
+      case "clients":
+        return <ClientsPage summary={summary} />;
       case "github":
-        return (
-          <GitHubPanel
-            githubStatus={githubStatus}
-            loading={githubLoading}
-            error={githubError}
-            onRetry={loadGitHub}
-            onSync={syncGitHub}
-            isSyncing={(id) => isActionPending(`github:sync:${id}`)}
-          />
-        );
+        return <GitHubPanel />;
       case "account":
-        return (
-          <AccountPanel
-            sessions={sessions}
-            oauthClients={oauthClients}
-            sessionsLoading={sessionsLoading}
-            clientsLoading={clientsLoading}
-            onRevokeSession={revokeSession}
-            onRevokeClient={revokeOAuthClient}
-            onRefreshSessions={loadSessions}
-            onRefreshClients={loadOAuthClients}
-            sessionsError={sessionsError}
-            clientsError={clientsError}
-            emailUnverified={user.emailEnabled && user.user?.emailVerified === false}
-            onResendVerification={resendVerification}
-          />
-        );
-      case "settings":
-        return <SettingsPage darkMode={darkMode.value} onToggleDarkMode={darkMode.toggle} />;
+        return <AccountPanel auth={current} theme={theme} onThemeChange={setTheme} onLogout={() => void logout()} />;
       case "admin":
-        return user.user?.admin ? <AdminPanel currentUserId={user.user.id} /> : <p className="text-sm text-muted-foreground">Page not found.</p>;
+        return user?.admin ? <AdminPanel currentUserId={user.id} /> : <EmptyState title="Page not found" />;
       default:
-        return null;
+        return <RuntimeList summary={summary} loading={summaryLoading} error={summaryError} onRetry={() => void loadSummary()} />;
     }
   }
-}
-
-function SettingsPage({ darkMode, onToggleDarkMode }: { darkMode: boolean; onToggleDarkMode: () => void }) {
-  return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold tracking-tight">Settings</h2>
-        <p className="text-sm text-muted-foreground">Manage your dashboard preferences.</p>
-      </div>
-      <div className="rounded-xl border bg-card p-6">
-        <h3 className="font-semibold">Appearance</h3>
-        <p className="mt-1 text-sm text-muted-foreground">Toggle between light and dark mode.</p>
-        <button
-          type="button"
-          onClick={onToggleDarkMode}
-          className="mt-4 inline-flex items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium hover:bg-accent transition-colors"
-        >
-          {darkMode ? "☀ Switch to light" : "🌙 Switch to dark"}
-        </button>
-      </div>
-    </div>
-  );
 }
 
 function startGithubLogin() {
   const target = new URL(api.api.auth.github.start.$path(), window.location.origin);
   target.searchParams.set("returnTo", safeReturnTo() ?? `${window.location.pathname}${window.location.search}`);
   window.location.assign(target.href);
-}
-
-function useDarkMode() {
-  const [value, setValue] = useState(() => getInitialTheme());
-
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", value ? "dark" : "light");
-  }, [value]);
-
-  const toggle = useCallback(() => {
-    setValue((v) => {
-      const next = !v;
-      localStorage.setItem("vynodea-theme", next ? "dark" : "light");
-      return next;
-    });
-  }, []);
-
-  return { value, toggle };
 }

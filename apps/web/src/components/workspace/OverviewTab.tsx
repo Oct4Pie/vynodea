@@ -46,7 +46,7 @@ export function OverviewTab({ ws, services, processes, onWorkspaceChanged }: Ove
           {ws.deviceAccessMode && <DetailRow label="Device access" value={ws.deviceAccessMode} />}
           {ws.runtimeImage && <DetailRow label="Image" value={ws.runtimeImage} mono />}
           {ws.networkPolicy && <DetailRow label="Network" value={ws.networkPolicy} />}
-          <DetailRow label="Created" value={ws.createdAt ? new Date(ws.createdAt).toLocaleString() : "—"} />
+          <DetailRow label="Created" value={ws.createdAt ? new Date(ws.createdAt).toLocaleString() : "-"} />
         </CardContent>
       </Card>
 

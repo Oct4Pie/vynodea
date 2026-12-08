@@ -108,7 +108,7 @@ export function TasksTab({ workspaceId, toastError }: TasksTabProps) {
                     <Check className="h-3 w-3 text-primary-foreground" />
                   </div>
                 ) : task.status === "in_progress" ? (
-                  <div className="h-4 w-4 rounded-full border-2 border-amber-500 bg-amber-500/20" />
+                  <div className="h-4 w-4 rounded-full border-2 border-warning bg-warning/20" />
                 ) : (
                   <div className="h-4 w-4 rounded-full border-2 border-muted-foreground/30" />
                 )}

@@ -6,6 +6,7 @@ import {
   approvalCategoryLabels,
   approvalPolicyPresets,
   commandThresholdSchema,
+  describeApproval,
   type Approval,
   type ApprovalPolicy,
   type ApprovalPolicyPreset,
@@ -180,43 +181,6 @@ function printApproval(approval: Approval, names: Map<string, string>): void {
     [approval.status === "pending" ? "Expires" : "Valid until", `${timeLeft(approval.expiresAt)} (${approval.expiresAt})`],
     ["Request", JSON.stringify(approval.request)]
   ]);
-}
-
-export function describeApproval(approval: Pick<Approval, "action" | "request" | "reason">): string {
-  const value = (key: string) => {
-    const item = approval.request[key];
-    return typeof item === "string" ? item : JSON.stringify(item ?? "");
-  };
-  switch (approval.action) {
-    case "exec.run":
-      return `Run: ${value("cmd")}`;
-    case "exec.start":
-      return `Start process: ${value("cmd")}`;
-    case "fs.delete":
-      return `Delete ${value("path")} and everything in it`;
-    case "git.restore":
-      return `Discard changes to ${value("path")}`;
-    case "workspace.create":
-      return `Create workspace ${value("name")} on the host`;
-    case "workspace.setRuntimeProvider":
-      return `Move the workspace to the ${value("runtimeProvider")} runtime`;
-    case "workspace.setDeviceAccessMode":
-      return `Set host access to ${value("deviceAccessMode")}`;
-    case "workspace.setNetworkPolicy":
-      return `Set network policy to ${value("policy")}`;
-    case "workspace.deleteWorkspace":
-      return "Delete the workspace";
-    case "workspace.archiveWorkspace":
-      return "Archive the workspace";
-    case "workspace.restoreSnapshot":
-      return `Restore snapshot ${value("snapshotId")}`;
-    case "secrets.set":
-      return `Set secret ${value("name")}`;
-    case "secrets.delete":
-      return `Delete secret ${value("name")}`;
-    default:
-      return approval.reason;
-  }
 }
 
 async function workspaceNames(controller: Controller): Promise<Map<string, string>> {

@@ -91,11 +91,11 @@ export function WorkspaceDetail({ workspaceId, workspaces, onRefresh, onNavigate
     <div className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => onNavigate("workspaces")}>
+          <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label="Back to workspaces" onClick={() => onNavigate("workspaces")}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div className="min-w-0">
-            <h2 className="text-lg font-bold truncate">{ws.name}</h2>
+            <h1 className="truncate text-2xl font-semibold tracking-tight">{ws.name}</h1>
             <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
               <Badge variant={ws.status === "running" ? "success" : ws.status === "error" ? "destructive" : "secondary"} className="text-[10px]">
                 {ws.status}
@@ -415,8 +415,8 @@ function GitTab({ workspaceId, gitStatus, gitDiff, loading, onRefresh, toastErro
 
 function FileRow({ path, type }: { path: string; type: "staged" | "modified" | "untracked" | "deleted" }) {
   const colors: Record<string, string> = {
-    staged: "text-emerald-600",
-    modified: "text-amber-600",
+    staged: "text-success",
+    modified: "text-warning",
     untracked: "text-muted-foreground",
     deleted: "text-destructive"
   };

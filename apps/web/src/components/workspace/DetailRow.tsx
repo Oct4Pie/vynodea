@@ -5,7 +5,7 @@ export function DetailRow({ label, value, mono, children }: { label: string; val
   return (
     <div className="flex items-center justify-between gap-3">
       <span className="text-muted-foreground shrink-0">{label}</span>
-      {children ?? <span className={`font-medium text-xs truncate ${mono ? "font-mono" : ""}`}>{value ?? "—"}</span>}
+      {children ?? <span className={`font-medium text-xs truncate ${mono ? "font-mono" : ""}`}>{value ?? "-"}</span>}
     </div>
   );
 }

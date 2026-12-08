@@ -4,7 +4,6 @@ import path from "node:path";
 import test from "node:test";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const FRONTEND = path.join(ROOT, "apps/control-plane/src/frontend");
 
 async function readSource(relativePath) {
   return fs.readFile(path.join(ROOT, relativePath), "utf8");
@@ -19,6 +18,21 @@ test("Tailwind CSS entry point exists with @import tailwindcss", async () => {
   const indexCss = await readSource("apps/control-plane/src/frontend/index.css");
   assert.ok(indexCss.includes('@import "tailwindcss"'), "index.css should import tailwindcss");
   assert.ok(indexCss.includes("@theme inline"), "index.css should define @theme inline for Shadcn/ui");
+  assert.ok(indexCss.includes("@custom-variant dark"), "dark: utilities should follow the .dark class set by the theme toggle");
+});
+
+test("Legacy stylesheets are gone", async () => {
+  await assert.rejects(() => readSource("apps/control-plane/src/frontend/styles.css"));
+  await assert.rejects(() => readSource("apps/web/styles.css"));
+  const main = await readSource("apps/control-plane/src/frontend/main.tsx");
+  assert.ok(!main.includes("styles.css"), "main.tsx should not import the old stylesheet");
+});
+
+test("Local dashboard dark mode follows the .dark class", async () => {
+  const css = await readSource("apps/web/src/index.css");
+  assert.ok(css.includes("@custom-variant dark"), "dark: utilities should follow the .dark class");
+  const app = await readSource("apps/web/src/App.tsx");
+  assert.ok(!app.includes("data-theme"), "the theme is applied as a class, not a data attribute");
 });
 
 test("Shadcn/ui Button component exists", async () => {
@@ -36,8 +50,8 @@ test("Shadcn/ui Card component exists", async () => {
 test("Landing page uses Shadcn/ui Button component", async () => {
   const landing = await readSource("apps/control-plane/src/frontend/components/LandingPage.tsx");
   assert.ok(landing.includes('from "@/components/ui/button"'), "LandingPage should import Button from Shadcn/ui");
-  assert.ok(landing.includes('from "@/components/ui/card"'), "LandingPage should import Card from Shadcn/ui");
-  assert.ok(landing.includes("Safe workspace runtime"), "Landing page should have hero headline");
+  assert.ok(landing.includes('href="#/signin"'), "Landing page should link to the sign-in page");
+  assert.ok(landing.includes('href="#/signup"'), "Landing page should link to the sign-up page");
 });
 
 test("Dashboard layout uses Shadcn/ui sidebar components", async () => {
@@ -54,22 +68,11 @@ test("App.tsx imports LandingPage and DashboardLayout", async () => {
   assert.ok(!app.includes('from "./styles.css"'), "App should not import old styles.css directly");
 });
 
-test("HomePage uses Tailwind utility classes", async () => {
-  const home = await readSource("apps/control-plane/src/frontend/components/HomePage.tsx");
-  assert.ok(home.includes('className="space-y-'), "HomePage should use Tailwind spacing classes");
-  assert.ok(home.includes('from "@/components/ui/card"'), "HomePage should import Shadcn/ui Card");
-});
-
-test("RuntimeList uses Tailwind utility classes", async () => {
-  const list = await readSource("apps/control-plane/src/frontend/components/RuntimeList.tsx");
-  assert.ok(list.includes('from "@/components/ui/card"'), "RuntimeList should import Shadcn/ui Card");
-  assert.ok(list.includes('from "@/components/ui/badge"'), "RuntimeList should import Shadcn/ui Badge");
-});
-
-test("RuntimeDetail uses Tailwind utility classes", async () => {
-  const detail = await readSource("apps/control-plane/src/frontend/components/RuntimeDetail.tsx");
-  assert.ok(detail.includes('from "@/components/ui/card"'), "RuntimeDetail should import Shadcn/ui Card");
-  assert.ok(detail.includes('from "@/components/ui/badge"'), "RuntimeDetail should import Shadcn/ui Badge");
+test("Runtime pages use Shadcn/ui Card", async () => {
+  for (const file of ["RuntimeList.tsx", "RuntimeDetail.tsx"]) {
+    const source = await readSource(`apps/control-plane/src/frontend/components/${file}`);
+    assert.ok(source.includes('from "@/components/ui/card"'), `${file} should import Shadcn/ui Card`);
+  }
 });
 
 test("utils.ts exports cn() helper for Tailwind class merging", async () => {

@@ -1,151 +1,155 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
-import {
-  Home,
-  Boxes,
-  ShieldCheck,
-  ScrollText,
-  Settings,
-  Moon,
-  Sun,
-  Menu,
-} from "lucide-react";
-import { GithubIcon } from "@/components/icons";
+import { useState, type ReactNode } from "react";
+import { BookOpen, Boxes, Home, Menu, Monitor, Moon, ScrollText, Settings, ShieldCheck, Sun } from "lucide-react";
+import { GithubIcon, Logo } from "@/components/icons";
 import { Button } from "@/components/ui/button";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import type { ThemeChoice } from "@/components/shared/theme";
+import { cn } from "@/lib/utils";
 import type { Screen } from "@/App";
 
-interface LayoutProps {
-  children: React.ReactNode;
-  screen: Screen;
-  onNavigate: (screen: Screen, id?: string) => void;
-  darkMode: boolean;
-  onToggleDarkMode: () => void;
-  pendingApprovals: number;
-}
+const REPO_URL = "https://github.com/Oct4Pie/vynodea";
 
-const navItems: { screen: Screen; icon: React.ReactNode; label: string }[] = [
-  { screen: "overview", icon: <Home className="h-4 w-4" />, label: "Home" },
-  { screen: "workspaces", icon: <Boxes className="h-4 w-4" />, label: "Workspaces" },
-  { screen: "approvals", icon: <ShieldCheck className="h-4 w-4" />, label: "Approvals" },
-  { screen: "github", icon: <GithubIcon className="h-4 w-4" />, label: "GitHub" },
-  { screen: "audit", icon: <ScrollText className="h-4 w-4" />, label: "Activity" },
-  { screen: "settings", icon: <Settings className="h-4 w-4" />, label: "Settings" },
+const navItems: { screen: Screen; icon: ReactNode; label: string }[] = [
+  { screen: "overview", icon: <Home />, label: "Home" },
+  { screen: "approvals", icon: <ShieldCheck />, label: "Approvals" },
+  { screen: "workspaces", icon: <Boxes />, label: "Workspaces" },
+  { screen: "github", icon: <GithubIcon />, label: "GitHub" },
+  { screen: "audit", icon: <ScrollText />, label: "Activity" },
+  { screen: "settings", icon: <Settings />, label: "Settings" },
 ];
 
-export function Layout({ children, screen, onNavigate, darkMode, onToggleDarkMode, pendingApprovals }: LayoutProps) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+interface LayoutProps {
+  children: ReactNode;
+  screen: Screen;
+  theme: ThemeChoice;
+  onThemeChange: (theme: ThemeChoice) => void;
+  pendingApprovals: number;
+  remoteConnected: boolean;
+}
+
+function activeScreen(screen: Screen): Screen {
+  return screen === "workspace-detail" ? "workspaces" : screen;
+}
+
+export function Layout({ children, screen, theme, onThemeChange, pendingApprovals, remoteConnected }: LayoutProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const active = activeScreen(screen);
+
+  const nav = (
+    <nav aria-label="Main" className="flex flex-col gap-0.5">
+      {navItems.map((item) => (
+        <a
+          key={item.screen}
+          href={`#${item.screen}`}
+          onClick={() => setMenuOpen(false)}
+          aria-current={active === item.screen ? "page" : undefined}
+          className={cn(
+            "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors [&_svg]:size-4 [&_svg]:shrink-0",
+            active === item.screen ? "bg-secondary font-medium text-foreground" : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+          )}
+        >
+          {item.icon}
+          {item.label}
+          {item.screen === "approvals" && pendingApprovals > 0 ? (
+            <span className="ml-auto rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground" aria-label={`${pendingApprovals} waiting`}>
+              {pendingApprovals}
+            </span>
+          ) : null}
+        </a>
+      ))}
+    </nav>
+  );
+
+  const footer = (
+    <div className="flex flex-col gap-3 border-t p-3">
+      <div className="flex items-center gap-2 px-3 text-xs text-muted-foreground">
+        <span className={cn("size-2 rounded-full", remoteConnected ? "bg-success" : "bg-muted-foreground/50")} />
+        {remoteConnected ? "Linked to Vynodea Remote" : "Local only"}
+      </div>
+      <a
+        href={REPO_URL}
+        target="_blank"
+        rel="noreferrer"
+        className="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+      >
+        <BookOpen className="size-4" />
+        Docs on GitHub
+      </a>
+      <ThemeSwitch value={theme} onChange={onThemeChange} />
+    </div>
+  );
 
   return (
-    <TooltipProvider>
-      <div className="flex h-screen overflow-hidden bg-background">
-        <aside className="hidden w-56 shrink-0 border-r bg-sidebar lg:flex lg:flex-col">
-          <div className="flex h-14 items-center gap-2.5 border-b px-4">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-xs font-bold">
-              V
-            </div>
-            <div>
-              <div className="text-sm font-semibold leading-none">Vynodea</div>
-              <div className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-primary">
-                Local Runtime
-              </div>
-            </div>
-          </div>
-
-          <nav className="flex-1 space-y-0.5 p-3">
-            {navItems.map((item) => (
-              <Tooltip key={item.screen}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(item.screen)}
-                    className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm font-medium transition-colors ${
-                      screen === item.screen
-                        ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                        : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-                    }`}
-                  >
-                    {item.icon}
-                    {item.label}
-                    {item.screen === "approvals" && pendingApprovals > 0 && <span className="ml-auto rounded-full bg-destructive px-1.5 text-[10px] font-semibold text-destructive-foreground">{pendingApprovals}</span>}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="right">{item.label}</TooltipContent>
-              </Tooltip>
-            ))}
-          </nav>
-
-          <div className="border-t p-3">
-            <button
-              type="button"
-              onClick={onToggleDarkMode}
-              className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm font-medium text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground transition-colors"
-            >
-              {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              {darkMode ? "Light mode" : "Dark mode"}
-            </button>
-          </div>
-        </aside>
-
-        <Sheet open={sidebarOpen} onOpenChange={setSidebarOpen}>
-          <SheetContent side="left" className="w-56 p-0">
-            <SheetHeader className="border-b px-4 py-3">
-              <SheetTitle className="flex items-center gap-2">
-                <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground text-xs font-bold">
-                  V
-                </div>
-                Vynodea
-              </SheetTitle>
-            </SheetHeader>
-            <nav className="space-y-0.5 p-3">
-              {navItems.map((item) => (
-                <button
-                  key={item.screen}
-                  type="button"
-                  onClick={() => {
-                    onNavigate(item.screen);
-                    setSidebarOpen(false);
-                  }}
-                  className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors ${
-                    screen === item.screen
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                      : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
-                  }`}
-                >
-                  {item.icon}
-                  {item.label}
-                </button>
-              ))}
-            </nav>
-          </SheetContent>
-        </Sheet>
-
-        <div className="flex flex-1 flex-col overflow-hidden">
-          <header className="flex h-12 items-center gap-3 border-b px-4 lg:hidden">
-            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setSidebarOpen(true)}>
-              <Menu className="h-4 w-4" />
-            </Button>
-            <div className="flex items-center gap-2">
-              <div className="flex h-6 w-6 items-center justify-center rounded bg-primary text-primary-foreground text-[10px] font-bold">
-                V
-              </div>
-              <span className="text-sm font-semibold">Vynodea</span>
-            </div>
-          </header>
-
-          <main className="flex-1 overflow-y-auto">
-            <div className="mx-auto max-w-5xl p-4 lg:p-6">
-              {children}
-            </div>
-          </main>
+    <div className="min-h-screen lg:grid lg:grid-cols-[240px_1fr]">
+      <aside className="sticky top-0 hidden h-screen flex-col border-r lg:flex">
+        <div className="flex h-16 items-center px-5">
+          <a href="#overview" className="rounded-md">
+            <Logo />
+          </a>
         </div>
-      </div>
-    </TooltipProvider>
+        <div className="flex-1 overflow-y-auto px-3 py-2">{nav}</div>
+        {footer}
+      </aside>
+
+      <header className="sticky top-0 z-40 flex h-14 items-center justify-between border-b bg-background/90 px-4 backdrop-blur lg:hidden">
+        <a href="#overview" className="rounded-md">
+          <Logo />
+        </a>
+        <div className="flex items-center gap-1">
+          {pendingApprovals > 0 ? (
+            <a href="#approvals" className="rounded-full bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground">
+              {pendingApprovals} waiting
+            </a>
+          ) : null}
+          <Button variant="ghost" size="icon" aria-label="Open menu" onClick={() => setMenuOpen(true)}>
+            <Menu className="size-5" />
+          </Button>
+        </div>
+      </header>
+
+      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+        <SheetContent side="left" className="flex w-72 flex-col gap-0 p-0">
+          <SheetTitle className="sr-only">Menu</SheetTitle>
+          <div className="flex h-14 items-center px-5">
+            <Logo />
+          </div>
+          <div className="flex-1 px-3 py-2">{nav}</div>
+          {footer}
+        </SheetContent>
+      </Sheet>
+
+      <main className="mx-auto w-full max-w-5xl min-w-0 px-4 py-8 sm:px-8 sm:py-10">{children}</main>
+    </div>
+  );
+}
+
+const themes: { value: ThemeChoice; label: string; icon: ReactNode }[] = [
+  { value: "system", label: "System theme", icon: <Monitor /> },
+  { value: "light", label: "Light theme", icon: <Sun /> },
+  { value: "dark", label: "Dark theme", icon: <Moon /> },
+];
+
+function ThemeSwitch({ value, onChange }: { value: ThemeChoice; onChange: (theme: ThemeChoice) => void }) {
+  return (
+    <div role="radiogroup" aria-label="Theme" className="mx-3 flex w-fit gap-0.5 rounded-lg border p-0.5">
+      {themes.map((theme) => (
+        <button
+          key={theme.value}
+          type="button"
+          role="radio"
+          aria-checked={value === theme.value}
+          aria-label={theme.label}
+          title={theme.label}
+          onClick={() => onChange(theme.value)}
+          className={cn(
+            "flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors [&_svg]:size-3.5",
+            value === theme.value ? "bg-secondary text-foreground" : "hover:text-foreground"
+          )}
+        >
+          {theme.icon}
+        </button>
+      ))}
+    </div>
   );
 }

@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { AuthStatus, ConnectionState, GitHubStatus, LocalSetupRequest, PendingOAuthRequest, RuntimeListItem, Route } from "./types";
-import { accountPagePaths, apiErrorSchema, errorMessage, friendlyErrorMessage, relativeTime } from "@vynodea/shared";
+import type { AuthStatus, LocalSetupRequest, PendingOAuthRequest, RuntimeListItem, RuntimeState, Route } from "./types";
+import { accountPagePaths, apiErrorSchema, errorMessage, friendlyErrorMessage, relativeTime, type LocalSetupBody } from "@vynodea/shared";
 import { api } from "./api";
 export { errorMessage, friendlyErrorMessage, relativeTime };
 
 export async function readResponse<T>(response: { ok: boolean; status: number; text(): Promise<string>; json(): Promise<T> }): Promise<T> {
   if (!response.ok) {
     const text = await response.text();
-    // Keep the server's 403 reason, e.g. unverified email.
-    const reason = response.status === 403 ? apiErrorSchema.safeParse(parseJson(text)) : undefined;
-    if (reason?.success) throw new Error(reason.data.error);
+    const reason = apiErrorSchema.safeParse(parseJson(text));
+    if (reason.success) throw new Error(reason.data.error);
     throw new Error(`HTTP ${response.status}: ${text}`);
   }
   return response.json();
@@ -23,12 +22,6 @@ function parseJson(text: string): unknown {
   }
 }
 
-export function shellQuote(value: string): string {
-  if (/^[a-zA-Z0-9_./:=@-]+$/.test(value)) return value;
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-
 export function authMethodsForStatus(auth: AuthStatus | null): AuthStatus["authMethods"] {
   if (auth?.authMethods) return auth.authMethods;
   return {
@@ -36,13 +29,6 @@ export function authMethodsForStatus(auth: AuthStatus | null): AuthStatus["authM
     github: auth?.authMode === "github" || auth?.authMode === "password+github",
     mock: auth?.authMode === "mock",
   };
-}
-
-export function getInitialTheme(): boolean {
-  const stored = localStorage.getItem("vynodea-theme");
-  if (stored === "dark") return true;
-  if (stored === "light") return false;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
 export function safeReturnTo(): string | null {
@@ -58,10 +44,29 @@ export function redirectToReturnTo(): boolean {
   return true;
 }
 
+// Kept across the email verification link, which opens in a new tab without the query string.
+const RETURN_TO_KEY = "vynodea-return-to";
+
+export function rememberReturnTo() {
+  const returnTo = safeReturnTo();
+  if (returnTo) localStorage.setItem(RETURN_TO_KEY, returnTo);
+}
+
+function rememberedReturnTo(): string | null {
+  const value = localStorage.getItem(RETURN_TO_KEY);
+  return value?.startsWith("/") && !value.startsWith("//") ? value : null;
+}
+
+export function takeRememberedReturnTo(): string | null {
+  const value = rememberedReturnTo();
+  localStorage.removeItem(RETURN_TO_KEY);
+  return value;
+}
+
 export function isLoopbackSetupUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === "http:" && ["127.0.0.1", "localhost", "::1"].includes(url.hostname);
+    return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
   } catch {
     return false;
   }
@@ -71,37 +76,58 @@ export function safeRuntimeSlug(value: string | null): string | undefined {
   return value && /^[a-z0-9-]{3,63}$/u.test(value) ? value : undefined;
 }
 
+export function readLocalSetup(): LocalSetupRequest {
+  const params = new URLSearchParams(window.location.search);
+  const setupUrl = params.get("localSetup");
+  const nonce = params.get("nonce");
+  if (!setupUrl || !nonce || !isLoopbackSetupUrl(setupUrl)) return null;
+  return { setupUrl, nonce, profileName: params.get("profile") ?? "default", runtimeSlug: safeRuntimeSlug(params.get("runtime")) };
+}
+
 export function parseRoute(hash: string): Route {
   const [path = "/", query = ""] = (hash.replace(/^#/, "") || "/").split("?");
   const token = new URLSearchParams(query).get("token") ?? "";
   if (path === accountPagePaths.resetPassword) return { page: "reset-password", token };
   if (path === accountPagePaths.verifyEmail) return { page: "verify-email", token };
-  if (path === "/" || path === "") return { page: "home" };
-  if (path === "/runtimes") return { page: "runtimes" };
   if (path === "/runtimes/new") return { page: "runtime-create" };
   if (path.startsWith("/runtimes/")) {
-    const id = path.replace("/runtimes/", "");
+    const id = path.slice("/runtimes/".length);
     if (id) return { page: "runtime-detail", id };
   }
-  if (path === "/github") return { page: "github" };
-  if (path === "/account") return { page: "account" };
-  if (path === "/settings") return { page: "settings" };
-  if (path === "/admin") return { page: "admin" };
-  return { page: "home" };
+  switch (path) {
+    case "/clients":
+      return { page: "clients" };
+    case "/github":
+      return { page: "github" };
+    case "/account":
+      return { page: "account" };
+    case "/admin":
+      return { page: "admin" };
+    case "/signin":
+      return { page: "signin" };
+    case "/signup":
+      return { page: "signup" };
+    case "/forgot":
+      return { page: "forgot" };
+    default:
+      return { page: "home" };
+  }
 }
 
 export function routeToHash(route: Route): string {
   switch (route.page) {
-    case "home": return "#/";
-    case "runtimes": return "#/runtimes";
-    case "runtime-detail": return `#/runtimes/${route.id}`;
-    case "runtime-create": return "#/runtimes/new";
-    case "github": return "#/github";
-    case "account": return "#/account";
-    case "settings": return "#/settings";
-    case "admin": return "#/admin";
-    case "reset-password": return `#${accountPagePaths.resetPassword}?${new URLSearchParams({ token: route.token }).toString()}`;
-    case "verify-email": return `#${accountPagePaths.verifyEmail}?${new URLSearchParams({ token: route.token }).toString()}`;
+    case "home":
+      return "#/";
+    case "runtime-detail":
+      return `#/runtimes/${route.id}`;
+    case "runtime-create":
+      return "#/runtimes/new";
+    case "reset-password":
+      return `#${accountPagePaths.resetPassword}?${new URLSearchParams({ token: route.token })}`;
+    case "verify-email":
+      return `#${accountPagePaths.verifyEmail}?${new URLSearchParams({ token: route.token })}`;
+    default:
+      return `#/${route.page}`;
   }
 }
 
@@ -109,37 +135,23 @@ export function navigate(route: Route) {
   window.location.hash = routeToHash(route);
 }
 
-export function runtimeConnectionState(runtime: RuntimeListItem): ConnectionState {
-  if (runtime.status === "error") return "error";
-  if (runtime.status !== "connected" || !runtime.targetUrl || !runtime.targetUpdatedAt) return "not-connected";
-  const updatedAt = Date.parse(runtime.targetUpdatedAt);
-  if (!Number.isFinite(updatedAt)) return "stale";
-  return Date.now() - updatedAt < 90_000 ? "connected" : "stale";
+export function hrefFor(route: Route): string {
+  return `${window.location.pathname}${window.location.search}${routeToHash(route)}`;
 }
 
-export function connectionLabel(state: ConnectionState): string {
-  if (state === "connected") return "connected now";
-  if (state === "stale") return "stale";
-  if (state === "not-connected") return "disconnected";
-  if (state === "error") return "error";
-  return "not started";
+// The relay marks a runtime "error" once its heartbeat is older than 90 seconds.
+export function runtimeState(runtime: RuntimeListItem): RuntimeState {
+  if (runtime.status === "connected") return "connected";
+  if (!runtime.targetUpdatedAt) return "waiting";
+  return "offline";
 }
 
-export function connectorDetail(runtime: RuntimeListItem | undefined): string {
-  if (!runtime) return "Create a runtime URL first.";
-  const state = runtimeConnectionState(runtime);
-  if (state === "connected") return `Connected ${relativeTime(runtime.targetUpdatedAt)}.`;
-  if (state === "stale") return `Connector went offline ${relativeTime(runtime.targetUpdatedAt)}. Run vynodea remote connect to reconnect.`;
-  return "Run vynodea remote connect and keep it running.";
+export function activeRuntimes(runtimes: RuntimeListItem[]): RuntimeListItem[] {
+  return runtimes.filter((runtime) => runtime.status !== "revoked");
 }
 
-export function localSetupDetail(localSetup: LocalSetupRequest, configured: boolean, runtime: RuntimeListItem | undefined, runtimeCount: number): string {
-  if (!localSetup) return "Open this dashboard on your local machine to finish setup.";
-  if (configured) return "Local CLI profile is configured.";
-  if (!runtime) return "Reserve a runtime URL to connect automatically.";
-  if (runtimeCount > 1 && !localSetup.runtimeSlug)
-    return "Pick the runtime for this machine and click Configure this machine.";
-  return "Configuring the local CLI profile...";
+export function mcpUrlFor(runtime: Pick<RuntimeListItem, "publicUrl">): string {
+  return `${runtime.publicUrl}/mcp`;
 }
 
 export function pickLocalSetupRuntime(runtimes: RuntimeListItem[], localSetup: LocalSetupRequest): RuntimeListItem | undefined {
@@ -148,35 +160,25 @@ export function pickLocalSetupRuntime(runtimes: RuntimeListItem[], localSetup: L
   return runtimes.length === 1 ? runtimes[0] : undefined;
 }
 
-export function githubConnectionLabel(status: GitHubStatus | null): string {
-  if (!status) return "checking";
-  if (status.connections.length) return `${status.connections.length} connected`;
-  if (status.central.configured) return "ready";
-  if (status.custom.enabled) return "custom only";
-  return "not configured";
-}
-
-export function githubConnectionDetail(connection: GitHubStatus["connections"][number]): string {
-  const checked = connection.lastSyncedAt ? `checked ${relativeTime(connection.lastSyncedAt)}` : "repository check pending";
-  return `${connection.mode} app / installation ${connection.installationId} / ${checked}`;
+export function setupCode(body: LocalSetupBody): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(body));
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
 export function pendingOAuthFromReturnTo(): PendingOAuthRequest | null {
-  const returnTo = safeReturnTo();
-  if (!returnTo || !isOAuthAuthorizeReturnTo(returnTo)) return null;
+  const returnTo = safeReturnTo() ?? rememberedReturnTo();
+  if (!returnTo) return null;
   try {
     const url = new URL(returnTo, window.location.origin);
+    if (url.pathname !== api.oauth.authorize.$path()) return null;
     const redirectUri = url.searchParams.get("redirect_uri");
-    const resource = url.searchParams.get("resource");
-    if (!redirectUri || !resource) return null;
-    const redirect = new URL(redirectUri);
-    const resourceUrl = new URL(resource);
+    if (!redirectUri) return null;
     return {
       returnTo,
-      clientLabel: friendlyClientLabel(redirect.hostname),
-      redirectHost: redirect.hostname,
+      clientLabel: clientLabel(new URL(redirectUri).hostname),
       redirectUri,
-      resourceLabel: `${resourceUrl.hostname}${resourceUrl.pathname}`,
       state: url.searchParams.get("state") ?? undefined,
     };
   } catch {
@@ -184,16 +186,11 @@ export function pendingOAuthFromReturnTo(): PendingOAuthRequest | null {
   }
 }
 
-function isOAuthAuthorizeReturnTo(returnTo: string): boolean {
-  try {
-    return new URL(returnTo, window.location.origin).pathname === api.oauth.authorize.$path();
-  } catch {
-    return false;
-  }
-}
-
-function friendlyClientLabel(hostname: string): string {
+function clientLabel(hostname: string): string {
   if (hostname === "claude.ai" || hostname.endsWith(".claude.ai")) return "Claude";
+  if (hostname === "chatgpt.com" || hostname.endsWith(".chatgpt.com") || hostname.endsWith(".openai.com")) return "ChatGPT";
+  if (hostname.endsWith("antigravity.google")) return "Antigravity";
+  if (["127.0.0.1", "localhost", "[::1]"].includes(hostname)) return "your MCP client";
   return hostname;
 }
 

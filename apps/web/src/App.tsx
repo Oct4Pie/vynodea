@@ -12,6 +12,7 @@ import { Onboarding } from "./components/approvals/Onboarding";
 import { SignIn } from "./components/SignIn";
 import type { OnboardingState } from "@vynodea/shared";
 import { useToast } from "./components/ui/toast";
+import { useTheme } from "./components/shared/theme";
 import { ApiError, api, apiJson } from "./lib/api";
 import type { RuntimeSummary, Workspace } from "./lib/api";
 
@@ -40,12 +41,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [signedOut, setSignedOut] = useState(false);
   const [onboarding, setOnboarding] = useState<OnboardingState | null>(null);
-  const [darkMode, setDarkMode] = useState(() => localStorage.getItem("vynodea-theme") === "dark");
-
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", darkMode ? "dark" : "light");
-    localStorage.setItem("vynodea-theme", darkMode ? "dark" : "light");
-  }, [darkMode]);
+  const [theme, setTheme] = useTheme();
 
   const { toastError } = useToast();
 
@@ -97,6 +93,15 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
+  // Workspaces and approvals change outside this page, so refresh when the tab comes back.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void loadData();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [loadData]);
+
   function navigate(s: Screen, id?: string) {
     window.location.hash = id ? `${s}/${id}` : s;
   }
@@ -107,10 +112,10 @@ export function App() {
   return (
     <Layout
       screen={screen}
-      onNavigate={navigate}
-      darkMode={darkMode}
-      onToggleDarkMode={() => setDarkMode((v) => !v)}
+      theme={theme}
+      onThemeChange={setTheme}
       pendingApprovals={summary?.approvalCount ?? 0}
+      remoteConnected={Boolean(summary?.cloud?.configured)}
     >
       {renderScreen()}
     </Layout>
@@ -119,9 +124,9 @@ export function App() {
   function renderScreen() {
     switch (screen) {
       case "overview":
-        return <Overview summary={summary} workspaces={workspaces} loading={loading} onNavigate={navigate} />;
+        return <Overview summary={summary} workspaces={workspaces} loading={loading} />;
       case "workspaces":
-        return <Workspaces workspaces={workspaces} loading={loading} onRefresh={loadData} onNavigate={navigate} />;
+        return <Workspaces workspaces={workspaces} loading={loading} onRefresh={loadData} />;
       case "workspace-detail":
         return <WorkspaceDetail workspaceId={workspaceId} workspaces={workspaces} onRefresh={loadData} onNavigate={navigate} toastError={toastError} />;
       case "approvals":
@@ -131,9 +136,9 @@ export function App() {
       case "audit":
         return <Audit />;
       case "settings":
-        return <Settings initialTab={workspaceId} darkMode={darkMode} onToggleDarkMode={() => setDarkMode((v) => !v)} />;
+        return <Settings initialTab={workspaceId} theme={theme} onThemeChange={setTheme} />;
       default:
-        return <Overview summary={summary} workspaces={workspaces} loading={loading} onNavigate={navigate} />;
+        return <Overview summary={summary} workspaces={workspaces} loading={loading} />;
     }
   }
 }

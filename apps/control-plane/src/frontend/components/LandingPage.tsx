@@ -1,279 +1,141 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState } from "react";
-import { ArrowRight, Shield, Terminal, Globe, Lock, Zap } from "lucide-react";
+import type { ReactNode } from "react";
+import { ArrowRight, Box, GitPullRequest, ScrollText, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
-import { legalPagePaths } from "@vynodea/shared";
-import { ForgotPasswordForm } from "./AccountEmailPages";
+import { Card } from "@/components/ui/card";
+import { GithubIcon, Logo, REPO_URL } from "./shared/Brand";
+import { CopyButton } from "./shared/Copy";
 import { LegalLinks } from "./LegalPages";
 
-function GithubIcon({ className }: { className?: string }) {
+const clients = ["Claude", "ChatGPT", "Codex", "Gemini CLI", "Antigravity", "Cursor", "Grok"];
+
+const steps: { title: string; body: ReactNode; command?: string }[] = [
+  { title: "Install and start Vynodea", body: "Needs Node 22 or newer and Docker.", command: "npm install -g @vynodea/cli\nvynodea start" },
+  { title: "Link your machine", body: "Sign in here from the CLI and pick a runtime URL.", command: "vynodea remote login" },
+  { title: "Connect", body: "Keep this running. Your runtime URL now reaches your machine.", command: "vynodea remote connect" },
+  { title: "Add the URL to your client", body: "Paste the MCP URL into Claude, ChatGPT or any other client and sign in once." },
+];
+
+export function LandingPage() {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="currentColor">
-      <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z" />
-    </svg>
-  );
-}
-
-interface LandingPageProps {
-  onLogin: (email: string, password: string) => Promise<void>;
-  onSignup: (email: string, password: string, name?: string) => Promise<void>;
-  onGithubLogin?: () => void;
-  githubEnabled?: boolean;
-  passwordEnabled?: boolean;
-  passwordResetEnabled?: boolean;
-  error?: string | null;
-}
-
-export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, passwordEnabled, passwordResetEnabled, error }: LandingPageProps) {
-  const [mode, setMode] = useState<"login" | "signup" | "forgot">("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setSubmitting(true);
-    try {
-      if (mode === "login") {
-        await onLogin(email, password);
-      } else {
-        await onSignup(email, password, name || undefined);
-      }
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <div className="min-h-screen bg-background">
-      <header className="sticky top-0 z-50 border-b bg-background/80 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground font-bold text-sm">V</div>
-            <span className="font-semibold text-lg tracking-tight">Vynodea</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="sm" asChild>
-              <a href="https://github.com/Oct4Pie/vynodea" target="_blank" rel="noreferrer">
-                <GithubIcon className="h-4 w-4" />
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
+          <Logo href="/" />
+          <nav className="flex items-center gap-1 sm:gap-2">
+            <Button variant="ghost" size="sm" asChild className="hidden sm:inline-flex">
+              <a href={REPO_URL} target="_blank" rel="noreferrer">
+                <GithubIcon className="size-4" />
+                GitHub
               </a>
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setMode("login")}>
-              Sign in
+            <Button variant="ghost" size="sm" asChild>
+              <a href="#/signin">Sign in</a>
             </Button>
-            <Button size="sm" onClick={() => {
-              setMode("signup");
-              document.getElementById("auth-section")?.scrollIntoView({ behavior: "smooth" });
-            }}>
-              Get started
+            <Button size="sm" asChild>
+              <a href="#/signup">Get started</a>
             </Button>
-          </div>
+          </nav>
         </div>
       </header>
 
-      <section className="mx-auto max-w-5xl px-4 pt-20 pb-16">
-        <div className="flex flex-col items-center text-center">
-          <Badge variant="secondary" className="mb-4">
-            Open source &middot; Self-hostable
-          </Badge>
-          <h1 className="text-4xl font-bold tracking-tight sm:text-5xl lg:text-6xl">
-            Safe workspace runtime
-            <br />
-            <span className="text-primary">for AI development</span>
-          </h1>
-          <p className="mt-4 max-w-2xl text-lg text-muted-foreground">
-            Give your AI agents an isolated sandbox to edit files, run commands, and manage Git workflows
-            &mdash; with policy enforcement, approvals, and full audit trails.
-          </p>
-          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-            <Button size="lg" onClick={() => {
-              setMode("signup");
-              document.getElementById("auth-section")?.scrollIntoView({ behavior: "smooth" });
-            }}>
-              Create account <ArrowRight className="h-4 w-4" />
-            </Button>
-            <Button size="lg" variant="outline" asChild>
-              <a href="https://github.com/Oct4Pie/vynodea#quick-start" target="_blank" rel="noreferrer">
-                <Terminal className="h-4 w-4" />
-                Quick start
-              </a>
-            </Button>
-          </div>
-        </div>
-      </section>
-
-      <section className="border-t bg-muted/30">
-        <div className="mx-auto max-w-5xl px-4 py-16">
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            <FeatureCard
-              icon={<Shield className="h-5 w-5" />}
-              title="Isolated workspaces"
-              description="Each project runs in a Docker-backed sandbox with network policies, read-only rootfs, and dropped capabilities."
-            />
-            <FeatureCard
-              icon={<Lock className="h-5 w-5" />}
-              title="Policy & approvals"
-              description="High-risk actions require approval. Set risk thresholds and review sensitive operations before they run."
-            />
-            <FeatureCard
-              icon={<Terminal className="h-5 w-5" />}
-              title="MCP protocol"
-              description="Standard Model Context Protocol tools for files, commands, Git, and GitHub. Works with Claude, Cursor, and more."
-            />
-            <FeatureCard
-              icon={<Globe className="h-5 w-5" />}
-              title="Remote access"
-              description="Expose local runtimes through a stable hosted URL. Use your own tunnel provider when you want full control."
-            />
-            <FeatureCard
-              icon={<GithubIcon className="h-5 w-5" />}
-              title="GitHub integration"
-              description="Import repos, draft PRs, and manage branches. Short-lived tokens, no stored credentials."
-            />
-            <FeatureCard
-              icon={<Zap className="h-5 w-5" />}
-              title="Full audit trail"
-              description="Every action is logged with tool, arguments, outcome, and risk level. Searchable and filterable."
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="mx-auto max-w-5xl px-4 py-16">
-        <h2 className="text-center text-2xl font-bold tracking-tight">How it works</h2>
-        <p className="mt-2 text-center text-muted-foreground">Three steps to a safe AI workspace.</p>
-        <div className="mt-10 grid gap-8 sm:grid-cols-3">
-          <StepCard
-            step="1"
-            title="Create a runtime"
-            description="Reserve a slug and get a public URL. Connect your local machine or use Vynodea Remote."
-          />
-          <StepCard
-            step="2"
-            title="Connect your agent"
-            description="Point Claude, Cursor, or any MCP client to your runtime URL. Copy the config from the dashboard."
-          />
-          <StepCard
-            step="3"
-            title="Work safely"
-            description="Your agent operates in an isolated workspace with policy enforcement and full audit logging."
-          />
-        </div>
-      </section>
-
-      <section id="auth-section" className="border-t bg-muted/30">
-        <div className="mx-auto max-w-5xl px-4 py-16">
-          <div className="mx-auto max-w-md">
-            <h2 className="text-center text-2xl font-bold tracking-tight">
-              {mode === "login" ? "Welcome back" : mode === "forgot" ? "Reset your password" : "Create your account"}
-            </h2>
-            <p className="mt-1 text-center text-sm text-muted-foreground">
-              {mode === "login" ? "Sign in to manage your runtimes." : mode === "forgot" ? "We will email you a reset link." : "Get started with Vynodea in seconds."}
+      <main>
+        <section className="mx-auto grid max-w-6xl gap-12 px-4 pt-16 pb-20 sm:px-6 sm:pt-24 lg:grid-cols-[1.1fr_1fr] lg:items-center lg:gap-16">
+          <div className="flex flex-col gap-6">
+            <p className="text-sm font-medium text-primary">Open source MCP server for your own machine</p>
+            <h1 className="text-4xl leading-[1.1] font-semibold tracking-tight text-balance sm:text-5xl">
+              Turn any MCP client into a coding agent on your computer
+            </h1>
+            <p className="max-w-xl text-lg leading-relaxed text-muted-foreground">
+              Vynodea runs on your machine and gives Claude, ChatGPT, Codex and other MCP clients tools to edit files, run commands and open
+              pull requests. Work happens in Docker sandboxes, and risky actions wait for your approval.
             </p>
-
-            {mode === "forgot" && (
-              <div className="mt-6">
-                <ForgotPasswordForm onBack={() => setMode("login")} />
-              </div>
-            )}
-
-            {mode !== "forgot" && githubEnabled && (
-              <Button className="mt-6 w-full" variant="outline" size="lg" onClick={onGithubLogin}>
-                <GithubIcon className="h-4 w-4" />
-                Continue with GitHub
+            <div className="flex flex-col gap-3 sm:flex-row">
+              <Button size="lg" asChild>
+                <a href="#/signup">
+                  Get started
+                  <ArrowRight />
+                </a>
               </Button>
-            )}
-
-            {mode !== "forgot" && githubEnabled && passwordEnabled && (
-              <div className="relative my-6">
-                <Separator />
-                <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-muted/30 px-2 text-xs text-muted-foreground">
-                  or
-                </span>
-              </div>
-            )}
-
-            {mode !== "forgot" && passwordEnabled && (
-              <form onSubmit={handleSubmit} className="space-y-3">
-                {mode === "signup" && (
-                  <Input
-                    placeholder="Name (optional)"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    autoComplete="name"
-                  />
-                )}
-                <Input
-                  type="email"
-                  placeholder="Email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  autoComplete="email"
-                />
-                <Input
-                  type="password"
-                  placeholder="Password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  autoComplete={mode === "login" ? "current-password" : "new-password"}
-                />
-                {error && <p className="text-sm text-destructive">{error}</p>}
-                <Button type="submit" className="w-full" size="lg" disabled={submitting}>
-                  {submitting ? "Please wait..." : mode === "login" ? "Sign in" : "Create account"}
-                </Button>
-                {mode === "signup" && (
-                  <p className="text-center text-xs text-muted-foreground">
-                    By creating an account you agree to the{" "}
-                    <a href={legalPagePaths.terms} className="underline underline-offset-4 hover:text-foreground">Terms of use</a> and{" "}
-                    <a href={legalPagePaths.acceptableUse} className="underline underline-offset-4 hover:text-foreground">Acceptable use policy</a>.
-                  </p>
-                )}
-                {mode === "login" && passwordResetEnabled && (
-                  <p className="text-center text-sm">
-                    <button type="button" className="text-muted-foreground underline-offset-4 hover:underline" onClick={() => setMode("forgot")}>
-                      Forgot password?
-                    </button>
-                  </p>
-                )}
-              </form>
-            )}
-
-            {mode !== "forgot" && (
-            <p className="mt-4 text-center text-sm text-muted-foreground">
-              {mode === "login" ? (
-                <>
-                  Don&apos;t have an account?{" "}
-                  <button type="button" className="text-primary underline-offset-4 hover:underline" onClick={() => setMode("signup")}>
-                    Sign up
-                  </button>
-                </>
-              ) : (
-                <>
-                  Already have an account?{" "}
-                  <button type="button" className="text-primary underline-offset-4 hover:underline" onClick={() => setMode("login")}>
-                    Sign in
-                  </button>
-                </>
-              )}
-            </p>
-            )}
+              <Button size="lg" variant="outline" asChild>
+                <a href={`${REPO_URL}#quick-start`} target="_blank" rel="noreferrer">
+                  Read the quick start
+                </a>
+              </Button>
+            </div>
           </div>
-        </div>
-      </section>
+          <TerminalPreview />
+        </section>
+
+        <section className="border-y bg-card">
+          <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-8 sm:flex-row sm:items-center sm:gap-8 sm:px-6">
+            <p className="shrink-0 text-sm text-muted-foreground">Works with</p>
+            <ul className="flex flex-wrap gap-x-6 gap-y-2 text-[15px] font-medium">
+              {clients.map((client) => (
+                <li key={client}>{client}</li>
+              ))}
+            </ul>
+          </div>
+        </section>
+
+        <section className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+          <div className="flex max-w-2xl flex-col gap-3">
+            <h2 className="text-3xl font-semibold tracking-tight">What vynodea.dev does</h2>
+            <p className="text-lg text-muted-foreground">
+              Web clients like ChatGPT and claude.ai can&apos;t reach localhost. This free relay gives your machine a stable HTTPS address and
+              handles sign-in, so they can. Your code and commands stay on your machine.
+            </p>
+          </div>
+          <div className="mt-12 grid gap-4 sm:grid-cols-2">
+            <Feature icon={<Box />} title="Docker workspaces">
+              Each project runs in a container with no git remote and no tokens inside. Network access is set per workspace.
+            </Feature>
+            <Feature icon={<ShieldCheck />} title="Approvals">
+              You choose which actions need a yes from you, such as risky shell commands or deleting files.
+            </Feature>
+            <Feature icon={<ScrollText />} title="Audit log">
+              Every tool call is recorded with its arguments and result. Read it in the local dashboard.
+            </Feature>
+            <Feature icon={<GitPullRequest />} title="Pull requests">
+              Agents draft pull requests through a GitHub App. Its short-lived tokens stay in the runtime, never in the workspace.
+            </Feature>
+          </div>
+        </section>
+
+        <section className="border-t bg-card">
+          <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+            <h2 className="text-3xl font-semibold tracking-tight">Set up in four steps</h2>
+            <ol className="mt-10 grid gap-8 md:grid-cols-2 lg:grid-cols-4">
+              {steps.map((step, index) => (
+                <li key={step.title} className="flex flex-col gap-3">
+                  <span className="flex size-8 items-center justify-center rounded-full border text-sm font-semibold">{index + 1}</span>
+                  <h3 className="font-semibold">{step.title}</h3>
+                  <p className="text-sm text-muted-foreground">{step.body}</p>
+                  {step.command ? (
+                    <pre className="overflow-x-auto rounded-lg border bg-code px-3 py-2 font-mono text-[13px] leading-relaxed">{step.command}</pre>
+                  ) : null}
+                </li>
+              ))}
+            </ol>
+            <div className="mt-12 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <Button size="lg" asChild>
+                <a href="#/signup">Create a free account</a>
+              </Button>
+              <p className="text-sm text-muted-foreground">
+                Prefer your own domain? <a href={`${REPO_URL}/blob/main/docs/self-hosting.md`} className="text-primary hover:underline">Self-host it.</a>
+              </p>
+            </div>
+          </div>
+        </section>
+      </main>
 
       <footer className="border-t">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 text-xs text-muted-foreground">
-          <span>&copy; {new Date().getFullYear()} Vynodea</span>
-          <div className="flex items-center gap-4">
-            <a href="https://github.com/Oct4Pie/vynodea" className="hover:text-foreground" target="_blank" rel="noreferrer">GitHub</a>
-            <a href="https://github.com/Oct4Pie/vynodea/blob/main/LICENSE" className="hover:text-foreground" target="_blank" rel="noreferrer">Apache-2.0</a>
+        <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-8 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between sm:px-6">
+          <span>Vynodea is open source under Apache-2.0.</span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <a href={REPO_URL} className="hover:text-foreground" target="_blank" rel="noreferrer">
+              GitHub
+            </a>
             <LegalLinks />
           </div>
         </div>
@@ -282,30 +144,39 @@ export function LandingPage({ onLogin, onSignup, onGithubLogin, githubEnabled, p
   );
 }
 
-function FeatureCard({ icon, title, description }: { icon: React.ReactNode; title: string; description: string }) {
+function Feature({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
-          {icon}
-        </div>
-        <CardTitle className="text-base">{title}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <CardDescription>{description}</CardDescription>
-      </CardContent>
+    <Card className="flex gap-4 p-6">
+      <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground [&_svg]:size-[18px]">{icon}</div>
+      <div className="flex flex-col gap-1">
+        <h3 className="font-semibold">{title}</h3>
+        <p className="text-sm leading-relaxed text-muted-foreground">{children}</p>
+      </div>
     </Card>
   );
 }
 
-function StepCard({ step, title, description }: { step: string; title: string; description: string }) {
+function TerminalPreview() {
+  const commands = "vynodea remote login\nvynodea remote connect";
   return (
-    <div className="flex flex-col items-center text-center">
-      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary text-primary-foreground font-bold">
-        {step}
+    <div className="overflow-hidden rounded-xl border bg-[oklch(0.19_0.006_270)] text-[oklch(0.92_0.005_270)] shadow-xl shadow-black/5 dark:bg-code">
+      <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5">
+        <div className="flex gap-1.5">
+          <span className="size-2.5 rounded-full bg-white/20" />
+          <span className="size-2.5 rounded-full bg-white/20" />
+          <span className="size-2.5 rounded-full bg-white/20" />
+        </div>
+        <CopyButton text={commands} label="Copy commands" className="size-7 text-white/60 hover:bg-white/10 hover:text-white" />
       </div>
-      <h3 className="mt-4 font-semibold">{title}</h3>
-      <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+      <pre className="overflow-x-auto p-5 font-mono text-[13px] leading-7">
+        <span className="text-white/45">$ </span>vynodea remote login{"\n"}
+        <span className="text-white/60">Opened Vynodea in your browser.</span>{"\n"}
+        <span className="text-[oklch(0.8_0.15_152)]">Configured Vynodea Remote profile &apos;default&apos;.</span>{"\n"}
+        <span className="text-white/60">Remote MCP URL </span>
+        <span className="text-[oklch(0.8_0.1_276)]">https://ada-rt.vynodea.dev/mcp</span>{"\n"}
+        {"\n"}
+        <span className="text-white/45">$ </span>vynodea remote connect{"\n"}
+      </pre>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState } from "react";
 import {
-  Sun, Moon, Server, Cloud, Shield, Monitor, Key,
+  Sun, Server, Cloud, Shield, Monitor, Key,
   Package, Image, Boxes, HardDrive, Trash2, GitBranch, FileDiff
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,10 +12,12 @@ import { Separator } from "@/components/ui/separator";
 import { Input } from "@/components/ui/input";
 import { GitHubActionButtons } from "@/components/GitHubActionButtons";
 import { GithubIcon } from "@/components/icons";
+import { PageHeader } from "@/components/shared/Page";
 import { api, apiJson } from "@/lib/api";
 import { useToast } from "@/components/ui/toast";
 import { ApprovalPolicyForm } from "@/components/approvals/ApprovalPolicyForm";
 import type { ApprovalPolicy, OnboardingState } from "@vynodea/shared";
+import type { ThemeChoice } from "@/components/shared/theme";
 import type {
   GeneralConfig,
   GitHubStatus,
@@ -33,10 +35,14 @@ type RuntimeSubTab = "images" | "packages" | "scripts" | "caches" | "orphans";
 
 const runtimeSubTabs: RuntimeSubTab[] = ["images", "packages", "scripts", "caches", "orphans"];
 
-interface SettingsProps { initialTab?: string | null; darkMode: boolean; onToggleDarkMode: () => void; }
+interface SettingsProps { initialTab?: string | null; theme: ThemeChoice; onThemeChange: (theme: ThemeChoice) => void; }
 
 function isSettingsTab(value: string | null | undefined): value is SettingsTab {
   return value === "general" || value === "cloud" || value === "github" || value === "runtime" || value === "security";
+}
+
+function themeFromValue(value: string): ThemeChoice {
+  return value === "light" || value === "dark" ? value : "system";
 }
 
 function diffDisplayFromValue(value: string): DiffDisplay {
@@ -44,7 +50,7 @@ function diffDisplayFromValue(value: string): DiffDisplay {
 }
 
 
-export function Settings({ initialTab, darkMode, onToggleDarkMode }: SettingsProps) {
+export function Settings({ initialTab, theme, onThemeChange }: SettingsProps) {
   const [tab, setTab] = useState<SettingsTab>(isSettingsTab(initialTab) ? initialTab : "general");
   const [config, setConfig] = useState<RuntimeConfig | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,9 +70,9 @@ export function Settings({ initialTab, darkMode, onToggleDarkMode }: SettingsPro
 
   return (
     <div className="space-y-6">
-      <div><h2 className="text-2xl font-bold">Settings</h2><p className="text-sm text-muted-foreground mt-1">Manage your Vynodea runtime.</p></div>
-      <div className="flex gap-8">
-        <nav className="w-44 shrink-0 space-y-1">
+      <PageHeader title="Settings" description="Manage your Vynodea runtime." />
+      <div className="flex flex-col gap-6 md:flex-row md:gap-8">
+        <nav aria-label="Settings" className="-mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 md:mx-0 md:w-44 md:flex-col md:px-0">
           <TabBtn active={tab === "general"} onClick={() => setTab("general")} icon={<Monitor className="h-4 w-4" />}>General</TabBtn>
           <TabBtn active={tab === "cloud"} onClick={() => setTab("cloud")} icon={<Cloud className="h-4 w-4" />}>Remote</TabBtn>
           <TabBtn active={tab === "github"} onClick={() => setTab("github")} icon={<GithubIcon className="h-4 w-4" />}>GitHub</TabBtn>
@@ -74,7 +80,7 @@ export function Settings({ initialTab, darkMode, onToggleDarkMode }: SettingsPro
           <TabBtn active={tab === "security"} onClick={() => setTab("security")} icon={<Shield className="h-4 w-4" />}>Security</TabBtn>
         </nav>
         <div className="flex-1 min-w-0 space-y-6">
-          {tab === "general" && <GeneralTab config={config} darkMode={darkMode} onToggleDarkMode={onToggleDarkMode} />}
+          {tab === "general" && <GeneralTab config={config} theme={theme} onThemeChange={onThemeChange} />}
           {tab === "cloud" && <CloudTab config={config} />}
           {tab === "github" && <GitHubTab />}
           {tab === "runtime" && <RuntimeTab />}
@@ -86,15 +92,15 @@ export function Settings({ initialTab, darkMode, onToggleDarkMode }: SettingsPro
 }
 
 function TabBtn({ active, onClick, icon, children }: { active: boolean; onClick: () => void; icon: React.ReactNode; children: React.ReactNode }) {
-  return <button type="button" onClick={onClick} className={`flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors ${active ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"}`}>{icon}{children}</button>;
+  return <button type="button" aria-current={active ? "page" : undefined} onClick={onClick} className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors md:w-full ${active ? "bg-secondary font-medium text-foreground" : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"}`}>{icon}{children}</button>;
 }
 
 function Row({ label, value, mono, children }: { label: string; value?: string | null; mono?: boolean; children?: React.ReactNode }) {
-  return <div className="flex items-center justify-between text-sm"><span className="text-muted-foreground">{label}</span>{children ?? <span className={`font-medium ${mono ? "font-mono text-xs" : ""}`}>{value || "—"}</span>}</div>;
+  return <div className="flex items-start justify-between gap-4 text-sm"><span className="shrink-0 text-muted-foreground">{label}</span>{children ?? <span className={`min-w-0 text-right font-medium break-all ${mono ? "font-mono text-xs" : ""}`}>{value || "-"}</span>}</div>;
 }
 
 
-function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeConfig | null; darkMode: boolean; onToggleDarkMode: () => void }) {
+function GeneralTab({ config, theme, onThemeChange }: { config: RuntimeConfig | null; theme: ThemeChoice; onThemeChange: (theme: ThemeChoice) => void }) {
   const [branchFormat, setBranchFormat] = useState("vynodea/{name}");
   const [diffDisplay, setDiffDisplay] = useState<DiffDisplay>("unified");
   const [saving, setSaving] = useState(false);
@@ -119,7 +125,7 @@ function GeneralTab({ config, darkMode, onToggleDarkMode }: { config: RuntimeCon
 
   return <div className="space-y-6">
     <div><h3 className="text-lg font-semibold">General</h3><p className="text-sm text-muted-foreground">Appearance, runtime, and agent behavior settings.</p></div>
-    <Card><CardHeader><CardTitle className="text-base flex items-center gap-2">{darkMode ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}Appearance</CardTitle><CardDescription>Toggle between light and dark mode.</CardDescription></CardHeader><CardContent><div className="flex items-center justify-between"><span className="text-sm">Theme</span><Button variant="outline" size="sm" onClick={onToggleDarkMode}>Switch to {darkMode ? "light" : "dark"}</Button></div></CardContent></Card>
+    <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Sun className="h-4 w-4" />Appearance</CardTitle><CardDescription>System follows your operating system setting.</CardDescription></CardHeader><CardContent><div className="flex items-center justify-between gap-3"><label htmlFor="theme" className="text-sm">Theme</label><select id="theme" value={theme} onChange={(e) => onThemeChange(themeFromValue(e.target.value))} className="h-9 rounded-lg border border-input bg-card px-3 text-sm"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></div></CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><GitBranch className="h-4 w-4" />Branch format</CardTitle><CardDescription>Template for workspace branch names. Available variables: &#123;name&#125;, &#123;date&#125;, &#123;time&#125;.</CardDescription></CardHeader><CardContent className="space-y-3"><div className="flex gap-2"><Input value={branchFormat} onChange={e => setBranchFormat(e.target.value)} className="max-w-xs font-mono text-sm" placeholder="vynodea/{name}" /><Button size="sm" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button></div><p className="text-xs text-muted-foreground">Example: <code className="bg-muted px-1 rounded text-xs">vynodea/unit-tests</code></p></CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><FileDiff className="h-4 w-4" />Diff display</CardTitle><CardDescription>How diffs appear in the Git tab.</CardDescription></CardHeader><CardContent className="flex items-center gap-2"><select value={diffDisplay} onChange={e => setDiffDisplay(diffDisplayFromValue(e.target.value))} className="rounded-md border bg-background px-3 py-1.5 text-sm"><option value="unified">Unified</option><option value="split">Split</option></select><Button size="sm" variant="outline" onClick={save} disabled={saving}>{saving ? "Saving..." : "Save"}</Button></CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Server className="h-4 w-4" />Runtime</CardTitle><CardDescription>Server bind address and public URL.</CardDescription></CardHeader><CardContent className="space-y-3"><Row label="Data directory" value={config?.dataDir} mono /><Row label="Listen address" value={`${config?.httpHost}:${config?.httpPort}`} mono /><Row label="Public URL" value={config?.publicUrl} mono /><Row label="OAuth"><Badge variant={config?.oauthEnabled ? "success" : "secondary"}>{config?.oauthEnabled ? `Enabled (${config?.oauthMode})` : "Disabled"}</Badge></Row></CardContent></Card>
