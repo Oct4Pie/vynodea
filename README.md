@@ -48,7 +48,7 @@ It is optional. You can expose the runtime through your own Cloudflare tunnel, p
 
 ## What agents get
 
-There is one MCP tool per area, such as `workspace_manage`, `fs_manage`, `exec_manage`, `git_manage`, `github_manage` and `browser_manage`, and each takes an `action` argument. Reads go through `workspace_inspect`, `fs_inspect`, `git_inspect` and `exec_inspect`, so the matching `*_manage` tools only change things. The inspect tools, `audit_list` and `runtime_status` are marked read-only, so clients can run them without asking.
+There is one MCP tool per area, such as `workspace_manage`, `fs_manage`, `exec_manage`, `git_manage`, `github_manage` and `browser_manage`, and each takes an `action` argument. Reads go through `workspace_inspect`, `fs_inspect`, `git_inspect`, `exec_inspect` and `github_inspect`, so the matching `*_manage` tools only change things. The inspect tools, `audit_list` and `runtime_status` are marked read-only, so clients can run them without asking.
 
 A few rules hold no matter what the client asks for:
 

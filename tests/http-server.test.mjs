@@ -98,6 +98,7 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
         "fs_manage",
         "git_inspect",
         "git_manage",
+        "github_inspect",
         "github_manage",
         "network_manage",
         "preview_manage",

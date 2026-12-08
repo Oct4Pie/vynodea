@@ -53,6 +53,7 @@ export const TOOL_SCOPES = {
   "fs.manage": "fs:read",
   "git.inspect": "git:read",
   "git.manage": "git:read",
+  "github.inspect": "github:read",
   "github.manage": "github:read",
   "exec.inspect": "exec:long_running",
   "exec.manage": "exec:run",

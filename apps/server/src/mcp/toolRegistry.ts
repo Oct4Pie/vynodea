@@ -312,7 +312,7 @@ function titleForTool(name: string): string {
   return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
 }
 
-const READ_ONLY_TOOLS = new Set<string>(["workspace.inspect", "fs.inspect", "git.inspect", "exec.inspect", "audit.list", "runtime.status"]);
+const READ_ONLY_TOOLS = new Set<string>(["workspace.inspect", "fs.inspect", "git.inspect", "exec.inspect", "github.inspect", "audit.list", "runtime.status"]);
 
 // Can lose data: overwrites or deletes files, discards git work, removes workspaces or tasks.
 const DESTRUCTIVE_TOOLS = new Set<string>(["workspace.manage", "fs.manage", "git.manage", "github.manage", "task.manage"]);
@@ -323,7 +323,7 @@ const COMMAND_TOOLS = new Set<string>(["exec.manage", "secrets.manage"]);
 function annotationsForTool(name: string): ToolAnnotations {
   const title = titleForTool(name);
   if (READ_ONLY_TOOLS.has(name)) {
-    return { title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+    return { title, readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: name === "github.inspect" };
   }
   if (COMMAND_TOOLS.has(name)) {
     return { title, readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };

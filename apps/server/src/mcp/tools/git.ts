@@ -110,11 +110,43 @@ export function registerGitTools(
   registerTool(
     server,
     audit,
+    "github.inspect",
+    "Read-only GitHub: connection status, a workspace's source status, repos included in this runtime, remote branches, and local PR drafts. Use github_manage to prepare workspaces and draft PRs.",
+    {
+      action: z.enum(["status", "source_status", "list_repos", "list_branches", "list_pr_drafts", "get_pr_draft"]).describe("Read operation to perform."),
+      repoSourceId: z.string().optional().describe("ID of a GitHub repository included in this runtime."),
+      fullName: z.string().max(200).optional().describe("GitHub repository full name, for example owner/repo."),
+      workspaceId: z.string().optional(),
+      draftId: z.string().optional()
+    },
+    async (args) => {
+      requireScope("github:read");
+      switch (args.action) {
+        case "status":
+          return json(await controller.githubStatus());
+        case "source_status":
+          return json(await controller.sourceStatus({ workspaceId: args.workspaceId }));
+        case "list_repos":
+          return json(await controller.listGithubRepositories());
+        case "list_branches":
+          return json(await controller.listGithubBranches({ repoSourceId: args.repoSourceId, fullName: args.fullName }));
+        case "list_pr_drafts":
+          return json(await controller.listPullRequestDrafts());
+        case "get_pr_draft":
+          return json(await controller.getPullRequestDraft({ draftId: required(args.draftId, "draftId") }));
+      }
+    },
+    () => "safe"
+  );
+
+  registerTool(
+    server,
+    audit,
     "github.manage",
-    "Use GitHub-connected repository sources without exposing remotes or GitHub credentials to the agent. List dashboard-included repos, inspect remote branches read-only, prepare or refresh a single-branch local workspace, and manage local PR draft metadata/diffs. Publishing a draft to GitHub is a separate dashboard/API action.",
+    "Change GitHub-connected work without exposing remotes or GitHub credentials to the agent: add a repo, prepare or refresh a single-branch workspace, and create, update or delete local PR drafts. Use github_inspect for reads. Publishing a draft to GitHub is a separate dashboard action.",
     {
       action: z
-        .enum(["status", "source_status", "list_repos", "list_branches", "add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "list_pr_drafts", "get_pr_draft", "delete_pr_draft"])
+        .enum(["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "delete_pr_draft"])
         .describe("GitHub integration operation to perform."),
       repoSourceId: z.string().optional().describe("ID of a GitHub repository included in this runtime."),
       workspaceId: z.string().optional(),
@@ -136,18 +168,6 @@ export function registerGitTools(
     },
     async (args) => {
       switch (args.action) {
-        case "status":
-          requireScope("github:read");
-          return json(await controller.githubStatus());
-        case "source_status":
-          requireScope("github:read");
-          return json(await controller.sourceStatus({ workspaceId: args.workspaceId }));
-        case "list_repos":
-          requireScope("github:read");
-          return json(await controller.listGithubRepositories());
-        case "list_branches":
-          requireScope("github:read");
-          return json(await controller.listGithubBranches({ repoSourceId: args.repoSourceId, fullName: args.fullName }));
         case "add_repo":
           requireScope("github:admin");
           return json(
@@ -188,12 +208,6 @@ export function registerGitTools(
               paths: args.paths
             })
           );
-        case "list_pr_drafts":
-          requireScope("github:read");
-          return json(await controller.listPullRequestDrafts());
-        case "get_pr_draft":
-          requireScope("github:read");
-          return json(await controller.getPullRequestDraft({ draftId: required(args.draftId, "draftId") }));
         case "update_pr_draft":
           requireScope("github:pr_draft");
           return json(await controller.updatePullRequestDraft({
@@ -210,6 +224,6 @@ export function registerGitTools(
       }
       throw new PolicyDeniedError(`Unsupported github_manage action: ${args.action}`);
     },
-    (args) => (args.action === "prepare_workspace" && args.runtimeProvider === "device" && args.deviceAccessMode === "full" ? "high" : ["add_repo", "prepare_workspace", "refresh_workspace", "draft_pr", "update_pr_draft", "delete_pr_draft"].includes(args.action) ? "medium" : "safe")
+    (args) => (args.action === "prepare_workspace" && args.runtimeProvider === "device" && args.deviceAccessMode === "full" ? "high" : "medium")
   );
 }

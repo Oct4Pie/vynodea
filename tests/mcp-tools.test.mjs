@@ -280,6 +280,7 @@ test("default profile annotations", async () => {
       network_manage: local,
       approval_manage: local,
       task_manage: destructive,
+      github_inspect: [true, false, true],
       github_manage: [false, true, true]
     });
   });

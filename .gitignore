@@ -26,3 +26,4 @@ pnpm-debug.log*
 .kiro/
 .vscode/
 .test-tmp/
+apps/control-plane/wrangler.deploy.jsonc
