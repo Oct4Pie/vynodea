@@ -13,7 +13,8 @@ import {
   PolicyDeniedError
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
-import { currentActor, noteMatchedRule } from "../actorContext.js";
+import { currentActor, noteBypass, noteMatchedRule } from "../actorContext.js";
+import { bypassActive, runtimeBypassGrant } from "../../policy/permissions.js";
 import { loadApprovalSettings, verifyApprovalPassword } from "../../policy/approvalSettings.js";
 import { id } from "../helpers/sharedHelpers.js";
 
@@ -29,6 +30,15 @@ export interface ApprovalGate {
   rule?: string;
 }
 
+// These change settings that stay after bypass ends, so they still ask during bypass.
+const OUTLIVES_BYPASS = new Set<ApprovalAction>([
+  "workspace.openFolder",
+  "workspace.setPermissionMode",
+  "workspace.setApprovalMode",
+  "workspace.setAccessDirs",
+  "workspace.setNetworkPolicy"
+]);
+
 export class ApprovalManager {
   constructor(private readonly controller: RuntimeController) {}
 
@@ -36,6 +46,11 @@ export class ApprovalManager {
     const actor = currentActor();
     if (input.rule) noteMatchedRule(input.rule);
     if (actor.kind === "operator" || (input.risk === "safe" && !input.force)) return;
+    if (!OUTLIVES_BYPASS.has(input.action) && await this.bypassed(input.workspaceId)) {
+      noteBypass();
+      return;
+    }
+    await this.controller.bypass.integrity();
     const settings = loadApprovalSettings(this.controller.config);
     const policyDecision = decideApproval(settings.policy, input.action, input.risk === "safe" ? "medium" : input.risk);
     const decision = input.force && policyDecision === "allow" ? "ask" : policyDecision;
@@ -53,6 +68,13 @@ export class ApprovalManager {
       throw new PolicyDeniedError(`Approval required (${category}). approvalId=${approval.id}.${ruleNote} ${hint} Then retry with the same arguments and approvalId.`);
     }
     await this.consume(input.approvalId, input.action, input.workspaceId, requestHash);
+  }
+
+  private async bypassed(workspaceId: string | undefined): Promise<boolean> {
+    if (runtimeBypassGrant()) return true;
+    if (!workspaceId) return false;
+    const workspace = (await this.controller.store.read()).workspaces.find((item) => item.id === workspaceId);
+    return Boolean(workspace && bypassActive(workspace));
   }
 
   async listApprovals(): Promise<Approval[]> {

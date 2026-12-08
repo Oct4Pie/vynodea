@@ -18,7 +18,7 @@ import {
 } from "@vynodea/shared";
 import { classifyCommandRisk } from "../../../policy/riskClassifier.js";
 import type { ProviderExecInput, RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SandboxPolicy, SetupExecInput } from "../../types.js";
-import { permissionMode } from "../../../policy/permissions.js";
+import { assertNotRoot, effectiveMode, permissionMode, unsandboxed } from "../../../policy/permissions.js";
 import { bubblewrapArgs, deviceSandboxAvailability, macosSeatbeltProfile } from "./sandbox.js";
 
 const workspaceRuntimeBin = ".runtime/bin";
@@ -228,7 +228,7 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
   }
 
   private async assertDeviceModeAvailable(workspace: Workspace): Promise<void> {
-    if (permissionMode(workspace) === "full-access") return;
+    if (unsandboxed(workspace)) return;
     const availability = await deviceSandboxAvailability();
     if (!availability.available) {
       throw new RuntimeError(
@@ -241,10 +241,12 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
 
   private async commandFor(input: ProviderExecInput, workspace: Workspace): Promise<DeviceCommand> {
     const cwd = workspaceCwd(workspace, input.cwd);
-    const mode = permissionMode(workspace);
     const policy = input.sandbox ?? await this.defaultPolicy(workspace);
     const env = await deviceEnv(input, workspace, policy);
-    if (mode === "full-access") return hostShellCommand(input.cmd, cwd, env);
+    if (unsandboxed(workspace)) {
+      assertNotRoot(effectiveMode(workspace) === "bypass" ? "Bypass" : "full-access");
+      return hostShellCommand(input.cmd, cwd, env);
+    }
     await this.assertDeviceModeAvailable(workspace);
     if (process.platform === "darwin") {
       return { file: "/usr/bin/sandbox-exec", args: ["-p", macosSeatbeltProfile(policy), "/bin/sh", ...unixShellArgs(input.cmd)], cwd, env };
@@ -313,9 +315,9 @@ function unixShellArgs(command: string): string[] {
 }
 
 async function deviceEnv(input: ProviderExecInput, workspace: Workspace, policy: SandboxPolicy): Promise<Record<string, string>> {
-  const mode = permissionMode(workspace);
+  const mode = effectiveMode(workspace);
   const opened = Boolean(workspace.folderPath);
-  const home = opened && mode === "full-access" ? os.homedir() : policy.home;
+  const home = opened && unsandboxed(workspace) ? os.homedir() : policy.home;
   await fs.mkdir(home, { recursive: true });
   await fs.mkdir(policy.tmp, { recursive: true });
   const bin = opened ? [] : [path.join(workspace.repoPath, workspaceRuntimeBin)];

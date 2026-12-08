@@ -17,8 +17,8 @@ import {
   type WorkspaceAccess
 } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
-import { noteMatchedRule } from "../actorContext.js";
-import { DEFAULT_RULES, SECRET_PATHS, approvalMode, permissionMode, decideCommand, decidePath, expandHome, isInside, pathRuleRegex, type RuleMatch } from "../../policy/permissions.js";
+import { noteBypass, noteMatchedRule } from "../actorContext.js";
+import { DEFAULT_RULES, SECRET_PATHS, approvalMode, bypassActive, effectiveMode, permissionMode, runtimeBypassGrant, unsandboxed, commandNamesDeniedPath, namesDataHome, decideCommand, decidePath, expandHome, isInside, pathRuleRegex, type RuleMatch } from "../../policy/permissions.js";
 import { resolveRootedPath } from "../../policy/pathPolicy.js";
 import { id } from "../helpers/sharedHelpers.js";
 import { deviceSandboxAvailability } from "../providers/device/sandbox.js";
@@ -32,7 +32,8 @@ const ruleSchema = z.object({
   effect: z.enum(["allow", "ask", "deny"]),
   tool: z.enum(["exec", "read", "write"]),
   pattern: z.string(),
-  workspaceId: z.string().optional()
+  workspaceId: z.string().optional(),
+  builtIn: z.boolean().optional()
 });
 
 export function runtimeDir(workspace: Workspace, name: "device-home" | "tmp" | "tool-output" | "corepack"): string {
@@ -74,13 +75,21 @@ export class PermissionManager {
   async listRules(): Promise<PermissionRule[]> {
     const raw = await this.controller.store.getSetting(RULES_KEY);
     if (raw !== undefined) return z.array(ruleSchema).catch([]).parse(JSON.parse(raw));
-    const seeded = DEFAULT_RULES.map((rule) => ({ ...rule, id: id("rule") }));
+    const seeded = DEFAULT_RULES.map((rule) => ({ ...rule, id: id("rule"), builtIn: true }));
     await this.controller.store.setSetting(RULES_KEY, JSON.stringify(seeded));
     return seeded;
   }
 
+  // In bypass only deny rules apply, and the built-in ones only while keepDefaultDenies is on.
   async rulesFor(workspace: Workspace): Promise<PermissionRule[]> {
-    return (await this.listRules()).filter((rule) => !rule.workspaceId || rule.workspaceId === workspace.id);
+    const rules = (await this.listRules()).filter((rule) => !rule.workspaceId || rule.workspaceId === workspace.id);
+    if (!bypassActive(workspace)) return rules;
+    const keepDefaults = await this.controller.bypass.keepDefaultDenies();
+    return rules.filter((rule) => rule.effect === "deny" && (keepDefaults || !rule.builtIn));
+  }
+
+  private async skipSecretDefaults(workspace: Workspace): Promise<boolean> {
+    return bypassActive(workspace) && !(await this.controller.bypass.keepDefaultDenies());
   }
 
   async addRule(input: { effect: RuleEffect; tool: RuleTool; pattern: string; workspaceId?: string }): Promise<PermissionRule> {
@@ -111,12 +120,21 @@ export class PermissionManager {
   }
 
   async gateCommand(workspace: Workspace, input: { cmd: string; cwd: string; action: Extract<ApprovalAction, "exec.run" | "exec.start">; approvalId?: string }): Promise<RiskLevel> {
-    const decision = decideCommand(await this.rulesFor(workspace), input.cmd);
+    await this.controller.bypass.sweep(workspace);
+    const rules = await this.rulesFor(workspace);
+    const decision = decideCommand(rules, input.cmd);
+    if (decision.match?.effect !== "deny" && workspace.runtimeProvider === "device" && unsandboxed(workspace)) {
+      decision.match = commandNamesDeniedPath(rules, input.cmd) ?? decision.match;
+    }
     const request = { cmd: input.cmd, cwd: input.cwd };
     const mode = approvalMode(workspace);
     if (decision.match?.effect === "deny") {
       noteMatchedRule(decision.match.rule);
       throw new PolicyDeniedError(`Blocked by rule ${decision.match.rule}.`);
+    }
+    if (bypassActive(workspace)) {
+      noteBypass();
+      return decision.risk;
     }
     if (decision.match?.effect === "allow") {
       noteMatchedRule(decision.match.rule);
@@ -142,7 +160,7 @@ export class PermissionManager {
   // Resolves a file tool path and applies rules. Deny throws; ask returns the match so a
   // caller that touches several paths can ask once.
   async resolvePath(workspace: Workspace, inputPath: string, access: "read" | "write", options: { mustExist?: boolean } = {}): Promise<{ path: string; match?: RuleMatch }> {
-    if (access === "write" && permissionMode(workspace) === "read-only" && workspace.runtimeProvider === "device") {
+    if (access === "write" && effectiveMode(workspace) === "read-only" && workspace.runtimeProvider === "device") {
       throw new PolicyDeniedError("This workspace is read-only. Switch it to workspace-write to edit files.");
     }
     const roots = access === "write" ? this.writableRoots(workspace) : this.readableRoots(workspace);
@@ -161,7 +179,9 @@ export class PermissionManager {
       path: resolved,
       access,
       folder,
-      dataDir: workspace.folderPath ? this.controller.config.dataDir : undefined
+      dataDir: this.controller.config.dataDir,
+      secretDefaults: Boolean(workspace.folderPath),
+      skipSecretDefaults: await this.skipSecretDefaults(workspace)
     });
   }
 
@@ -169,9 +189,11 @@ export class PermissionManager {
   async readFilter(workspace: Workspace): Promise<(resolved: string) => boolean> {
     const rules = await this.rulesFor(workspace);
     const folder = await fs.realpath(workspace.repoPath).catch(() => workspace.repoPath);
-    const dataDir = workspace.folderPath ? this.controller.config.dataDir : undefined;
+    const dataDir = this.controller.config.dataDir;
+    const secretDefaults = Boolean(workspace.folderPath);
+    const skipSecretDefaults = await this.skipSecretDefaults(workspace);
     return (resolved) => {
-      const match = decidePath(rules, { path: path.join(folder, path.relative(workspace.repoPath, resolved)), access: "read", folder, dataDir });
+      const match = decidePath(rules, { path: path.join(folder, path.relative(workspace.repoPath, resolved)), access: "read", folder, dataDir, secretDefaults, skipSecretDefaults });
       return !match || match.effect === "allow";
     };
   }
@@ -202,7 +224,7 @@ export class PermissionManager {
 
   writableRoots(workspace: Workspace): string[] {
     if (!workspace.folderPath) return [workspace.repoPath];
-    return [workspace.repoPath, ...(workspace.writableDirs ?? []), runtimeDir(workspace, "tool-output")];
+    return [workspace.repoPath, ...(workspace.writableDirs ?? [])];
   }
 
   async sandboxPolicy(workspace: Workspace): Promise<SandboxPolicy> {
@@ -216,7 +238,10 @@ export class PermissionManager {
     const writable = permissionMode(workspace) === "read-only"
       ? sharedTmp
       : await realpaths([workspace.repoPath, ...(workspace.writableDirs ?? []), ...sharedTmp]);
-    const regex = (tool: RuleTool, effects: RuleEffect[]) => rules.filter((rule) => rule.tool === tool && effects.includes(rule.effect)).map((rule) => pathRuleRegex(rule.pattern, folder));
+    // The data folder is already hidden; a regex for it would also cover a managed workspace's own repo.
+    const regex = (tool: RuleTool, effects: RuleEffect[]) => rules
+      .filter((rule) => rule.tool === tool && effects.includes(rule.effect) && !namesDataHome(rule))
+      .map((rule) => pathRuleRegex(rule.pattern, folder));
     return {
       folder,
       readable: await realpaths([workspace.repoPath, ...(workspace.readableDirs ?? []), ...(workspace.writableDirs ?? [])]),
@@ -234,14 +259,20 @@ export class PermissionManager {
   }
 
   async access(workspace: Workspace): Promise<WorkspaceAccess> {
-    const mode = permissionMode(workspace);
+    await this.controller.bypass.sweep(workspace);
+    const mode = effectiveMode(workspace);
     const device = workspace.runtimeProvider === "device";
     const sandbox = device ? await deviceSandboxAvailability() : { available: false, reason: "Commands run in a container." };
-    const enforced = device && mode !== "full-access" && sandbox.available;
+    const enforced = device && !unsandboxed(workspace) && sandbox.available;
+    const runtimeGrant = runtimeBypassGrant();
+    const grant = workspace.bypassGrant ?? runtimeGrant;
     return {
       folder: workspace.repoPath,
       opened: Boolean(workspace.folderPath),
       mode,
+      bypass: mode === "bypass",
+      bypassUntil: mode === "bypass" ? grant?.until : undefined,
+      bypassScope: mode === "bypass" ? (workspace.bypassGrant ? "workspace" : "runtime") : undefined,
       approvals: approvalMode(workspace),
       network: workspace.networkPolicy !== "offline",
       sandbox: {
@@ -249,7 +280,9 @@ export class PermissionManager {
         enforced,
         detail: !device
           ? "Commands run in a container."
-          : mode === "full-access"
+          : mode === "bypass"
+            ? "Bypass: no sandbox, no approvals. Only your deny rules apply."
+            : mode === "full-access"
             ? "No OS sandbox. Rules and approvals still apply."
             : sandbox.available
               ? sandbox.filesystemDetail ?? "OS sandbox active."
@@ -268,7 +301,7 @@ export class PermissionManager {
     if (isInside(dir, dataDir) || isInside(dataDir, dir)) {
       throw new PolicyDeniedError(`Refusing to open ${dir}: it overlaps the Vynodea data folder.`);
     }
-    const secret = decidePath([], { path: dir, access: "read", folder: dir, dataDir });
+    const secret = decidePath([], { path: dir, access: "read", folder: dir, dataDir, secretDefaults: true });
     if (secret) throw new PolicyDeniedError(`Refusing to open ${dir}: it holds secrets (${secret.rule}).`);
   }
 

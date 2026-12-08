@@ -2,16 +2,23 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PolicyDeniedError, type ApprovalMode, type PermissionMode, type PermissionRule, type RiskLevel, type RuleEffect, type RuleTool, type Workspace } from "@vynodea/shared";
+import { PolicyDeniedError, type ApprovalMode, type BypassGrant, type PermissionMode, type PermissionRule, type RiskLevel, type RuleEffect, type RuleTool, type Workspace } from "@vynodea/shared";
 import { classifyCommandRisk } from "./riskClassifier.js";
 
-export const DEFAULT_RULES: Array<Omit<PermissionRule, "id">> = [
+export const DEFAULT_RULES: Array<Omit<PermissionRule, "id" | "builtIn">> = [
   { effect: "deny", tool: "exec", pattern: "sudo *" },
   { effect: "deny", tool: "exec", pattern: "git push --force*" },
   { effect: "deny", tool: "exec", pattern: "git push -f*" },
   { effect: "deny", tool: "exec", pattern: "git push * --force*" },
   { effect: "deny", tool: "exec", pattern: "git push * -f*" },
   { effect: "ask", tool: "exec", pattern: "git push*" },
+  // Agent CLIs started in their own no-approval modes.
+  { effect: "ask", tool: "exec", pattern: "claude *--dangerously-skip-permissions*" },
+  { effect: "ask", tool: "exec", pattern: "claude *--permission-mode*bypassPermissions*" },
+  { effect: "ask", tool: "exec", pattern: "codex *--dangerously-bypass-approvals-and-sandbox*" },
+  { effect: "ask", tool: "exec", pattern: "codex *danger-full-access*" },
+  { effect: "ask", tool: "exec", pattern: "agy *--dangerously-skip-permissions*" },
+  { effect: "deny", tool: "write", pattern: "$VYNODEA_HOME/**" },
   { effect: "ask", tool: "exec", pattern: "rm -rf *" },
   { effect: "ask", tool: "exec", pattern: "rm -fr *" }
 ];
@@ -47,6 +54,42 @@ export interface CommandDecision {
 
 export function permissionMode(workspace: Pick<Workspace, "permissionMode">): PermissionMode {
   return workspace.permissionMode ?? "workspace-write";
+}
+
+// Set by `vynodea start --bypass`; lives only as long as that process.
+let runtimeBypass: BypassGrant | undefined;
+
+export function setRuntimeBypass(grant: BypassGrant | undefined): void {
+  runtimeBypass = grant;
+}
+
+export function runtimeBypassGrant(): BypassGrant | undefined {
+  return grantActive(runtimeBypass) ? runtimeBypass : undefined;
+}
+
+export function grantActive(grant: BypassGrant | undefined, now = Date.now()): boolean {
+  return Boolean(grant && (!grant.until || Date.parse(grant.until) > now));
+}
+
+export function bypassActive(workspace: Pick<Workspace, "bypassGrant">): boolean {
+  return grantActive(workspace.bypassGrant) || runtimeBypassGrant() !== undefined;
+}
+
+export function effectiveMode(workspace: Pick<Workspace, "permissionMode" | "bypassGrant">): PermissionMode | "bypass" {
+  return bypassActive(workspace) ? "bypass" : permissionMode(workspace);
+}
+
+// No OS sandbox: full-access and bypass both run commands as the user.
+export function unsandboxed(workspace: Pick<Workspace, "permissionMode" | "bypassGrant">): boolean {
+  const mode = effectiveMode(workspace);
+  return mode === "full-access" || mode === "bypass";
+}
+
+export function parseDuration(input: string): number {
+  const match = /^(\d+)\s*(m|min|h|d)$/u.exec(input.trim());
+  if (!match?.[1] || !match[2]) throw new PolicyDeniedError("Use a duration like 30m, 2h or 1d.");
+  const unit = match[2] === "d" ? 86_400_000 : match[2] === "h" ? 3_600_000 : 60_000;
+  return Number(match[1]) * unit;
 }
 
 export function approvalMode(workspace: Pick<Workspace, "approvalMode">): ApprovalMode {
@@ -95,17 +138,45 @@ export function decideCommand(rules: PermissionRule[], command: string): Command
 
 export function decidePath(
   rules: PermissionRule[],
-  // dataDir is only set for opened folders; it turns on the secret-path defaults.
-  input: { path: string; access: "read" | "write"; folder: string; dataDir?: string }
+  // secretDefaults is on for opened folders: managed workspaces already live inside the data folder.
+  input: { path: string; access: "read" | "write"; folder: string; dataDir: string; secretDefaults: boolean; skipSecretDefaults?: boolean }
 ): RuleMatch | undefined {
+  // Always on, bypass included: settings in the data folder must not be editable through file tools.
+  if (input.access === "write" && isInside(input.path, input.dataDir) && !isInside(input.path, input.folder)) {
+    return { effect: "deny", rule: "always: write($VYNODEA_HOME/**)" };
+  }
+  // A managed workspace lives inside the data folder; rules about the data folder aren't about it.
+  const ownFolder = isInside(input.path, input.folder);
   const match = strongestMatch(
-    rules.filter((rule) => rule.tool === input.access && pathPattern(rule.pattern, input.folder).test(input.path))
+    rules.filter((rule) => rule.tool === input.access && !(ownFolder && namesDataHome(rule)) && pathPattern(rule.pattern, input.folder).test(input.path))
   );
   if (match) return match;
-  if (input.access !== "read" || input.dataDir === undefined) return undefined;
+  if (input.access !== "read" || !input.secretDefaults) return undefined;
   if (isInside(input.path, input.dataDir)) return { effect: "deny", rule: "default: Vynodea data folder" };
+  if (input.skipSecretDefaults) return undefined;
   const secret = SECRET_PATHS.find((pattern) => pathPattern(pattern, input.folder).test(input.path));
   if (secret && !ENV_TEMPLATE.test(input.path)) return { effect: "deny", rule: `default: read(${secret})` };
+  return undefined;
+}
+
+export function namesDataHome(rule: Pick<PermissionRule, "pattern">): boolean {
+  return rule.pattern.startsWith("$VYNODEA_HOME");
+}
+
+// Without an OS sandbox, write deny rules can only be checked against the command text.
+// This catches plain references like `rm -rf ~/.vynodea`, not a determined workaround.
+export function commandNamesDeniedPath(rules: PermissionRule[], command: string): RuleMatch | undefined {
+  for (const rule of rules) {
+    if (rule.tool !== "write" || rule.effect !== "deny") continue;
+    const literal = rule.pattern.split("*")[0]?.replace(/\/+$/, "") ?? "";
+    const absolute = expandHome(literal);
+    if (!path.isAbsolute(absolute) || absolute === path.parse(absolute).root) continue;
+    const home = os.homedir();
+    const spellings = [literal, absolute, isInside(absolute, home) ? `~/${path.relative(home, absolute)}` : undefined];
+    if (spellings.some((spelling) => spelling && spelling.length > 1 && command.includes(spelling))) {
+      return { effect: "deny", rule: formatRule(rule) };
+    }
+  }
   return undefined;
 }
 
@@ -114,7 +185,26 @@ export function pathRuleRegex(pattern: string, folder: string): string {
   return pathPattern(pattern, folder).source;
 }
 
+// Like Claude Code, no unsandboxed runs as root, unless the root is a container's.
+export function assertNotRoot(what: string): void {
+  const root = process.getuid?.() === 0 || Boolean(process.env.SUDO_USER || process.env.SUDO_UID);
+  if (!root || insideContainer()) return;
+  throw new PolicyDeniedError(`${what} is off while Vynodea runs as root or under sudo. Run Vynodea as your normal user.`);
+}
+
+function insideContainer(): boolean {
+  return fs.existsSync("/.dockerenv") || fs.existsSync("/run/.containerenv") || process.env.container !== undefined;
+}
+
+let dataHome = process.env.VYNODEA_HOME ?? path.join(os.homedir(), ".vynodea");
+
+// Rules may name $VYNODEA_HOME; the controller sets it to its data folder.
+export function setDataHome(dir: string): void {
+  dataHome = dir;
+}
+
 export function expandHome(input: string): string {
+  if (input === "$VYNODEA_HOME" || input.startsWith("$VYNODEA_HOME/")) return dataHome + input.slice("$VYNODEA_HOME".length);
   if (input === "~") return os.homedir();
   if (input.startsWith("~/")) return path.join(os.homedir(), input.slice(2));
   return input;

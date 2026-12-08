@@ -2,6 +2,7 @@
 import {
   type Approval,
   type ApprovalMode,
+  type BypassGrant,
   type PermissionMode,
   type PermissionRule,
   type RuleEffect,
@@ -48,6 +49,8 @@ import { BrowserManager } from "./managers/browserManager.js";
 import { TaskManager } from "./managers/taskManager.js";
 import { PermissionManager } from "./managers/permissionManager.js";
 import { CheckpointManager } from "./managers/checkpointManager.js";
+import { BypassManager, type BypassLock } from "./managers/bypassManager.js";
+import { setDataHome } from "../policy/permissions.js";
 import type { AccessUpdate, OpenFolderInput } from "./managers/workspace/folder.js";
 import type { TemplateMetadata } from "./templateMetadata.js";
 import type { WorkspaceLog, WorkspaceLogInput } from "./managers/workspace/profile.js";
@@ -73,12 +76,14 @@ export class RuntimeController {
   public readonly taskManager: TaskManager;
   public readonly permissions: PermissionManager;
   public readonly checkpoints: CheckpointManager;
+  public readonly bypass: BypassManager;
 
   constructor(
     public readonly config: RuntimeConfig,
     public readonly provider: RuntimeProvider,
     public readonly logger: Logger = createNoopLogger()
   ) {
+    setDataHome(config.dataDir);
     this.store = new StateStore(config.dbPath);
     this.secrets = new SecretsStore(config.secretsPath);
 
@@ -94,6 +99,7 @@ export class RuntimeController {
     this.taskManager = new TaskManager(this);
     this.permissions = new PermissionManager(this);
     this.checkpoints = new CheckpointManager(this);
+    this.bypass = new BypassManager(this);
   }
 
   async openFolder(input: OpenFolderInput): Promise<Workspace & { reused?: boolean }> {
@@ -118,6 +124,46 @@ export class RuntimeController {
 
   async restoreCheckpoint(input: { workspaceId?: string; checkpointId: string; approvalId?: string }): Promise<{ checkpoint: WorkspaceCheckpoint; restoredFiles: string[]; removedFiles: string[]; before?: string; note?: string }> {
     return this.workspace.folder.restoreCheckpoint(input);
+  }
+
+  async enableBypass(input: { workspaceId?: string; forMs?: number; password: string }): Promise<Workspace> {
+    return this.bypass.enable(input);
+  }
+
+  async disableBypass(input: { workspaceId?: string }): Promise<Workspace> {
+    return this.bypass.disable(input);
+  }
+
+  async enableRuntimeBypass(input: { forMs?: number; password: string }): Promise<BypassGrant> {
+    return this.bypass.enableRuntime(input);
+  }
+
+  async policyIntegrity(): Promise<{ ok: boolean; problems: string[] }> {
+    return this.bypass.integrity();
+  }
+
+  async resealPolicy(password: string): Promise<void> {
+    return this.bypass.reseal(password);
+  }
+
+  async bypassLock(): Promise<BypassLock | undefined> {
+    return this.bypass.lockState();
+  }
+
+  async lockBypass(input: { password: string; source: string }): Promise<BypassLock> {
+    return this.bypass.lock(input);
+  }
+
+  async unlockBypass(input: { password: string }): Promise<void> {
+    return this.bypass.unlock(input);
+  }
+
+  async keepDefaultDenies(): Promise<boolean> {
+    return this.bypass.keepDefaultDenies();
+  }
+
+  async setKeepDefaultDenies(keep: boolean): Promise<boolean> {
+    return this.bypass.setKeepDefaultDenies(keep);
   }
 
   async allowedRoots(): Promise<string[]> {
@@ -315,7 +361,7 @@ export class RuntimeController {
     return this.workspace.runPackageScript(input);
   }
 
-  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number; workspaceId?: string }): Promise<ClippedText> {
+  async readFile(input: { path: string; maxBytes?: number; startLine?: number; endLine?: number; workspaceId?: string; approvalId?: string }): Promise<ClippedText> {
     return this.fs.readFile(input);
   }
 
@@ -331,35 +377,35 @@ export class RuntimeController {
     return this.fs.listDirectory(workspaceId, dirPath);
   }
 
-  async attachFile(input: { path: string; maxBytes?: number; workspaceId?: string }): Promise<JsonObject> {
+  async attachFile(input: { path: string; maxBytes?: number; workspaceId?: string; approvalId?: string }): Promise<JsonObject> {
     return this.fs.attachFile(input);
   }
 
-  async writeFile(input: { path: string; content: string; workspaceId?: string }): Promise<string> {
+  async writeFile(input: { path: string; content: string; workspaceId?: string; approvalId?: string }): Promise<string> {
     return this.fs.writeFile(input);
   }
 
-  async patchFile(input: { path: string; oldText: string; newText: string; workspaceId?: string }): Promise<string> {
+  async patchFile(input: { path: string; oldText: string; newText: string; workspaceId?: string; approvalId?: string }): Promise<string> {
     return this.fs.patchFile(input);
   }
 
-  async replaceLines(input: { path: string; startLine: number; endLine: number; content: string; workspaceId?: string }): Promise<string> {
+  async replaceLines(input: { path: string; startLine: number; endLine: number; content: string; workspaceId?: string; approvalId?: string }): Promise<string> {
     return this.fs.replaceLines(input);
   }
 
-  async patchRegex(input: { path: string; pattern: string; replacement: string; flags?: string; workspaceId?: string }): Promise<string> {
+  async patchRegex(input: { path: string; pattern: string; replacement: string; flags?: string; workspaceId?: string; approvalId?: string }): Promise<string> {
     return this.fs.patchRegex(input);
   }
 
-  async insertAround(input: { path: string; pattern: string; content: string; position: "before" | "after"; literal?: boolean; workspaceId?: string }): Promise<string> {
+  async insertAround(input: { path: string; pattern: string; content: string; position: "before" | "after"; literal?: boolean; workspaceId?: string; approvalId?: string }): Promise<string> {
     return this.fs.insertAround(input);
   }
 
-  async applyPatch(input: { patch: string; workspaceId?: string }): Promise<string> {
+  async applyPatch(input: { patch: string; workspaceId?: string; approvalId?: string }): Promise<string> {
     return this.fs.applyPatch(input);
   }
 
-  async moveFile(input: { from: string; to: string; workspaceId?: string }): Promise<string> {
+  async moveFile(input: { from: string; to: string; workspaceId?: string; approvalId?: string }): Promise<string> {
     return this.fs.moveFile(input);
   }
 

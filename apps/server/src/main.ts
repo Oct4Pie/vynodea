@@ -14,6 +14,7 @@ export { loadConfig } from "./config.js";
 export { startDashboardServer };
 export { dashboardLoginUrl } from "./admin/dashboardAuth.js";
 export { runAsOperator } from "./runtime/actorContext.js";
+export { formatRule, parseDuration, parseRule } from "./policy/permissions.js";
 export { AuditLogger } from "./audit/auditLogger.js";
 export { completeOnboarding, loadApprovalSettings, onboardingState, updateApprovalPolicy } from "./policy/approvalSettings.js";
 

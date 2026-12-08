@@ -8,8 +8,9 @@ import type { RuntimeConfig } from "../config.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { RuntimeError, approvalResponseSchema, auditResultSchema, completeOnboardingSchema, updateApprovalPolicySchema } from "@vynodea/shared";
+import { RuntimeError, approvalModeSchema, approvalResponseSchema, auditResultSchema, completeOnboardingSchema, permissionModeSchema, updateApprovalPolicySchema } from "@vynodea/shared";
 import { runAsOperator } from "../runtime/actorContext.js";
+import { grantActive, parseDuration, runtimeBypassGrant } from "../policy/permissions.js";
 import { completeOnboarding, onboardingState, updateApprovalPolicy } from "../policy/approvalSettings.js";
 import {
   cloudGithubConfig,
@@ -45,6 +46,11 @@ const runtimeSummarySchema = z.object({
   setupCacheCount: z.number(),
   clientUrls: clientUrlsSchema,
   clientSetup: clientSetupSchema,
+  integrity: z.object({ ok: z.boolean(), problems: z.array(z.string()) }),
+  bypass: z.object({
+    runtime: z.object({ since: z.string(), until: z.string().optional() }).nullable(),
+    workspaces: z.array(z.object({ id: z.string(), name: z.string(), until: z.string().optional() }))
+  }),
   cloud: z.object({
     configured: z.boolean(),
     profileName: z.string().optional(),
@@ -64,17 +70,51 @@ const execResultSchema = z.object({
   stderr: z.string()
 });
 
+const openFolderSchema = z.object({
+  path: z.string().min(1),
+  name: z.string().optional(),
+  permissionMode: permissionModeSchema.optional(),
+  approvalMode: approvalModeSchema.optional(),
+  network: z.boolean().optional(),
+  docker: z.boolean().optional()
+});
+
+const accessUpdateSchema = z.object({
+  permissionMode: permissionModeSchema.optional(),
+  approvalMode: approvalModeSchema.optional(),
+  network: z.boolean().optional(),
+  readableDirs: z.array(z.string()).optional(),
+  writableDirs: z.array(z.string()).optional()
+});
+
+const allowedRootSchema = z.object({ path: z.string().min(1) });
+
+const passwordSchema = z.object({ password: z.string().min(1) });
+
+const bypassSchema = z.object({
+  password: z.string().min(1),
+  for: z.string().optional(),
+  acknowledgeRemote: z.boolean().optional()
+});
+
+const ruleSchema = z.object({
+  effect: z.enum(["allow", "ask", "deny"]),
+  tool: z.enum(["exec", "read", "write"]),
+  pattern: z.string().min(1),
+  workspaceId: z.string().optional()
+});
+
 const createWorkspaceSchema = z.object({
   name: z.string().min(1).max(63).regex(/^[a-z0-9][a-z0-9-]*[a-z0-9]$/),
   projectName: z.string().optional(),
   template: z.string().optional(),
   runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-  permissionMode: z.enum(["read-only", "workspace-write", "full-access"]).optional()
+  permissionMode: permissionModeSchema.optional()
 });
 
 const updateProfileSchema = z.object({
   runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-  permissionMode: z.enum(["read-only", "workspace-write", "full-access"]).optional(),
+  permissionMode: permissionModeSchema.optional(),
   runtimeImage: z.string().optional(),
   networkPolicy: z.enum(["dev", "open", "deps", "offline"]).optional(),
   runtimeEnv: z.record(z.string(), z.string()).optional(),
@@ -146,7 +186,7 @@ const githubWorkspaceSchema = z.object({
   workspaceName: z.string().optional(),
   branch: z.string().optional(),
   runtimeProvider: z.enum(["docker", "podman", "containerd", "device"]).optional(),
-  permissionMode: z.enum(["read-only", "workspace-write", "full-access"]).optional()
+  permissionMode: permissionModeSchema.optional()
 });
 const workspaceSetupSchema = z.object({ script: z.string().optional(), enabled: z.boolean().optional(), cacheEnabled: z.boolean().optional() });
 const workspaceMaintenanceSchema = z.object({ script: z.string().optional(), enabled: z.boolean().optional(), failurePolicy: z.enum(["continue", "fail"]).optional() });
@@ -459,6 +499,13 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
       setupCacheCount: 0,
       clientUrls,
       clientSetup: buildClientSetup(clientUrls),
+      integrity: await controller.policyIntegrity(),
+      bypass: {
+        runtime: runtimeBypassGrant() ?? null,
+        workspaces: workspaces
+          .filter((workspace) => grantActive(workspace.bypassGrant))
+          .map((workspace) => ({ id: workspace.id, name: workspace.name, until: workspace.bypassGrant?.until }))
+      },
       cloud: cloud ?? undefined
     }));
   })
@@ -487,6 +534,50 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     const body = c.req.valid("json");
     return c.json(await controller.createWorkspace(body), 201);
   })
+    .post("/folders/open", zValidator("json", openFolderSchema), async (c) => {
+    return c.json(await controller.openFolder(c.req.valid("json")), 201);
+  })
+    .get("/workspaces/:id/access", async (c) => c.json(await controller.workspaceAccess(c.req.param("id"))))
+    .post("/workspaces/:id/access", zValidator("json", accessUpdateSchema), async (c) => {
+    return c.json(await controller.updateWorkspaceAccess({ workspaceId: c.req.param("id"), ...c.req.valid("json") }));
+  })
+    .get("/workspaces/:id/checkpoints", async (c) => c.json(await controller.listCheckpoints({ workspaceId: c.req.param("id") })))
+    .post("/workspaces/:id/checkpoints", async (c) => c.json(await controller.createCheckpoint({ workspaceId: c.req.param("id") })))
+    .post("/workspaces/:id/checkpoints/:checkpointId/restore", async (c) => {
+    return c.json(await controller.restoreCheckpoint({ workspaceId: c.req.param("id"), checkpointId: c.req.param("checkpointId") }));
+  })
+    .post("/workspaces/:id/bypass", zValidator("json", bypassSchema), async (c) => {
+    const body = c.req.valid("json");
+    const remote = buildClientUrls(config, await loadCloudProfile(config)).remote;
+    if (remote && !body.acknowledgeRemote) {
+      return c.json({ error: `This runtime is reachable through Vynodea Remote (${remote}). In bypass, anyone holding a connected client's token can run any command on this machine.`, remote }, 409);
+    }
+    const forMs = body.for ? parseDuration(body.for) : undefined;
+    return c.json(await controller.enableBypass({ workspaceId: c.req.param("id"), forMs, password: body.password }));
+  })
+    .delete("/workspaces/:id/bypass", async (c) => c.json(await controller.disableBypass({ workspaceId: c.req.param("id") })))
+    .get("/permissions/bypass-lock", async (c) => c.json({ lock: (await controller.bypassLock()) ?? null }))
+    .post("/permissions/bypass-lock", zValidator("json", passwordSchema), async (c) => {
+    return c.json({ lock: await controller.lockBypass({ password: c.req.valid("json").password, source: "dashboard" }) });
+  })
+    .post("/permissions/bypass-lock/remove", zValidator("json", passwordSchema), async (c) => {
+    await controller.unlockBypass({ password: c.req.valid("json").password });
+    return c.json({ lock: null });
+  })
+    .post("/permissions/reseal", zValidator("json", passwordSchema), async (c) => {
+    await controller.resealPolicy(c.req.valid("json").password);
+    return c.json(await controller.policyIntegrity());
+  })
+    .get("/permissions/keep-default-denies", async (c) => c.json({ keep: await controller.keepDefaultDenies() }))
+    .put("/permissions/keep-default-denies", zValidator("json", z.object({ keep: z.boolean() })), async (c) => {
+    return c.json({ keep: await controller.setKeepDefaultDenies(c.req.valid("json").keep) });
+  })
+    .get("/permissions/roots", async (c) => c.json(await controller.allowedRoots()))
+    .post("/permissions/roots", zValidator("json", allowedRootSchema), async (c) => c.json(await controller.addAllowedRoot(c.req.valid("json").path)))
+    .post("/permissions/roots/remove", zValidator("json", allowedRootSchema), async (c) => c.json(await controller.removeAllowedRoot(c.req.valid("json").path)))
+    .get("/permissions/rules", async (c) => c.json(await controller.listRules()))
+    .post("/permissions/rules", zValidator("json", ruleSchema), async (c) => c.json(await controller.addRule(c.req.valid("json")), 201))
+    .delete("/permissions/rules/:id", async (c) => c.json(await controller.removeRule(c.req.param("id"))))
     .delete("/workspaces/:id", async (c) => {
     return c.json(await controller.deleteWorkspace({ workspaceId: c.req.param("id") }));
   })
@@ -737,7 +828,7 @@ export function createDashboardApi({ controller, audit, config }: DashboardApiDe
     .get("/approvals", async (c) => c.json(await controller.listApprovals()))
     .post("/approvals/:id/approve", zValidator("json", approvalResponseSchema), async (c) => {
     const body = c.req.valid("json");
-    return c.json(await controller.respondApproval({ approvalId: c.req.param("id"), decision: "approved", password: body.password }));
+    return c.json(await controller.respondApproval({ approvalId: c.req.param("id"), decision: "approved", password: body.password, allowRoot: body.allowRoot }));
   })
     .post("/approvals/:id/deny", zValidator("json", approvalResponseSchema), async (c) => {
     const body = c.req.valid("json");

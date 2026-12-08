@@ -171,7 +171,8 @@ export const updateApprovalPolicySchema = z.object({
 });
 
 export const approvalResponseSchema = z.object({
-  password: z.string().min(1)
+  password: z.string().min(1),
+  allowRoot: z.boolean().optional()
 });
 
 // One plain line for what an approval would allow, shared by the CLI and the dashboard.

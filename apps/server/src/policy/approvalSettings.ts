@@ -3,9 +3,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { policyKey, sealMatches, sealOf } from "./policySeal.js";
 import {
   DEFAULT_APPROVAL_POLICY,
   PolicyDeniedError,
+  approvalPolicyPresets,
   approvalPolicySchema,
   commandThresholdSchema,
   type ApprovalPolicy,
@@ -22,16 +24,19 @@ const storedSettingsSchema = z.object({
   passwordHash: z.string().optional(),
   policy: approvalPolicySchema,
   onboardedAt: z.string().optional(),
-  updatedAt: z.string()
+  updatedAt: z.string(),
+  seal: z.string().optional()
 });
 
-type StoredSettings = z.infer<typeof storedSettingsSchema>;
+type StoredSettings = z.infer<typeof storedSettingsSchema> & { tampered?: boolean };
 
 export interface ApprovalSettings {
   policy: ApprovalPolicy;
   passwordSet: boolean;
   onboardedAt?: string;
   envManaged: { password: boolean; threshold: boolean };
+  // The file didn't match its signature, so the strict preset applies and nobody can answer approvals until `vynodea onboard`.
+  tampered: boolean;
 }
 
 const cache = new Map<string, { mtimeMs: number; settings: StoredSettings }>();
@@ -53,7 +58,8 @@ export function loadApprovalSettings(config: ApprovalSettingsConfig): ApprovalSe
     policy,
     passwordSet: Boolean(process.env.VYNODEA_APPROVAL_SECRET || stored.passwordHash),
     onboardedAt: stored.onboardedAt,
-    envManaged: { password: Boolean(process.env.VYNODEA_APPROVAL_SECRET), threshold: Boolean(envThreshold) }
+    envManaged: { password: Boolean(process.env.VYNODEA_APPROVAL_SECRET), threshold: Boolean(envThreshold) },
+    tampered: Boolean(stored.tampered)
   };
 }
 
@@ -109,6 +115,8 @@ export function updateApprovalPolicy(config: ApprovalSettingsConfig, input: { cu
 }
 
 function readStored(config: ApprovalSettingsConfig): StoredSettings {
+  // Load the key first: making it signs a settings file from before signing existed.
+  const { key } = policyKey(config.dataDir);
   const file = approvalSettingsPath(config);
   let stat: fs.Stats;
   try {
@@ -120,7 +128,10 @@ function readStored(config: ApprovalSettingsConfig): StoredSettings {
   if (cached && cached.mtimeMs === stat.mtimeMs) return cached.settings;
   const parsed = storedSettingsSchema.safeParse(JSON.parse(fs.readFileSync(file, "utf8")));
   if (!parsed.success) throw new Error(`Unreadable approval settings at ${file}.`);
-  const settings = parsed.data;
+  const { seal, ...body } = parsed.data;
+  const settings: StoredSettings = sealMatches(key, body, seal)
+    ? parsed.data
+    : { version: 2, policy: approvalPolicyPresets.strict, updatedAt: parsed.data.updatedAt, tampered: true };
   cache.set(file, { mtimeMs: fs.statSync(file).mtimeMs, settings });
   return settings;
 }
@@ -133,7 +144,9 @@ function writeStored(config: ApprovalSettingsConfig, settings: StoredSettings): 
   const file = approvalSettingsPath(config);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(storedSettingsSchema.parse(settings), null, 2)}\n`, { mode: 0o600 });
+  const { seal: _seal, tampered: _tampered, ...body } = settings;
+  const sealed = { ...storedSettingsSchema.parse(body), seal: sealOf(policyKey(config.dataDir).key, storedSettingsSchema.parse(body)) };
+  fs.writeFileSync(tmp, `${JSON.stringify(sealed, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(tmp, file);
   cache.delete(file);
 }

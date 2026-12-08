@@ -6,6 +6,7 @@ import type {
   Approval,
   ApprovalMode,
   ApprovalStatus,
+  BypassGrant,
   GitHubRepoSource,
   GitWorkspaceSource,
   JsonObject,
@@ -25,6 +26,8 @@ import type {
 } from "@vynodea/shared";
 import { z } from "zod";
 import { addedColumns, sqliteSchema } from "../db/schema.js";
+import { policyKey, sealMatches, sealOf } from "../policy/policySeal.js";
+import { DEFAULT_RULES } from "../policy/permissions.js";
 
 type Database = import("node:sqlite").DatabaseSync;
 
@@ -44,13 +47,38 @@ const dbScalarSchema = z.union([z.string(), z.number(), z.null(), z.undefined()]
 const dbRowSchema = z.object({}).catchall(dbScalarSchema);
 const settingRowSchema = z.object({ value: z.string().optional() });
 
+// Settings that decide what agents may do. They are signed, so an edit made outside Vynodea is noticed.
+export const POLICY_SETTING_KEYS = ["allowed_roots", "permission_rules", "keep_default_denies", "bypass_lock"] as const;
+const SEAL_KEY = "policy_seal";
+
 export class StateStore {
   private db?: Database;
+  private key?: Buffer;
+  private tampered = false;
 
   constructor(private readonly dbPath: string) {}
 
+  // Set when the stored policy doesn't match its signature. Reads then return the strictest settings.
+  policyTampered(): boolean {
+    return this.tampered;
+  }
+
+  async reseal(): Promise<void> {
+    const db = await this.open();
+    db.exec("begin immediate");
+    try {
+      this.writeSeal(db);
+      db.exec("commit");
+    } catch (error) {
+      db.exec("rollback");
+      throw error;
+    }
+    this.tampered = false;
+  }
+
   async read(): Promise<RuntimeState> {
     const db = await this.open();
+    this.tampered = !this.sealValid(db);
     const state: RuntimeState = {
       projects: db.prepare("select * from projects order by created_at").all().map(projectFromRow),
       workspaces: db.prepare("select * from workspaces order by created_at").all().map(workspaceFromRow),
@@ -61,11 +89,16 @@ export class StateStore {
       gitWorkspaceSources: db.prepare("select * from git_workspace_sources order by prepared_at").all().map(gitWorkspaceSourceFromRow),
       pullRequestDrafts: db.prepare("select * from pull_request_drafts order by created_at").all().map(pullRequestDraftFromRow)
     };
+    if (this.tampered) state.workspaces = state.workspaces.map(strictest);
     return state;
   }
 
   async getSetting(key: string): Promise<string | undefined> {
     const db = await this.open();
+    if (isPolicyKey(key)) {
+      this.tampered = !this.sealValid(db);
+      if (this.tampered) return STRICT_SETTINGS[key];
+    }
     return getSetting(db, key);
   }
 
@@ -73,10 +106,12 @@ export class StateStore {
     const db = await this.open();
     db.exec("begin immediate");
     try {
+      const sealed = this.sealValid(db);
       db.prepare("delete from runtime_settings where key = ?").run(key);
       if (value !== undefined) {
         db.prepare("insert into runtime_settings (key, value) values (?, ?)").run(key, value);
       }
+      if (sealed) this.writeSeal(db);
       db.exec("commit");
     } catch (error) {
       db.exec("rollback");
@@ -88,6 +123,7 @@ export class StateStore {
     const db = await this.open();
     db.exec("begin immediate");
     try {
+      const sealed = this.sealValid(db);
       db.exec("delete from projects");
       db.exec("delete from workspaces");
       db.exec("delete from approvals");
@@ -108,7 +144,7 @@ export class StateStore {
       const insertWorkspace = db.prepare(
         `insert into workspaces (
           id, project_id, name, slug, runtime_provider, root_path, repo_path, status,
-          network_policy, device_access_mode, approval_mode, folder_path, readable_dirs_json, writable_dirs_json, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
+          network_policy, device_access_mode, approval_mode, folder_path, readable_dirs_json, writable_dirs_json, bypass_json, runtime_image, runtime_env_json, container_name, network_name, setup_script, setup_script_enabled,
           maintenance_script, maintenance_script_enabled, maintenance_failure_policy,
           setup_package_presets_json, setup_packages_json, setup_secret_names_json,
           setup_cache_enabled, setup_cache_image, setup_cache_created_at, setup_cache_status, setup_cache_stale_reason, setup_cache_fingerprint,
@@ -116,7 +152,7 @@ export class StateStore {
           setup_last_status, setup_last_run_at, setup_last_exit_code, setup_last_log_path,
           maintenance_last_status, maintenance_last_run_at, maintenance_last_exit_code, maintenance_last_log_path,
           created_at, last_used_at
-        ) values (${Array(43).fill("?").join(", ")})`
+        ) values (${Array(44).fill("?").join(", ")})`
       );
       for (const workspace of state.workspaces) {
         insertWorkspace.run(
@@ -134,6 +170,7 @@ export class StateStore {
           workspace.folderPath ?? null,
           workspace.readableDirs?.length ? JSON.stringify(workspace.readableDirs) : null,
           workspace.writableDirs?.length ? JSON.stringify(workspace.writableDirs) : null,
+          workspace.bypassGrant ? JSON.stringify(workspace.bypassGrant) : null,
           workspace.runtimeImage ?? null,
           JSON.stringify(workspace.runtimeEnv ?? {}),
           workspace.containerName ?? null,
@@ -313,6 +350,7 @@ export class StateStore {
         );
       }
 
+      if (sealed) this.writeSeal(db);
       db.exec("commit");
     } catch (error) {
       db.exec("rollback");
@@ -332,13 +370,63 @@ export class StateStore {
       const columns = this.db.prepare(`pragma table_info(${table})`).all().map((row) => String(Reflect.get(Object(row), "name")));
       if (!columns.includes(column)) this.db.exec(`alter table ${table} add column ${column} ${type}`);
     }
+    const { key, created } = policyKey(path.dirname(this.dbPath));
+    this.key = key;
+    // First run with signing (or a fresh install): trust what is there and sign it.
+    if (!getSetting(this.db, SEAL_KEY) && (created || !hasPolicy(this.db))) this.writeSeal(this.db);
     return this.db;
+  }
+
+  private sealValid(db: Database): boolean {
+    return Boolean(this.key && sealMatches(this.key, policyDigest(db), getSetting(db, SEAL_KEY)));
+  }
+
+  private writeSeal(db: Database): void {
+    if (!this.key) return;
+    db.prepare("delete from runtime_settings where key = ?").run(SEAL_KEY);
+    db.prepare("insert into runtime_settings (key, value) values (?, ?)").run(SEAL_KEY, sealOf(this.key, policyDigest(db)));
   }
 
 }
 
 async function importSqlite(): Promise<typeof import("node:sqlite")> {
   return await import("node:sqlite");
+}
+
+function policyDigest(db: Database): unknown {
+  const workspaces = db.prepare(
+    `select id, runtime_provider, device_access_mode, approval_mode, folder_path, repo_path, root_path,
+      readable_dirs_json, writable_dirs_json, bypass_json, network_policy from workspaces order by id`
+  ).all().map((row) => ({ ...row }));
+  return { workspaces, settings: Object.fromEntries(POLICY_SETTING_KEYS.map((key) => [key, getSetting(db, key)])) };
+}
+
+function hasPolicy(db: Database): boolean {
+  const digest = policyDigest(db) as { workspaces: unknown[]; settings: Record<string, string | undefined> };
+  return digest.workspaces.length > 0 || Object.values(digest.settings).some((value) => value !== undefined);
+}
+
+function isPolicyKey(key: string): key is (typeof POLICY_SETTING_KEYS)[number] {
+  return (POLICY_SETTING_KEYS as readonly string[]).includes(key);
+}
+
+const STRICT_SETTINGS: Record<(typeof POLICY_SETTING_KEYS)[number], string> = {
+  allowed_roots: "[]",
+  permission_rules: JSON.stringify(DEFAULT_RULES.map((rule, index) => ({ ...rule, id: `rule_default_${index}`, builtIn: true }))),
+  keep_default_denies: "true",
+  bypass_lock: JSON.stringify({ by: "Vynodea", at: new Date(0).toISOString(), reason: "Policy settings were changed outside Vynodea." })
+};
+
+function strictest(workspace: Workspace): Workspace {
+  return {
+    ...workspace,
+    permissionMode: "read-only",
+    approvalMode: "ask-writes",
+    bypassGrant: undefined,
+    readableDirs: undefined,
+    writableDirs: undefined,
+    networkPolicy: workspace.runtimeProvider === "device" ? "offline" : workspace.networkPolicy
+  };
 }
 
 function getSetting(db: Database, key: string): string | undefined {
@@ -375,6 +463,7 @@ function workspaceFromRow(row: unknown): Workspace {
     folderPath: nullableString(record.folder_path),
     readableDirs: optionalStringArray(nullableString(record.readable_dirs_json)),
     writableDirs: optionalStringArray(nullableString(record.writable_dirs_json)),
+    bypassGrant: bypassGrantValue(nullableString(record.bypass_json)),
     runtimeImage: nullableString(record.runtime_image),
     runtimeEnv: parseStringRecord(nullableString(record.runtime_env_json)),
     containerName: nullableString(record.container_name),
@@ -627,6 +716,14 @@ function parseJsonObject(raw: string): JsonObject {
     return {};
   }
 }
+
+function bypassGrantValue(raw: string | undefined): BypassGrant | undefined {
+  if (!raw) return undefined;
+  const parsed = bypassGrantSchema.safeParse(JSON.parse(raw));
+  return parsed.success ? parsed.data : undefined;
+}
+
+const bypassGrantSchema = z.object({ since: z.string(), until: z.string().optional() });
 
 function optionalStringArray(raw: string | undefined): string[] | undefined {
   const values = parseStringArray(raw);

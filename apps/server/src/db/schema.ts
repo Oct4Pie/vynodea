@@ -42,6 +42,7 @@ create table if not exists workspaces (
   folder_path text,
   readable_dirs_json text,
   writable_dirs_json text,
+  bypass_json text,
   runtime_image text,
   runtime_env_json text,
   container_name text,
@@ -215,5 +216,6 @@ export const addedColumns: Array<[table: string, column: string, type: string]> 
   ["workspaces", "folder_path", "text"],
   ["workspaces", "readable_dirs_json", "text"],
   ["workspaces", "writable_dirs_json", "text"],
+  ["workspaces", "bypass_json", "text"],
   ["approvals", "rule", "text"]
 ];

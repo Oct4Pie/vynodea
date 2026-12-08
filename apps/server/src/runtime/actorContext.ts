@@ -2,8 +2,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export type Actor =
-  | { kind: "agent"; clientId?: string; sessionId?: string; matchedRule?: string }
-  | { kind: "operator"; matchedRule?: string };
+  | { kind: "agent"; clientId?: string; sessionId?: string; matchedRule?: string; bypass?: boolean }
+  | { kind: "operator"; matchedRule?: string; bypass?: boolean };
 
 const storage = new AsyncLocalStorage<Actor>();
 
@@ -24,4 +24,10 @@ export function runAsAgent<T>(actor: { clientId?: string; sessionId?: string }, 
 export function noteMatchedRule(rule: string): void {
   const actor = storage.getStore();
   if (actor) actor.matchedRule = rule;
+}
+
+// Marks the call as one that skipped approvals because bypass is on.
+export function noteBypass(): void {
+  const actor = storage.getStore();
+  if (actor) actor.bypass = true;
 }

@@ -8,6 +8,12 @@ export type PermissionMode = "read-only" | "workspace-write" | "full-access";
 
 export type ApprovalMode = "ask-risky" | "ask-writes" | "rules-only";
 
+// Bypass is not a stored mode: it sits on top of the stored one, so turning it off or letting it expire restores that mode.
+export interface BypassGrant {
+  since: string;
+  until?: string;
+}
+
 export type RuleEffect = "allow" | "ask" | "deny";
 
 export type RuleTool = "exec" | "read" | "write";
@@ -18,6 +24,7 @@ export interface PermissionRule {
   tool: RuleTool;
   pattern: string;
   workspaceId?: string;
+  builtIn?: boolean;
 }
 
 export interface WorkspaceCheckpoint {
@@ -34,7 +41,10 @@ export interface WorkspaceCheckpoint {
 export interface WorkspaceAccess {
   folder: string;
   opened: boolean;
-  mode: PermissionMode;
+  mode: PermissionMode | "bypass";
+  bypass: boolean;
+  bypassUntil?: string;
+  bypassScope?: "workspace" | "runtime";
   approvals: ApprovalMode;
   network: boolean;
   sandbox: { available: boolean; enforced: boolean; detail: string };
@@ -178,6 +188,8 @@ export interface Workspace {
   folderPath?: string;
   readableDirs?: string[];
   writableDirs?: string[];
+  bypassGrant?: BypassGrant;
+  bypass?: boolean;
   access?: WorkspaceAccess;
   runtimeImage?: string;
   runtimeEnv?: Record<string, string>;
@@ -423,4 +435,5 @@ export interface AuditLogEntry {
   error?: string;
   approvalId?: string;
   rule?: string;
+  bypass?: boolean;
 }

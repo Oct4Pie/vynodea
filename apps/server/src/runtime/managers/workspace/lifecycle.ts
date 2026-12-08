@@ -21,7 +21,7 @@ import {
   runtimeProfileFingerprint,
 } from "../../helpers/sharedHelpers.js";
 import { parseTemplateMetadata, writeWorkspaceTemplateMetadata, type TemplateMetadata } from "../../templateMetadata.js";
-import { isInside } from "../../../policy/permissions.js";
+import { assertNotRoot, isInside } from "../../../policy/permissions.js";
 
 export class WorkspaceLifecycleManager {
   constructor(private readonly controller: RuntimeController) {}
@@ -49,6 +49,7 @@ export class WorkspaceLifecycleManager {
   async createWorkspace(input: { name: string; projectName?: string; template?: string; runtimeProvider?: RuntimeProviderName; permissionMode?: PermissionMode; approvalId?: string }): Promise<Workspace> {
     if (input.runtimeProvider === "device") {
       const accessMode = input.permissionMode ?? "workspace-write";
+      if (accessMode === "full-access") assertNotRoot("full-access");
       await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.create",
@@ -289,7 +290,8 @@ export class WorkspaceLifecycleManager {
       workspace.status = providerStatus;
       await this.controller.store.write(state);
     }
-    return { ...attachWorkspaceSource(workspace, state), access: await this.controller.permissions.access(workspace) };
+    const access = await this.controller.permissions.access(workspace);
+    return { ...attachWorkspaceSource(workspace, state), bypass: access.bypass, access };
   }
 
   async deleteWorkspace(input: {

@@ -13,7 +13,7 @@ import {
 import type { RuntimeController } from "../../runtimeController.js";
 import { currentActor } from "../../actorContext.js";
 import { id, runtimeProfileFingerprint, slugify } from "../../helpers/sharedHelpers.js";
-import { approvalMode, expandHome, isInside, permissionMode } from "../../../policy/permissions.js";
+import { approvalMode, assertNotRoot, expandHome, isInside, permissionMode } from "../../../policy/permissions.js";
 import { canonicalDirectory } from "../permissionManager.js";
 import { deviceSandboxAvailability } from "../../providers/device/sandbox.js";
 
@@ -66,6 +66,7 @@ export class WorkspaceFolderManager {
     }
     const mode = docker ? undefined : input.permissionMode ?? "workspace-write";
     if (mode && mode !== "full-access") await assertSandbox(mode);
+    if (mode === "full-access") assertNotRoot("full-access");
     const approvals = input.approvalMode ?? "ask-risky";
     const network = input.network ?? docker;
     const outside = !(await this.controller.permissions.insideAllowedRoot(folder));
@@ -212,9 +213,13 @@ export class WorkspaceFolderManager {
   }
 }
 
+const BYPASS_USER_ONLY = "Only the user can turn on bypass, with `vynodea ws mode <workspace> bypass` or in the dashboard.";
+
 export async function gatePermissionMode(controller: RuntimeController, workspace: Workspace, mode: PermissionMode, approvalId?: string): Promise<void> {
+  if (String(mode) === "bypass") throw new PolicyDeniedError(BYPASS_USER_ONLY);
   if (workspace.runtimeProvider !== "device") throw new PolicyDeniedError("Permission modes apply to on-device workspaces. Docker workspaces are isolated by the container.");
   if (mode !== "full-access") await assertSandbox(mode);
+  else assertNotRoot("full-access");
   if (modeRank[mode] <= modeRank[permissionMode(workspace)]) return;
   await controller.approval.gate({
     approvalId,

@@ -40,7 +40,7 @@ export class FSManager {
     return this.findWorkspace(state, workspaceId);
   }
 
-  private async readPath(workspace: Workspace, inputPath: string, approvalId?: string): Promise<ClippedText> {
+  private async readPath(workspace: Workspace, inputPath: string, approvalId?: string): Promise<string> {
     const { path: resolved, match } = await this.controller.permissions.resolvePath(workspace, inputPath, "read", { mustExist: true });
     await this.controller.permissions.gateFileAccess(workspace, { action: "fs.read", matches: [match], request: { path: inputPath }, approvalId });
     return resolved;
