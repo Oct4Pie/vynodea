@@ -473,16 +473,6 @@ code {
   padding-bottom: 0;
 }
 
-/* Grid */
-.grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(22rem, 0.8fr);
-  gap: var(--space-lg);
-  padding: var(--space-lg);
-  animation: fade-up 0.5s ease forwards;
-  opacity: 0;
-}
-
 /* Panel */
 .panel {
   min-width: 0;
@@ -1271,10 +1261,6 @@ summary:hover {
   }
 
   .hero-panel {
-    grid-template-columns: 1fr;
-  }
-
-  .grid {
     grid-template-columns: 1fr;
   }
 

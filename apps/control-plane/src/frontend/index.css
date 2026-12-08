@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Older dashboard styles. Kept in the base layer so Tailwind utilities win. */
+@import "./styles.css" layer(base);
 
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
