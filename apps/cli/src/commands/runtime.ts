@@ -34,12 +34,25 @@ import {
 } from "../terminal.js";
 
 export function registerRuntimeCommands(program: Command): void {
-  const runtime = program.command("runtime").alias("rt").description("Manage local workspace runtimes and services.");
+  const runtime = program
+    .command("runtime")
+    .alias("rt")
+    .description("Manage workspace containers, services and setup")
+    .addHelpText(
+      "after",
+      `
+Examples:
+  vynodea rt ls
+  vynodea rt status demo
+  vynodea rt logs --workspace demo --tail 50
+  vynodea rt exec --workspace demo -- pnpm test
+  vynodea rt shell demo`
+    );
 
   runtime
     .command("list")
     .aliases(["ls", "ps"])
-    .description("List local workspace runtimes.")
+    .description("List workspace containers")
     .option("--json", "Print JSON output")
     .action(async (options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -54,7 +67,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtime
     .command("status")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("Show runtime and service status.")
+    .description("Show runtime and service status")
     .option("--json", "Print JSON output")
     .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -71,7 +84,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtime
     .command("start")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("Start a workspace runtime.")
+    .description("Start a workspace runtime")
     .option("--json", "Print JSON output")
     .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -84,7 +97,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtime
     .command("stop")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("Stop a workspace runtime.")
+    .description("Stop a workspace runtime")
     .option("--json", "Print JSON output")
     .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -97,7 +110,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtime
     .command("restart")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("Restart a workspace runtime.")
+    .description("Restart a workspace runtime")
     .option("--json", "Print JSON output")
     .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -111,7 +124,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtime
     .command("recreate")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("Recreate the dev container from the workspace image/cache.")
+    .description("Recreate the dev container")
     .option("--json", "Print JSON output")
     .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -124,7 +137,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtime
     .command("services")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("List services for a workspace runtime.")
+    .description("List services for a workspace runtime")
     .option("--json", "Print JSON output")
     .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -137,12 +150,12 @@ export function registerRuntimeCommands(program: Command): void {
       printServiceTable(services);
     });
 
-  const runtimeService = runtime.command("service").description("Manage a service inside a workspace runtime.");
+  const runtimeService = runtime.command("service").description("Manage a service inside a workspace runtime");
 
   runtimeService
     .command("start")
     .argument("[service]", "Service name", "dev")
-    .description("Start a runtime service.")
+    .description("Start a runtime service")
     .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--json", "Print JSON output")
     .action(async (service: string, options: { workspace?: string; json?: boolean }) => {
@@ -156,7 +169,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtimeService
     .command("stop")
     .argument("[service]", "Service name", "dev")
-    .description("Stop a runtime service.")
+    .description("Stop a runtime service")
     .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--json", "Print JSON output")
     .action(async (service: string, options: { workspace?: string; json?: boolean }) => {
@@ -170,7 +183,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtimeService
     .command("restart")
     .argument("[service]", "Service name", "dev")
-    .description("Restart a runtime service.")
+    .description("Restart a runtime service")
     .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--json", "Print JSON output")
     .action(async (service: string, options: { workspace?: string; json?: boolean }) => {
@@ -184,7 +197,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtime
     .command("logs")
     .argument("[service]", "Service name", "dev")
-    .description("Show runtime service logs.")
+    .description("Show runtime service logs")
     .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--tail <lines>", "Number of log lines to show", "200")
     .action(async (service: string, options: { workspace?: string; tail: string }) => {
@@ -197,7 +210,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtime
     .command("exec")
     .argument("<cmd...>", "Command to run inside the runtime. Use -- before commands with flags.")
-    .description("Run a command inside a runtime service container.")
+    .description("Run a command in a workspace container")
     .requiredOption("--workspace <workspace>", "Workspace id, name, or slug")
     .option("--service <service>", "Service name", "dev")
     .option("--cwd <path>", "Workspace-relative working directory")
@@ -227,7 +240,7 @@ export function registerRuntimeCommands(program: Command): void {
       process.exitCode = result.exitCode;
     });
 
-  const runtimeProfile = runtime.command("profile").description("Inspect or update a workspace runtime profile.");
+  const runtimeProfile = runtime.command("profile").description("Inspect or update a workspace runtime profile");
 
   runtimeProfile
     .command("show")
@@ -244,7 +257,7 @@ export function registerRuntimeCommands(program: Command): void {
 
   runtimeProfile
     .command("images")
-    .description("List server-supported runtime image presets.")
+    .description("List server-supported runtime image presets")
     .option("--json", "Print JSON output")
     .action(async (options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -284,11 +297,11 @@ export function registerRuntimeCommands(program: Command): void {
       else printSuccess(`Updated runtime profile for ${workspace.name} (${workspace.id}).`);
     });
 
-  const runtimeSetup = runtime.command("setup").description("Manage workspace setup scripts and cached setup images.");
+  const runtimeSetup = runtime.command("setup").description("Manage setup scripts and cached setup images");
 
   runtimeSetup
     .command("presets")
-    .description("List server-supported setup package presets.")
+    .description("List server-supported setup package presets")
     .option("--json", "Print JSON output")
     .action(async (options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -302,7 +315,7 @@ export function registerRuntimeCommands(program: Command): void {
 
   runtimeSetup
     .command("templates")
-    .description("List server-supported setup script templates.")
+    .description("List server-supported setup script templates")
     .option("--json", "Print JSON output")
     .action(async (options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -317,7 +330,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtimeSetup
     .command("run")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("Run the workspace setup script now.")
+    .description("Run the workspace setup script now")
     .option("--json", "Print JSON output")
     .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -337,7 +350,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtimeSetup
     .command("log")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("Print the latest workspace setup log.")
+    .description("Print the latest workspace setup log")
     .option("--max-bytes <bytes>", "Maximum log bytes to print", "200000")
     .option("--json", "Print JSON output")
     .action(async (workspaceSelector: string | undefined, options: { maxBytes: string; json?: boolean }) => {
@@ -354,7 +367,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtimeSetup
     .command("clear-cache")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("Remove the cached setup image for a workspace.")
+    .description("Remove the cached setup image for a workspace")
     .option("--json", "Print JSON output")
     .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -366,7 +379,7 @@ export function registerRuntimeCommands(program: Command): void {
 
   runtimeSetup
     .command("cache-list")
-    .description("List setup cache images for all workspaces.")
+    .description("List setup cache images for all workspaces")
     .option("--json", "Print JSON output")
     .action(async (options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -380,7 +393,7 @@ export function registerRuntimeCommands(program: Command): void {
 
   runtimeSetup
     .command("cache-prune")
-    .description("Prune stale and orphaned setup cache images.")
+    .description("Prune stale and orphaned setup cache images")
     .option("--all", "Prune every setup cache image, including active caches")
     .option("--json", "Print JSON output")
     .action(async (options: { all?: boolean; json?: boolean }) => {
@@ -397,7 +410,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtimeSetup
     .command("doctor")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("Check Docker, workspace setup, package-manager PATH, and setup cache health.")
+    .description("Check Docker, setup, PATH and the setup cache")
     .option("--json", "Print JSON output")
     .action(async (workspaceSelector: string | undefined, options: { json?: boolean }) => {
       const controller = createCliRuntimeController();
@@ -429,7 +442,7 @@ export function registerRuntimeCommands(program: Command): void {
       if (result.checks.some((check) => check.level === "fail")) process.exitCode = 1;
     });
 
-  const runtimeMaintenance = runtime.command("maintenance").description("Manage workspace maintenance scripts that run before commands/processes.");
+  const runtimeMaintenance = runtime.command("maintenance").description("Manage scripts that run before each command");
 
   runtimeMaintenance
     .command("set")
@@ -492,7 +505,7 @@ export function registerRuntimeCommands(program: Command): void {
 
   runtime
     .command("cleanup")
-    .description("Cleanup runtime process records and Docker resources.")
+    .description("Clean up stale processes and Docker resources")
     .option("--processes", "Reconcile a workspace process records")
     .option("--orphans", "List orphaned Docker containers, networks, and volumes")
     .option("--prune-orphans", "Remove orphaned Docker containers, networks, and volumes")
@@ -522,7 +535,7 @@ export function registerRuntimeCommands(program: Command): void {
   runtime
     .command("shell")
     .argument("<workspace>", "Workspace id, name, or slug")
-    .description("Open an interactive shell in a runtime service container.")
+    .description("Open a shell in a workspace container")
     .option("--service <service>", "Service name", "dev")
     .action(async (workspaceSelector: string | undefined, options: { service: string }) => {
       const controller = createCliRuntimeController();

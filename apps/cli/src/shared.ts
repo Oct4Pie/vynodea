@@ -1,6 +1,6 @@
 import { Option } from "commander";
 import { execa } from "execa";
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
@@ -23,7 +23,8 @@ import {
   printPair,
   printSuccess,
   printWarning,
-  printError
+  printError,
+  truncate
 } from "./terminal.js";
 
 export type DashboardCliHandle = {
@@ -76,12 +77,49 @@ export function createCliRuntimeController(): ReturnType<typeof createRuntimeCon
   return createRuntimeController();
 }
 
-export async function resolveWorkspaceId(controller: ReturnType<typeof createRuntimeController>, selector: string | undefined): Promise<string | undefined> {
-  if (!selector) throw new Error("Workspace id, name, or slug is required. Pass --workspace or the workspace argument explicitly.");
-  const workspaces = await controller.listWorkspaces();
-  const workspace = workspaces.find((item) => item.id === selector || item.name === selector || item.slug === selector);
-  if (!workspace) throw new Error(`Workspace not found: ${selector}`);
-  return workspace.id;
+export async function resolveWorkspaceId(controller: ReturnType<typeof createRuntimeController>, selector: string | undefined): Promise<string> {
+  if (!selector) throw new CliError("Name a workspace.", "Run `vynodea ws` to see them.");
+  return findWorkspace(await controller.listWorkspaces(), selector).id;
+}
+
+export function findWorkspace<T extends { id: string; name: string; slug: string }>(workspaces: T[], selector: string): T {
+  const lower = selector.toLowerCase();
+  const exact = workspaces.find((item) => item.id === selector || item.name.toLowerCase() === lower || item.slug === lower);
+  if (exact) return exact;
+  return findByPrefix(workspaces, selector, "workspace", "vynodea ws");
+}
+
+export class CliError extends Error {
+  constructor(
+    message: string,
+    readonly fix?: string
+  ) {
+    super(message);
+  }
+}
+
+// Ids look like "appr_d160e7cc73ff4cbd"; people copy the short form from tables, with or without the type prefix.
+export function findByPrefix<T extends { id: string }>(items: T[], input: string, label: string, listCommand: string): T {
+  const needle = input.trim().toLowerCase();
+  const exact = items.find((item) => item.id === needle);
+  if (exact) return exact;
+  const matches = needle
+    ? items.filter((item) => item.id.startsWith(needle) || item.id.slice(item.id.indexOf("_") + 1).startsWith(needle))
+    : [];
+  if (matches.length === 1) return matches[0];
+  if (!matches.length) throw new CliError(`No ${label} matches "${input}".`, `Run \`${listCommand}\` to see them.`);
+  throw new CliError(`"${input}" matches ${matches.length} ${label}s.`, "Type more of the id.");
+}
+
+export function cliVersion(): string {
+  const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../package.json");
+  return (JSON.parse(readFileSync(pkgPath, "utf8")) as { version: string }).version;
+}
+
+export function stdioCommand(argv1 = process.argv[1] ?? ""): { command: string; args: string[] } {
+  if (path.basename(argv1) === "vynodea") return { command: "vynodea", args: ["mcp", "--stdio"] };
+  const entry = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "index.js");
+  return { command: "node", args: [entry, "mcp", "--stdio"] };
 }
 
 export function printRuntimeStatus(workspace: CliWorkspace, services: CliService[]): void {
@@ -285,7 +323,7 @@ export function parseCliEnv(entries: string[]): Record<string, string> {
 
 export function printRuntimeTable(workspaces: CliWorkspace[]): void {
   if (!workspaces.length) {
-    printNote("No workspaces yet. Create one with `vynodea workspace create <name>`.");
+    printNote("No workspaces yet. Create one with `vynodea ws create <name>`.");
     return;
   }
   printColumnTable(
@@ -314,11 +352,32 @@ export function printServiceTable(services: CliService[]): void {
 
 export function printColumnTable(headers: string[], rows: string[][]): void {
   const widths = headers.map((header, index) => Math.max(header.length, ...rows.map((row) => row[index]?.length ?? 0)));
-  const render = (values: string[]) => values.map((value, index) => value.padEnd(widths[index])).join("  ");
+  const render = (values: string[]) =>
+    values
+      .map((value, index) => (index === values.length - 1 ? value : value.padEnd(widths[index])))
+      .join("  ")
+      .trimEnd();
   console.log(`  ${style(render(headers), dim, bold)}`);
   for (const row of rows) {
     console.log(`  ${render(row)}`);
   }
+}
+
+// Cuts the last column to the terminal width so long commands or titles don't wrap the table.
+export function printFittedTable(headers: string[], rows: string[][]): void {
+  const last = headers.length - 1;
+  const fixed = headers
+    .slice(0, last)
+    .reduce((sum, header, index) => sum + Math.max(header.length, ...rows.map((row) => row[index].length)) + 2, 2);
+  const width = Math.max(30, (process.stdout.columns || 100) - fixed - 1);
+  printColumnTable(
+    headers,
+    rows.map((row) => [...row.slice(0, last), truncate(row[last], width)])
+  );
+}
+
+export function printJson(value: unknown): void {
+  console.log(JSON.stringify(value, null, 2));
 }
 
 export function formatServicePorts(service: CliService): string {
@@ -493,7 +552,7 @@ export function printConnectorReadinessWarning(checks: CloudDoctorCheck[]): void
   const firstProblem = checks.find((check) => check.level !== "ok");
   printWarning("Connector is still running locally, but the hosted route is not reachable yet.");
   if (firstProblem) {
-    printError(`${firstProblem.label}${firstProblem.detail ? ` — ${firstProblem.detail}` : ""}`);
+    printError(`${firstProblem.label}${firstProblem.detail ? `: ${firstProblem.detail}` : ""}`);
     if (firstProblem.fix) printNote(`Fix: ${firstProblem.fix}`);
   }
   printNote("If this repeats while Cloudflare WARP is enabled, allow outbound TCP 7844 to Cloudflare Tunnel or exclude the Tunnel destinations from WARP Split Tunnels.");
