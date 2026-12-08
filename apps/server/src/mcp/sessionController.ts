@@ -109,7 +109,8 @@ const scalarWorkspaceIdMethods = new Set([
 
 export function createSessionRuntimeController(controller: RuntimeController, session: McpSessionState): RuntimeController {
   const resolveWorkspaceId = async (explicit?: string): Promise<string> => {
-    if (explicit) return explicit;
+    // Agents pass the name they attached with, so accept a name or slug as well as an id.
+    if (explicit) return (await findWorkspace(controller, explicit)).id;
     if (session.attachedWorkspaceId) return session.attachedWorkspaceId;
     throw new PolicyDeniedError("No workspace is attached to this MCP session. Call workspace_manage with action=attach and a workspace id/name, or pass workspaceId explicitly.");
   };

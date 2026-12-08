@@ -6,6 +6,7 @@ import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js";
 import { InMemoryTransport } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/inMemory.js";
+import { StdioClientTransport } from "../apps/server/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js";
 import { RuntimeController } from "../apps/server/dist/runtime/runtimeController.js";
 import { DeviceProvider } from "../apps/server/dist/runtime/providers/device/DeviceProvider.js";
 import { RuntimeProviderRouter } from "../apps/server/dist/runtime/providers/router/RuntimeProviderRouter.js";
@@ -251,6 +252,44 @@ test("state writes from concurrent callers keep each other's rows", async () => 
     const after = await controller.store.read();
     assert.deepEqual(after.processes.map((item) => item.id).sort(), ["proc_one", "proc_two"]);
     assert.equal(after.workspaces.length, 1);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a stdio agent leaves presence when its client disconnects", async () => {
+  const { config, open, connect, cleanup } = await setup();
+  const stdio = new Client({ name: "antigravity-client", version: "1.0.0" });
+  try {
+    const ws = await open("a");
+    await stdio.connect(new StdioClientTransport({ command: process.execPath, args: [path.resolve("apps/cli/dist/index.js"), "mcp", "--stdio"], env: { ...process.env, VYNODEA_HOME: config.dataDir }, stderr: "ignore" }));
+    const attached = await stdio.callTool({ name: "workspace_manage", arguments: { action: "attach", workspace: ws.id } });
+    assert.ok(!attached.isError, attached.content[0]?.text);
+    const codex = await connect("codex");
+    const seen = await codex.ok("workspace_manage", { action: "attach", workspace: ws.id });
+    assert.deepEqual(seen.otherAgents.map((agent) => agent.client), ["antigravity-client"]);
+    await stdio.close();
+    for (let i = 0; i < 50; i += 1) {
+      const { agents } = await codex.ok("workspace_inspect", { action: "agents" });
+      if (!agents.some((agent) => agent.client === "antigravity-client")) return;
+      await sleep(100);
+    }
+    assert.fail("the stdio agent was still listed after it disconnected");
+  } finally {
+    await stdio.close().catch(() => undefined);
+    await cleanup();
+  }
+});
+
+test("tools accept a workspace name in workspaceId", async () => {
+  const { open, connect, cleanup } = await setup();
+  try {
+    const ws = await open("named");
+    const codex = await connect("codex");
+    const read = await codex.ok("fs_inspect", { action: "read", path: "shared.txt", workspaceId: ws.name });
+    assert.match(JSON.stringify(read), /start/);
+    const missing = await codex.call("fs_inspect", { action: "read", path: "shared.txt", workspaceId: "no-such-workspace" });
+    assert.equal(missing.data.code, "WORKSPACE_NOT_FOUND");
   } finally {
     await cleanup();
   }
