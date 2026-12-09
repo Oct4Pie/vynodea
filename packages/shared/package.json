@@ -1,6 +1,6 @@
 {
   "name": "@vynodea/shared",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Shared types, schemas, and validation helpers for the Vynodea workspace runtime.",
   "type": "module",
   "main": "dist/index.js",

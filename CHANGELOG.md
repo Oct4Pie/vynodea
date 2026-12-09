@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 (2026-12-08)
+
+- Upgrading from 0.1.x no longer fails with "no such column: device_access_mode". Workspace and approval columns added since 0.1.2 are now migrated.
+
 ## 0.2.1 (2026-12-08)
 
 - New folders on this machine limit command reads to the folder, its extra folders, temp and toolchain paths. When the sandbox blocks a command, the output says how to allow another folder. Onboarding no longer asks how long approvals stay valid; change it in Settings.

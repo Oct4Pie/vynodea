@@ -232,12 +232,17 @@ create table if not exists oauth_model_indexes (
 
 // Columns added after the first release. create table if not exists skips them on old databases.
 export const addedColumns: Array<[table: string, column: string, type: string]> = [
+  ["workspaces", "device_access_mode", "text"],
   ["workspaces", "approval_mode", "text"],
   ["workspaces", "folder_path", "text"],
   ["workspaces", "readable_dirs_json", "text"],
   ["workspaces", "writable_dirs_json", "text"],
   ["workspaces", "bypass_json", "text"],
   ["workspaces", "restrict_reads", "integer"],
+  ["approvals", "session_id", "text"],
+  ["approvals", "request_hash", "text"],
+  ["approvals", "resolved_by", "text"],
+  ["approvals", "used_at", "text"],
   ["approvals", "rule", "text"],
   ["processes", "agent_id", "text"],
   ["processes", "owner", "text"]
