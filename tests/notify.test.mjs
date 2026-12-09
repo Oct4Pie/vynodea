@@ -153,3 +153,14 @@ test("the body reaches the notifier unchanged", () => withEnv(undefined, async (
     setNotifySender();
   }
 }));
+
+test("an approval names the agent that asked", () => withEnv("off", async () => {
+  const { controller, ask, cleanup } = await setup();
+  try {
+    await assert.rejects(ask("git push origin main"), /Approval required/);
+    const [approval] = await controller.approval.listApprovals();
+    assert.equal(approval.agentName, "claude-code");
+  } finally {
+    await cleanup();
+  }
+}));

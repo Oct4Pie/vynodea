@@ -72,7 +72,7 @@ export interface AppRecord {
 }
 
 export class StateStore {
-  private db?: Database;
+  private opening?: Promise<Database>;
   private key?: Buffer;
   private tampered = false;
   // What each state object looked like when read, so write() only touches the rows its caller changed.
@@ -100,20 +100,22 @@ export class StateStore {
 
   async read(): Promise<RuntimeState> {
     const db = await this.open();
-    this.tampered = !this.sealValid(db);
-    const state: RuntimeState = {
-      projects: db.prepare("select * from projects order by created_at").all().map(projectFromRow),
-      workspaces: db.prepare("select * from workspaces order by created_at").all().map(workspaceFromRow),
-      approvals: db.prepare("select * from approvals order by created_at").all().flatMap(approvalFromRow),
-      processes: db.prepare("select * from processes order by started_at").all().map(processFromRow),
-      previews: db.prepare("select * from previews order by created_at").all().map(previewFromRow),
-      githubRepoSources: db.prepare("select * from github_repo_sources order by created_at").all().map(githubRepoSourceFromRow),
-      gitWorkspaceSources: db.prepare("select * from git_workspace_sources order by prepared_at").all().map(gitWorkspaceSourceFromRow),
-      pullRequestDrafts: db.prepare("select * from pull_request_drafts order by created_at").all().map(pullRequestDraftFromRow)
-    };
-    if (this.tampered) state.workspaces = state.workspaces.map(strictest);
-    this.snapshots.set(state, snapshotOf(state));
-    return state;
+    return inSnapshot(db, () => {
+      this.tampered = !this.sealValid(db);
+      const state: RuntimeState = {
+        projects: db.prepare("select * from projects order by created_at").all().map(projectFromRow),
+        workspaces: db.prepare("select * from workspaces order by created_at").all().map(workspaceFromRow),
+        approvals: db.prepare("select * from approvals order by created_at").all().flatMap(approvalFromRow),
+        processes: db.prepare("select * from processes order by started_at").all().map(processFromRow),
+        previews: db.prepare("select * from previews order by created_at").all().map(previewFromRow),
+        githubRepoSources: db.prepare("select * from github_repo_sources order by created_at").all().map(githubRepoSourceFromRow),
+        gitWorkspaceSources: db.prepare("select * from git_workspace_sources order by prepared_at").all().map(gitWorkspaceSourceFromRow),
+        pullRequestDrafts: db.prepare("select * from pull_request_drafts order by created_at").all().map(pullRequestDraftFromRow)
+      };
+      if (this.tampered) state.workspaces = state.workspaces.map(strictest);
+      this.snapshots.set(state, snapshotOf(state));
+      return state;
+    });
   }
 
   async saveAgent(agent: AgentRecord): Promise<void> {
@@ -155,16 +157,20 @@ export class StateStore {
   // A changed seal means the limits can't be trusted, so every app is blocked until the user reseals.
   async listApps(): Promise<AppRecord[]> {
     const db = await this.open();
-    this.tampered = !this.sealValid(db);
-    const apps = db.prepare("select * from apps order by last_seen desc").all().map(appFromRow);
-    return this.tampered ? apps.map((app) => ({ ...app, workspaceIds: [] })) : apps;
+    return inSnapshot(db, () => {
+      this.tampered = !this.sealValid(db);
+      const apps = db.prepare("select * from apps order by last_seen desc").all().map(appFromRow);
+      return this.tampered ? apps.map((app) => ({ ...app, workspaceIds: [] })) : apps;
+    });
   }
 
   async appWorkspaceIds(clientId: string): Promise<string[] | null> {
     const db = await this.open();
-    if (!this.sealValid(db)) return [];
-    const row = db.prepare("select * from apps where client_id = ?").get(clientId);
-    return row ? appFromRow(row).workspaceIds : null;
+    return inSnapshot(db, () => {
+      if (!this.sealValid(db)) return [];
+      const row = db.prepare("select * from apps where client_id = ?").get(clientId);
+      return row ? appFromRow(row).workspaceIds : null;
+    });
   }
 
   async setAppWorkspaces(clientId: string, workspaceIds: string[] | null): Promise<void> {
@@ -191,11 +197,13 @@ export class StateStore {
 
   async getSetting(key: string): Promise<string | undefined> {
     const db = await this.open();
-    if (isPolicyKey(key)) {
-      this.tampered = !this.sealValid(db);
-      if (this.tampered) return STRICT_SETTINGS[key];
-    }
-    return getSetting(db, key);
+    return inSnapshot(db, () => {
+      if (isPolicyKey(key)) {
+        this.tampered = !this.sealValid(db);
+        if (this.tampered) return STRICT_SETTINGS[key];
+      }
+      return getSetting(db, key);
+    });
   }
 
   async setSetting(key: string, value: string | undefined): Promise<void> {
@@ -306,8 +314,8 @@ export class StateStore {
       const insertApproval = db.prepare(
         `insert into approvals (
           id, client_id, session_id, workspace_id, action, risk, request_json, request_hash, status, reason,
-          expires_at, created_at, resolved_at, resolved_by, used_at, rule
-        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          expires_at, created_at, resolved_at, resolved_by, used_at, rule, agent_name
+        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       for (const approval of state.approvals.filter((item) => writeApproval(item.id))) {
         insertApproval.run(
@@ -326,7 +334,8 @@ export class StateStore {
           approval.resolvedAt ?? null,
           approval.resolvedBy ?? null,
           approval.usedAt ?? null,
-          approval.rule ?? null
+          approval.rule ?? null,
+          approval.agentName ?? null
         );
       }
 
@@ -461,25 +470,44 @@ export class StateStore {
     this.snapshots.set(state, after);
   }
 
-  private async open(): Promise<Database> {
-    if (this.db) return this.db;
+  private open(): Promise<Database> {
+    this.opening ??= this.connect().catch((error: unknown) => {
+      this.opening = undefined;
+      throw error;
+    });
+    return this.opening;
+  }
+
+  private async connect(): Promise<Database> {
     await fs.mkdir(path.dirname(this.dbPath), { recursive: true });
     const { DatabaseSync } = await importSqlite();
-    this.db = new DatabaseSync(this.dbPath);
-    this.db.exec("pragma journal_mode = wal");
-    // Stdio agents, the dashboard and the CLI each open the database, so wait for a busy writer.
-    this.db.exec("pragma busy_timeout = 5000");
-    this.db.exec("pragma foreign_keys = on");
-    this.db.exec(sqliteSchema);
-    for (const [table, column, type] of addedColumns) {
-      const columns = this.db.prepare(`pragma table_info(${table})`).all().map((row) => String(Reflect.get(Object(row), "name")));
-      if (!columns.includes(column)) this.db.exec(`alter table ${table} add column ${column} ${type}`);
+    const db = new DatabaseSync(this.dbPath);
+    try {
+      // Stdio agents, the dashboard and the CLI each open the database, so wait for a busy writer.
+      db.exec("pragma busy_timeout = 5000");
+      await useWal(db);
+      db.exec("pragma foreign_keys = on");
+      const { key, created } = policyKey(path.dirname(this.dbPath));
+      this.key = key;
+      db.exec("begin immediate");
+      try {
+        db.exec(sqliteSchema);
+        for (const [table, column, type] of addedColumns) {
+          const columns = db.prepare(`pragma table_info(${table})`).all().map((row) => String(Reflect.get(Object(row), "name")));
+          if (!columns.includes(column)) db.exec(`alter table ${table} add column ${column} ${type}`);
+        }
+        // First run with signing (or a fresh install): trust what is there and sign it.
+        if (!getSetting(db, SEAL_KEY) && (created || !hasPolicy(db))) this.writeSeal(db);
+        db.exec("commit");
+      } catch (error) {
+        db.exec("rollback");
+        throw error;
+      }
+    } catch (error) {
+      db.close();
+      throw error;
     }
-    const { key, created } = policyKey(path.dirname(this.dbPath));
-    this.key = key;
-    // First run with signing (or a fresh install): trust what is there and sign it.
-    if (!getSetting(this.db, SEAL_KEY) && (created || !hasPolicy(this.db))) this.writeSeal(this.db);
-    return this.db;
+    return db;
   }
 
   private async sealedChange(change: (db: Database) => void): Promise<void> {
@@ -597,6 +625,32 @@ const STRICT_SETTINGS: Record<(typeof POLICY_SETTING_KEYS)[number], string> = {
   bypass_lock: JSON.stringify({ by: "Vynodea", at: new Date(0).toISOString(), reason: "Policy settings were changed outside Vynodea." })
 };
 
+// Switching to WAL needs the database to itself and doesn't wait on busy_timeout, so
+// processes starting together on a new database retry for a moment.
+async function useWal(db: Database): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (String(Reflect.get(Object(db.prepare("pragma journal_mode").get()), "journal_mode")) !== "wal") db.exec("pragma journal_mode = wal");
+      return;
+    } catch (error) {
+      if (Reflect.get(Object(error), "errcode") !== 5 || attempt >= 100) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10 + Math.random() * 40));
+    }
+  }
+}
+
+// Runs reads against one snapshot. Outside a transaction each statement can see a
+// different commit from another process, so a policy and its seal could look mismatched.
+function inSnapshot<T>(db: Database, read: () => T): T {
+  if (db.isTransaction) return read();
+  db.exec("begin");
+  try {
+    return read();
+  } finally {
+    db.exec("commit");
+  }
+}
+
 function strictest(workspace: Workspace): Workspace {
   return {
     ...workspace,
@@ -700,7 +754,8 @@ function approvalFromRow(row: unknown): Approval[] {
     resolvedAt: nullableString(record.resolved_at),
     resolvedBy: resolvedBy.success ? resolvedBy.data : undefined,
     usedAt: nullableString(record.used_at),
-    rule: nullableString(record.rule)
+    rule: nullableString(record.rule),
+    agentName: nullableString(record.agent_name)
   }];
 }
 

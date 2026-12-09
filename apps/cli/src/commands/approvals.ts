@@ -149,11 +149,12 @@ async function listApprovals(options: { all?: boolean; json?: boolean }): Promis
 }
 
 function printApprovalTable(items: Approval[], names: Map<string, string>, options: { status?: boolean; numbered?: boolean } = {}): void {
-  const headers = ["ID", ...(options.status ? ["STATUS"] : []), "WORKSPACE", "RISK", "ASKED", "REQUEST"];
+  const headers = ["ID", ...(options.status ? ["STATUS"] : []), "WORKSPACE", "AGENT", "RISK", "ASKED", "REQUEST"];
   const rows = items.map((item) => [
     shortId(item.id),
     ...(options.status ? [item.status] : []),
     workspaceLabel(item.workspaceId, names),
+    item.agentName ?? item.clientId,
     item.risk,
     ago(item.createdAt),
     describeApproval(item)
@@ -173,7 +174,7 @@ function printApproval(approval: Approval, names: Map<string, string>): void {
     ["Status", approval.status],
     ["Workspace", workspaceLabel(approval.workspaceId, names)],
     ["Risk", approval.risk],
-    ["Asked by", approval.clientId],
+    ["Asked by", approval.agentName ?? approval.clientId],
     ["Asked", ago(approval.createdAt)],
     ...(approval.rule ? [["Rule", approval.rule] as [string, string]] : []),
     ...(typeof approval.request.path === "string" ? [["Path", approval.request.path] as [string, string]] : []),

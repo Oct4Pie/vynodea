@@ -18,6 +18,7 @@ import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff";
 import { contentHash, runtimeDir } from "./permissionManager.js";
 import { formatBytes, defaultIgnoreArgs, DEFAULT_IGNORED_NAMES, serialized } from "../helpers/sharedHelpers.js";
 import { headBytes, readFileHead, truncation, type ClippedText } from "../helpers/text.js";
+import { applyHunks, isCodexPatch, parseCodexPatch } from "../helpers/codexPatch.js";
 
 type PatchBackup =
   | { resolved: string; kind: "missing" }
@@ -237,8 +238,47 @@ export class FSManager {
   async applyPatch(input: { patch: string; workspaceId?: string; approvalId?: string }): Promise<string> {
     const workspace = await this.workspace(input.workspaceId);
     if (!input.patch.trim()) throw new PolicyDeniedError("Patch cannot be empty.");
+    if (isCodexPatch(input.patch)) {
+      const changes = parseCodexPatch(input.patch);
+      const paths = [...new Set(changes.flatMap((change) => (change.kind === "update" && change.moveTo ? [change.path, change.moveTo] : [change.path])))];
+      return this.patchFiles(workspace, paths, input, async () => {
+        for (const change of changes) {
+          const resolved = await resolveWorkspacePath(workspace.repoPath, change.path);
+          if (change.kind === "delete") {
+            await fs.rm(resolved);
+          } else if (change.kind === "add") {
+            await fs.mkdir(path.dirname(resolved), { recursive: true });
+            await fs.writeFile(resolved, change.content, "utf8");
+          } else {
+            const updated = applyHunks(await fs.readFile(resolved, "utf8"), change.hunks, change.path);
+            const target = change.moveTo ? await resolveWorkspacePath(workspace.repoPath, change.moveTo) : resolved;
+            await fs.mkdir(path.dirname(target), { recursive: true });
+            await fs.writeFile(target, updated, "utf8");
+            if (target !== resolved) await fs.rm(resolved);
+          }
+        }
+      });
+    }
     const paths = extractUnifiedDiffPaths(input.patch);
-    if (!paths.length) throw new PolicyDeniedError("Patch must include file changes in standard diff format.");
+    if (!paths.length) throw new PolicyDeniedError("Patch must be a unified diff or a *** Begin Patch block.");
+    const patchPath = path.join(workspace.rootPath, ".runtime", `patch-${Date.now()}-${crypto.randomUUID()}.diff`);
+    return this.patchFiles(workspace, paths, input, async () => {
+      await fs.mkdir(path.dirname(patchPath), { recursive: true });
+      await fs.writeFile(patchPath, input.patch, "utf8");
+      try {
+        const check = await execa("git", ["apply", "--check", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
+        if (check.exitCode !== 0) throw new PolicyDeniedError(check.stderr || check.stdout || "The patch conflicts with the current file contents.");
+        const applied = await execa("git", ["apply", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
+        if (applied.exitCode !== 0) throw new PolicyDeniedError(applied.stderr || applied.stdout || "The patch could not be applied to the current file.");
+      } finally {
+        await fs.rm(patchPath, { force: true }).catch(() => undefined);
+      }
+    });
+  }
+
+  // Gates, checkpoints and backs up the files a patch touches, applies it and returns
+  // the diff. A failed patch restores every file.
+  private async patchFiles(workspace: Workspace, paths: string[], input: { patch: string; approvalId?: string }, apply: () => Promise<void>): Promise<string> {
     const targets = [];
     for (const filePath of paths) targets.push(await this.controller.permissions.resolvePath(workspace, filePath, "write"));
     await this.controller.permissions.gateFileAccess(workspace, {
@@ -249,20 +289,12 @@ export class FSManager {
     });
     await this.controller.checkpoints.beforeWrite(workspace, targets.map((target) => target.path));
     const backups = await backupPatchPaths(workspace.repoPath, paths);
-    const patchPath = path.join(workspace.rootPath, ".runtime", `patch-${Date.now()}-${crypto.randomUUID()}.diff`);
-    await fs.mkdir(path.dirname(patchPath), { recursive: true });
-    await fs.writeFile(patchPath, input.patch, "utf8");
     try {
-      const check = await execa("git", ["apply", "--check", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
-      if (check.exitCode !== 0) throw new PolicyDeniedError(check.stderr || check.stdout || "The patch conflicts with the current file contents.");
-      const applied = await execa("git", ["apply", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
-      if (applied.exitCode !== 0) throw new PolicyDeniedError(applied.stderr || applied.stdout || "The patch could not be applied to the current file.");
+      await apply();
       await this.controller.workspace.assertWorkspaceQuota(workspace);
     } catch (error) {
       await restorePatchBackups(backups);
       throw error;
-    } finally {
-      await fs.rm(patchPath, { force: true }).catch(() => undefined);
     }
     await this.controller.agents.wrote(workspace, targets.map((target) => target.path));
     const diffs = await Promise.all(

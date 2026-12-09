@@ -222,7 +222,7 @@ function PendingCard({
         <dt className="text-muted-foreground">Workspace</dt>
         <dd className="min-w-0 truncate">{workspace ?? "None"}</dd>
         <dt className="text-muted-foreground">Asked by</dt>
-        <dd className="min-w-0 truncate">{item.clientId}</dd>
+        <dd className="min-w-0 truncate">{item.agentName ?? item.clientId}</dd>
         {folder && (
           <>
             <dt className="text-muted-foreground">Path</dt>

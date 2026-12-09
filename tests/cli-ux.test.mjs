@@ -71,7 +71,7 @@ test("approvals list, prefix match and password handling", async () => {
 
   const listed = run(["approvals"]);
   assert.equal(listed.code, 0);
-  assert.match(listed.stdout, /demo\s+high\s+just now\s+Set secret NPM_TOKEN/u);
+  assert.match(listed.stdout, /demo\s+mcp\s+high\s+just now\s+Set secret NPM_TOKEN/u);
   assert.doesNotMatch(listed.stdout, /\u001b\[/u);
 
   const noTty = run(["approvals", "approve", short]);

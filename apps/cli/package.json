@@ -1,6 +1,6 @@
 {
   "name": "@vynodea/cli",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Vynodea command-line interface: manage the local MCP runtime, workspaces, dashboards, and Remote connector.",
   "type": "module",
   "bin": {

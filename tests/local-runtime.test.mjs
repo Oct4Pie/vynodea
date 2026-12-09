@@ -1245,6 +1245,59 @@ test("unified diff patches apply inside the workspace and reject escapes", async
   });
 });
 
+test("*** Begin Patch blocks add, update, move and delete files", async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "codex-patch" });
+    const read = async (file) => (await controller.readFile({ workspaceId: workspace.id, path: file, maxBytes: 1000 })).text;
+    await controller.writeFile({ workspaceId: workspace.id, path: "notes.js", content: "function a() {\n  return 1;\n}\n\nfunction b() {\n  return 1;\n}\nmodule.exports = { a, b };\n" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "old.txt", content: "keep\nlast" });
+    await controller.writeFile({ workspaceId: workspace.id, path: "gone.txt", content: "bye\n" });
+
+    const diff = await controller.applyPatch({ workspaceId: workspace.id,
+      patch: [
+        "*** Begin Patch",
+        "*** Update File: notes.js",
+        "@@ function b() {",
+        "-  return 1;",
+        "+  return 2;",
+        "@@",
+        "-module.exports = { a, b };",
+        "+module.exports = { a, b, c };",
+        "*** Update File: old.txt",
+        "*** Move to: moved/new.txt",
+        "@@",
+        " keep",
+        "-last",
+        "+changed",
+        "*** Add File: added.txt",
+        "+one",
+        "+two",
+        "*** Delete File: gone.txt",
+        "*** End Patch"
+      ].join("\n")
+    });
+
+    assert.equal(await read("notes.js"), "function a() {\n  return 1;\n}\n\nfunction b() {\n  return 2;\n}\nmodule.exports = { a, b, c };\n");
+    assert.equal(await read("moved/new.txt"), "keep\nchanged");
+    assert.equal(await read("added.txt"), "one\ntwo\n");
+    await assert.rejects(fs.access(path.join(workspace.repoPath, "old.txt")));
+    await assert.rejects(fs.access(path.join(workspace.repoPath, "gone.txt")));
+    assert.match(diff, /return 2/);
+
+    await assert.rejects(
+      controller.applyPatch({ workspaceId: workspace.id,
+        patch: ["*** Begin Patch", "*** Add File: half.txt", "+x", "*** Update File: notes.js", "@@", "-not in the file", "+y", "*** End Patch"].join("\n")
+      }),
+      /aren't in notes\.js/
+    );
+    await assert.rejects(fs.access(path.join(workspace.repoPath, "half.txt")));
+    await assert.rejects(
+      controller.applyPatch({ workspaceId: workspace.id, patch: ["*** Begin Patch", "*** Add File: ../outside.txt", "+nope", "*** End Patch"].join("\n") }),
+      /Path traversal/
+    );
+  });
+});
+
 test("safer file edit helpers support line range regex and anchored inserts", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "safe-edits" });

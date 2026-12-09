@@ -7,8 +7,8 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { z } from "zod";
 import { MissingArgumentError, NotFoundError, PolicyDeniedError, RuntimeError, type AuditResult, type JsonObject, type JsonValue, type PermissionMode, type RiskLevel } from "@vynodea/shared";
+import type { RuntimeConfig } from "../config.js";
 import { AuditLogger } from "../audit/auditLogger.js";
-import { loadConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 import { ALL_SCOPES, DEFAULT_AI_SCOPES, TOOL_SCOPES, hasScope, type RuntimeScope, type ToolName } from "../policy/scopes.js";
@@ -66,7 +66,7 @@ interface McpServerContext {
 const serverContexts = new WeakMap<McpServer, McpServerContext>();
 
 export function createMcpServer(controller: RuntimeController, auth: McpAuthContext = { scopes: [...ALL_SCOPES] }, logger?: Logger, session?: McpSessionState): McpServer {
-  const config = loadConfig();
+  const config = controller.config;
   const agent = { id: session?.agentId ?? newAgentId(), startedAt: new Date().toISOString() };
   if (session) session.agentId = agent.id;
   const scopedController = session ? createSessionRuntimeController(controller, session) : controller;
@@ -725,9 +725,9 @@ export interface OutputLimits {
 }
 
 export const maxBytesArg = z.number().int().min(1).optional().describe("Byte cap on the returned output. Output past the cap is cut and described in truncation.");
-export const maxCharsArg = z.number().int().min(1).optional().describe("Character cap on the returned output, 120000 by default. Output past the cap is cut and described in truncation.");
+export const maxCharsArg = z.number().int().min(1).optional().describe("Character cap on the returned output, 20000 by default. Output past the cap is cut at a line break, saved to a file and described in truncation.");
 
-const defaultMaxChars = 120_000;
+const defaultMaxChars = 20_000;
 
 // Clips text for a tool result. The full text is saved to the workspace when it was cut
 // here; text that was already cut while reading carries its own truncation.
@@ -838,7 +838,7 @@ function jsonObjectFrom(value: unknown): JsonObject | undefined {
   return Object.fromEntries(entries);
 }
 
-export async function runtimeStatus(config: ReturnType<typeof loadConfig>, controller?: RuntimeController): Promise<ToolResult> {
+export async function runtimeStatus(config: RuntimeConfig, controller?: RuntimeController): Promise<ToolResult> {
   const approvals = loadApprovalSettings(config);
   const access = await controller?.workspaceAccess().catch(() => undefined);
   const runtimeBypass = runtimeBypassGrant();

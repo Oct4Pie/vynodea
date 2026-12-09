@@ -91,7 +91,8 @@ create table if not exists approvals (
   resolved_at text,
   resolved_by text,
   used_at text,
-  rule text
+  rule text,
+  agent_name text
 );
 
 create table if not exists processes (
@@ -244,6 +245,7 @@ export const addedColumns: Array<[table: string, column: string, type: string]> 
   ["approvals", "resolved_by", "text"],
   ["approvals", "used_at", "text"],
   ["approvals", "rule", "text"],
+  ["approvals", "agent_name", "text"],
   ["processes", "agent_id", "text"],
   ["processes", "owner", "text"]
 ];

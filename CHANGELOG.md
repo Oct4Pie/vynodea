@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3 (2026-12-09)
+
+- Several agents or processes using Vynodea at once no longer trip over each other. A read could see the permission settings and their signature from two different moments and treat the workspace as tampered for that call, so a plain command asked for approval or a write was refused. Processes starting together could also fail with "database is locked".
+- Tool calls are audited in the runtime's own data folder. Before, MCP tools always wrote to `~/.vynodea/audit.log`, even for a runtime using another folder.
+- Command output past the cap is cut at a line break, and the default cap is now 20000 characters, which fits what Claude Code and Antigravity accept. The full output is still saved to a file.
+- `fs_manage` `apply_patch` also takes `*** Begin Patch` blocks, the format Codex writes.
+- Approvals show which agent asked (claude-code, codex-mcp-client and so on) in the dashboard, `vynodea approvals` and notifications.
+- Reading a file that doesn't exist says "No such file or folder" instead of a raw ENOENT error.
+
 ## 0.2.2 (2026-12-08)
 
 - Upgrading from 0.1.x no longer fails with "no such column: device_access_mode". Workspace and approval columns added since 0.1.2 are now migrated.

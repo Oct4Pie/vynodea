@@ -294,3 +294,28 @@ test("tools accept a workspace name in workspaceId", async () => {
     await cleanup();
   }
 });
+
+test("processes opening the database at once neither fail nor see a tampered policy", async () => {
+  const dir = await fs.mkdtemp(path.join((await import("node:os")).tmpdir(), "vynodea-open-race-"));
+  const store = path.resolve("apps/server/dist/runtime/stateStore.js");
+  const script = `
+    const { StateStore } = await import(${JSON.stringify(store)});
+    const store = new StateStore(${JSON.stringify(path.join(dir, "runtime.sqlite"))});
+    for (let i = 0; i < 20; i++) {
+      await store.saveAgent({ id: "agt_" + process.pid + "_" + i, startedAt: new Date().toISOString(), lastActiveAt: new Date().toISOString(), files: [] });
+      await store.read();
+      if (store.policyTampered()) throw new Error("policy looked tampered");
+    }`;
+  const { spawn } = await import("node:child_process");
+  try {
+    const codes = await Promise.all(Array.from({ length: 8 }, () => new Promise((resolve) => {
+      const child = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", script], { stdio: ["ignore", "ignore", "pipe"] });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => (stderr += chunk));
+      child.on("exit", (code) => resolve(code === 0 ? 0 : stderr));
+    })));
+    assert.deepEqual(codes, Array(8).fill(0));
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

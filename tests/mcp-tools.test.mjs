@@ -633,3 +633,61 @@ test("audit results separate failed commands, timeouts and errors", async () => 
     assert.deepEqual(await results({ result: "error" }), ["fs_inspect:error"]);
   });
 });
+
+test("tool calls are audited in the runtime's data folder, not VYNODEA_HOME", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-audit-data-"));
+  const otherHome = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-other-home-"));
+  const previousHome = process.env.VYNODEA_HOME;
+  process.env.VYNODEA_HOME = otherHome;
+  const config = {
+    dataDir,
+    dbPath: path.join(dataDir, "runtime.sqlite"),
+    auditLogPath: path.join(dataDir, "audit.log"),
+    secretsPath: path.join(dataDir, "secrets.json"),
+    workspaceRoot: path.join(dataDir, "workspaces"),
+    templatesDir: path.resolve("templates"),
+    defaultImage: "fake",
+    workspaceQuotaBytes: 2_147_483_648,
+    snapshotRetentionCount: 5
+  };
+  const server = createMcpServer(new RuntimeController(config, new FakeProvider()), { scopes: [...ALL_SCOPES] }, undefined, {});
+  const client = new Client({ name: "audit-path-test", version: "0.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    await client.callTool({ name: "runtime_status", arguments: {} });
+    const audit = await fs.readFile(path.join(dataDir, "audit.log"), "utf8");
+    assert.match(audit, /"tool":"runtime_status"/);
+    await assert.rejects(fs.access(path.join(otherHome, "audit.log")));
+  } finally {
+    await client.close();
+    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = previousHome;
+    await fs.rm(dataDir, { recursive: true, force: true });
+    await fs.rm(otherHome, { recursive: true, force: true });
+  }
+});
+
+test("long output is cut at a line break under the default cap", async () => {
+  await withClient(async ({ call, provider }) => {
+    await createWorkspace(call);
+    const stdout = Array.from({ length: 20_000 }, (_, i) => `line ${i}`).join("\n") + "\n";
+    provider.execResult = () => ({ exitCode: 0, stdout, stderr: "", timedOut: false, risk: "safe" });
+    const head = (await call("exec_manage", { action: "run", command: "print" })).structuredContent;
+    assert.ok(head.stdout.length <= 20_000);
+    assert.ok(head.stdout.endsWith("\n"));
+    assert.ok(head.stdoutTruncation.savedTo);
+    assert.equal(head.stdoutTruncation.keptChars, head.stdout.length);
+  });
+});
+
+test("reading a missing file says it isn't there", async () => {
+  await withClient(async ({ call }) => {
+    await createWorkspace(call);
+    const result = await call("fs_inspect", { action: "read", path: "AGENTS.md" });
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /No such file or folder: AGENTS\.md/);
+    assert.doesNotMatch(result.content[0].text, /ENOENT|realpath/);
+  });
+});

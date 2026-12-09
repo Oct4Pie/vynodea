@@ -64,7 +64,8 @@ export class ApprovalManager {
     const requestHash = hashRequest(input);
     if (!input.approvalId) {
       const risk = input.risk === "safe" ? "medium" : input.risk;
-      const approval = await this.create({ ...input, risk, requestHash, clientId: actor.clientId, sessionId: actor.sessionId }, settings.policy.expiryMinutes);
+      const agentName = actor.agentId ? (await this.controller.store.listAgents()).find((item) => item.id === actor.agentId)?.clientName : undefined;
+      const approval = await this.create({ ...input, risk, requestHash, clientId: actor.clientId, sessionId: actor.sessionId, agentName }, settings.policy.expiryMinutes);
       const ruleNote = input.rule ? ` Rule: ${input.rule}.` : "";
       const hint = settings.tampered ? "The user must run `vynodea onboard` before it can be approved." : "Approve it in the Vynodea dashboard or with `vynodea approvals`.";
       throw new PolicyDeniedError(`Approval required (${category}). approvalId=${approval.id}.${ruleNote} ${hint} Then retry with the same arguments and approvalId.`);
@@ -118,7 +119,7 @@ export class ApprovalManager {
     return approval;
   }
 
-  private async create(input: ApprovalGate & { risk: Exclude<RiskLevel, "safe">; requestHash: string; clientId?: string; sessionId?: string }, expiryMinutes: number): Promise<Approval> {
+  private async create(input: ApprovalGate & { risk: Exclude<RiskLevel, "safe">; requestHash: string; clientId?: string; sessionId?: string; agentName?: string }, expiryMinutes: number): Promise<Approval> {
     const now = new Date();
     const state = await this.controller.store.read();
     const existing = state.approvals.find((item) => item.requestHash === input.requestHash && item.sessionId === input.sessionId && withExpiry(item, now.getTime()).status === "pending");
@@ -127,6 +128,7 @@ export class ApprovalManager {
       id: id("appr"),
       clientId: input.clientId ?? "mcp",
       sessionId: input.sessionId,
+      agentName: input.agentName,
       workspaceId: input.workspaceId,
       action: input.action,
       risk: input.risk,
@@ -151,9 +153,7 @@ export class ApprovalManager {
     const { dataDir } = this.controller.config;
     if (!(await notificationsOn(dataDir))) return;
     const actor = currentActor();
-    const agentId = actor.kind === "agent" ? actor.agentId : undefined;
-    const clientName = agentId ? (await this.controller.store.listAgents()).find((item) => item.id === agentId)?.clientName : undefined;
-    const who = clientName ?? agentId;
+    const who = approval.agentName ?? (actor.kind === "agent" ? actor.agentId : undefined);
     const where = workspaceName ? `workspace ${workspaceName}` : undefined;
     const first = who && where ? `${who} in ${where}` : who ?? (where && `In ${where}`);
     const what = describeApproval(approval);

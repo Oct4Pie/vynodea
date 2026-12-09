@@ -65,7 +65,20 @@ export function clipText(text: string, limits: { maxBytes?: number; maxChars?: n
   if (maxChars !== undefined) kept = keep === "head" ? headChars(kept, maxChars) : tailChars(kept, maxChars);
   if (maxBytes !== undefined) kept = keep === "head" ? headBytes(kept, maxBytes) : tailBytes(kept, maxBytes);
   if (kept.length === text.length) return { text };
+  kept = wholeLines(text, kept, keep);
   return { text: kept, truncation: truncation(kept, Buffer.byteLength(text), keep) };
+}
+
+// Ends a cut on a line break when one is near, so no half line is returned.
+function wholeLines(text: string, kept: string, keep: KeptEnd): string {
+  if (keep === "head") {
+    if (kept.endsWith("\n") || text[kept.length] === "\n") return kept;
+    const end = kept.lastIndexOf("\n");
+    return end >= kept.length / 2 ? kept.slice(0, end + 1) : kept;
+  }
+  if (text[text.length - kept.length - 1] === "\n") return kept;
+  const start = kept.indexOf("\n");
+  return start !== -1 && start < kept.length / 2 ? kept.slice(start + 1) : kept;
 }
 
 export function truncation(kept: string, originalBytes: number, keep: KeptEnd, savedTo?: string): Truncation {

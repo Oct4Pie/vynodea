@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { PolicyDeniedError } from "@vynodea/shared";
+import { NotFoundError, PolicyDeniedError } from "@vynodea/shared";
 
 const deniedSegments = new Set([".git/objects", ".runtime/secrets"]);
 
@@ -31,7 +31,10 @@ export async function resolveRootedPath(
   assertInsideRoots(candidate, rootsReal);
 
   if (options.mustExist) {
-    const candidateReal = await fs.realpath(candidate);
+    const candidateReal = await fs.realpath(candidate).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new NotFoundError(`No such file or folder: ${inputPath}`);
+      throw error;
+    });
     assertInsideRoots(candidateReal, rootsReal);
     return candidateReal;
   }

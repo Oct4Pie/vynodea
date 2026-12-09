@@ -105,7 +105,7 @@ export function registerFsTools(
       pattern: z.string().optional(),
       replacement: z.string().optional(),
       flags: z.string().optional(),
-      patch: z.string().optional().describe("Unified diff patch for apply_patch."),
+      patch: z.string().optional().describe("For apply_patch: a unified diff, or a *** Begin Patch block with *** Add File, *** Update File (with @@ hunks) and *** Delete File."),
       recursive: z.boolean().default(false),
       approvalId: z.string().optional()
     },

@@ -251,6 +251,8 @@ export interface Approval {
   id: string;
   clientId: string;
   sessionId?: string;
+  /** The agent's own name, such as claude-code, when it gave one. */
+  agentName?: string;
   workspaceId?: string;
   action: ApprovalAction;
   risk: Exclude<RiskLevel, "safe">;
