@@ -26,7 +26,7 @@ agy mcp add vynodea vynodea mcp --stdio
 Claude Code and Codex can also install it as a plugin from this repo:
 
 ```bash
-claude plugin install vynodea --marketplace Oct4Pie/vynodea
+claude plugin marketplace add Oct4Pie/vynodea && claude plugin install vynodea@vynodea
 codex plugin marketplace add Oct4Pie/vynodea && codex plugin add vynodea@vynodea
 ```
 

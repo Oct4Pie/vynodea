@@ -24,7 +24,7 @@ Stdio has no OAuth. The process runs with every scope because you started it you
 Claude Code and Codex can install the same server as a plugin from this repo, which runs `npx -y @vynodea/cli mcp --stdio`:
 
 ```bash
-claude plugin install vynodea --marketplace Oct4Pie/vynodea
+claude plugin marketplace add Oct4Pie/vynodea && claude plugin install vynodea@vynodea
 codex plugin marketplace add Oct4Pie/vynodea
 codex plugin add vynodea@vynodea
 ```
