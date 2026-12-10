@@ -1,0 +1,15 @@
+{
+  "name": "vynodea",
+  "owner": {
+    "name": "Vynodea",
+    "url": "https://vynodea.dev"
+  },
+  "plugins": [
+    {
+      "name": "vynodea",
+      "source": "./plugins/vynodea",
+      "description": "Permissioned workspaces for coding agents on your own machine."
+    }
+  ],
+  "description": "Vynodea plugins for Claude Code."
+}

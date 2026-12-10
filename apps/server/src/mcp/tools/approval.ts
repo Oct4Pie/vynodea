@@ -5,7 +5,7 @@ import { AuditLogger } from "../../audit/auditLogger.js";
 import { RuntimeController } from "../../runtime/runtimeController.js";
 import { loadConfig } from "../../config.js";
 import { RuntimeScope } from "../../policy/scopes.js";
-import { PolicyDeniedError, auditResultSchema } from "@vynodea/shared";
+import { auditResultSchema } from "@vynodea/shared";
 import {
   registerTool,
   json,
@@ -23,56 +23,74 @@ export function registerApprovalTools(
   registerTool(
     server,
     audit,
-    "approval.manage",
-    "List or inspect approvals for gated runtime actions. When an action returns an approvalId, ask the user to approve it in the Vynodea dashboard, then retry the same call with that approvalId. Responding is only possible if the user enabled agent responses during onboarding, and still requires the approval password.",
+    "approval.inspect",
+    "List approvals or check one. When an action returns an approvalId, ask the user to approve it in the Vynodea dashboard, then retry the same call with that approvalId.",
     {
-      action: z.enum(["list", "status", "respond"]).describe("Approval operation to perform."),
-      approvalId: z.string().optional(),
-      decision: z.enum(["approved", "denied"]).optional(),
-      password: z.string().optional()
+      action: z.enum(["list", "status"]).describe("Read operation to perform."),
+      approvalId: z.string().optional()
     },
     async (args) => {
-      switch (args.action) {
-        case "list":
-          requireScope("approval:request");
-          return json(await controller.listApprovals());
-        case "status":
-          requireScope("approval:request");
-          return json(await controller.approvalStatus(required(args.approvalId, "approvalId")));
-        case "respond":
-          requireScope("approval:respond");
-          return json(await controller.respondApproval({ approvalId: required(args.approvalId, "approvalId"), decision: required(args.decision, "decision"), password: required(args.password, "password") }));
-      }
-      throw new PolicyDeniedError(`Unsupported approval_manage action: ${String(args.action)}`);
+      requireScope("approval:request");
+      if (args.action === "list") return json(await controller.listApprovals());
+      return json(await controller.approvalStatus(required(args.approvalId, "approvalId")));
     },
-    (args) => (args.action === "respond" ? "high" : "safe"),
-    { list: [], status: ["approvalId"], respond: ["approvalId", "decision", "password"] }
+    () => "safe",
+    { list: [], status: ["approvalId"] }
+  );
+
+  registerTool(
+    server,
+    audit,
+    "approval.manage",
+    "Answer an approval. Only works if the user turned on agent responses during onboarding, and still needs the approval password.",
+    {
+      action: z.enum(["respond"]).describe("Approval operation to perform."),
+      approvalId: z.string(),
+      decision: z.enum(["approved", "denied"]),
+      password: z.string()
+    },
+    async (args) => {
+      requireScope("approval:respond");
+      return json(await controller.respondApproval({ approvalId: args.approvalId, decision: args.decision, password: args.password }));
+    },
+    () => "high",
+    { respond: ["approvalId", "decision", "password"] }
+  );
+
+  registerTool(
+    server,
+    audit,
+    "network.inspect",
+    "Show a workspace's network policy: offline or open. In full-access and bypass commands always have the network. Pass workspaceId explicitly or attach this MCP session first.",
+    {
+      action: z.enum(["status"]).default("status").describe("Read operation to perform."),
+      workspaceId: z.string().optional()
+    },
+    async (args) => {
+      requireScope("network:read");
+      return json(await controller.networkStatus(args.workspaceId));
+    },
+    () => "safe",
+    { status: [] }
   );
 
   registerTool(
     server,
     audit,
     "network.manage",
-    "Inspect or set a workspace network policy: offline or open. In full-access and bypass commands always have the network. Pass workspaceId explicitly or attach this MCP session first.",
+    "Set a workspace's network policy: offline or open. Turning it on waits for the user's approval. Pass workspaceId explicitly or attach this MCP session first.",
     {
-      action: z.enum(["status", "set_policy"]).describe("Network policy operation to perform."),
+      action: z.enum(["set_policy"]).describe("Network policy operation to perform."),
       workspaceId: z.string().optional(),
-      policy: z.enum(["offline", "open"]).optional().describe("Target network policy for set_policy."),
+      policy: z.enum(["offline", "open"]).describe("Target network policy."),
       approvalId: z.string().optional()
     },
     async (args) => {
-      switch (args.action) {
-        case "status":
-          requireScope("network:read");
-          return json(await controller.networkStatus(args.workspaceId));
-        case "set_policy":
-          requireScope("network:write");
-          return json(await controller.setNetworkPolicy({ workspaceId: args.workspaceId, policy: required(args.policy, "policy"), approvalId: args.approvalId }));
-      }
-      throw new PolicyDeniedError(`Unsupported network_manage action: ${args.action}`);
+      requireScope("network:write");
+      return json(await controller.setNetworkPolicy({ workspaceId: args.workspaceId, policy: args.policy, approvalId: args.approvalId }));
     },
-    (args) => (args.action === "set_policy" && args.policy === "open" ? "high" : "safe"),
-    { status: [], set_policy: ["policy", "approvalId"] }
+    (args) => (args.policy === "open" ? "high" : "safe"),
+    { set_policy: ["policy", "approvalId"] }
   );
 
   registerTool(

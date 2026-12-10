@@ -1,0 +1,24 @@
+{
+  "name": "vynodea",
+  "version": "0.2.4",
+  "description": "Workspaces for coding agents on your own machine, with permission modes, rules and approvals you set.",
+  "author": {
+    "name": "Vynodea",
+    "url": "https://vynodea.dev"
+  },
+  "homepage": "https://vynodea.dev",
+  "repository": "https://github.com/Oct4Pie/vynodea",
+  "license": "Apache-2.0",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Vynodea",
+    "shortDescription": "Permissioned workspaces on your machine",
+    "developerName": "Vynodea",
+    "category": "Developer Tools",
+    "websiteURL": "https://vynodea.dev",
+    "privacyPolicyURL": "https://vynodea.dev/privacy",
+    "termsOfServiceURL": "https://vynodea.dev/terms",
+    "logo": "./assets/icon.png",
+    "composerIcon": "./assets/icon.png"
+  }
+}

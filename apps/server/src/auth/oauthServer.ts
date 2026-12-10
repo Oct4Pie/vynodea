@@ -5,7 +5,7 @@ import path from "node:path";
 import { createLocalJWKSet, createRemoteJWKSet, exportJWK, generateKeyPair, jwtVerify } from "jose";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { InteractionDetails, ProviderInstance } from "oidc-provider";
-import type { JsonObject, JsonValue } from "@vynodea/shared";
+import { sharedMcpOrigin, type JsonObject, type JsonValue } from "@vynodea/shared";
 import type { RuntimeConfig } from "../config.js";
 import { DEFAULT_AI_SCOPES } from "../policy/scopes.js";
 
@@ -34,6 +34,7 @@ export async function createOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
 async function createCentralOAuthRuntime(config: RuntimeConfig): Promise<OAuthRuntime> {
   const jwks = createRemoteJWKSet(new URL(config.oauthJwksUri));
   const runtimeId = config.centralRuntimeId;
+  const sharedResource = `${sharedMcpOrigin(new URL(config.oauthIssuer).hostname)}/mcp`;
   return {
     async handle(req, res) {
       const url = new URL(req.url ?? "/", config.publicUrl);
@@ -68,8 +69,11 @@ async function createCentralOAuthRuntime(config: RuntimeConfig): Promise<OAuthRu
     async verifyBearer(token: string) {
       const { payload } = await jwtVerify(token, jwks, {
         issuer: config.oauthIssuer,
-        audience: config.mcpResource
+        audience: [config.mcpResource, sharedResource]
       });
+      // A shared-URL token is only good on the runtime it names.
+      const shared = payload.aud === sharedResource || (Array.isArray(payload.aud) && payload.aud.includes(sharedResource));
+      if (shared && !runtimeId) throw new Error("This runtime has no runtime id, so it can't take shared-URL tokens.");
       if (runtimeId && payload.runtime_id !== runtimeId) throw new Error("Access token was issued for a different runtime.");
       const scope = typeof payload.scope === "string" ? payload.scope : "";
       return {

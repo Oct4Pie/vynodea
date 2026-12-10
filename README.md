@@ -23,6 +23,13 @@ codex mcp add vynodea -- vynodea mcp --stdio
 agy mcp add vynodea vynodea mcp --stdio
 ```
 
+Claude Code and Codex can also install it as a plugin from this repo:
+
+```bash
+claude plugin install vynodea --marketplace Oct4Pie/vynodea
+codex plugin marketplace add Oct4Pie/vynodea && codex plugin add vynodea@vynodea
+```
+
 Ask the agent to open your project folder (you approve it once; `vynodea allow ~/code` skips that for folders under `~/code`), or run `vynodea ws open` in it. New folders start in `workspace-write`: commands can write only inside the folder and read only the folder and toolchain paths, in an OS sandbox. `vynodea start --open-dashboard` starts the dashboard, where you answer approvals and see what agents did.
 
 Without a password, anything running as you outside the sandbox (in `full-access` or bypass) could answer approvals with the CLI, so a password is worth turning on if you use those modes. Sandboxed commands can't see the data folder. Add, change or remove it later with `vynodea onboard` or in the dashboard settings.
@@ -51,6 +58,8 @@ vynodea remote login
 vynodea remote connect
 ```
 
+Clients can also use `https://mcp.vynodea.dev/mcp`, the same URL for everyone. When you sign in, vynodea.dev asks which of your machines the client should use.
+
 It is optional. You can expose the runtime through your own Cloudflare tunnel, put it on a VPS behind Caddy, or deploy the control plane yourself. See [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Build from source
@@ -65,7 +74,7 @@ Use `node /path/to/vynodea/apps/cli/dist/index.js` wherever this README says `vy
 
 ## What agents get
 
-There is one MCP tool per area, such as `workspace_manage`, `fs_manage`, `exec_manage`, `git_manage`, `github_manage` and `browser_manage`, and each takes an `action` argument. Reads go through `workspace_inspect`, `fs_inspect`, `git_inspect`, `exec_inspect` and `github_inspect`, so the matching `*_manage` tools only change things. The inspect tools, `audit_list` and `runtime_status` are marked read-only, so clients can run them without asking.
+Each area has two MCP tools, such as `fs_inspect` and `fs_manage`, `exec_inspect` and `exec_manage`, or `browser_inspect` and `browser_manage`, and each takes an `action` argument. The `*_inspect` tools only read and the `*_manage` tools only change things. The inspect tools, `audit_list` and `runtime_status` are marked read-only, so clients can run them without asking.
 
 A few rules hold no matter what the client asks for:
 

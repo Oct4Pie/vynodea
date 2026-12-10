@@ -403,7 +403,7 @@ const policyHints: Array<{ pattern: RegExp; code: string; blockedBy: string; nex
     pattern: /needs the network, which is off/,
     code: "NETWORK_POLICY_BLOCKED",
     blockedBy: "vynodea_policy",
-    nextAction: "check network_manage action=status; ask the user before changing it with network_manage action=set_policy"
+    nextAction: "check network_inspect; ask the user before changing it with network_manage action=set_policy"
   },
   {
     pattern: /^File is too large/,
@@ -521,7 +521,7 @@ function classifyToolError(error: unknown, message: string, tool: string, args: 
       code: "APPROVAL_NOT_FOUND",
       blockedBy: "not_found",
       retryable: false,
-      nextAction: "call approval_manage with action=list to find the right approvalId, or retry the original call without approvalId to request a new approval"
+      nextAction: "call approval_inspect with action=list to find the right approvalId, or retry the original call without approvalId to request a new approval"
     };
   }
   if (message.includes("Approval required")) {
@@ -556,7 +556,7 @@ function classifyToolError(error: unknown, message: string, tool: string, args: 
       code: "TIMED_OUT",
       blockedBy: "timeout",
       retryable: true,
-      nextAction: `retry ${call} with a larger timeoutMs, or check service_manage action=logs if a server is slow to respond`
+      nextAction: `retry ${call} with a larger timeoutMs, or check service_inspect action=logs if a server is slow to respond`
     };
   }
   const policyHint = policyHints.find((hint) => hint.pattern.test(message));
@@ -595,15 +595,58 @@ function publicToolName(name: string): string {
   return name.replace(/\./g, "_");
 }
 
+const TOOL_TITLES: Record<ToolName, string> = {
+  "workspace.inspect": "Inspect workspaces",
+  "workspace.manage": "Manage workspaces",
+  "fs.inspect": "Read files",
+  "fs.manage": "Edit files",
+  "git.inspect": "Read git history and changes",
+  "git.manage": "Commit and change git state",
+  "github.inspect": "Read GitHub repos and PR drafts",
+  "github.manage": "Prepare GitHub workspaces and PR drafts",
+  "exec.inspect": "List processes and read logs",
+  "exec.manage": "Run commands",
+  "service.inspect": "Inspect workspace containers",
+  "service.manage": "Start and stop workspace containers",
+  "preview.inspect": "Check previews",
+  "preview.manage": "Open and close previews",
+  "browser.inspect": "Read the browser page",
+  "browser.manage": "Use the browser",
+  "secrets.inspect": "List secret names",
+  "secrets.manage": "Set and use secrets",
+  "approval.inspect": "Check approvals",
+  "approval.manage": "Answer an approval",
+  "network.inspect": "Show network policy",
+  "network.manage": "Set network policy",
+  "task.inspect": "List tasks",
+  "task.manage": "Manage tasks",
+  "audit.list": "Read the activity log",
+  "runtime.status": "Runtime status"
+};
+
 function titleForTool(name: string): string {
-  const parts = name.split(".");
-  return parts.map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ");
+  return name in TOOL_TITLES ? TOOL_TITLES[name as ToolName] : name;
 }
 
-const READ_ONLY_TOOLS = new Set<string>(["workspace.inspect", "fs.inspect", "git.inspect", "exec.inspect", "github.inspect", "audit.list", "runtime.status"]);
+const READ_ONLY_TOOLS = new Set<string>([
+  "workspace.inspect",
+  "fs.inspect",
+  "git.inspect",
+  "exec.inspect",
+  "github.inspect",
+  "service.inspect",
+  "preview.inspect",
+  "browser.inspect",
+  "secrets.inspect",
+  "approval.inspect",
+  "network.inspect",
+  "task.inspect",
+  "audit.list",
+  "runtime.status"
+]);
 
-// Can lose data: overwrites or deletes files, discards git work, removes workspaces or tasks.
-const DESTRUCTIVE_TOOLS = new Set<string>(["workspace.manage", "fs.manage", "git.manage", "github.manage", "task.manage"]);
+// Can lose data: overwrites or deletes files, discards git work, removes workspaces or tasks, or runs script in an app.
+const DESTRUCTIVE_TOOLS = new Set<string>(["workspace.manage", "fs.manage", "git.manage", "github.manage", "task.manage", "browser.manage"]);
 
 // Runs arbitrary commands, which can reach the network and change anything in the workspace.
 const COMMAND_TOOLS = new Set<string>(["exec.manage", "secrets.manage"]);
@@ -672,9 +715,9 @@ function outputSchemaForTool(name: string): z.ZodObject<z.ZodRawShape> | undefin
 
   if (name.startsWith("exec.")) return commandOutput;
   if (name.startsWith("workspace.")) return workspaceOutput;
-  if (name === "preview.manage" || name === "service.manage") return previewOutput;
-  if (name === "browser.manage") return browserOutput;
-  if (name === "task.manage" || name === "github.manage") return undefined;
+  if (name.startsWith("preview.") || name.startsWith("service.")) return previewOutput;
+  if (name.startsWith("browser.")) return browserOutput;
+  if (name.startsWith("task.") || name === "github.manage") return undefined;
   return textOutput;
 }
 

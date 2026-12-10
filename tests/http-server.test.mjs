@@ -89,8 +89,10 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
     assert.deepEqual(
       tools.tools.map((tool) => tool.name).sort(),
       [
+        "approval_inspect",
         "approval_manage",
         "audit_list",
+        "browser_inspect",
         "browser_manage",
         "exec_inspect",
         "exec_manage",
@@ -100,11 +102,16 @@ test("streamable HTTP exposes MCP tools and handles tool calls", async () => {
         "git_manage",
         "github_inspect",
         "github_manage",
+        "network_inspect",
         "network_manage",
+        "preview_inspect",
         "preview_manage",
         "runtime_status",
+        "secrets_inspect",
         "secrets_manage",
+        "service_inspect",
         "service_manage",
+        "task_inspect",
         "task_manage",
         "workspace_inspect",
         "workspace_manage"
@@ -140,7 +147,7 @@ test("MCP tool calls are gated as agent calls even when the server starts in an 
     const risky = await client.callTool({ name: "exec_manage", arguments: { action: "run", workspaceId, command: "git push origin main" } });
     assert.equal(risky.isError, true);
     assert.match(risky.content[0].text, /Approval required \(Commands\)/);
-    const respond = await client.callTool({ name: "approval_manage", arguments: { action: "list" } });
+    const respond = await client.callTool({ name: "approval_inspect", arguments: { action: "list" } });
     const [approval] = respond.structuredContent?.result ?? JSON.parse(respond.content[0].text);
     assert.equal(approval.status, "pending");
     const selfApprove = await client.callTool({ name: "approval_manage", arguments: { action: "respond", approvalId: approval.id, decision: "approved", password: "guess" } });
@@ -228,9 +235,9 @@ test("streamable HTTP keeps attached workspace scoped per MCP session", async ()
 
         for (const call of [
           { name: "workspace_inspect", arguments: { action: "status", workspaceId: workspaceAId } },
-          { name: "service_manage", arguments: { action: "list", workspaceId: workspaceAId } },
-          { name: "preview_manage", arguments: { action: "list", workspaceId: workspaceAId } },
-          { name: "network_manage", arguments: { action: "status", workspaceId: workspaceAId } }
+          { name: "service_inspect", arguments: { action: "list", workspaceId: workspaceAId } },
+          { name: "preview_inspect", arguments: { action: "list", workspaceId: workspaceAId } },
+          { name: "network_inspect", arguments: { action: "status", workspaceId: workspaceAId } }
         ]) {
           const result = await clientC.callTool(call);
           assert.equal(result.isError, undefined, `${call.name} should accept explicit workspaceId from a detached session: ${JSON.stringify(result.structuredContent ?? result.content)}`);
@@ -454,6 +461,45 @@ test("central OAuth mode delegates authorization endpoints and accepts central J
         oauthIssuer: "https://vynodea.dev",
         oauthJwksUri: jwks.url,
         mcpResource: "https://runtime.example.test/mcp"
+      }
+    );
+  });
+});
+
+test("shared-URL tokens work only on the runtime they name", async () => {
+  await withJwksServer(async (jwks) => {
+    await withHttpServer(
+      async ({ url, config }) => {
+        const tokenFor = (runtimeId) =>
+          new SignJWT({ client_id: "client_shared", runtime_id: runtimeId, scope: "workspace:read" })
+            .setProtectedHeader({ alg: "RS256", kid: jwks.kid })
+            .setIssuer(config.oauthIssuer)
+            .setSubject("user_test")
+            .setAudience("https://mcp.vynodea.dev/mcp")
+            .setIssuedAt()
+            .setExpirationTime("1h")
+            .sign(jwks.privateKey);
+        const initialize = async (token) =>
+          fetch(url, {
+            method: "POST",
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } })
+          });
+        const mine = await initialize(await tokenFor("rt_mine"));
+        assert.equal(mine.status, 200);
+        await mine.body?.cancel();
+        const other = await initialize(await tokenFor("rt_other"));
+        assert.equal(other.status, 401);
+        await other.body?.cancel();
+      },
+      {
+        oauthEnabled: true,
+        oauthMode: "central",
+        publicUrl: "https://mine-rt.vynodea.dev",
+        oauthIssuer: "https://vynodea.dev",
+        oauthJwksUri: jwks.url,
+        mcpResource: "https://mine-rt.vynodea.dev/mcp",
+        centralRuntimeId: "rt_mine"
       }
     );
   });

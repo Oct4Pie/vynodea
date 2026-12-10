@@ -229,7 +229,7 @@ test("tasks show who created, updated and owns them", async () => {
     assert.deepEqual([created.createdBy, created.updatedBy, created.owner], [codex.id, codex.id, codex.id]);
     const claimed = await claude.ok("task_manage", { action: "claim", taskId: created.id });
     assert.deepEqual([claimed.status, claimed.owner, claimed.updatedBy, claimed.createdBy], ["in_progress", claude.id, claude.id, codex.id]);
-    const listed = await codex.ok("task_manage", { action: "list" });
+    const listed = await codex.ok("task_inspect", { action: "list" });
     assert.equal(listed.result[0].owner, claude.id);
     assert.equal(listed.otherAgents[0].task, "Write docs");
   } finally {

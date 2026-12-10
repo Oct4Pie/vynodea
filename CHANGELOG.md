@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4 (2026-12-10)
+
+- `https://mcp.vynodea.dev/mcp` is one MCP URL for every Vynodea Remote account, for client directories. When you sign in, vynodea.dev asks which of your machines the client should use, and the token works only on that machine. Runtimes need 0.2.4 to accept these tokens.
+- Claude Code and Codex can install Vynodea as a plugin from this repo: `claude plugin install vynodea --marketplace Oct4Pie/vynodea`, or `codex plugin marketplace add Oct4Pie/vynodea` and then `codex plugin add vynodea@vynodea`.
+- Every area now has a read-only `*_inspect` tool next to its `*_manage` tool. New: `service_inspect`, `preview_inspect`, `browser_inspect`, `secrets_inspect`, `approval_inspect`, `network_inspect` and `task_inspect`. Their reads moved out of the `*_manage` tools, so clients that run read-only tools without asking no longer ask before a browser snapshot or a task list. Browser screenshots saved into the workspace are now `browser_manage action=save_screenshot`.
+- Tools have plain titles, such as "Run commands" and "Read files", and the `exec_manage` description says where commands run and what limits them.
+
 ## 0.2.3 (2026-12-09)
 
 - Several agents or processes using Vynodea at once no longer trip over each other. A read could see the permission settings and their signature from two different moments and treat the workspace as tampered for that call, so a plain command asked for approval or a write was refused. Processes starting together could also fail with "database is locked".

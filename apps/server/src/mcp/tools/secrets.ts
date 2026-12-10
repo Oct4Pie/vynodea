@@ -23,10 +23,27 @@ export function registerSecretsTools(
   registerTool(
     server,
     audit,
-    "secrets.manage",
-    "List, set, delete, or use workspace secrets without exposing raw secret values to the model. Use list to discover secret names and use to inject one secret into a command environment. Raw secret reads are intentionally unavailable; setting or deleting secrets may require approval.",
+    "secrets.inspect",
+    "List the names of a workspace's secrets. Values are never returned. Use secrets_manage action=use to run a command with one.",
     {
-      action: z.enum(["list", "set", "delete", "use"]).describe("Secret operation to perform."),
+      action: z.enum(["list"]).default("list").describe("Read operation to perform."),
+      workspaceId: z.string().optional()
+    },
+    async (args) => {
+      requireScope("secrets:list");
+      return json(await controller.listSecrets({ workspaceId: args.workspaceId }));
+    },
+    () => "safe",
+    { list: [] }
+  );
+
+  registerTool(
+    server,
+    audit,
+    "secrets.manage",
+    "Set, delete, or use workspace secrets without exposing raw secret values to the model. Use injects one secret into a command's environment. Raw secret reads are intentionally unavailable; setting or deleting secrets may require approval. Use secrets_inspect to list names.",
+    {
+      action: z.enum(["set", "delete", "use"]).describe("Secret operation to perform."),
       workspaceId: z.string().optional(),
       name: z.string().optional().describe("Secret name, such as DATABASE_URL."),
       value: z.string().optional(),
@@ -41,9 +58,6 @@ export function registerSecretsTools(
     },
     async (args) => {
       switch (args.action) {
-        case "list":
-          requireScope("secrets:list");
-          return json(await controller.listSecrets({ workspaceId: args.workspaceId }));
         case "set":
           requireScope("secrets:use");
           return json(await controller.setSecret({ workspaceId: args.workspaceId, name: required(args.name, "name"), value: args.value ?? "", approvalId: args.approvalId }));
@@ -56,9 +70,8 @@ export function registerSecretsTools(
       }
       throw new PolicyDeniedError(`Unsupported secrets_manage action: ${args.action}`);
     },
-    (args) => (args.action === "set" || args.action === "delete" ? "high" : args.action === "use" ? "medium" : "safe"),
+    (args) => (args.action === "set" || args.action === "delete" ? "high" : "medium"),
     {
-      list: [],
       set: ["name", "value", "approvalId"],
       delete: ["name", "approvalId"],
       use: ["name", "envName", "command", "cwd", "service", "timeoutMs", "maxBytes", "maxChars", "approvalId"]

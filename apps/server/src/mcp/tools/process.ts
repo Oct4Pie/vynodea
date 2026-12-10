@@ -53,10 +53,10 @@ export function registerProcessTools(
     server,
     audit,
     "exec.manage",
-    "Run commands or manage tracked long-running processes inside the workspace container. Use run for bounded commands like tests and builds, start and stop for dev servers, and exec_inspect to list processes or read their logs. Commands are checked against permission rules, timed and audited; an ask rule needs approval.",
+    "Run a shell command in a workspace, or start and stop a long-running process such as a dev server. Commands run as the user in the workspace folder on their machine, or in the workspace's Docker container, within that workspace's mode, folder limits and network setting. Use run for bounded commands like tests and builds, start and stop for servers, and exec_inspect to list processes or read their logs. Every command is checked against the user's permission rules, timed and audited; a rule set to ask waits for the user's approval.",
     {
       action: z.enum(["run", "start", "stop", "cleanup"]).describe("Command/process operation to perform."),
-      command: z.string().optional().describe("Shell command to run inside the workspace service container."),
+      command: z.string().optional().describe("Shell command to run in the workspace."),
       cwd: z.string().default(".").describe("Working directory relative to the workspace root, e.g. \".\" or \"packages/app\"."),
       timeoutMs: z.number().int().min(1000).max(300_000).optional(),
       workspaceId: readShape.workspaceId,
@@ -97,10 +97,10 @@ export function registerProcessTools(
   registerTool(
     server,
     audit,
-    "service.manage",
-    "Inspect and control the workspace's containers: the dev container and any sidecars its template defines, such as a database. It does not run app processes; start a dev server or any other command with exec_manage action=start. Use list and logs to see container state, restart when port mappings go stale, and detect_devserver to find the reachable app URL.",
+    "service.inspect",
+    "See the workspace's containers: the dev container and any sidecars its template defines, such as a database. list shows container state, logs reads a container's log, and detect_devserver finds the reachable app URL. Use service_manage to start, stop or restart them.",
     {
-      action: z.enum(["list", "logs", "start", "stop", "restart", "detect_devserver"]).describe("Service operation to perform."),
+      action: z.enum(["list", "logs", "detect_devserver"]).describe("Read operation to perform."),
       service: z.string().default("dev").describe("Container name from list, usually dev."),
       workspaceId: z.string().optional(),
       maxBytes: maxBytesArg.describe("Byte cap on the log, kept from its end. 100000 by default."),
@@ -108,16 +108,36 @@ export function registerProcessTools(
       timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
     },
     async (args) => {
+      requireScope("service:read");
       switch (args.action) {
         case "list":
-          requireScope("service:read");
           return json(await controller.listServices({ workspaceId: args.workspaceId }));
         case "logs": {
-          requireScope("service:read");
           const logs = await controller.serviceLogs({ workspaceId: args.workspaceId, service: args.service });
           if (!logs) return text("No logs available for this service yet.");
           return boundedText(controller, logs, { workspaceId: args.workspaceId, maxBytes: args.maxBytes ?? 100_000, maxChars: args.maxChars, keep: "tail", prefix: "service-logs", extension: "log" });
         }
+        case "detect_devserver":
+          return json(await controller.detectDevServer({ workspaceId: args.workspaceId, timeoutMs: args.timeoutMs }));
+      }
+      throw new PolicyDeniedError(`Unsupported service_inspect action: ${String(args.action)}`);
+    },
+    () => "safe",
+    { list: [], logs: ["service", "maxBytes", "maxChars"], detect_devserver: ["timeoutMs"] }
+  );
+
+  registerTool(
+    server,
+    audit,
+    "service.manage",
+    "Start, stop or restart the workspace's containers: the dev container and any sidecars its template defines. It does not run app processes; start a dev server or any other command with exec_manage action=start. Restart when port mappings go stale. Use service_inspect for state and logs.",
+    {
+      action: z.enum(["start", "stop", "restart"]).describe("Service operation to perform."),
+      service: z.string().default("dev").describe("Container name from service_inspect list, usually dev."),
+      workspaceId: z.string().optional()
+    },
+    async (args) => {
+      switch (args.action) {
         case "start":
           requireScope("service:lifecycle");
           return json(await controller.startService({ workspaceId: args.workspaceId, service: args.service }));
@@ -127,46 +147,54 @@ export function registerProcessTools(
         case "restart":
           requireScope("service:lifecycle");
           return json(await controller.restartService({ workspaceId: args.workspaceId, service: args.service }));
-        case "detect_devserver":
-          requireScope("service:read");
-          return json(await controller.detectDevServer({ workspaceId: args.workspaceId, timeoutMs: args.timeoutMs }));
       }
-      throw new PolicyDeniedError(`Unsupported service_manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported service_manage action: ${String(args.action)}`);
     },
-    (args) => (["start", "stop", "restart"].includes(args.action) ? "medium" : "safe"),
+    () => "medium",
+    { start: ["service"], stop: ["service"], restart: ["service"] }
+  );
+
+  registerTool(
+    server,
+    audit,
+    "preview.inspect",
+    "List and check local preview URLs for workspace services. list probes each open preview and reports reachable and checkedAt. Use port_status or verify when a dev server restarts, because host ports can change. Use preview_manage to open or close one. Pass workspaceId explicitly or attach this MCP session first.",
     {
-      list: [],
-      logs: ["service", "maxBytes", "maxChars"],
-      start: ["service"],
-      stop: ["service"],
-      restart: ["service"],
-      detect_devserver: ["timeoutMs"]
-    }
+      action: z.enum(["list", "port_status", "verify"]).describe("Read operation to perform."),
+      port: z.number().int().min(1).max(65535).optional().describe("Port to check, for example 5173 for Vite."),
+      previewId: z.string().optional(),
+      workspaceId: z.string().optional(),
+      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
+    },
+    async (args) => {
+      requireScope("preview:read");
+      switch (args.action) {
+        case "list":
+          return json(await controller.listPreviews({ workspaceId: args.workspaceId, probeTimeoutMs: args.timeoutMs }));
+        case "port_status":
+          return json(await controller.portStatus({ workspaceId: args.workspaceId, port: required(args.port, "port"), timeoutMs: args.timeoutMs }));
+        case "verify":
+          return json(await controller.verifyPreview({ workspaceId: args.workspaceId, port: args.port, previewId: args.previewId, timeoutMs: args.timeoutMs }));
+      }
+      throw new PolicyDeniedError(`Unsupported preview_inspect action: ${String(args.action)}`);
+    },
+    () => "safe",
+    { list: ["timeoutMs"], port_status: ["port", "timeoutMs"], verify: ["port", "previewId", "timeoutMs"] }
   );
 
   registerTool(
     server,
     audit,
     "preview.manage",
-    "Open, list, close, and verify local preview URLs for workspace services. Pass workspaceId explicitly or attach this MCP session first. list probes each open preview and reports reachable and checkedAt. Use port_status or verify when a dev server restarts, because host ports can change. Public previews are not created by this tool; it only exposes local runtime URLs.",
+    "Open or close a local preview URL for a workspace port. Public previews are not created by this tool; it only exposes local runtime URLs. Use preview_inspect to list and check them. Pass workspaceId explicitly or attach this MCP session first.",
     {
-      action: z.enum(["list", "port_status", "verify", "open", "close"]).describe("Preview operation to perform."),
-      port: z.number().int().min(1).max(65535).optional().describe("Container port to map or inspect, for example 5173 for Vite."),
+      action: z.enum(["open", "close"]).describe("Preview operation to perform."),
+      port: z.number().int().min(1).max(65535).optional().describe("Port to open, for example 5173 for Vite."),
       previewId: z.string().optional(),
-      workspaceId: z.string().optional(),
-      timeoutMs: z.number().int().min(100).max(10_000).default(2_000)
+      workspaceId: z.string().optional()
     },
     async (args) => {
       switch (args.action) {
-        case "list":
-          requireScope("preview:read");
-          return json(await controller.listPreviews({ workspaceId: args.workspaceId, probeTimeoutMs: args.timeoutMs }));
-        case "port_status":
-          requireScope("preview:read");
-          return json(await controller.portStatus({ workspaceId: args.workspaceId, port: required(args.port, "port"), timeoutMs: args.timeoutMs }));
-        case "verify":
-          requireScope("preview:read");
-          return json(await controller.verifyPreview({ workspaceId: args.workspaceId, port: args.port, previewId: args.previewId, timeoutMs: args.timeoutMs }));
         case "open":
           requireScope("preview:open");
           return json(await controller.openPreview({ workspaceId: args.workspaceId, port: required(args.port, "port") }));
@@ -174,15 +202,9 @@ export function registerProcessTools(
           requireScope("preview:open");
           return json(await controller.closePreview({ workspaceId: args.workspaceId, previewId: args.previewId, port: args.port }));
       }
-      throw new PolicyDeniedError(`Unsupported preview_manage action: ${args.action}`);
+      throw new PolicyDeniedError(`Unsupported preview_manage action: ${String(args.action)}`);
     },
-    (args) => (["open", "close"].includes(args.action) ? "medium" : "safe"),
-    {
-      list: ["timeoutMs"],
-      port_status: ["port", "timeoutMs"],
-      verify: ["port", "previewId", "timeoutMs"],
-      open: ["port"],
-      close: ["previewId", "port"]
-    }
+    () => "medium",
+    { open: ["port"], close: ["previewId", "port"] }
   );
 }

@@ -912,6 +912,161 @@ test("control plane reports and enforces hosted remote capacity before connector
   }
 });
 
+test("the shared MCP URL signs in to the runtime the user picks", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-shared-"));
+  const port = await freePort();
+  const config = { ...configFor(dataDir, port), auth: { ...configFor(dataDir, port).auth, mode: "mock" } };
+  const handle = await startControlPlaneServer({ config });
+  const shared = "https://mcp.vynodea.dev/mcp";
+  const login = (name) =>
+    fetch(`${handle.url}/api/auth/mock-login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }).then((response) => response.headers.get("set-cookie"));
+  const addRuntime = (cookie, slug) =>
+    fetch(`${handle.url}/api/runtimes`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ slug, localService: "http://127.0.0.1:3939" }) }).then((response) => response.json());
+  try {
+    const cookie = await login("Shared User");
+    const client = await fetch(`${handle.url}/oauth/register`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_name: "Shared client", redirect_uris: ["http://127.0.0.1:7777/callback"] })
+    }).then((response) => response.json());
+    const verifier = "this-is-a-long-enough-test-code-verifier";
+    const params = {
+      response_type: "code",
+      client_id: client.client_id,
+      redirect_uri: "http://127.0.0.1:7777/callback",
+      resource: shared,
+      scope: "workspace:read",
+      code_challenge: await pkceChallenge(verifier),
+      code_challenge_method: "S256",
+      state: "s1"
+    };
+    const consent = () => fetch(`${handle.url}/oauth/authorize?${new URLSearchParams(params)}`, { headers: { cookie }, redirect: "manual" });
+
+    const noMachine = await consent();
+    assert.equal(noMachine.status, 409);
+    assert.match(await noMachine.text(), /vynodea remote connect/);
+
+    const first = await addRuntime(cookie, "shared-one");
+    const second = await addRuntime(cookie, "shared-two");
+    const page = await consent();
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    assert.match(html, /shared-one/);
+    assert.match(html, /shared-two/);
+    assert.match(html, /type="radio" form="consent" name="runtime_id"/);
+
+    const approve = (runtimeId) =>
+      fetch(`${handle.url}/oauth/authorize`, { method: "POST", headers: { cookie }, body: new URLSearchParams({ ...params, runtime_id: runtimeId, decision: "approve" }), redirect: "manual" });
+    const other = await addRuntime(await login("Someone Else"), "not-yours");
+    assert.equal((await approve(other.id)).status, 403);
+
+    const approved = await approve(second.id);
+    assert.equal(approved.status, 302);
+    const code = new URL(approved.headers.get("location")).searchParams.get("code");
+    const token = await fetch(`${handle.url}/oauth/token`, {
+      method: "POST",
+      body: new URLSearchParams({ grant_type: "authorization_code", client_id: client.client_id, redirect_uri: params.redirect_uri, code, code_verifier: verifier })
+    }).then((response) => response.json());
+    const jwks = await fetch(`${handle.url}/oauth/jwks`).then((response) => response.json());
+    const { payload } = await jwtVerify(token.access_token, createLocalJWKSet(jwks), { issuer: config.mcpOAuth.issuer, audience: shared });
+    assert.equal(payload.runtime_id, second.id);
+    assert.notEqual(payload.runtime_id, first.id);
+
+    const refreshed = await fetch(`${handle.url}/oauth/token`, {
+      method: "POST",
+      body: new URLSearchParams({ grant_type: "refresh_token", client_id: client.client_id, refresh_token: token.refresh_token })
+    });
+    assert.equal(refreshed.status, 200);
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("the shared MCP host routes each request by its access token", async () => {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const privateJwk = { ...privateKey.export({ format: "jwk" }), alg: "RS256" };
+  const env = { ...createWorkerEnv(), CENTRAL_OAUTH_PRIVATE_JWK: JSON.stringify(privateJwk) };
+  const ctx = createExecutionContext();
+  const cookie = await mockLogin(env, ctx, "Shared Worker");
+  const runtime = await worker
+    .fetch(new Request("https://vynodea.dev/api/runtimes", { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ slug: "shared-worker", localService: "http://127.0.0.1:3939" }) }), env, ctx)
+    .then((response) => response.json());
+  const bundle = await worker
+    .fetch(new Request(`https://vynodea.dev/api/runtimes/${runtime.id}/connection-bundle`, { headers: { cookie } }), env, ctx)
+    .then((response) => response.json());
+  const { SignJWT, importJWK } = await import("../apps/control-plane/node_modules/jose/dist/webapi/index.js");
+  const sign = async (claims, key = privateJwk) =>
+    new SignJWT({ client_id: "client_x", scope: "workspace:read", ...claims })
+      .setProtectedHeader({ alg: "RS256" })
+      .setIssuer("https://vynodea.dev")
+      .setSubject(claims.sub ?? runtime.userId)
+      .setAudience("https://mcp.vynodea.dev/mcp")
+      .setIssuedAt()
+      .setExpirationTime("1h")
+      .sign(await importJWK(key, "RS256"));
+
+  const originalFetch = globalThis.fetch;
+  let seenAuthorization;
+  globalThis.fetch = async (request, init) => {
+    const upstream = new URL(request instanceof Request ? request.url : request);
+    const headers = new Headers(request instanceof Request ? request.headers : init?.headers);
+    if (upstream.hostname === "shared-target.trycloudflare.com") {
+      if (upstream.pathname === "/health") {
+        const challenge = headers.get("x-vynodea-connector-challenge");
+        return Response.json({ ok: true, challenge, proof: createHmac("sha256", bundle.connectorToken).update(challenge).digest("base64url") });
+      }
+      seenAuthorization = headers.get("authorization");
+      return Response.json({ jsonrpc: "2.0", id: 1, result: { slug: headers.get("x-vynodea-runtime-slug") } });
+    }
+    return originalFetch(request, init);
+  };
+  const post = (token) =>
+    worker.fetch(
+      new Request("https://mcp.vynodea.dev/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+      }),
+      env,
+      ctx
+    );
+  try {
+    const connected = await worker.fetch(
+      new Request(`https://vynodea.dev/api/connectors/${runtime.slug}/target`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bundle.connectorToken}`, "content-type": "application/json" },
+        body: JSON.stringify({ targetUrl: "https://shared-target.trycloudflare.com" })
+      }),
+      env,
+      ctx
+    );
+    assert.equal(connected.status, 200);
+
+    for (const metadataPath of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]) {
+      const metadata = await worker.fetch(new Request(`https://mcp.vynodea.dev${metadataPath}`), env, ctx);
+      assert.equal(metadata.status, 200);
+      assert.equal((await metadata.json()).resource, "https://mcp.vynodea.dev/mcp");
+    }
+
+    const missing = await post();
+    assert.equal(missing.status, 401);
+    assert.equal(missing.headers.get("www-authenticate"), 'Bearer resource_metadata="https://mcp.vynodea.dev/.well-known/oauth-protected-resource"');
+
+    const forged = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ format: "jwk" });
+    assert.equal((await post(await sign({ runtime_id: runtime.id }, forged))).status, 401);
+    assert.equal((await post(await sign({ runtime_id: runtime.id, sub: "someone_else" }))).status, 401);
+
+    const token = await sign({ runtime_id: runtime.id });
+    const ok = await post(token);
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).result.slug, "shared-worker");
+    assert.equal(seenAuthorization, `Bearer ${token}`);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Cloudflare Worker serves full-stack control-plane API with D1 and R2 bindings", async () => {
   const env = createWorkerEnv();
   const ctx = createExecutionContext();

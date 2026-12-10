@@ -154,17 +154,17 @@ test("preview verify resolves previewId and port_status accepts unreachable port
         { containerPort: 5173, host: "127.0.0.1", hostPort: 1 }
       ];
       const opened = await call("preview_manage", { action: "open", port: 3000 });
-      const verified = await call("preview_manage", { action: "verify", previewId: opened.structuredContent.id });
+      const verified = await call("preview_inspect", { action: "verify", previewId: opened.structuredContent.id });
       assert.ok(!verified.isError, verified.content[0].text);
       assert.equal(verified.structuredContent.port, 3000);
       assert.equal(verified.structuredContent.status, "reachable");
 
-      const down = await call("preview_manage", { action: "port_status", port: 5173, timeoutMs: 500 });
+      const down = await call("preview_inspect", { action: "port_status", port: 5173, timeoutMs: 500 });
       assert.ok(!down.isError, down.content[0].text);
       assert.equal(down.structuredContent.reachable, false);
       assert.equal(down.structuredContent.httpStatus, null);
 
-      const unpublished = await call("preview_manage", { action: "verify", port: 8080 });
+      const unpublished = await call("preview_inspect", { action: "verify", port: 8080 });
       assert.equal(unpublished.structuredContent.status, "unpublished");
       assert.equal(unpublished.structuredContent.url, null);
     });
@@ -184,21 +184,21 @@ test("browser screenshot passes the output schema", async () => {
       mimeType: "image/png",
       ...(saved ? { path: "artifacts/shot.png", uri: "workspace://ws/repo/artifacts/shot.png" } : { data: "iVBO" })
     });
-    const inline = await call("browser_manage", { action: "screenshot" });
+    const inline = await call("browser_inspect", { action: "screenshot" });
     assert.ok(!inline.isError, inline.content[0]?.text);
     assert.equal(inline.content[0].type, "image");
     assert.equal(inline.structuredContent.screenshotPath, ".runtime/browser/shot.png");
     assert.equal(inline.structuredContent.data, undefined);
 
     saved = true;
-    const toRepo = await call("browser_manage", { action: "screenshot", attach: false, saveToRepo: true });
+    const toRepo = await call("browser_manage", { action: "save_screenshot", attach: false });
     assert.ok(!toRepo.isError, toRepo.content[0]?.text);
     assert.equal(toRepo.structuredContent.screenshotPath, "artifacts/shot.png");
 
     const byPublicName = await call("audit_list", { tool: "browser_manage" });
     const byInternalName = await call("audit_list", { tool: "browser.manage" });
-    assert.equal(JSON.parse(byPublicName.content[0].text).length, 2);
-    assert.equal(JSON.parse(byInternalName.content[0].text).length, 2);
+    assert.equal(JSON.parse(byPublicName.content[0].text).length, 1);
+    assert.equal(JSON.parse(byInternalName.content[0].text).length, 1);
   });
 });
 
@@ -215,16 +215,16 @@ test("tool errors carry a code and a specific next action", async () => {
     assert.match(missing.nextAction, /fs_manage with action=insert_after/);
     assert.equal(missing.tool, "fs_manage");
 
-    const browser = (await call("browser_manage", { action: "snapshot" })).structuredContent;
+    const browser = (await call("browser_inspect", { action: "snapshot" })).structuredContent;
     assert.equal(browser.code, "BROWSER_SESSION_REQUIRED");
     assert.equal(browser.retryable, false);
     assert.match(browser.nextAction, /browser_manage with action=open/);
     assert.doesNotMatch(browser.message, /browser\.open/);
 
-    const approval = (await call("approval_manage", { action: "status", approvalId: "apr_missing" })).structuredContent;
+    const approval = (await call("approval_inspect", { action: "status", approvalId: "apr_missing" })).structuredContent;
     assert.equal(approval.code, "APPROVAL_NOT_FOUND");
     assert.equal(approval.retryable, false);
-    assert.match(approval.nextAction, /approval_manage with action=list/);
+    assert.match(approval.nextAction, /approval_inspect with action=list/);
 
     const workspace = (await call("workspace_manage", { action: "attach", workspace: "nope" })).structuredContent;
     assert.equal(workspace.code, "WORKSPACE_NOT_FOUND");
@@ -281,12 +281,19 @@ test("default profile annotations", async () => {
       fs_manage: destructive,
       git_manage: destructive,
       exec_manage: command,
+      secrets_inspect: read,
       secrets_manage: command,
+      service_inspect: read,
       service_manage: local,
+      preview_inspect: read,
       preview_manage: local,
-      browser_manage: local,
+      browser_inspect: read,
+      browser_manage: destructive,
+      network_inspect: read,
       network_manage: local,
+      approval_inspect: read,
       approval_manage: local,
+      task_inspect: read,
       task_manage: destructive,
       github_inspect: [true, false, true],
       github_manage: [false, true, true]
@@ -315,6 +322,17 @@ test("inspect tools serve reads and reject writes", async () => {
     assert.equal(write.isError, true);
     const managedRead = await call("fs_manage", { action: "read", path: "notes.txt" });
     assert.equal(managedRead.isError, true);
+
+    const tasks = await call("task_inspect", { action: "list" });
+    assert.ok(!tasks.isError, tasks.content[0].text);
+    const network = await call("network_inspect", {});
+    assert.ok(!network.isError, network.content[0].text);
+    for (const [tool, action] of [["task_inspect", "create"], ["browser_inspect", "click"], ["preview_inspect", "open"], ["service_inspect", "restart"], ["secrets_inspect", "set"], ["network_inspect", "set_policy"], ["approval_inspect", "respond"]]) {
+      assert.equal((await call(tool, { action })).isError, true, `${tool} ${action}`);
+    }
+    for (const [tool, action] of [["task_manage", "list"], ["browser_manage", "snapshot"], ["preview_manage", "list"], ["service_manage", "logs"], ["secrets_manage", "list"], ["network_manage", "status"], ["approval_manage", "list"]]) {
+      assert.equal((await call(tool, { action })).isError, true, `${tool} ${action}`);
+    }
   });
 });
 
@@ -337,7 +355,7 @@ test("default scopes allow file deletes and git branches, stash pop needs approv
   );
 });
 
-test("preview_manage verify accepts previewId", async () => {
+test("preview_inspect verify accepts previewId", async () => {
   const app = http.createServer((req, res) => res.end("ok"));
   await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
   try {
@@ -348,7 +366,7 @@ test("preview_manage verify accepts previewId", async () => {
         { containerPort: 5173, host: "127.0.0.1", hostPort: 1 }
       ];
       const opened = await call("preview_manage", { action: "open", port: 3000 });
-      const verified = await call("preview_manage", { action: "verify", previewId: opened.structuredContent.id });
+      const verified = await call("preview_inspect", { action: "verify", previewId: opened.structuredContent.id });
       assert.ok(!verified.isError, verified.content[0].text);
       assert.equal(verified.structuredContent.port, 3000);
       assert.equal(verified.structuredContent.status, "reachable");
@@ -367,13 +385,13 @@ test("task_manage uses the attached workspace", async () => {
 
     const created = await call("task_manage", { action: "create", title: "write tests" });
     assert.ok(!created.isError, created.content[0].text);
-    const listed = await call("task_manage", { action: "list" });
+    const listed = await call("task_inspect", { action: "list" });
     assert.ok(!listed.isError, listed.content[0].text);
     const tasks = JSON.parse(listed.content[0].text);
     assert.deepEqual(tasks.map((task) => task.title), ["write tests"]);
     assert.equal(tasks[0].workspaceId, first.structuredContent.id);
 
-    const elsewhere = await call("task_manage", { action: "list", workspaceId: other.structuredContent.id });
+    const elsewhere = await call("task_inspect", { action: "list", workspaceId: other.structuredContent.id });
     assert.deepEqual(JSON.parse(elsewhere.content[0].text), []);
   });
 });
@@ -497,7 +515,7 @@ test("byte-capped logs say they were cut and where the rest is", async () => {
     assert.ok(setup.truncation.savedTo);
 
     provider.getServiceLogs = async () => "service line\n".repeat(100);
-    const service = (await call("service_manage", { action: "logs", maxBytes: 130 })).structuredContent;
+    const service = (await call("service_inspect", { action: "logs", maxBytes: 130 })).structuredContent;
     assert.equal(service.text, "service line\n".repeat(10));
     assert.equal(service.truncation.kept, "tail");
     assert.equal(service.truncation.originalBytes, 1300);
@@ -605,7 +623,7 @@ test("preview list reports whether each open preview answers", async () => {
       ];
       await call("preview_manage", { action: "open", port: 3000 });
       await call("preview_manage", { action: "open", port: 5173 });
-      const listed = JSON.parse((await call("preview_manage", { action: "list", timeoutMs: 500 })).content[0].text);
+      const listed = JSON.parse((await call("preview_inspect", { action: "list", timeoutMs: 500 })).content[0].text);
       const byPort = Object.fromEntries(listed.map((preview) => [preview.port, preview]));
       assert.equal(byPort[3000].status, "open");
       assert.equal(byPort[3000].reachable, true);

@@ -21,6 +21,14 @@ With the npm package installed globally, the command is `vynodea` with args `["m
 
 Stdio has no OAuth. The process runs with every scope because you started it yourself.
 
+Claude Code and Codex can install the same server as a plugin from this repo, which runs `npx -y @vynodea/cli mcp --stdio`:
+
+```bash
+claude plugin install vynodea --marketplace Oct4Pie/vynodea
+codex plugin marketplace add Oct4Pie/vynodea
+codex plugin add vynodea@vynodea
+```
+
 ## Local HTTP
 
 `vynodea start` serves Streamable HTTP at `http://127.0.0.1:3939/mcp` and a health check at `/health`. On loopback no token is needed. Binding to any other address requires `VYNODEA_HTTP_TOKEN` (or OAuth), and clients then send `Authorization: Bearer <token>`. Browser requests are rejected unless their `Origin` is loopback or listed in `VYNODEA_ALLOWED_ORIGINS`.
@@ -30,6 +38,8 @@ Stdio has no OAuth. The process runs with every scope because you started it you
 ChatGPT and the Claude API MCP connector need a public HTTPS URL with OAuth. There are two ways to get one.
 
 With Vynodea Remote, `vynodea remote connect` prints a URL like `https://alice-rt.vynodea.dev/mcp`. Paste it into the client. The runtime's protected-resource metadata points the client at `https://vynodea.dev`, which handles client registration, consent and token signing. The runtime only checks the signed tokens.
+
+`https://mcp.vynodea.dev/mcp` works for every account, which is what client directories list. On the consent page you pick which of your machines the client uses, and the token names that machine. vynodea.dev checks the token and sends each request to that machine, and the runtime refuses a shared-URL token that names another runtime. Runtimes before 0.2.4 don't accept these tokens.
 
 On your own domain, run the runtime with local OAuth (see [self-hosting](self-hosting.md)). The runtime then serves its own `/.well-known/oauth-authorization-server`, `/oauth/register`, `/oauth/authorize`, `/oauth/token` and `/oauth/jwks`.
 
@@ -47,7 +57,7 @@ A limited app only sees its workspaces in lists, can't create or open workspaces
 
 Clients without OAuth (stdio, loopback HTTP, or the `VYNODEA_HTTP_TOKEN` bearer) aren't listed. They use every workspace, within each workspace's mode.
 
-Clients such as Codex and ChatGPT run tools marked read-only without asking and ask the user before tools marked destructive or open-world. Reads therefore have their own tools: `workspace_inspect`, `fs_inspect`, `git_inspect`, `exec_inspect`, `github_inspect`, `audit_list` and `runtime_status`. The matching `*_manage` tools only change things. `github_inspect` talks to GitHub, so it is also marked open-world and some clients may still ask before using it.
+Clients such as Codex and ChatGPT run tools marked read-only without asking and ask the user before tools marked destructive or open-world. Reads therefore have their own tools: every area has a `*_inspect` tool (`fs_inspect`, `browser_inspect`, `task_inspect` and so on), plus `audit_list` and `runtime_status`. The matching `*_manage` tools only change things. `github_inspect` talks to GitHub, so it is also marked open-world and some clients may still ask before using it.
 
 `runtime_status` reports the attached workspace's mode, folder, writable folders, network and sandbox, and `bypass: true` when nobody reviews what agents do there. Agents can ask to work in a folder on the machine with `workspace_manage action=open path=/abs/path`; see [modes](modes.md). OAuth clients can't turn on bypass or widen a workspace's access without your approval.
 

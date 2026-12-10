@@ -8,6 +8,11 @@ export const runtimePaths = {
   protectedResourceMetadata: "/.well-known/oauth-protected-resource"
 } as const;
 
+// One URL for every user, for client directories. Tokens for it still name the user's runtime.
+export function sharedMcpOrigin(rootDomain: string): string {
+  return `https://mcp.${rootDomain}`;
+}
+
 // RFC 8414 / RFC 9728 discovery paths and the OAuth endpoints both runtimes and the control plane serve.
 export const oauthPaths = {
   protectedResourceMetadata: "/.well-known/oauth-protected-resource",

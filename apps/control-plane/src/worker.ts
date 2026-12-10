@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { ControlPlaneAdminService, usageDay } from "./shared/admin.js";
 import { createControlPlaneApi } from "./shared/api.js";
-import { DEFAULT_AI_SCOPES, runtimePaths } from "@vynodea/shared";
+import { DEFAULT_AI_SCOPES, runtimePaths, sharedMcpOrigin } from "@vynodea/shared";
 import { ControlPlaneAuthService } from "./shared/auth.js";
 import { ControlPlaneService, connectorIsStale, isReservedRuntimeSlug, runtimeDomain, runtimeHostnameSuffix, withLiveness } from "./shared/controlPlane.js";
 import type { Mailer } from "./shared/email.js";
@@ -68,6 +68,11 @@ export default {
     const runtimeHost = runtimeHostInfo(url.hostname, config);
     if (runtimeHost) {
       return proxyRuntimeRequest({ request, repository, config, rateLimiters, ctx });
+    }
+    if (url.hostname.toLowerCase() === new URL(sharedMcpOrigin(config.rootDomain)).hostname) {
+      const auth = new ControlPlaneAuthService(config, repository, { mailer: mailerForEnv(env), defer: (task) => ctx.waitUntil(task) });
+      const oauth = new ControlPlaneMcpOAuthService(config, auth, repository);
+      return proxyRuntimeRequest({ request, repository, config, rateLimiters, ctx, oauth });
     }
 
     if (!isControlPlaneHost(url.hostname, config.rootDomain)) {
@@ -216,13 +221,20 @@ async function proxyRuntimeRequest(input: {
   config: ControlPlaneRuntimeConfig;
   rateLimiters: ControlPlaneRateLimiters;
   ctx: ExecutionContext;
+  // Set on the shared host, where the access token names the runtime.
+  oauth?: ControlPlaneMcpOAuthService;
 }): Promise<Response> {
-  const { request, repository, config } = input;
+  const { request, repository, config, oauth } = input;
   const requestUrl = new URL(request.url);
   const method = request.method.toUpperCase();
+  const sharedOrigin = sharedMcpOrigin(config.rootDomain);
   if ((method === "GET" || method === "HEAD") && (requestUrl.pathname === "/" || requestUrl.pathname === "")) {
     return Response.redirect(config.publicBaseUrl, 302);
   }
+  if (oauth && (requestUrl.pathname === runtimePaths.protectedResourceMetadata || requestUrl.pathname === `${runtimePaths.protectedResourceMetadata}${runtimePaths.mcp}`)) {
+    return runtimeJson(protectedResourceMetadata(`${sharedOrigin}${runtimePaths.mcp}`, config), 200);
+  }
+  if (oauth && requestUrl.pathname === runtimePaths.health) return runtimeJson({ ok: true }, 200);
   if (!isAllowedRuntimePath(requestUrl.pathname)) {
     return runtimeJson({ error: "runtime_path_not_allowed", dashboard: config.publicBaseUrl }, 404);
   }
@@ -260,22 +272,16 @@ async function proxyRuntimeRequest(input: {
     if (!check.ok) return runtimeJson({ error: check.error }, check.status);
   }
 
-  const runtime = await repository.findRuntimeByPublicHostname(requestUrl.hostname);
+  if (oauth && method === "OPTIONS") return sharedPreflight();
+  const found = oauth ? await runtimeFromToken(request, repository, oauth, sharedOrigin) : await repository.findRuntimeByPublicHostname(requestUrl.hostname);
+  if (found instanceof Response) return found;
+  const runtime = found;
   if (!runtime) return runtimeJson({ error: "runtime_not_found" }, 404);
   if ((await repository.findUserById(runtime.userId))?.suspendedAt) {
     return runtimeJson({ error: "runtime_suspended" }, 403);
   }
   if (requestUrl.pathname === runtimePaths.protectedResourceMetadata) {
-    return runtimeJson(
-      {
-        resource: `${runtime.publicUrl}${runtimePaths.mcp}`,
-        authorization_servers: [config.mcpOAuth.issuer],
-        scopes_supported: DEFAULT_AI_SCOPES,
-        bearer_methods_supported: ["header"],
-        resource_name: "Vynodea"
-      },
-      200
-    );
+    return runtimeJson(protectedResourceMetadata(`${runtime.publicUrl}${runtimePaths.mcp}`, config), 200);
   }
   if (connectorIsStale(runtime)) {
     input.ctx.waitUntil(repository.updateRuntime(withLiveness(runtime)));
@@ -321,11 +327,55 @@ async function proxyRuntimeRequest(input: {
     return runtimeJson({ error: "runtime_offline", message: "The runtime's tunnel is not reachable. Restart `vynodea remote connect` on that machine." }, 503);
   }
   return sanitizeRuntimeResponse(upstream, {
-    publicUrl: live.publicUrl,
+    publicUrl: oauth ? sharedOrigin : live.publicUrl,
     onViolation(reason) {
       console.warn("[vynodea] runtime_response_blocked", JSON.stringify({ slug: live.slug, runtimeId: live.id, status: upstream.status, reason }));
     }
   });
+}
+
+function protectedResourceMetadata(resource: string, config: ControlPlaneRuntimeConfig) {
+  return {
+    resource,
+    authorization_servers: [config.mcpOAuth.issuer],
+    scopes_supported: DEFAULT_AI_SCOPES,
+    bearer_methods_supported: ["header"],
+    resource_name: "Vynodea"
+  };
+}
+
+async function runtimeFromToken(
+  request: Request,
+  repository: D1RuntimeRepository,
+  oauth: ControlPlaneMcpOAuthService,
+  origin: string
+): Promise<RuntimeRegistration | Response> {
+  const challenge = (error?: string) => {
+    const response = runtimeJson({ error: error ?? "unauthorized" }, 401);
+    response.headers.set("www-authenticate", `Bearer resource_metadata="${origin}${runtimePaths.protectedResourceMetadata}"${error ? `, error="${error}"` : ""}`);
+    return response;
+  };
+  const header = request.headers.get("authorization");
+  if (!header?.startsWith("Bearer ")) return challenge();
+  try {
+    const payload = await oauth.verifyAccessToken(header.slice("Bearer ".length), `${origin}${runtimePaths.mcp}`);
+    if (typeof payload.sub !== "string" || typeof payload.runtime_id !== "string") return challenge("invalid_token");
+    const runtime = await repository.findRuntimeForUser(payload.sub, payload.runtime_id);
+    if (!runtime || runtime.id !== payload.runtime_id || runtime.status === "revoked") return challenge("invalid_token");
+    return runtime;
+  } catch {
+    return challenge("invalid_token");
+  }
+}
+
+function sharedPreflight(): Response {
+  const headers = securityHeaders();
+  headers.set("access-control-allow-origin", "*");
+  headers.set("access-control-allow-methods", "POST, DELETE, OPTIONS");
+  headers.set("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-session-id, last-event-id");
+  headers.set("access-control-expose-headers", "mcp-session-id, mcp-protocol-version, www-authenticate");
+  headers.set("access-control-max-age", "600");
+  return new Response(null, { status: 204, headers });
 }
 
 async function targetAnswers(targetUrl: string | undefined): Promise<boolean> {

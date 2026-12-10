@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
-import { controlPlaneBrowserPaths, DEFAULT_AI_SCOPES, oauthPaths } from "@vynodea/shared";
+import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, jwtVerify, SignJWT, type JWK, type JWTPayload } from "jose";
+import { controlPlaneBrowserPaths, DEFAULT_AI_SCOPES, oauthPaths, sharedMcpOrigin } from "@vynodea/shared";
 import { z } from "zod/v4";
 import { supportsGitHubAuth, supportsPasswordAuth } from "./auth.js";
 import { HttpError, badRequest } from "./controlPlane.js";
@@ -17,6 +17,8 @@ interface SigningMaterial {
 interface ValidatedAuthorizationRequest {
   client: McpOAuthClient;
   runtime: RuntimeRegistration;
+  // Set for the shared URL: the user's runtimes to pick from.
+  choices?: RuntimeRegistration[];
   clientId: string;
   redirectUri: string;
   resource: string;
@@ -87,6 +89,20 @@ export class ControlPlaneMcpOAuthService {
   async jwks() {
     const material = await this.signing();
     return { keys: [material.publicJwk] };
+  }
+
+  sharedResource(): string {
+    return `${sharedMcpOrigin(this.config.rootDomain)}/mcp`;
+  }
+
+  async verifyAccessToken(token: string, audience: string): Promise<JWTPayload> {
+    const material = await this.signing();
+    const { payload } = await jwtVerify(token, await importJWK(material.publicJwk, "RS256"), {
+      issuer: this.config.mcpOAuth.issuer,
+      audience,
+      algorithms: ["RS256"]
+    });
+    return payload;
   }
 
   async register(request: Request): Promise<Response> {
@@ -229,7 +245,8 @@ export class ControlPlaneMcpOAuthService {
 
   private async assertGrantRuntime(grant: Pick<McpOAuthRefreshToken, "userId" | "runtimeId" | "resource">): Promise<void> {
     const runtime = await this.repository.findRuntimeForUser(grant.userId, grant.runtimeId);
-    if (!runtime || runtime.id !== grant.runtimeId || runtime.status === "revoked" || `${runtime.publicUrl}/mcp` !== grant.resource) {
+    const resourceMatches = grant.resource === `${runtime?.publicUrl}/mcp` || grant.resource === this.sharedResource();
+    if (!runtime || runtime.id !== grant.runtimeId || runtime.status === "revoked" || !resourceMatches) {
       throw badRequest("The runtime for this grant is no longer available.");
     }
     const user = await this.repository.findUserById(grant.userId);
@@ -281,9 +298,18 @@ export class ControlPlaneMcpOAuthService {
       .sign(material.privateKey);
   }
 
-  private async authorizedRuntime(user: AuthenticatedUser, resource: string): Promise<RuntimeRegistration> {
+  private async authorizedRuntime(user: AuthenticatedUser, resource: string, runtimeId?: string): Promise<{ runtime: RuntimeRegistration; choices?: RuntimeRegistration[] }> {
+    if (resource === this.sharedResource()) {
+      const choices = (await this.repository.listRuntimesForUser(user.id))
+        .filter((item) => item.status !== "revoked")
+        .sort((a, b) => Number(b.status === "connected") - Number(a.status === "connected"));
+      if (choices.length === 0) throw new HttpError(409, "No machine is connected to this Vynodea account yet.");
+      const runtime = runtimeId ? choices.find((item) => item.id === runtimeId) : choices[0];
+      if (!runtime) throw new HttpError(403, "That runtime is not one of yours.");
+      return { runtime, choices };
+    }
     const runtime = await this.repository.findRuntimeByResourceForUser(user.id, resource);
-    if (runtime) return runtime;
+    if (runtime) return { runtime };
     throw new HttpError(403, "You do not have access to this MCP runtime resource.");
   }
 
@@ -309,10 +335,11 @@ export class ControlPlaneMcpOAuthService {
     const redirectUri = requiredParam(params, "redirect_uri");
     const resource = requiredParam(params, "resource");
     const codeChallenge = requiredParam(params, "code_challenge");
-    const runtime = await this.authorizedRuntime(user, resource);
+    const { runtime, choices } = await this.authorizedRuntime(user, resource, params.get("runtime_id") ?? undefined);
     return {
       client,
       runtime,
+      choices,
       clientId,
       redirectUri,
       resource,
@@ -334,7 +361,7 @@ export class ControlPlaneMcpOAuthService {
   }
 
   private signing(): Promise<SigningMaterial> {
-    this.signingMaterial ??= loadSigningMaterial(this.config);
+    this.signingMaterial ??= cachedSigningMaterial(this.config);
     return this.signingMaterial;
   }
 }
@@ -343,6 +370,21 @@ export class RedirectError extends Error {
   constructor(readonly location: string) {
     super(`Redirect to ${location}`);
   }
+}
+
+// The worker builds a service per request; importing the key once per isolate keeps token checks cheap.
+const signingCache = new Map<string, Promise<SigningMaterial>>();
+
+function cachedSigningMaterial(config: ControlPlaneRuntimeConfig): Promise<SigningMaterial> {
+  const key = config.mcpOAuth.privateJwk;
+  if (!key) return loadSigningMaterial(config);
+  let material = signingCache.get(key);
+  if (!material) {
+    material = loadSigningMaterial(config);
+    material.catch(() => signingCache.delete(key));
+    signingCache.set(key, material);
+  }
+  return material;
 }
 
 async function loadSigningMaterial(config: ControlPlaneRuntimeConfig): Promise<SigningMaterial> {
@@ -406,7 +448,7 @@ function validateRedirectUri(input: string): void {
 
 function authorizationParamsFromForm(form: FormData): URLSearchParams {
   const params = new URLSearchParams();
-  for (const name of ["response_type", "client_id", "redirect_uri", "resource", "scope", "code_challenge", "code_challenge_method", "state"]) {
+  for (const name of ["response_type", "client_id", "redirect_uri", "resource", "scope", "code_challenge", "code_challenge_method", "state", "runtime_id"]) {
     const value = stringForm(form, name);
     if (value) params.set(name, value);
   }
@@ -456,9 +498,19 @@ function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuth
     .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`)
     .join("\n");
 
+  const choices = authorization.choices ?? [];
+  const runtimeRow =
+    choices.length > 1
+      ? choices
+          .map(
+            (item) =>
+              `<label class="choice"><input type="radio" form="consent" name="runtime_id" value="${escapeHtml(item.id)}"${item.id === authorization.runtime.id ? " checked" : ""}> <code>${escapeHtml(item.slug)}</code> <span class="meta">${escapeHtml(item.status === "connected" ? "online" : "offline")}</span></label>`
+          )
+          .join("")
+      : `<code>${escapeHtml(choices.length ? authorization.runtime.slug : authorization.runtime.publicUrl)}</code>${choices.length ? `<input type="hidden" form="consent" name="runtime_id" value="${escapeHtml(authorization.runtime.id)}">` : ""}`;
   const rows = [
     ["Signed in as", escapeHtml(user.email ?? user.name)],
-    ["Runtime", `<code>${escapeHtml(authorization.runtime.publicUrl)}</code>`],
+    [choices.length > 1 ? "Machine" : "Runtime", runtimeRow],
     ["Returns to", `<code>${escapeHtml(redirect.hostname)}</code>`],
     ["Resource", `<code>${escapeHtml(resource.hostname + resource.pathname)}</code>`]
   ]
@@ -481,7 +533,7 @@ function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuth
         <li>Turn on bypass or answer its own approvals.</li>
         <li>Go beyond each workspace's mode. A read-only workspace stays read-only.</li>
       </ul>
-      <form method="post" action="${escapeHtml(oauthPaths.authorize)}">
+      <form id="consent" method="post" action="${escapeHtml(oauthPaths.authorize)}">
         ${hiddenInputs}
         <button class="primary" type="submit" name="decision" value="approve">Approve</button>
         <button class="secondary" type="submit" name="decision" value="cancel">Cancel</button>
@@ -493,9 +545,11 @@ function renderConsentPage(user: AuthenticatedUser, authorization: ValidatedAuth
 
 function renderAuthorizeErrorPage(error: HttpError): string {
   const lead =
-    error.status === 403
-      ? "This runtime belongs to a different Vynodea account. Sign out, sign in with the account that owns it, and retry from your MCP client."
-      : "The sign-in link from your MCP client is not valid. Remove the server from the client, add it again, and retry.";
+    error.status === 409
+      ? "Connect a machine first: run `vynodea remote login`, then `vynodea remote connect`, and retry from your app."
+      : error.status === 403
+        ? "This runtime belongs to a different Vynodea account. Sign out, sign in with the account that owns it, and retry from your MCP client."
+        : "The sign-in link from your MCP client is not valid. Remove the server from the client, add it again, and retry.";
   return oauthPage(
     "Can't connect this app",
     `<h1>Can't connect this app</h1>
@@ -531,6 +585,7 @@ function oauthPage(title: string, body: string): string {
     .row:first-child { border-top: 0; }
     dt { color: var(--muted); font-size: 13px; }
     dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+    .choice { display: block; margin: 2px 0; }
     .label { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
     .access { margin: 0 0 16px; padding-left: 18px; }
     .access li { margin: 3px 0; }

@@ -96,6 +96,17 @@ test("Vynodea Remote end to end through the Worker proxy", { timeout: 180_000 },
   const tools = await session.request({ jsonrpc: "2.0", id: 2, method: "tools/list" });
   assert.ok(tools.result.tools.length > 0, "tools/list returns tools through the proxy");
 
+  // The shared URL reaches the same runtime with a token that names it.
+  const sharedOrigin = `http://mcp.localhost:${workerPort}`;
+  const sharedMetadata = await jsonOk(await fetch(`${sharedOrigin}/.well-known/oauth-protected-resource/mcp`));
+  assert.equal(sharedMetadata.resource, "https://mcp.localhost/mcp");
+  assert.equal((await mcpPost(sharedOrigin, initializeMessage())).status, 401);
+  const sharedTokens = await authorize(controlUrl, alice, sharedMetadata.resource);
+  const sharedSession = await mcpSession(sharedOrigin, sharedTokens.access_token);
+  const sharedTools = await sharedSession.request({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+  assert.equal(sharedTools.result.tools.length, tools.result.tools.length);
+  assert.equal((await mcpPost(runtimeOrigin("e2e"), initializeMessage(), sharedTokens.access_token)).status, 200, "a shared-URL token also works on the runtime's own host");
+
   const refreshed = await tokenRequest(controlUrl, { grant_type: "refresh_token", client_id: tokens.clientId, refresh_token: tokens.refresh_token });
   assert.equal(refreshed.status, 200);
   const refreshedTokens = await refreshed.json();
