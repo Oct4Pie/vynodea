@@ -244,10 +244,6 @@ async function proxyRuntimeRequest(input: {
   if (request.headers.get("upgrade")) {
     return runtimeJson({ error: "runtime_upgrade_not_allowed" }, 400);
   }
-  if ((await repository.getServiceSettings()).relayPaused) {
-    return runtimeJson({ error: "relay_paused" }, 503);
-  }
-
   // Quick tunnels do not carry server-sent events, so the optional GET stream is not offered.
   if (requestUrl.pathname === runtimePaths.mcp && (method === "GET" || method === "HEAD")) {
     const headers = securityHeaders();
@@ -277,6 +273,10 @@ async function proxyRuntimeRequest(input: {
   if (found instanceof Response) return found;
   const runtime = found;
   if (!runtime) return runtimeJson({ error: "runtime_not_found" }, 404);
+  // Read after the token check, so requests without a valid token never reach the database.
+  if ((await repository.getServiceSettings()).relayPaused) {
+    return runtimeJson({ error: "relay_paused" }, 503);
+  }
   if ((await repository.findUserById(runtime.userId))?.suspendedAt) {
     return runtimeJson({ error: "runtime_suspended" }, 403);
   }

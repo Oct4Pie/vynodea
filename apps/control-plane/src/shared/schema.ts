@@ -7,6 +7,8 @@ import { z } from "zod/v4";
 export const runtimeStatusSchema = z.enum(["reserved", "connected", "error", "revoked"]);
 export const emailTokenPurposeSchema = z.enum(["password_reset", "email_verification"]);
 export const runtimeRegistrationActiveSlugIndexName = "runtime_registrations_slug_active_idx";
+export const runtimeRegistrationsUserIndexName = "runtime_registrations_user_idx";
+export const runtimeRegistrationsHostnameIndexName = "runtime_registrations_hostname_idx";
 export const runtimeConnectorTokensRuntimeIndexName = "runtime_connector_tokens_runtime_idx";
 export const usersProviderIndexName = "users_provider_user_idx";
 export const sessionsTokenIndexName = "sessions_token_hash_idx";
@@ -40,7 +42,12 @@ export const runtimeRegistrations = sqliteTable(
     updatedAt: text("updated_at").notNull(),
     lastError: text("last_error")
   },
-  (table) => [uniqueIndex(runtimeRegistrationActiveSlugIndexName).on(table.slug).where(sql`${table.status} != 'revoked'`)]
+  (table) => [
+    uniqueIndex(runtimeRegistrationActiveSlugIndexName).on(table.slug).where(sql`${table.status} != 'revoked'`),
+    // Every MCP request looks its runtime up by one of these.
+    index(runtimeRegistrationsUserIndexName).on(table.userId),
+    index(runtimeRegistrationsHostnameIndexName).on(table.hostname)
+  ]
 );
 
 export const runtimeConnectorTokens = sqliteTable(

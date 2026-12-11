@@ -10,6 +10,7 @@ import type { AuthenticatedUser, ControlPlaneRuntimeConfig, McpOAuthAuthorizatio
 
 interface SigningMaterial {
   privateKey: CryptoKey;
+  publicKey: CryptoKey;
   publicJwk: JWK;
   kid: string;
 }
@@ -97,7 +98,7 @@ export class ControlPlaneMcpOAuthService {
 
   async verifyAccessToken(token: string, audience: string): Promise<JWTPayload> {
     const material = await this.signing();
-    const { payload } = await jwtVerify(token, await importJWK(material.publicJwk, "RS256"), {
+    const { payload } = await jwtVerify(token, material.publicKey, {
       issuer: this.config.mcpOAuth.issuer,
       audience,
       algorithms: ["RS256"]
@@ -400,9 +401,11 @@ async function loadSigningMaterial(config: ControlPlaneRuntimeConfig): Promise<S
   publicKey.alg = jwk.alg;
   publicKey.use = jwk.use;
   const privateKey = await importJWK(jwk, "RS256");
-  if (!(privateKey instanceof CryptoKey)) throw new HttpError(500, "MCP OAuth signing key must import as a CryptoKey.");
+  const verifyKey = await importJWK(publicKey, "RS256");
+  if (!(privateKey instanceof CryptoKey) || !(verifyKey instanceof CryptoKey)) throw new HttpError(500, "MCP OAuth signing key must import as a CryptoKey.");
   return {
     privateKey,
+    publicKey: verifyKey,
     publicJwk: publicKey,
     kid: String(jwk.kid)
   };

@@ -354,7 +354,9 @@ test("a paused relay answers 503 for every runtime", async (t) => {
   const relay = await mcpPost(env, runtime);
   assert.equal(relay.status, 503);
   assert.deepEqual(await relay.json(), { error: "relay_paused" });
-  assert.equal((await call(env, "https://other-rt.vynodea.dev/health")).status, 503);
+  assert.equal((await call(env, `${runtime.publicUrl}/health`)).status, 503);
+  // Unknown hosts are turned away before the pause is read.
+  assert.equal((await call(env, "https://other-rt.vynodea.dev/health")).status, 404);
 
   assert.equal((await adminPost(env, adminCookie, adminRoutes.updateSettings, undefined, { relayPaused: false })).status, 200);
   assert.equal((await mcpPost(env, runtime)).status, 200);
