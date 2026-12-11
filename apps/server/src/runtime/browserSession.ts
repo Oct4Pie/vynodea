@@ -312,10 +312,13 @@ async function launchChromium(): Promise<Browser> {
     return await chromium.launch({ headless: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (message.includes("Executable doesn't exist") || message.includes("playwright install")) {
+    if (!message.includes("Executable doesn't exist") && !message.includes("playwright install")) throw error;
+    // No bundled Chromium: use the installed Google Chrome, with a fresh temporary profile.
+    try {
+      return await chromium.launch({ headless: true, channel: "chrome" });
+    } catch {
       throw new PolicyDeniedError(`Chromium for the browser tools is not installed. Ask the user to run: ${browserInstallCommand()}`);
     }
-    throw error;
   }
 }
 

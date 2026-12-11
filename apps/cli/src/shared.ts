@@ -668,10 +668,10 @@ export async function checkPlaywrightChromium(): Promise<{ level: "ok" | "warn" 
   const serverDir = path.dirname(path.dirname(fileURLToPath(import.meta.resolve("@vynodea/server"))));
   const result = await execa(
     "node",
-    ["-e", "import('playwright').then(async ({ chromium }) => { const browser = await chromium.launch({ headless: true }); await browser.close(); })"],
+    ["-e", "import('playwright').then(async ({ chromium }) => { const browser = await chromium.launch({ headless: true }).catch(() => chromium.launch({ headless: true, channel: 'chrome' })); await browser.close(); })"],
     { cwd: serverDir, reject: false, timeout: 15_000 }
   );
-  if (result.exitCode === 0) return { level: "ok", label: "Browser for browser tools", detail: "Chromium works" };
+  if (result.exitCode === 0) return { level: "ok", label: "Browser for browser tools", detail: "Chromium or Chrome works" };
   return { level: "warn", label: "Browser for browser tools", detail: "Chromium is not installed. Only the browser tools need it.", fix: `Run \`${browserInstallCommand()}\`.` };
 }
 
