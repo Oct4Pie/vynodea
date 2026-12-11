@@ -38,7 +38,8 @@ export class AuditLogger {
       argsHash: hashArgs(input.args),
       risk: input.risk,
       result: input.result,
-      error: input.error,
+      // The start of the error is enough to tell what failed; command output can hold anything.
+      error: input.error && input.error.length > 500 ? `${input.error.slice(0, 500)}...` : input.error,
       approvalId: input.approvalId,
       rule: input.rule,
       bypass: input.bypass,

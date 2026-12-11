@@ -23,3 +23,8 @@ await fs.rm(serverWebDir, { recursive: true, force: true });
 await fs.mkdir(serverWebDir, { recursive: true });
 await fs.copyFile(path.join(webDistDir, "index.html"), path.join(serverWebDir, "index.html"));
 await fs.cp(path.join(webDistDir, "assets"), path.join(serverWebDir, "assets"), { recursive: true });
+
+// Workspace templates ship with the server package; installed, the repo's templates folder isn't there.
+const serverTemplatesDir = path.join(rootDir, "apps", "server", "templates");
+await fs.rm(serverTemplatesDir, { recursive: true, force: true });
+await fs.cp(path.join(rootDir, "templates"), serverTemplatesDir, { recursive: true });

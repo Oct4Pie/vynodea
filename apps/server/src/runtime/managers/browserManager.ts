@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { RuntimeController } from "../runtimeController.js";
-import { normalizeWorkspaceRelativePath, resolveWorkspacePath } from "../../policy/pathPolicy.js";
+import { normalizeWorkspaceRelativePath } from "../../policy/pathPolicy.js";
 import { PolicyDeniedError, type JsonObject } from "@vynodea/shared";
 
 export class BrowserManager {
@@ -36,7 +36,10 @@ export class BrowserManager {
   async browserScreenshot(input: { fullPage?: boolean; attach?: boolean; maxBytes?: number; saveToRepo?: boolean; path?: string; workspaceId?: string } = {}): Promise<JsonObject> {
     const workspace = await this.controller.status(requireWorkspaceId(input.workspaceId));
     const repoRelativePath = input.saveToRepo ? normalizeWorkspaceRelativePath(input.path ?? `artifacts/browser/screenshot-${Date.now()}.png`) : undefined;
-    const repoPath = repoRelativePath ? await resolveWorkspacePath(workspace.repoPath, repoRelativePath) : undefined;
+    // Saving is a write, so it follows the same mode and rules as fs_manage.
+    const target = repoRelativePath ? await this.controller.permissions.resolvePath(workspace, repoRelativePath, "write") : undefined;
+    if (target?.match?.effect === "ask") throw new PolicyDeniedError(`Writing ${repoRelativePath} needs approval. Save the screenshot to another path.`);
+    const repoPath = target?.path;
     return this.controller.browser.screenshot(workspace, {
       fullPage: input.fullPage,
       includeData: input.attach ?? true,

@@ -2,7 +2,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { execa } from "execa";
+import { git as runGit } from "../helpers/git.js";
 import { z } from "zod";
 import { NotFoundError, PolicyDeniedError, type Workspace, type WorkspaceCheckpoint } from "@vynodea/shared";
 import type { RuntimeController } from "../runtimeController.js";
@@ -250,7 +250,7 @@ function safeJoin(root: string, relative: string): string {
 }
 
 async function isGitRepo(repo: string): Promise<boolean> {
-  const result = await execa("git", ["rev-parse", "--show-toplevel"], { cwd: repo, reject: false });
+  const result = await runGit(["rev-parse", "--show-toplevel"], { cwd: repo, reject: false });
   if (result.exitCode !== 0) return false;
   const top = await fs.realpath(result.stdout.trim()).catch(() => result.stdout.trim());
   return top === (await fs.realpath(repo).catch(() => repo));
@@ -286,7 +286,7 @@ function identity(): Record<string, string> {
 }
 
 async function git(repo: string, args: string[], env?: Record<string, string>, allowFailure = false): Promise<string> {
-  const result = await execa("git", args, { cwd: repo, env: { GIT_OPTIONAL_LOCKS: "0", ...env }, reject: false });
+  const result = await runGit(args, { cwd: repo, env: { GIT_OPTIONAL_LOCKS: "0", ...env }, reject: false });
   if (result.exitCode !== 0 && !allowFailure) {
     throw new PolicyDeniedError(`git ${args[0]} failed: ${(result.stderr || result.stdout).trim()}`);
   }

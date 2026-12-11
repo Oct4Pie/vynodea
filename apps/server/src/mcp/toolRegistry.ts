@@ -165,7 +165,7 @@ export function registerTool<TSchema extends Record<string, z.ZodTypeAny>>(
       const { args } = checked;
       const computedRisk = risk(args);
       logger?.info("MCP tool call", { tool: name, risk: computedRisk });
-      logger?.verbose("MCP tool args", { tool: name, args });
+      logger?.verbose("MCP tool args", { tool: name, args: withoutSecrets(args) });
       try {
         const result = await handler(args);
         const normalized = "toolResult" in result ? result : { toolResult: result, auditResult: "success" as const };
@@ -1016,4 +1016,12 @@ async function decidedBy(controller: RuntimeController | undefined, workspaceId:
   const mode = workspace ? effectiveMode(workspace) : undefined;
   const bypass = Boolean(actor.bypass || mode === "bypass" || runtimeBypassGrant());
   return { rule: actor.matchedRule || undefined, bypass: bypass || undefined, mode };
+}
+
+// Verbose logs show tool arguments, but not secret values or approval passwords.
+function withoutSecrets(value: unknown, key = ""): unknown {
+  if (/value|password|secret|token|key$/i.test(key) && typeof value === "string") return "[REDACTED]";
+  if (Array.isArray(value)) return value.map((item) => withoutSecrets(item));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withoutSecrets(v, k)]));
+  return value;
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -169,13 +170,19 @@ test("Cloudflare quick registration reports invalid connector tokens without mas
 });
 
 // A control plane that knows one setup code per runtime and lets each be used once.
-async function fakeSetupControlPlane(codes) {
+async function fakeSetupControlPlane(codes, { delayMs = 0 } = {}) {
   const unused = new Map(Object.entries(codes));
+  const exchanges = [];
+  exchanges.verifiers = [];
   const server = await startHttpServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/api/local-setup/exchange") return sendJson(res, 404, { error: "not found" });
+    exchanges.push(Date.now());
+    if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
     let raw = "";
     for await (const chunk of req) raw += chunk;
-    const code = JSON.parse(raw).code.replace(/[\s-]/g, "").toUpperCase();
+    const body = JSON.parse(raw);
+    exchanges.verifiers.push(body.verifier);
+    const code = body.code.replace(/[\s-]/g, "").toUpperCase();
     const slug = unused.get(code);
     if (!slug) return sendJson(res, 400, { error: "That setup code is not valid or has expired." });
     unused.delete(code);
@@ -187,7 +194,7 @@ async function fakeSetupControlPlane(codes) {
       connectorToken: `vyn_rt_${slug}_secret`
     });
   });
-  return server;
+  return { ...server, exchanges };
 }
 
 async function withLoginHome(prefix, run) {
@@ -236,6 +243,9 @@ test("remote login takes the setup code from the browser redirect", async () => 
       assert.match(await page.text(), /linked to alice/);
 
       const profile = await loginPromise;
+      // The CLI proves it started this login: the verifier hashes to the challenge in the link.
+      const verifier = control.exchanges.verifiers.at(-1);
+      assert.equal(createHash("sha256").update(verifier).digest("base64url"), onboarding.searchParams.get("challenge"));
       assert.equal(profile.mcpUrl, "https://alice-rt.vynodea.dev/mcp");
       assert.equal(profile.connectorToken, "vyn_rt_alice_secret");
       assert.equal(profile.runtimeId, "rt_alice");
@@ -266,6 +276,44 @@ test("remote login accepts a pasted setup code", async () => {
       assert.equal((await loadCloudProfile()).mcpUrl, "https://paste-rt.vynodea.dev/mcp");
       assert.ok(logs.some((line) => line.includes("doesn't look like a setup code")));
       assert.ok(logs.some((line) => line.includes("not valid or has expired")));
+    });
+  } finally {
+    await control.close();
+  }
+});
+
+test("remote login checks one setup code at a time and says so when saving fails", async () => {
+  const control = await fakeSetupControlPlane(
+    { A1B2C3D4E5F6G7H8J9K0MNPQ: "first", B1B2C3D4E5F6G7H8J9K0MNPQ: "second", C1B2C3D4E5F6G7H8J9K0MNPQ: "third" },
+    { delayMs: 200 }
+  );
+  const codeInput = new PassThrough();
+  try {
+    await withLoginHome("vynodea-cloud-login-busy-", async (logs) => {
+      const home = process.env.VYNODEA_HOME;
+      const loginPromise = startCloudLogin({ controlUrl: control.url, callbackPort: await freePort(), openBrowser: false, codeInput });
+      const onboarding = new URL(await waitForLoggedUrl(logs));
+      const callback = `${onboarding.searchParams.get("localSetup")}?state=${onboarding.searchParams.get("nonce")}`;
+
+      // The profile can't be written: the browser hears it failed, and the login keeps waiting.
+      const blocker = path.join(home, "not-a-folder");
+      await fs.writeFile(blocker, "");
+      process.env.VYNODEA_HOME = path.join(blocker, "home");
+      const failed = await fetch(`${callback}&code=C1B2C3D4E5F6G7H8J9K0MNPQ`);
+      assert.equal(failed.status, 400);
+      assert.match(await failed.text(), /Couldn&#39;t link|Couldn't link/);
+      process.env.VYNODEA_HOME = home;
+
+      // A second code while one is being checked is turned away without spending it.
+      const pending = fetch(`${callback}&code=A1B2C3D4E5F6G7H8J9K0MNPQ`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      codeInput.write("B1B2C3D4E5F6G7H8J9K0MNPQ\n");
+      assert.equal((await pending).status, 200);
+      const profile = await loginPromise;
+      assert.equal(profile.slug, "first");
+      assert.equal((await loadCloudProfile()).slug, "first");
+      assert.equal(control.exchanges.length, 2);
+      assert.ok(logs.some((line) => line.includes("Another setup code is being checked")));
     });
   } finally {
     await control.close();

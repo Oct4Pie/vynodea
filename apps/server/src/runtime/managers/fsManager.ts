@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 import readline from "node:readline";
 import { execa } from "execa";
+import { git } from "../helpers/git.js";
 import {
   NotFoundError,
   PolicyDeniedError,
@@ -266,9 +267,9 @@ export class FSManager {
       await fs.mkdir(path.dirname(patchPath), { recursive: true });
       await fs.writeFile(patchPath, input.patch, "utf8");
       try {
-        const check = await execa("git", ["apply", "--check", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
+        const check = await git(["apply", "--check", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
         if (check.exitCode !== 0) throw new PolicyDeniedError(check.stderr || check.stdout || "The patch conflicts with the current file contents.");
-        const applied = await execa("git", ["apply", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
+        const applied = await git(["apply", "--recount", "--whitespace=nowarn", patchPath], { cwd: workspace.repoPath, reject: false });
         if (applied.exitCode !== 0) throw new PolicyDeniedError(applied.stderr || applied.stdout || "The patch could not be applied to the current file.");
       } finally {
         await fs.rm(patchPath, { force: true }).catch(() => undefined);
@@ -406,7 +407,10 @@ export class FSManager {
         "1M",
         ...(input.literal ?? true ? ["--fixed-strings"] : []),
         ...defaultIgnoreArgs(input.includeIgnored ?? false),
+        // -e and -- keep a query or path that starts with "-" from being read as an option.
+        "-e",
         input.query,
+        "--",
         target
       ],
       {
@@ -415,7 +419,8 @@ export class FSManager {
         reject: false
       }
     ).catch(async () =>
-      execa("grep", ["-R", "-n", "--binary-files=without-match", input.query, target], {
+      // -r, unlike -R, doesn't follow symlinks out of the folder.
+      execa("grep", ["-r", "-n", "--binary-files=without-match", "-e", input.query, "--", target], {
         cwd: workspace.repoPath,
         timeout: timeoutMs,
         reject: false

@@ -80,4 +80,6 @@ Everyone else gets a 404 from the admin API. Admins can suspend accounts, discon
 
 Point the CLI at your deployment with `vynodea remote login --control-url https://your-domain`.
 
+Update the control plane before the CLIs that log in to it. A 0.2.5 CLI needs a 0.2.5 control plane to log in, and a 0.2.5 control plane still logs in older CLIs. Apply the D1 migrations before deploying the Worker.
+
 For local development, `pnpm control:worker:dev` runs the Worker under `wrangler dev`, and `pnpm control:serve` (after `pnpm build`) runs a Node version of the API that keeps state in `~/.vynodea-control-plane`.

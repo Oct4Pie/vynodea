@@ -203,7 +203,14 @@ const adminAuditEntrySchema: z.ZodType<AdminAuditEntry> = z.object({
   reason: z.string().optional()
 });
 
-const setupCodeSchema = z.object({ codeHash: z.string(), userId: z.string(), runtimeId: z.string(), createdAt: z.string(), expiresAt: z.string() });
+const setupCodeSchema = z.object({
+  codeHash: z.string(),
+  userId: z.string(),
+  runtimeId: z.string(),
+  challenge: z.string().nullable().default(null),
+  createdAt: z.string(),
+  expiresAt: z.string()
+});
 
 const controlPlaneStateSchema: z.ZodType<ControlPlaneState> = z.object({
   runtimes: z.array(runtimeRegistrationSchema).default([]),
@@ -273,9 +280,18 @@ function hasErrorCode(error: unknown, code: string): boolean {
 
 export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository, McpOAuthRepository, GitHubConnectionRepository, AdminRepository {
   private readonly store: ControlPlaneStateStore;
+  private writing: Promise<unknown> = Promise.resolve();
 
   constructor(statePath: string) {
     this.store = new ControlPlaneStateStore(statePath);
+  }
+
+  // Every change reads the whole state file and writes it back, so changes run one at a time.
+  // Otherwise two requests could both use a one-time code, or one could undo the other's write.
+  private oneAtATime<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.writing.then(run, run);
+    this.writing = result.catch(() => undefined);
+    return result;
   }
 
   async listRuntimesForUser(userId: string): Promise<RuntimeRegistration[]> {
@@ -308,103 +324,124 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     return (await this.store.read()).runtimes.find((runtime) => runtime.hostname.toLowerCase() === normalized && runtime.status !== "revoked");
   }
 
-  async createRuntime(runtime: RuntimeRegistration): Promise<void> {
-    const state = await this.store.read();
-    state.runtimes.push(runtime);
-    await this.store.write(state);
+  createRuntime(runtime: RuntimeRegistration): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.runtimes.push(runtime);
+      await this.store.write(state);
+    });
   }
 
-  async updateRuntime(runtime: RuntimeRegistration): Promise<void> {
-    const state = await this.store.read();
-    const index = state.runtimes.findIndex((item) => item.id === runtime.id);
-    if (index === -1) state.runtimes.push(runtime);
-    else state.runtimes[index] = runtime;
-    await this.store.write(state);
+  updateRuntime(runtime: RuntimeRegistration): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const index = state.runtimes.findIndex((item) => item.id === runtime.id);
+      if (index === -1) state.runtimes.push(runtime);
+      else state.runtimes[index] = runtime;
+      await this.store.write(state);
+    });
   }
 
-  async createRuntimeConnectorToken(input: RuntimeConnectorToken): Promise<void> {
-    const state = await this.store.read();
-    state.runtimeConnectorTokens.push(input);
-    await this.store.write(state);
+  createRuntimeConnectorToken(input: RuntimeConnectorToken): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.runtimeConnectorTokens.push(input);
+      await this.store.write(state);
+    });
   }
 
-  async createSetupCode(input: SetupCode): Promise<void> {
-    const state = await this.store.read();
-    state.setupCodes.push(input);
-    await this.store.write(state);
+  createSetupCode(input: SetupCode): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.setupCodes.push(input);
+      await this.store.write(state);
+    });
   }
 
-  async consumeSetupCode(codeHash: string, now: string): Promise<SetupCode | undefined> {
-    const state = await this.store.read();
-    const code = state.setupCodes.find((item) => item.codeHash === codeHash);
-    if (!code) return undefined;
-    state.setupCodes = state.setupCodes.filter((item) => item !== code);
-    await this.store.write(state);
-    return code.expiresAt > now ? code : undefined;
+  consumeSetupCode(codeHash: string, now: string): Promise<SetupCode | undefined> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const code = state.setupCodes.find((item) => item.codeHash === codeHash);
+      if (!code) return undefined;
+      state.setupCodes = state.setupCodes.filter((item) => item !== code);
+      await this.store.write(state);
+      return code.expiresAt > now ? code : undefined;
+    });
   }
 
-  async pruneSetupCodes(now: string): Promise<number> {
-    const state = await this.store.read();
-    const before = state.setupCodes.length;
-    state.setupCodes = state.setupCodes.filter((code) => code.expiresAt > now);
-    if (state.setupCodes.length !== before) await this.store.write(state);
-    return before - state.setupCodes.length;
+  pruneSetupCodes(now: string): Promise<number> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const before = state.setupCodes.length;
+      state.setupCodes = state.setupCodes.filter((code) => code.expiresAt > now);
+      if (state.setupCodes.length !== before) await this.store.write(state);
+      return before - state.setupCodes.length;
+    });
   }
 
   async findRuntimeConnectorToken(runtimeId: string, tokenHash: string): Promise<RuntimeConnectorToken | undefined> {
     return (await this.store.read()).runtimeConnectorTokens.find((token) => token.runtimeId === runtimeId && token.tokenHash === tokenHash && !token.revokedAt);
   }
 
-  async revokeRuntimeConnectorTokens(runtimeId: string, now: string): Promise<void> {
-    const state = await this.store.read();
-    for (const token of state.runtimeConnectorTokens) {
-      if (token.runtimeId === runtimeId && !token.revokedAt) token.revokedAt = now;
-    }
-    await this.store.write(state);
+  revokeRuntimeConnectorTokens(runtimeId: string, now: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      for (const token of state.runtimeConnectorTokens) {
+        if (token.runtimeId === runtimeId && !token.revokedAt) token.revokedAt = now;
+      }
+      state.setupCodes = state.setupCodes.filter((code) => code.runtimeId !== runtimeId);
+      await this.store.write(state);
+    });
   }
 
-  async markRuntimeConnectorTokenUsed(tokenHash: string, now: string): Promise<void> {
-    const state = await this.store.read();
-    const token = state.runtimeConnectorTokens.find((item) => item.tokenHash === tokenHash);
-    if (token) token.lastUsedAt = now;
-    await this.store.write(state);
+  markRuntimeConnectorTokenUsed(tokenHash: string, now: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const token = state.runtimeConnectorTokens.find((item) => item.tokenHash === tokenHash);
+      if (token) token.lastUsedAt = now;
+      await this.store.write(state);
+    });
   }
 
-  async revokeMcpOAuthRefreshTokensForRuntime(runtimeId: string, now: string): Promise<void> {
-    const state = await this.store.read();
-    for (const token of state.mcpOAuthRefreshTokens) {
-      if (token.runtimeId === runtimeId && !token.revokedAt) token.revokedAt = now;
-    }
-    await this.store.write(state);
+  revokeMcpOAuthRefreshTokensForRuntime(runtimeId: string, now: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      for (const token of state.mcpOAuthRefreshTokens) {
+        if (token.runtimeId === runtimeId && !token.revokedAt) token.revokedAt = now;
+      }
+      await this.store.write(state);
+    });
   }
 
-  async upsertOAuthUser(input: OAuthUserInput): Promise<ControlPlaneUser> {
-    const state = await this.store.read();
-    const now = new Date().toISOString();
-    const existing = state.users.find((user) => user.provider === input.provider && user.providerUserId === input.providerUserId);
-    if (existing) {
-      Object.assign(existing, {
+  upsertOAuthUser(input: OAuthUserInput): Promise<ControlPlaneUser> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const now = new Date().toISOString();
+      const existing = state.users.find((user) => user.provider === input.provider && user.providerUserId === input.providerUserId);
+      if (existing) {
+        Object.assign(existing, {
+          email: input.email,
+          name: input.name,
+          avatarUrl: input.avatarUrl,
+          updatedAt: now
+        });
+        await this.store.write(state);
+        return existing;
+      }
+      const user: ControlPlaneUser = {
+        id: `user_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`,
+        provider: input.provider,
+        providerUserId: input.providerUserId,
         email: input.email,
         name: input.name,
         avatarUrl: input.avatarUrl,
+        createdAt: now,
         updatedAt: now
-      });
+      };
+      state.users.push(user);
       await this.store.write(state);
-      return existing;
-    }
-    const user: ControlPlaneUser = {
-      id: `user_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`,
-      provider: input.provider,
-      providerUserId: input.providerUserId,
-      email: input.email,
-      name: input.name,
-      avatarUrl: input.avatarUrl,
-      createdAt: now,
-      updatedAt: now
-    };
-    state.users.push(user);
-    await this.store.write(state);
-    return user;
+      return user;
+    });
   }
 
   async findUserById(userId: string): Promise<ControlPlaneUser | undefined> {
@@ -415,98 +452,120 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     return (await this.store.read()).users.find((user) => user.provider === provider && user.providerUserId === providerUserId);
   }
 
-  async recordTermsAcceptance(userId: string, version: string, now: string): Promise<void> {
-    const state = await this.store.read();
-    const user = state.users.find((item) => item.id === userId);
-    if (!user) return;
-    Object.assign(user, { termsAcceptedAt: now, termsVersion: version, updatedAt: now });
-    await this.store.write(state);
+  recordTermsAcceptance(userId: string, version: string, now: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const user = state.users.find((item) => item.id === userId);
+      if (!user) return;
+      Object.assign(user, { termsAcceptedAt: now, termsVersion: version, updatedAt: now });
+      await this.store.write(state);
+    });
   }
 
-  async createSession(input: ControlPlaneSession): Promise<void> {
-    const state = await this.store.read();
-    state.sessions.push(input);
-    await this.store.write(state);
+  createSession(input: ControlPlaneSession): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.sessions.push(input);
+      await this.store.write(state);
+    });
   }
 
-  async findSessionByTokenHash(tokenHash: string, now: string): Promise<AuthenticatedSession | undefined> {
-    const state = await this.store.read();
-    const session = state.sessions.find((item) => item.tokenHash === tokenHash && item.expiresAt > now);
-    if (!session) return undefined;
-    const user = state.users.find((item) => item.id === session.userId);
-    if (!user || user.suspendedAt) return undefined;
-    session.lastSeenAt = now;
-    await this.store.write(state);
-    return {
-      session,
-      user: publicUser(user)
-    };
+  findSessionByTokenHash(tokenHash: string, now: string): Promise<AuthenticatedSession | undefined> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const session = state.sessions.find((item) => item.tokenHash === tokenHash && item.expiresAt > now);
+      if (!session) return undefined;
+      const user = state.users.find((item) => item.id === session.userId);
+      if (!user || user.suspendedAt) return undefined;
+      session.lastSeenAt = now;
+      await this.store.write(state);
+      return {
+        session,
+        user: publicUser(user)
+      };
+    });
   }
 
-  async deleteSessionByTokenHash(tokenHash: string): Promise<void> {
-    const state = await this.store.read();
-    state.sessions = state.sessions.filter((session) => session.tokenHash !== tokenHash);
-    await this.store.write(state);
+  deleteSessionByTokenHash(tokenHash: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.sessions = state.sessions.filter((session) => session.tokenHash !== tokenHash);
+      await this.store.write(state);
+    });
   }
 
   async listSessionsForUser(userId: string, now: string): Promise<ControlPlaneSession[]> {
     return (await this.store.read()).sessions.filter(s => s.userId === userId && s.expiresAt > now).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  async deleteSessionById(sessionId: string): Promise<void> {
-    const state = await this.store.read();
-    state.sessions = state.sessions.filter(s => s.id !== sessionId);
-    await this.store.write(state);
+  deleteSessionById(sessionId: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.sessions = state.sessions.filter(s => s.id !== sessionId);
+      await this.store.write(state);
+    });
   }
 
-  async createOAuthState(input: OAuthState): Promise<void> {
-    const state = await this.store.read();
-    state.oauthStates.push(input);
-    await this.store.write(state);
+  createOAuthState(input: OAuthState): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.oauthStates.push(input);
+      await this.store.write(state);
+    });
   }
 
-  async consumeOAuthState(stateId: string, provider: string, now: string): Promise<OAuthState | undefined> {
-    const state = await this.store.read();
-    const index = state.oauthStates.findIndex((item) => item.state === stateId && item.provider === provider && item.expiresAt > now);
-    if (index === -1) return undefined;
-    const [oauthState] = state.oauthStates.splice(index, 1);
-    await this.store.write(state);
-    return oauthState;
+  consumeOAuthState(stateId: string, provider: string, now: string): Promise<OAuthState | undefined> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const index = state.oauthStates.findIndex((item) => item.state === stateId && item.provider === provider && item.expiresAt > now);
+      if (index === -1) return undefined;
+      const [oauthState] = state.oauthStates.splice(index, 1);
+      await this.store.write(state);
+      return oauthState;
+    });
   }
 
   async findPasswordCredentialByEmail(email: string): Promise<PasswordCredential | undefined> {
     return (await this.store.read()).passwordCredentials.find((credential) => credential.email === email);
   }
 
-  async createPasswordCredential(user: ControlPlaneUser, credential: PasswordCredential): Promise<void> {
-    const state = await this.store.read();
-    state.users.push(user);
-    state.passwordCredentials.push(credential);
-    await this.store.write(state);
+  createPasswordCredential(user: ControlPlaneUser, credential: PasswordCredential): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.users.push(user);
+      state.passwordCredentials.push(credential);
+      await this.store.write(state);
+    });
   }
 
-  async updatePasswordCredential(credential: PasswordCredential): Promise<void> {
-    const state = await this.store.read();
-    const index = state.passwordCredentials.findIndex((item) => item.userId === credential.userId);
-    if (index === -1) state.passwordCredentials.push(credential);
-    else state.passwordCredentials[index] = credential;
-    await this.store.write(state);
+  updatePasswordCredential(credential: PasswordCredential): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const index = state.passwordCredentials.findIndex((item) => item.userId === credential.userId);
+      if (index === -1) state.passwordCredentials.push(credential);
+      else state.passwordCredentials[index] = credential;
+      await this.store.write(state);
+    });
   }
 
   async findPasswordCredentialByUserId(userId: string): Promise<PasswordCredential | undefined> {
     return (await this.store.read()).passwordCredentials.find((credential) => credential.userId === userId);
   }
 
-  async deleteSessionsForUser(userId: string): Promise<void> {
-    const state = await this.store.read();
-    state.sessions = state.sessions.filter((session) => session.userId !== userId);
-    await this.store.write(state);
+  deleteSessionsForUser(userId: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.sessions = state.sessions.filter((session) => session.userId !== userId);
+      await this.store.write(state);
+    });
   }
 
-  async createEmailToken(input: EmailToken): Promise<void> {
-    const state = await this.store.read();
-    state.emailTokens.push(input);
-    await this.store.write(state);
+  createEmailToken(input: EmailToken): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.emailTokens.push(input);
+      await this.store.write(state);
+    });
   }
 
   async findEmailToken(tokenHash: string): Promise<EmailToken | undefined> {
@@ -519,35 +578,43 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   }
 
-  async consumeEmailToken(tokenHash: string, purpose: EmailTokenPurpose, now: string): Promise<EmailToken | undefined> {
-    const state = await this.store.read();
-    const token = state.emailTokens.find((item) => item.tokenHash === tokenHash && item.purpose === purpose && !item.usedAt && item.expiresAt > now);
-    if (!token) return undefined;
-    token.usedAt = now;
-    await this.store.write(state);
-    return token;
+  consumeEmailToken(tokenHash: string, purpose: EmailTokenPurpose, now: string): Promise<EmailToken | undefined> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const token = state.emailTokens.find((item) => item.tokenHash === tokenHash && item.purpose === purpose && !item.usedAt && item.expiresAt > now);
+      if (!token) return undefined;
+      token.usedAt = now;
+      await this.store.write(state);
+      return token;
+    });
   }
 
-  async invalidateEmailTokens(userId: string, purpose: EmailTokenPurpose, now: string): Promise<void> {
-    const state = await this.store.read();
-    for (const token of state.emailTokens) {
-      if (token.userId === userId && token.purpose === purpose && !token.usedAt) token.usedAt = now;
-    }
-    await this.store.write(state);
+  invalidateEmailTokens(userId: string, purpose: EmailTokenPurpose, now: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      for (const token of state.emailTokens) {
+        if (token.userId === userId && token.purpose === purpose && !token.usedAt) token.usedAt = now;
+      }
+      await this.store.write(state);
+    });
   }
 
-  async pruneEmailTokens(now: string): Promise<number> {
-    const state = await this.store.read();
-    const before = state.emailTokens.length;
-    state.emailTokens = state.emailTokens.filter((token) => token.expiresAt > now);
-    if (state.emailTokens.length !== before) await this.store.write(state);
-    return before - state.emailTokens.length;
+  pruneEmailTokens(now: string): Promise<number> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const before = state.emailTokens.length;
+      state.emailTokens = state.emailTokens.filter((token) => token.expiresAt > now);
+      if (state.emailTokens.length !== before) await this.store.write(state);
+      return before - state.emailTokens.length;
+    });
   }
 
-  async createMcpOAuthClient(input: McpOAuthClient): Promise<void> {
-    const state = await this.store.read();
-    state.mcpOAuthClients.push(input);
-    await this.store.write(state);
+  createMcpOAuthClient(input: McpOAuthClient): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.mcpOAuthClients.push(input);
+      await this.store.write(state);
+    });
   }
 
   async findMcpOAuthClient(clientId: string): Promise<McpOAuthClient | undefined> {
@@ -561,100 +628,120 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     return state.mcpOAuthClients.filter(c => clientIds.includes(c.clientId));
   }
 
-  async revokeMcpOAuthRefreshTokensForClient(clientId: string, userId: string, now: string): Promise<void> {
-    const state = await this.store.read();
-    for (const token of state.mcpOAuthRefreshTokens) {
-      if (token.clientId === clientId && token.userId === userId && !token.revokedAt) token.revokedAt = now;
-    }
-    await this.store.write(state);
+  revokeMcpOAuthRefreshTokensForClient(clientId: string, userId: string, now: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      for (const token of state.mcpOAuthRefreshTokens) {
+        if (token.clientId === clientId && token.userId === userId && !token.revokedAt) token.revokedAt = now;
+      }
+      await this.store.write(state);
+    });
   }
 
-  async createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void> {
-    const state = await this.store.read();
-    state.mcpOAuthAuthorizationCodes.push(input);
-    await this.store.write(state);
+  createMcpOAuthAuthorizationCode(input: McpOAuthAuthorizationCode): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.mcpOAuthAuthorizationCodes.push(input);
+      await this.store.write(state);
+    });
   }
 
-  async consumeMcpOAuthAuthorizationCode(codeHash: string, now: string): Promise<McpOAuthAuthorizationCode | undefined> {
-    const state = await this.store.read();
-    const index = state.mcpOAuthAuthorizationCodes.findIndex((code) => code.codeHash === codeHash && code.expiresAt > now);
-    if (index === -1) return undefined;
-    const [code] = state.mcpOAuthAuthorizationCodes.splice(index, 1);
-    await this.store.write(state);
-    return code;
+  consumeMcpOAuthAuthorizationCode(codeHash: string, now: string): Promise<McpOAuthAuthorizationCode | undefined> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const index = state.mcpOAuthAuthorizationCodes.findIndex((code) => code.codeHash === codeHash && code.expiresAt > now);
+      if (index === -1) return undefined;
+      const [code] = state.mcpOAuthAuthorizationCodes.splice(index, 1);
+      await this.store.write(state);
+      return code;
+    });
   }
 
-  async createMcpOAuthRefreshToken(input: McpOAuthRefreshToken): Promise<void> {
-    const state = await this.store.read();
-    state.mcpOAuthRefreshTokens.push(input);
-    await this.store.write(state);
+  createMcpOAuthRefreshToken(input: McpOAuthRefreshToken): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.mcpOAuthRefreshTokens.push(input);
+      await this.store.write(state);
+    });
   }
 
   async findMcpOAuthRefreshTokenByHash(tokenHash: string): Promise<McpOAuthRefreshToken | undefined> {
     return (await this.store.read()).mcpOAuthRefreshTokens.find((token) => token.tokenHash === tokenHash);
   }
 
-  async rotateMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<boolean> {
-    const state = await this.store.read();
-    const token = state.mcpOAuthRefreshTokens.find((item) => item.tokenHash === tokenHash);
-    if (!token || token.revokedAt) return false;
-    token.revokedAt = now;
-    await this.store.write(state);
-    return true;
+  rotateMcpOAuthRefreshToken(tokenHash: string, now: string): Promise<boolean> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const token = state.mcpOAuthRefreshTokens.find((item) => item.tokenHash === tokenHash);
+      if (!token || token.revokedAt) return false;
+      token.revokedAt = now;
+      await this.store.write(state);
+      return true;
+    });
   }
 
-  async revokeMcpOAuthRefreshTokenFamily(familyId: string, now: string): Promise<void> {
-    const state = await this.store.read();
-    for (const token of state.mcpOAuthRefreshTokens) {
-      if (token.familyId === familyId && !token.revokedAt) token.revokedAt = now;
-    }
-    await this.store.write(state);
+  revokeMcpOAuthRefreshTokenFamily(familyId: string, now: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      for (const token of state.mcpOAuthRefreshTokens) {
+        if (token.familyId === familyId && !token.revokedAt) token.revokedAt = now;
+      }
+      await this.store.write(state);
+    });
   }
 
-  async pruneMcpOAuthState(input: { now: string; unusedClientCreatedBefore: string }): Promise<McpOAuthPruneResult> {
-    const state = await this.store.read();
-    const before = {
-      clients: state.mcpOAuthClients.length,
-      codes: state.mcpOAuthAuthorizationCodes.length,
-      refreshTokens: state.mcpOAuthRefreshTokens.length
-    };
-    state.mcpOAuthAuthorizationCodes = state.mcpOAuthAuthorizationCodes.filter((code) => code.expiresAt > input.now);
-    state.mcpOAuthRefreshTokens = state.mcpOAuthRefreshTokens.filter((token) => token.expiresAt > input.now);
-    const inUse = new Set([...state.mcpOAuthAuthorizationCodes, ...state.mcpOAuthRefreshTokens].map((item) => item.clientId));
-    state.mcpOAuthClients = state.mcpOAuthClients.filter((client) => inUse.has(client.clientId) || client.createdAt >= input.unusedClientCreatedBefore);
-    const result = {
-      clients: before.clients - state.mcpOAuthClients.length,
-      codes: before.codes - state.mcpOAuthAuthorizationCodes.length,
-      refreshTokens: before.refreshTokens - state.mcpOAuthRefreshTokens.length
-    };
-    if (result.clients || result.codes || result.refreshTokens) await this.store.write(state);
-    return result;
+  pruneMcpOAuthState(input: { now: string; unusedClientCreatedBefore: string }): Promise<McpOAuthPruneResult> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const before = {
+        clients: state.mcpOAuthClients.length,
+        codes: state.mcpOAuthAuthorizationCodes.length,
+        refreshTokens: state.mcpOAuthRefreshTokens.length
+      };
+      state.mcpOAuthAuthorizationCodes = state.mcpOAuthAuthorizationCodes.filter((code) => code.expiresAt > input.now);
+      state.mcpOAuthRefreshTokens = state.mcpOAuthRefreshTokens.filter((token) => token.expiresAt > input.now);
+      const inUse = new Set([...state.mcpOAuthAuthorizationCodes, ...state.mcpOAuthRefreshTokens].map((item) => item.clientId));
+      state.mcpOAuthClients = state.mcpOAuthClients.filter((client) => inUse.has(client.clientId) || client.createdAt >= input.unusedClientCreatedBefore);
+      const result = {
+        clients: before.clients - state.mcpOAuthClients.length,
+        codes: before.codes - state.mcpOAuthAuthorizationCodes.length,
+        refreshTokens: before.refreshTokens - state.mcpOAuthRefreshTokens.length
+      };
+      if (result.clients || result.codes || result.refreshTokens) await this.store.write(state);
+      return result;
+    });
   }
 
   async getServiceSettings(): Promise<ServiceSettings> {
     return (await this.store.read()).serviceSettings;
   }
 
-  async setServiceSettings(settings: ServiceSettings): Promise<void> {
-    const state = await this.store.read();
-    state.serviceSettings = { ...settings };
-    await this.store.write(state);
+  setServiceSettings(settings: ServiceSettings): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.serviceSettings = { ...settings };
+      await this.store.write(state);
+    });
   }
 
-  async incrementRuntimeUsage(runtimeId: string, day: string): Promise<void> {
-    const state = await this.store.read();
-    const row = state.runtimeUsage.find((item) => item.runtimeId === runtimeId && item.day === day);
-    if (row) row.requests += 1;
-    else state.runtimeUsage.push({ runtimeId, day, requests: 1 });
-    await this.store.write(state);
+  incrementRuntimeUsage(runtimeId: string, day: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const row = state.runtimeUsage.find((item) => item.runtimeId === runtimeId && item.day === day);
+      if (row) row.requests += 1;
+      else state.runtimeUsage.push({ runtimeId, day, requests: 1 });
+      await this.store.write(state);
+    });
   }
 
-  async pruneRuntimeUsage(beforeDay: string): Promise<number> {
-    const state = await this.store.read();
-    const before = state.runtimeUsage.length;
-    state.runtimeUsage = state.runtimeUsage.filter((row) => row.day >= beforeDay);
-    if (state.runtimeUsage.length !== before) await this.store.write(state);
-    return before - state.runtimeUsage.length;
+  pruneRuntimeUsage(beforeDay: string): Promise<number> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const before = state.runtimeUsage.length;
+      state.runtimeUsage = state.runtimeUsage.filter((row) => row.day >= beforeDay);
+      if (state.runtimeUsage.length !== before) await this.store.write(state);
+      return before - state.runtimeUsage.length;
+    });
   }
 
   async adminCounts(input: UsageWindow & { connectedSince: string }): Promise<AdminCounts> {
@@ -731,18 +818,22 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     return (await this.store.read()).runtimes.find((runtime) => runtime.id === runtimeId);
   }
 
-  async updateUserSuspension(userId: string, suspension: { suspendedAt: string; reason: string } | undefined, now: string): Promise<void> {
-    const state = await this.store.read();
-    const user = state.users.find((item) => item.id === userId);
-    if (!user) return;
-    Object.assign(user, { suspendedAt: suspension?.suspendedAt, suspensionReason: suspension?.reason, updatedAt: now });
-    await this.store.write(state);
+  updateUserSuspension(userId: string, suspension: { suspendedAt: string; reason: string } | undefined, now: string): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const user = state.users.find((item) => item.id === userId);
+      if (!user) return;
+      Object.assign(user, { suspendedAt: suspension?.suspendedAt, suspensionReason: suspension?.reason, updatedAt: now });
+      await this.store.write(state);
+    });
   }
 
-  async createAdminAuditEntry(entry: AdminAuditEntry): Promise<void> {
-    const state = await this.store.read();
-    state.adminAuditLog.push(entry);
-    await this.store.write(state);
+  createAdminAuditEntry(entry: AdminAuditEntry): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.adminAuditLog.push(entry);
+      await this.store.write(state);
+    });
   }
 
   async listAdminAuditEntries(limit: number): Promise<AdminAuditEntry[]> {
@@ -763,14 +854,16 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     );
   }
 
-  async upsertGithubAppConnection(input: GitHubAppConnection): Promise<void> {
-    const state = await this.store.read();
-    const index = state.githubAppConnections.findIndex(
-      (connection) => connection.userId === input.userId && connection.mode === input.mode && connection.installationId === input.installationId
-    );
-    if (index === -1) state.githubAppConnections.push(input);
-    else state.githubAppConnections[index] = input;
-    await this.store.write(state);
+  upsertGithubAppConnection(input: GitHubAppConnection): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const index = state.githubAppConnections.findIndex(
+        (connection) => connection.userId === input.userId && connection.mode === input.mode && connection.installationId === input.installationId
+      );
+      if (index === -1) state.githubAppConnections.push(input);
+      else state.githubAppConnections[index] = input;
+      await this.store.write(state);
+    });
   }
 
   async listGithubAppRepositoriesForUser(userId: string): Promise<GitHubAppRepository[]> {
@@ -781,10 +874,12 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     return (await this.store.read()).githubAppRepositories.filter((repository) => repository.connectionId === connectionId).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
-  async replaceGithubAppRepositoriesForConnection(connectionId: string, repositories: GitHubAppRepository[]): Promise<void> {
-    const state = await this.store.read();
-    state.githubAppRepositories = state.githubAppRepositories.filter((repository) => repository.connectionId !== connectionId);
-    state.githubAppRepositories.push(...repositories);
-    await this.store.write(state);
+  replaceGithubAppRepositoriesForConnection(connectionId: string, repositories: GitHubAppRepository[]): Promise<void> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      state.githubAppRepositories = state.githubAppRepositories.filter((repository) => repository.connectionId !== connectionId);
+      state.githubAppRepositories.push(...repositories);
+      await this.store.write(state);
+    });
   }
 }

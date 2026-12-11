@@ -2,9 +2,18 @@
 
 ## 0.2.5 (unreleased)
 
-- `vynodea remote login` no longer needs Chrome's "access other apps and services on this device" permission. The setup page now sends the browser to the CLI's page on 127.0.0.1 with a one-time code, the way OAuth hands a code to a native app, and the CLI trades the code for the runtime's details. If the browser can't reach the CLI, or you're setting up another computer, choose "Use a code instead" and paste the code into the terminal. A code works once, for 10 minutes.
-- Command output past the cap keeps its first and last lines, with `[... cut ...]` between them, so errors at the end of a long build log aren't lost.
+- `vynodea remote login` no longer needs Chrome's "access other apps and services on this device" permission. The setup page now sends the browser to the CLI's page on 127.0.0.1 with a one-time code, the way OAuth hands a code to a native app, and the CLI trades the code for the runtime's details. If the browser can't reach the CLI, or you're setting up another computer, choose "Use a code instead" and paste the code into the terminal. A code works once, for 10 minutes, and the one the browser hands over works only for the CLI that asked for it.
+- Command output past the cap keeps its first and last lines, with `[... cut ...]` between them, so errors at the end of a long build log aren't lost. Caps under 200 characters keep only the start.
 - Browser tools use Google Chrome when Playwright's Chromium isn't installed, and Playwright is pinned so an update can't ask for a browser build you don't have.
+- Git tools no longer run programs named in a workspace's own `.git/config` or hooks. Git runs outside the workspace sandbox, and a command in the sandbox could write those files. Hooks are off for agent commits, and filters, diff drivers, `core.fsmonitor` and similar settings from the repository's config are ignored. Your global git config still applies.
+- `fs_inspect` search passes the query to ripgrep as a pattern, so a query starting with `-` can't set ripgrep options. The grep fallback no longer follows symlinks, and `git_inspect` diff shows an untracked symlink's target path instead of the file it points to.
+- On Linux, `bwrap` is started from the runtime's own PATH, never from a folder the workspace can write.
+- Changing a workspace's provider and permission mode in one call puts both on the approval card. Before, the mode change rode along unasked.
+- Saving a browser screenshot into the workspace follows the same mode and rules as other writes. With the network off, the browser loads only local pages.
+- A local MCP HTTP session answers only to a token for the client and scopes that opened it.
+- Process logs rotate at 10 MB. Workspace templates ship in the npm package; before, an installed CLI found none.
+- Starting a process on the machine runs the whole command; `a && b` used to stop after `a`.
+- `vynodea remote connect` cleans up when cloudflared exits during startup, instead of crashing.
 
 ## 0.2.4 (2026-12-10)
 

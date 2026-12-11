@@ -36,7 +36,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
         return;
       }
       const url = new URL(req.url, `http://${req.headers.host ?? `${config.httpHost}:${config.httpPort}`}`);
-      logger?.debug("HTTP request", { method: req.method, path: url.pathname, origin: header(req, "origin"), sessionId: header(req, "mcp-session-id") });
+      logger?.debug("HTTP request", { method: req.method, path: url.pathname, origin: header(req, "origin") });
       if (url.pathname === "/health") {
         const challenge = req.headers["x-vynodea-connector-challenge"];
         const body: JsonObject = { ok: true };
@@ -92,7 +92,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
       if (req.method === "GET" || req.method === "DELETE") {
         const auth = await authenticateRequest({ req, res, config, oauth, requireBearer });
         if (!auth) return;
-        await handleSessionRequest({ req, res, transports });
+        await handleSessionRequest({ req, res, transports, auth });
         return;
       }
       sendText(res, 405, "Method not allowed");
@@ -140,7 +140,7 @@ async function handlePost(input: {
 }): Promise<void> {
   const body = await readJsonBody(input.req);
   const sessionId = header(input.req, "mcp-session-id");
-  let transport = sessionId ? input.transports[sessionId] : undefined;
+  let transport = sessionId ? sessionFor(input.transports, sessionId, input.auth) : undefined;
 
   if (!transport && !sessionId && isInitializeRequest(body)) {
     const sessionState: McpSessionState = {};
@@ -150,6 +150,7 @@ async function handlePost(input: {
       onsessioninitialized: (newSessionId) => {
         sessionState.id = newSessionId;
         input.transports[newSessionId] = transport!;
+        sessionOwners.set(transport!, ownerKey(input.auth));
         input.sessions[newSessionId] = sessionState;
       }
     });
@@ -180,13 +181,27 @@ async function handlePost(input: {
   await transport.handleRequest(input.req, input.res, body);
 }
 
+// A session keeps the client and scopes of the token that opened it, so it answers only to a
+// token for that same client and scopes.
+const sessionOwners = new WeakMap<object, string>();
+
+function ownerKey(auth: McpAuthContext): string {
+  return JSON.stringify([auth.clientId ?? "", [...auth.scopes].sort()]);
+}
+
+function sessionFor(transports: TransportMap, sessionId: string, auth: McpAuthContext): TransportMap[string] | undefined {
+  const transport = transports[sessionId];
+  return transport && sessionOwners.get(transport) === ownerKey(auth) ? transport : undefined;
+}
+
 async function handleSessionRequest(input: {
   req: IncomingMessage;
   res: ServerResponse;
   transports: TransportMap;
+  auth: McpAuthContext;
 }): Promise<void> {
   const sessionId = header(input.req, "mcp-session-id");
-  const transport = sessionId ? input.transports[sessionId] : undefined;
+  const transport = sessionId ? sessionFor(input.transports, sessionId, input.auth) : undefined;
   if (!transport) {
     sendText(input.res, 400, "Invalid or missing session ID");
     return;

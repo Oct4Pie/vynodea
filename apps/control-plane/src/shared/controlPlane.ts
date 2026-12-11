@@ -155,7 +155,7 @@ export class ControlPlaneService {
 
   // A one-time code that links one computer to this runtime. The connector token is only
   // issued when the code is exchanged, so an unused code leaves nothing behind.
-  async createSetupCode(userId: string, runtimeIdOrSlug: string): Promise<{ code: string; expiresAt: string }> {
+  async createSetupCode(userId: string, runtimeIdOrSlug: string, challenge?: string): Promise<{ code: string; expiresAt: string }> {
     const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
     if (runtime.status === "revoked") throw badRequest("Runtime is revoked.");
     const code = newSetupCode();
@@ -165,15 +165,19 @@ export class ControlPlaneService {
       codeHash: await hashSecret(normalizeSetupCode(code)),
       userId,
       runtimeId: runtime.id,
+      challenge: challenge ?? null,
       createdAt: now.toISOString(),
       expiresAt
     });
     return { code, expiresAt };
   }
 
-  async exchangeSetupCode(code: string): Promise<SetupExchange> {
+  async exchangeSetupCode(code: string, verifier?: string): Promise<SetupExchange> {
     const used = await this.repository.consumeSetupCode(await hashSecret(normalizeSetupCode(code)), new Date().toISOString());
     if (!used) throw new HttpError(400, "That setup code is not valid or has expired. Get a new one from the setup page.");
+    if (used.challenge && (!verifier || (await sha256Base64Url(verifier)) !== used.challenge)) {
+      throw new HttpError(400, "That setup code belongs to another login. Get a new one from the setup page.");
+    }
     const runtime = await this.repository.findRuntimeForUser(used.userId, used.runtimeId);
     if (!runtime || runtime.status === "revoked") throw new HttpError(400, "That runtime no longer exists.");
     const bundle = await this.issueConnectionBundle(runtime, { revokeExisting: false });
@@ -224,11 +228,14 @@ export class ControlPlaneService {
   }
 
   async updateConnectorTarget(input: { slug: string; connectorToken: string; targetUrl: string }): Promise<ConnectorTargetUpdate> {
-    const runtime = await this.authenticateConnector({ slug: input.slug, connectorToken: input.connectorToken });
+    let runtime = await this.authenticateConnector({ slug: input.slug, connectorToken: input.connectorToken });
     const targetUrl = normalizeConnectorTargetUrl(input.targetUrl, this.config.testConnectorTargetOrigins);
 
     if (!this.config.skipConnectorHandshake) {
       await verifyRuntimeTarget(targetUrl, input.connectorToken);
+      // The handshake can take seconds. Check again, so a runtime revoked or unlinked meanwhile
+      // isn't written back as connected.
+      runtime = await this.authenticateConnector({ slug: input.slug, connectorToken: input.connectorToken });
     }
 
     const now = new Date().toISOString();
@@ -400,6 +407,10 @@ const SETUP_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 function newSetupCode(): string {
   const chars = Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) => SETUP_CODE_ALPHABET[byte & 31]);
   return chars.join("").match(/.{4}/g)!.join("-");
+}
+
+async function sha256Base64Url(value: string): Promise<string> {
+  return base64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))));
 }
 
 async function hashSecret(secret: string): Promise<string> {

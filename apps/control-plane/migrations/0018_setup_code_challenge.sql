@@ -1,0 +1,1 @@
+ALTER TABLE `setup_codes` ADD `challenge` text;

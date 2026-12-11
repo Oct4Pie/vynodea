@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import http, { type ServerResponse } from "node:http";
 import net from "node:net";
@@ -65,15 +65,19 @@ export async function startCloudLogin(input: {
   const callbackPort = input.callbackPort ?? (await findAvailableLoopbackPort(3950));
   const nonce = base64Url(randomBytes(24));
   const setupUrl = `http://127.0.0.1:${callbackPort}${localSetupRoutes.callback.path}`;
-  const expected = { expectedNonce: nonce, allowedOrigin: controlUrl, profileName };
+  // Only this process knows the verifier, so a code sent to the callback is useless to anyone else.
+  const verifier = base64Url(randomBytes(32));
+  const expected = { expectedNonce: nonce, allowedOrigin: controlUrl, profileName, verifier };
   const codeInput = input.codeInput ?? (process.stdin.isTTY ? process.stdin : undefined);
   const done = new AbortController();
+  const redeemer = setupCodeRedeemer(expected, done.signal);
 
-  const fromBrowser = waitForLocalConfigure({ ...expected, port: callbackPort, signal: done.signal });
-  const fromCode = codeInput ? waitForSetupCode({ ...expected, input: codeInput, signal: done.signal }) : new Promise<CloudProfile>(() => {});
+  const fromBrowser = waitForLocalConfigure({ redeemer, expectedNonce: nonce, port: callbackPort, signal: done.signal });
+  const fromCode = codeInput ? waitForSetupCode({ redeemer, input: codeInput, signal: done.signal }) : new Promise<CloudProfile>(() => {});
   const onboardingUrl = new URL(controlUrl);
   onboardingUrl.searchParams.set("localSetup", setupUrl);
   onboardingUrl.searchParams.set("nonce", nonce);
+  onboardingUrl.searchParams.set("challenge", base64Url(createHash("sha256").update(verifier).digest()));
   onboardingUrl.searchParams.set("profile", profileName);
   if (input.runtimeSlug) onboardingUrl.searchParams.set("runtime", input.runtimeSlug);
 
@@ -88,14 +92,11 @@ export async function startCloudLogin(input: {
 
   printInfo("Waiting for the browser setup to finish...");
   if (codeInput) printNote("If the browser can't reach this computer, choose \"Use a code instead\" on that page and paste the code here.");
-  let profile: CloudProfile;
   try {
-    profile = await Promise.race([fromBrowser, fromCode]);
+    return await Promise.race([fromBrowser, fromCode]);
   } finally {
     done.abort();
   }
-  await saveCloudProfile(profile);
-  return profile;
 }
 
 export async function startCloudProfile(input: {
@@ -395,6 +396,7 @@ export interface ExpectedSetup {
   expectedNonce: string;
   allowedOrigin: string;
   profileName: string;
+  verifier?: string;
 }
 
 function profileFromExchange(result: SetupExchange, expected: ExpectedSetup): CloudProfile {
@@ -414,37 +416,72 @@ function profileFromExchange(result: SetupExchange, expected: ExpectedSetup): Cl
 }
 
 // Trades a one-time setup code for the runtime's connection details.
-export async function exchangeSetupCode(code: string, expected: ExpectedSetup): Promise<CloudProfile> {
+export async function exchangeSetupCode(code: string, expected: ExpectedSetup, signal?: AbortSignal): Promise<CloudProfile> {
   if (!/^[0-9A-Z]{24}$/.test(normalizeSetupCode(code))) throw new Error("That doesn't look like a setup code.");
+  const timeout = AbortSignal.timeout(30_000);
   try {
-    return profileFromExchange(await callRoute(expected.allowedOrigin, setupCodeRoutes.exchange, { body: { code } }), expected);
+    const result = await callRoute(expected.allowedOrigin, setupCodeRoutes.exchange, { body: { code, verifier: expected.verifier }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    return profileFromExchange(result, expected);
   } catch (error) {
     if (error instanceof ContractHttpError && error.apiError) throw new Error(error.message);
     throw new Error(`Couldn't reach ${expected.allowedOrigin}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
-function waitForSetupCode(input: ExpectedSetup & { input: NodeJS.ReadableStream; signal: AbortSignal }): Promise<CloudProfile> {
+interface SetupCodeRedeemer {
+  redeem(code: string): Promise<CloudProfile>;
+  linked(): CloudProfile | undefined;
+}
+
+// Both the browser and a paste end here. Codes are tried one at a time, none after one works,
+// and the profile is saved before anyone is told it worked.
+function setupCodeRedeemer(expected: ExpectedSetup, signal: AbortSignal): SetupCodeRedeemer {
+  let busy = false;
+  let profile: CloudProfile | undefined;
+  return {
+    linked: () => profile,
+    async redeem(code) {
+      if (profile) throw new Error("This computer is already linked.");
+      if (busy) throw new Error("Another setup code is being checked. Try again in a moment.");
+      busy = true;
+      try {
+        const next = await exchangeSetupCode(code, expected, signal);
+        await saveCloudProfile(next);
+        profile = next;
+        return next;
+      } finally {
+        busy = false;
+      }
+    }
+  };
+}
+
+function waitForSetupCode(input: { redeemer: SetupCodeRedeemer; input: NodeJS.ReadableStream; signal: AbortSignal }): Promise<CloudProfile> {
   return new Promise((resolve) => {
     const lines = readline.createInterface({ input: input.input, terminal: false });
     input.signal.addEventListener("abort", () => lines.close());
-    lines.on("line", async (line) => {
+    // Lines are tried in the order they were pasted, each after the one before has finished.
+    let queue = Promise.resolve();
+    lines.on("line", (line) => {
       if (!line.trim()) return;
-      try {
-        const profile = await exchangeSetupCode(line, input);
-        lines.close();
-        resolve(profile);
-      } catch (error) {
-        printWarning(`${error instanceof Error ? error.message : String(error)} Copy it again from the browser and paste it here.`);
-      }
+      queue = queue.then(async () => {
+        if (input.signal.aborted || input.redeemer.linked()) return;
+        try {
+          const profile = await input.redeemer.redeem(line);
+          lines.close();
+          resolve(profile);
+        } catch (error) {
+          if (input.signal.aborted) return;
+          printWarning(`${error instanceof Error ? error.message : String(error)} Copy it again from the browser and paste it here.`);
+        }
+      });
     });
   });
 }
 
 // The setup page redirects the browser here with ?code=...&state=<nonce>.
-function waitForLocalConfigure(input: ExpectedSetup & { port: number; signal: AbortSignal }): Promise<CloudProfile> {
+function waitForLocalConfigure(input: { redeemer: SetupCodeRedeemer; expectedNonce: string; port: number; signal: AbortSignal }): Promise<CloudProfile> {
   return new Promise((resolve, reject) => {
-    let finished = false;
     const server = http.createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", `http://127.0.0.1:${input.port}`);
       if (url.pathname === runtimePaths.health) return sendJson(res, 200, { ok: true });
@@ -453,10 +490,10 @@ function waitForLocalConfigure(input: ExpectedSetup & { port: number; signal: Ab
       if (!code || url.searchParams.get("state") !== input.expectedNonce) {
         return sendPage(res, 400, "This link isn't for this login", "Start again from the terminal with vynodea remote login.");
       }
-      if (finished) return sendPage(res, 200, "This computer is already linked", "You can close this tab.");
+      const linked = input.redeemer.linked();
+      if (linked) return sendPage(res, 200, `This computer is already linked to ${linked.slug}`, "You can close this tab.");
       try {
-        const profile = await exchangeSetupCode(code, input);
-        finished = true;
+        const profile = await input.redeemer.redeem(code);
         sendPage(res, 200, `This computer is linked to ${profile.slug}`, "You can close this tab and go back to your terminal.");
         server.close();
         resolve(profile);

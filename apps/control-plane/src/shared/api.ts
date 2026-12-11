@@ -14,6 +14,7 @@ import {
   parseRouteQuery,
   remoteRoutes,
   routeResponse,
+  setupCodeCreateSchema,
   setupCodeRoutes,
   type ContractRoute,
   type RouteBody
@@ -104,6 +105,16 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     );
     if (status === 429) c.header("retry-after", "60");
     return c.json({ error: publicErrorMessage(error) }, jsonStatusSchema.catch(500).parse(status));
+  });
+
+  // A write sent with the sign-in cookie must come from this site's own pages. SameSite=Lax
+  // already stops other sites; this also stops other hosts under the same domain.
+  app.use("*", async (c, next) => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && c.req.header("cookie")) {
+      const site = c.req.header("sec-fetch-site");
+      if (site === "cross-site" || site === "same-site") throw new HttpError(403, "This request has to come from the Vynodea site itself.");
+    }
+    await next();
   });
 
   const routes = app
@@ -283,15 +294,16 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const user = await requireVerifiedUser(c, deps);
       return c.json(await deps.service.connectionBundle(user.id, c.req.param("id")));
     })
-    .post("/api/runtimes/:id/setup-code", async (c) => {
+    .post("/api/runtimes/:id/setup-code", validJson(setupCodeCreateSchema), async (c) => {
       const user = await requireVerifiedUser(c, deps);
-      return c.json(routeResponse(setupCodeRoutes.create, await deps.service.createSetupCode(user.id, c.req.param("id"))));
+      const { challenge } = c.req.valid("json");
+      return c.json(routeResponse(setupCodeRoutes.create, await deps.service.createSetupCode(user.id, c.req.param("id"), challenge)));
     })
     // Called by the CLI, with the code as the only credential.
     .post(setupCodeRoutes.exchange.path, async (c) => {
       await enforceRateLimit(limits.auth, `setup-code:${clientIp(c)}`);
       const body = await contractBody(c, setupCodeRoutes.exchange);
-      return c.json(routeResponse(setupCodeRoutes.exchange, await deps.service.exchangeSetupCode(body.code)));
+      return c.json(routeResponse(setupCodeRoutes.exchange, await deps.service.exchangeSetupCode(body.code, body.verifier)));
     })
     .post("/api/runtimes/:id/rotate-connector-token", async (c) => {
       const user = await requireVerifiedUser(c, deps);
@@ -318,7 +330,8 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     })
     .post(connectorRoutes.target.path, async (c) => {
       const slug = c.req.param("slug");
-      await enforceRateLimit(limits.connectorTarget, slug);
+      // Keyed by address too, so requests from elsewhere can't use up the connector's own budget.
+      await enforceRateLimit(limits.connectorTarget, `${slug}:${clientIp(c)}`);
       const token = bearerToken(c);
       const body = await contractBody(c, connectorRoutes.target);
       const update = await deps.service.updateConnectorTarget({ slug, connectorToken: token, targetUrl: body.targetUrl });

@@ -61,7 +61,8 @@ export default tseslint.config(
       ".runtime/**",
       ".cloudflared/**",
       "coverage/**",
-      "templates/**/starter/**"
+      "templates/**/starter/**",
+      "apps/server/templates/**"
     ]
   },
   {

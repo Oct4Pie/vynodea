@@ -67,6 +67,7 @@ export interface RuntimeRepository {
   updateRuntime(runtime: RuntimeRegistration): Promise<void>;
   createRuntimeConnectorToken(input: RuntimeConnectorToken): Promise<void>;
   findRuntimeConnectorToken(runtimeId: string, tokenHash: string): Promise<RuntimeConnectorToken | undefined>;
+  // Also drops the runtime's unused setup codes, so none can mint a new token afterwards.
   revokeRuntimeConnectorTokens(runtimeId: string, now: string): Promise<void>;
   markRuntimeConnectorTokenUsed(tokenHash: string, now: string): Promise<void>;
   revokeMcpOAuthRefreshTokensForRuntime(runtimeId: string, now: string): Promise<void>;

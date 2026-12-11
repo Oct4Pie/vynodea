@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { execa } from "execa";
+import { git } from "../../helpers/git.js";
 import {
   type PermissionMode,
   NotFoundError,
@@ -195,7 +195,7 @@ export class WorkspaceLifecycleManager {
     try {
       await fs.stat(gitDir);
     } catch {
-      await execa("git", ["init"], { cwd: repoPath });
+      await git(["init"], { cwd: repoPath });
     }
   }
 

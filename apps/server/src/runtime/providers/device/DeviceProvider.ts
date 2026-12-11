@@ -18,7 +18,7 @@ import {
 } from "@vynodea/shared";
 import type { ProviderExecInput, RunningProcess, RuntimeProvider, RuntimeProviderRegistry, SandboxPolicy, SetupExecInput } from "../../types.js";
 import { assertNotRoot, effectiveMode, permissionMode, unsandboxed } from "../../../policy/permissions.js";
-import { bubblewrapArgs, deviceSandboxAvailability, macosSeatbeltProfile, toolchainPaths } from "./sandbox.js";
+import { bubblewrapArgs, bubblewrapPath, deviceSandboxAvailability, macosSeatbeltProfile, toolchainPaths } from "./sandbox.js";
 
 const workspaceRuntimeBin = ".runtime/bin";
 
@@ -126,7 +126,9 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
   }
 
   async startProcess(input: ProviderExecInput, workspace: Workspace): Promise<RunningProcess> {
-    const command = await this.commandFor({ ...input, cmd: `exec ${input.cmd}` }, workspace);
+    // Run the command as given: `exec` in front would drop everything after `&&` or `;`.
+    // Stopping still reaches every process, since the signal goes to the whole group.
+    const command = await this.commandFor(input, workspace);
     const child = spawn(command.file, command.args, {
       cwd: command.cwd,
       env: command.env,
@@ -220,7 +222,9 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
       return { file: "/usr/bin/sandbox-exec", args: ["-p", macosSeatbeltProfile(policy), "/bin/sh", ...unixShellArgs(input.cmd)], cwd, env };
     }
     if (process.platform === "linux") {
-      return { file: "bwrap", args: await bubblewrapArgs(policy, cwd, input.cmd), cwd, env };
+      const bwrap = await bubblewrapPath();
+      if (!bwrap) throw new RuntimeError("bubblewrap (bwrap) is not installed.", "RUNTIME_POLICY", 409);
+      return { file: bwrap, args: await bubblewrapArgs(policy, cwd, input.cmd), cwd, env };
     }
     throw new RuntimeError("The OS sandbox is not supported on this platform.", "RUNTIME_POLICY", 409);
   }

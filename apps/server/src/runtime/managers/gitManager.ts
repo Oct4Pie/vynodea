@@ -12,7 +12,7 @@ import { RepoSourceManager } from "./git/repoSource.js";
 import { PrDraftManager } from "./git/prDraft.js";
 import { GitCommandManager } from "./git/command.js";
 import { assertSafeGitRef } from "../helpers/sharedHelpers.js";
-import { execa } from "execa";
+import { git } from "../helpers/git.js";
 import fs from "node:fs/promises";
 import crypto from "node:crypto";
 import path from "node:path";
@@ -317,17 +317,17 @@ export class GitManager {
   }
 
   async removeGitRemotesAndTrackingRefs(repoPath: string): Promise<void> {
-    const remotes = await execa("git", ["remote"], { cwd: repoPath, reject: false })
+    const remotes = await git(["remote"], { cwd: repoPath, reject: false })
       .then((r) => r.stdout.split("\n").map((line) => line.trim()).filter(Boolean))
       .catch(() => []);
     for (const remote of remotes) {
-      await execa("git", ["remote", "remove", remote], { cwd: repoPath, reject: false });
+      await git(["remote", "remove", remote], { cwd: repoPath, reject: false });
     }
-    const refs = await execa("git", ["for-each-ref", "--format=%(refname)", "refs/remotes/"], { cwd: repoPath, reject: false })
+    const refs = await git(["for-each-ref", "--format=%(refname)", "refs/remotes/"], { cwd: repoPath, reject: false })
       .then((r) => r.stdout.split("\n").map((line) => line.trim()).filter(Boolean))
       .catch(() => []);
     for (const ref of refs) {
-      await execa("git", ["update-ref", "-d", ref], { cwd: repoPath, reject: false });
+      await git(["update-ref", "-d", ref], { cwd: repoPath, reject: false });
     }
   }
 

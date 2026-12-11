@@ -8,6 +8,7 @@ import type { JsonObject, JsonValue, Workspace } from "@vynodea/shared";
 import { PolicyDeniedError } from "@vynodea/shared";
 import { clipText } from "./helpers/text.js";
 import { currentActor } from "./actorContext.js";
+import { networkOn } from "../policy/permissions.js";
 
 export interface BrowserOpenInput {
   url: string;
@@ -71,9 +72,15 @@ export class BrowserSessionManager {
           height: input.height ?? 800
         }
       });
+      // The browser runs outside the sandbox, so it gets the workspace's network rules: other local
+      // servers are off limits, and with the network off so is everything beyond this machine.
+      const online = networkOn(workspace);
       await context.route("**/*", (route) => {
         const target = new URL(route.request().url());
-        if (isLoopbackHostname(target.hostname) && !allowedOrigins.has(target.origin)) return route.abort("blockedbyclient");
+        const local = isLoopbackHostname(target.hostname);
+        if ((local && !allowedOrigins.has(target.origin)) || (!local && !online && /^(https?|wss?):$/.test(target.protocol))) {
+          return route.abort("blockedbyclient");
+        }
         return route.continue();
       });
       const session: WorkspaceBrowser = {
@@ -316,8 +323,9 @@ async function launchChromium(): Promise<Browser> {
     // No bundled Chromium: use the installed Google Chrome, with a fresh temporary profile.
     try {
       return await chromium.launch({ headless: true, channel: "chrome" });
-    } catch {
-      throw new PolicyDeniedError(`Chromium for the browser tools is not installed. Ask the user to run: ${browserInstallCommand()}`);
+    } catch (chromeError) {
+      const reason = (chromeError instanceof Error ? chromeError.message : String(chromeError)).split("\n")[0];
+      throw new PolicyDeniedError(`Chromium for the browser tools is not installed, and Google Chrome didn't start either (${reason}). Ask the user to run: ${browserInstallCommand()}`);
     }
   }
 }

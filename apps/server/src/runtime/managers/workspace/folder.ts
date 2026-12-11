@@ -267,7 +267,7 @@ export async function gateApprovalMode(controller: RuntimeController, workspace:
 }
 
 // On the machine, full-access runs commands as this user, and the other modes need the OS sandbox.
-async function assertModeRuns(mode: PermissionMode): Promise<void> {
+export async function assertModeRuns(mode: PermissionMode): Promise<void> {
   if (mode === "full-access") {
     assertNotRoot("full-access");
     return;

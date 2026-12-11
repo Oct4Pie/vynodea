@@ -2,7 +2,7 @@
 import fs from "node:fs/promises";
 import crypto from "node:crypto";
 import path from "node:path";
-import { execa } from "execa";
+import { git } from "../../helpers/git.js";
 import {
   type PullRequestDraft,
   type Workspace,
@@ -113,7 +113,7 @@ export class PrDraftManager {
     const headSha =
       draft.publishedHeadSha ??
       (workspace
-        ? await execa("git", ["rev-parse", "HEAD"], { cwd: workspace.repoPath }).then((result) => result.stdout.trim()).catch(() => undefined)
+        ? await git(["rev-parse", "HEAD"], { cwd: workspace.repoPath }).then((result) => result.stdout.trim()).catch(() => undefined)
         : undefined);
     const workspaceSource = state.gitWorkspaceSources.find((source) => source.workspaceId === draft.workspaceId);
     return {
@@ -214,19 +214,19 @@ export class PrDraftManager {
     const diffPath = path.join(publishDir, "draft.diff");
     await fs.mkdir(publishDir, { recursive: true });
     try {
-      await execa("git", ["clone", "--single-branch", "--branch", draft.targetBranch, workspaceSource.mirrorPath, repoPath]);
-      const checkout = await execa("git", ["checkout", "-b", draft.branchName, draft.baseSha], { cwd: repoPath, reject: false });
+      await git(["clone", "--single-branch", "--branch", draft.targetBranch, workspaceSource.mirrorPath, repoPath]);
+      const checkout = await git(["checkout", "-b", draft.branchName, draft.baseSha], { cwd: repoPath, reject: false });
       if (checkout.exitCode !== 0) throw new PolicyDeniedError(checkout.stderr || checkout.stdout || "Could not checkout the stored PR draft base.");
       await fs.writeFile(diffPath, diff, "utf8");
-      const apply = await execa("git", ["apply", "--index", "--whitespace=nowarn", diffPath], { cwd: repoPath, reject: false });
+      const apply = await git(["apply", "--index", "--whitespace=nowarn", diffPath], { cwd: repoPath, reject: false });
       if (apply.exitCode !== 0) throw new PolicyDeniedError(apply.stderr || apply.stdout || "Could not apply the stored changes to the workspace.");
-      await execa("git", ["commit", "-m", draft.title], {
+      await git(["commit", "-m", draft.title], {
         cwd: repoPath,
         env: gitIdentityEnv()
       });
-      const headSha = (await execa("git", ["rev-parse", "HEAD"], { cwd: repoPath })).stdout.trim();
+      const headSha = (await git(["rev-parse", "HEAD"], { cwd: repoPath })).stdout.trim();
       await this.controller.git.withGitAskpass(publishDir, token, async (env: NodeJS.ProcessEnv) => {
-        await execa("git", ["push", repoSource.cloneUrl, `HEAD:refs/heads/${draft.branchName}`], { cwd: repoPath, env });
+        await git(["push", repoSource.cloneUrl, `HEAD:refs/heads/${draft.branchName}`], { cwd: repoPath, env });
       });
       const pr = await this.createGithubPullRequest(repoSource, token, {
         title: draft.title,

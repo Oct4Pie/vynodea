@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 import path from "node:path";
-import { execa } from "execa";
+import { git } from "../../helpers/git.js";
 import {
   type PermissionMode,
   type GitHubRepoSource,
@@ -113,9 +113,9 @@ export class RepoSourceManager {
     let refreshed = false;
     if (sourceHeadSha !== currentSha) {
       const tempRef = `refs/vynodea/source/${workspaceSource.targetBranch.replace(/[^a-zA-Z0-9._/-]+/g, "-")}`;
-      await execa("git", ["fetch", workspaceSource.mirrorPath, `refs/heads/${workspaceSource.targetBranch}:${tempRef}`], { cwd: workspace.repoPath });
-      await execa("git", ["reset", "--hard", sourceHeadSha], { cwd: workspace.repoPath });
-      await execa("git", ["update-ref", "-d", tempRef], { cwd: workspace.repoPath, reject: false });
+      await git(["fetch", workspaceSource.mirrorPath, `refs/heads/${workspaceSource.targetBranch}:${tempRef}`], { cwd: workspace.repoPath });
+      await git(["reset", "--hard", sourceHeadSha], { cwd: workspace.repoPath });
+      await git(["update-ref", "-d", tempRef], { cwd: workspace.repoPath, reject: false });
       await this.controller.git.removeGitRemotesAndTrackingRefs(workspace.repoPath);
       await ensureRuntimeGitExcludes(workspace);
       await ensurePackageManagerShims(workspace);
@@ -294,7 +294,7 @@ export class RepoSourceManager {
       await ensureRuntimeGitExcludes(repoPath);
       await ensurePackageManagerShims(repoPath);
       const workBranch = this.workspaceWorkBranch(workspace, targetBranch);
-      await execa("git", ["branch", "-m", workBranch], { cwd: repoPath });
+      await git(["branch", "-m", workBranch], { cwd: repoPath });
       await this.controller.git.removeGitRemotesAndTrackingRefs(repoPath);
       const baseSha = await this.controller.git.gitHeadSha(workspace);
       const sourceHeadSha = await this.gitRevParseMirror(mirrorPath, targetBranch);
@@ -430,13 +430,13 @@ export class RepoSourceManager {
 
   private async cloneMirror(cloneUrl: string, mirrorPath: string, authToken?: string): Promise<void> {
     await this.controller.git.withGitAskpass(path.dirname(path.dirname(mirrorPath)), authToken, async (env: NodeJS.ProcessEnv) => {
-      await execa("git", ["clone", "--mirror", cloneUrl, mirrorPath], { env });
+      await git(["clone", "--mirror", cloneUrl, mirrorPath], { env });
     });
   }
 
   private async listRemoteBranches(cloneUrl: string, authToken?: string): Promise<Array<{ name: string; commitSha: string }>> {
     return this.controller.git.withGitAskpass(path.join(this.controller.config.dataDir, "runtime"), authToken, async (env: NodeJS.ProcessEnv) => {
-      const result = await execa("git", ["ls-remote", "--heads", cloneUrl], { env });
+      const result = await git(["ls-remote", "--heads", cloneUrl], { env });
       return result.stdout
         .split("\n")
         .map((line: string) => line.trim())
@@ -454,20 +454,20 @@ export class RepoSourceManager {
     await this.controller.git.withGitAskpass(path.dirname(path.dirname(mirrorPath)), authToken, async (env: NodeJS.ProcessEnv) => {
       const hasMirror = await fs.stat(path.join(mirrorPath, "HEAD")).then(() => true).catch(() => false);
       if (!hasMirror) {
-        await execa("git", ["clone", "--mirror", cloneUrl, mirrorPath], { env });
+        await git(["clone", "--mirror", cloneUrl, mirrorPath], { env });
         return;
       }
-      await execa("git", ["remote", "set-url", "origin", cloneUrl], { cwd: mirrorPath, env, reject: false });
-      await execa("git", ["fetch", "--prune", "origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"], { cwd: mirrorPath, env });
+      await git(["remote", "set-url", "origin", cloneUrl], { cwd: mirrorPath, env, reject: false });
+      await git(["fetch", "--prune", "origin", "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*"], { cwd: mirrorPath, env });
     });
   }
 
   private async cloneWorktreeFromMirror(input: { mirrorPath: string; repoPath: string; targetBranch: string }): Promise<void> {
-    await execa("git", ["clone", "--single-branch", "--branch", input.targetBranch, input.mirrorPath, input.repoPath]);
+    await git(["clone", "--single-branch", "--branch", input.targetBranch, input.mirrorPath, input.repoPath]);
   }
 
   async gitRevParseMirror(mirrorPath: string, branch: string): Promise<string> {
-    const result = await execa("git", ["rev-parse", `--verify`, `refs/heads/${branch}`], { cwd: mirrorPath, reject: false });
+    const result = await git(["rev-parse", `--verify`, `refs/heads/${branch}`], { cwd: mirrorPath, reject: false });
     return result.exitCode === 0 ? result.stdout.trim() : "";
   }
 }

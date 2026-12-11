@@ -404,6 +404,20 @@ test("non-git folders back up each file before its first write", async () => {
   }
 });
 
+test("a provider change that also widens the mode asks for both on one card", async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder }));
+    await assert.rejects(agent(() => controller.updateWorkspaceProfile({ workspaceId: ws.id, runtimeProvider: "docker", permissionMode: "full-access" })), /Approval required/);
+    const [approval] = await operator(() => controller.listApprovals());
+    assert.equal(approval.action, "workspace.setRuntimeProvider");
+    assert.deepEqual(approval.request, { runtimeProvider: "docker", permissionMode: "full-access" });
+    assert.match(approval.reason, /full-access/);
+  } finally {
+    await cleanup();
+  }
+});
+
 test("opening a folder outside the allowed roots needs approval", async () => {
   const { base, controller, folder, cleanup } = await setup();
   try {
@@ -894,6 +908,22 @@ test("saved tool output can be read back in an opened folder", async () => {
     const ws = await operator(() => controller.openFolder({ path: folder, permissionMode: mode }));
     const saved = await agent(() => controller.saveToolOutput({ workspaceId: ws.id, content: "full output\n", prefix: "test" }));
     assert.match((await agent(() => controller.readFile({ workspaceId: ws.id, path: saved.path }))).text, /full output/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("a started machine process runs every part of a chained command", { skip: noSandbox }, async () => {
+  const { controller, folder, cleanup } = await setup();
+  try {
+    const ws = await operator(() => controller.openFolder({ path: folder }));
+    const started = await agent(() => controller.startProcess({ workspaceId: ws.id, cmd: "echo first && echo second; echo third" }));
+    let text = "";
+    for (let i = 0; i < 100 && !text.includes("third"); i += 1) {
+      text = (await controller.process.processLogs({ processId: started.id, maxBytes: 1000 }).catch(() => ({ text: "" }))).text;
+      if (!text.includes("third")) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.match(text, /first\nsecond\nthird/);
   } finally {
     await cleanup();
   }

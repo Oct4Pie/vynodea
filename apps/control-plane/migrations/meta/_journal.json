@@ -127,6 +127,13 @@
       "when": 1796955155639,
       "tag": "0017_setup_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "6",
+      "when": 1796961286100,
+      "tag": "0018_setup_code_challenge",
+      "breakpoints": true
     }
   ]
 }

@@ -67,6 +67,7 @@ export const setupCodes = sqliteTable("setup_codes", {
   codeHash: text("code_hash").primaryKey(),
   userId: text("user_id").notNull(),
   runtimeId: text("runtime_id").notNull(),
+  challenge: text("challenge"),
   createdAt: text("created_at").notNull(),
   expiresAt: text("expires_at").notNull()
 });

@@ -668,11 +668,16 @@ export async function checkPlaywrightChromium(): Promise<{ level: "ok" | "warn" 
   const serverDir = path.dirname(path.dirname(fileURLToPath(import.meta.resolve("@vynodea/server"))));
   const result = await execa(
     "node",
-    ["-e", "import('playwright').then(async ({ chromium }) => { const browser = await chromium.launch({ headless: true }).catch(() => chromium.launch({ headless: true, channel: 'chrome' })); await browser.close(); })"],
+    // Same rule as the runtime: Chrome is tried only when the bundled Chromium is missing.
+    [
+      "-e",
+      "import('playwright').then(async ({ chromium }) => { const browser = await chromium.launch({ headless: true }).catch((error) => { if (!/Executable doesn't exist|playwright install/.test(String(error))) throw error; return chromium.launch({ headless: true, channel: 'chrome' }); }); await browser.close(); }).catch((error) => { console.error(String(error.message ?? error).split('\\n')[0]); process.exit(1); })"
+    ],
     { cwd: serverDir, reject: false, timeout: 15_000 }
   );
   if (result.exitCode === 0) return { level: "ok", label: "Browser for browser tools", detail: "Chromium or Chrome works" };
-  return { level: "warn", label: "Browser for browser tools", detail: "Chromium is not installed. Only the browser tools need it.", fix: `Run \`${browserInstallCommand()}\`.` };
+  const reason = result.stderr.trim().split("\n")[0] || result.shortMessage;
+  return { level: "warn", label: "Browser for browser tools", detail: `No browser starts (${reason}). Only the browser tools need one.`, fix: `Run \`${browserInstallCommand()}\`.` };
 }
 
 export async function checkDockerSecurity(requireRootlessDocker: boolean): Promise<{ level: "ok" | "warn" | "fail"; label: string; detail?: string }> {

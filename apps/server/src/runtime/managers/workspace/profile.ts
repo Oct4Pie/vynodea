@@ -48,7 +48,8 @@ export interface WorkspaceLog {
   content: string;
   truncation?: Truncation;
 }
-import { assertAgentOutsideBypass, gateApprovalMode, gatePermissionMode } from "./folder.js";
+import { assertAgentOutsideBypass, assertModeRuns, gateApprovalMode, gatePermissionMode } from "./folder.js";
+import { bypassUserOnly } from "../../../policy/permissions.js";
 
 const WORKSPACE_SETUP_TIMEOUT_MS = 900_000;
 const WORKSPACE_SETUP_MAX_OUTPUT_BYTES = 1_000_000;
@@ -122,13 +123,18 @@ export class WorkspaceProfileManager {
       if (input.runtimeProvider === "docker" && workspace.folderPath && process.platform === "darwin" && !isInside(workspace.folderPath, os.homedir())) {
         throw new PolicyDeniedError(`Docker on macOS only shares folders under ${os.homedir()}.`);
       }
+      // A mode sent along with the provider is part of the same approval, so the card names it.
+      const mode = input.permissionMode && input.permissionMode !== workspace.permissionMode ? input.permissionMode : undefined;
+      if (mode && String(mode) === "bypass") throw bypassUserOnly(workspace);
+      if (mode && input.runtimeProvider === "device") await assertModeRuns(mode);
       await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.setRuntimeProvider",
         risk: "high",
         workspaceId: workspace.id,
-        request: { runtimeProvider: input.runtimeProvider },
-        reason: `Change runtime provider to ${input.runtimeProvider}`
+        request: mode ? { runtimeProvider: input.runtimeProvider, permissionMode: mode } : { runtimeProvider: input.runtimeProvider },
+        reason: mode ? `Change runtime provider to ${input.runtimeProvider} and switch to ${mode}` : `Change runtime provider to ${input.runtimeProvider}`,
+        force: mode === "full-access" || undefined
       });
 
       const previousWorkspace = { ...workspace };

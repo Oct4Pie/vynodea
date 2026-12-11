@@ -66,7 +66,15 @@ export function takeRememberedReturnTo(): string | null {
 export function isLoopbackSetupUrl(value: string): boolean {
   try {
     const url = new URL(value);
-    return url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+    return (
+      url.protocol === "http:" &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      ["/callback", "/configure"].includes(url.pathname)
+    );
   } catch {
     return false;
   }
@@ -81,7 +89,14 @@ export function readLocalSetup(): LocalSetupRequest {
   const setupUrl = params.get("localSetup");
   const nonce = params.get("nonce");
   if (!setupUrl || !nonce || !isLoopbackSetupUrl(setupUrl)) return null;
-  return { setupUrl, nonce, profileName: params.get("profile") ?? "default", runtimeSlug: safeRuntimeSlug(params.get("runtime")) };
+  const challenge = params.get("challenge") ?? undefined;
+  return {
+    setupUrl,
+    nonce,
+    challenge: challenge && /^[A-Za-z0-9_-]{43}$/.test(challenge) ? challenge : undefined,
+    profileName: params.get("profile") ?? "default",
+    runtimeSlug: safeRuntimeSlug(params.get("runtime"))
+  };
 }
 
 export function parseRoute(hash: string): Route {

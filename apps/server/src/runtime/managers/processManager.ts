@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
-import { createWriteStream } from "node:fs";
+import { createWriteStream, renameSync } from "node:fs";
 import type { ChildProcess } from "node:child_process";
 import path from "node:path";
 import {
@@ -78,11 +78,11 @@ export class ProcessManager {
     const actor = currentActor();
     const logPath = path.join(workspace.rootPath, ".runtime", "logs", `${processId}.log`);
     await fs.mkdir(path.dirname(logPath), { recursive: true });
-    const logStream = createWriteStream(logPath, { flags: "a" });
+    const logStream = cappedLog(logPath);
     const running = await this.controller.provider.startProcess(await this.providerInput(workspace, { ...input, cmd }), workspace, processId);
     const { child } = running;
-    child.stdout?.pipe(logStream, { end: false });
-    child.stderr?.pipe(logStream, { end: false });
+    child.stdout?.on("data", logStream.write);
+    child.stderr?.on("data", logStream.write);
     this.controller.runningProcesses.set(processId, running);
 
     const record: ManagedProcess = {
@@ -359,3 +359,29 @@ function waitForExit(child: ChildProcess, timeoutMs: number): Promise<void> {
   });
 }
 
+// A dev server can log for days. Past 10 MB its log moves to <name>.1, replacing the one
+// before, so each process keeps about 20 MB at most.
+function cappedLog(logPath: string, cap = 10 * 1024 * 1024): { write: (chunk: Buffer) => void; end: () => void } {
+  let stream = createWriteStream(logPath, { flags: "a" });
+  let size = 0;
+  let stopped = false;
+  return {
+    write: (chunk) => {
+      if (stopped) return;
+      if (size + chunk.length > cap) {
+        stream.end();
+        try {
+          renameSync(logPath, `${logPath}.1`);
+        } catch {
+          stopped = true;
+          return;
+        }
+        stream = createWriteStream(logPath, { flags: "w" });
+        size = 0;
+      }
+      size += chunk.length;
+      stream.write(chunk);
+    },
+    end: () => stream.end()
+  };
+}

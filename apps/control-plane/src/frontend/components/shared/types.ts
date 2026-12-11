@@ -10,7 +10,7 @@ export type SessionInfo = InferResponseType<typeof api.api.auth.sessions.$get>[n
 export type OAuthClientInfo = InferResponseType<typeof api.api.oauth.clients.$get>[number];
 export type RuntimeListItem = NonNullable<Summary>["runtimes"][number];
 
-export type LocalSetupRequest = { setupUrl: string; nonce: string; profileName: string; runtimeSlug?: string } | null;
+export type LocalSetupRequest = { setupUrl: string; nonce: string; challenge?: string; profileName: string; runtimeSlug?: string } | null;
 
 export type Route =
   | { page: "home" }

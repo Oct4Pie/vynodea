@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -54,7 +55,7 @@ export function loadConfig(): RuntimeConfig {
     runtimeLogPath: path.join(dataDir, "runtime.log"),
     secretsPath: path.join(dataDir, "secrets.json"),
     workspaceRoot: path.join(dataDir, "workspaces"),
-    templatesDir: process.env.VYNODEA_TEMPLATES_DIR ?? path.join(repoRoot, "templates"),
+    templatesDir: process.env.VYNODEA_TEMPLATES_DIR ?? defaultTemplatesDir(repoRoot),
     defaultImage: process.env.VYNODEA_IMAGE ?? "node:22-bookworm",
     approvalSecretPath,
     dashboardToken: process.env.VYNODEA_DASHBOARD_TOKEN,
@@ -104,3 +105,8 @@ function normalizePrivateKey(input: string | undefined): string | undefined {
     .trim();
 }
 
+// The server package carries a copy of the templates; in the repo they are also at the top.
+function defaultTemplatesDir(repoRoot: string): string {
+  const packaged = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "templates");
+  return existsSync(packaged) ? packaged : path.join(repoRoot, "templates");
+}

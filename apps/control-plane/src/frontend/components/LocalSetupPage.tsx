@@ -28,17 +28,31 @@ type LinkState =
   | { status: "idle" | "linking" | "done" }
   | { status: "error"; message: string }
   | { status: "failed"; code: string; message: string }
-  | { status: "code"; code: string; returned: boolean };
+  | { status: "code"; code: string; runtimeId: string; returned: boolean };
+
+interface SavedCode {
+  code: string;
+  expiresAt: string;
+  runtimeId: string;
+}
 
 // The code is kept for this tab, so coming back after a redirect that failed shows it again.
 const codeKey = (nonce: string) => `vynodea.setup-code.${nonce}`;
 
-function rememberedCode(nonce: string): string | null {
+function rememberedCode(nonce: string): SavedCode | null {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(codeKey(nonce)) ?? "null") as { code: string; expiresAt: string } | null;
-    return saved && saved.expiresAt > new Date().toISOString() ? saved.code : null;
+    const saved = JSON.parse(sessionStorage.getItem(codeKey(nonce)) ?? "null") as SavedCode | null;
+    return saved?.runtimeId && saved.expiresAt > new Date().toISOString() ? saved : null;
   } catch {
     return null;
+  }
+}
+
+function rememberCode(nonce: string, saved: SavedCode): void {
+  try {
+    sessionStorage.setItem(codeKey(nonce), JSON.stringify(saved));
+  } catch {
+    // Storage can be off. The code then just isn't shown again after coming back.
   }
 }
 
@@ -61,14 +75,24 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
 
   useEffect(() => {
     if (legacy) return;
-    const code = rememberedCode(setup.nonce);
-    if (code) setState({ status: "code", code, returned: true });
+    const saved = rememberedCode(setup.nonce);
+    if (!saved) return;
+    setSelectedId(saved.runtimeId);
+    setState({ status: "code", code: saved.code, runtimeId: saved.runtimeId, returned: true });
   }, [legacy, setup.nonce]);
 
-  async function newCode(runtime: RuntimeListItem): Promise<string | null> {
+  function choose(id: string) {
+    setSelectedId(id);
+    // A code shown for one runtime must not stay on screen next to another.
+    setState({ status: "idle" });
+  }
+
+  // forRedirect: bound to the waiting CLI's challenge, so only that CLI can use it.
+  async function newCode(runtime: RuntimeListItem, forRedirect: boolean): Promise<string | null> {
     try {
-      const created = await readResponse(await api.api.runtimes[":id"]["setup-code"].$post({ param: { id: runtime.id } }));
-      sessionStorage.setItem(codeKey(setup.nonce), JSON.stringify(created));
+      const body = forRedirect && setup.challenge ? { challenge: setup.challenge } : {};
+      const created = await readResponse(await api.api.runtimes[":id"]["setup-code"].$post({ param: { id: runtime.id }, json: body }));
+      rememberCode(setup.nonce, { ...created, runtimeId: runtime.id });
       return created.code;
     } catch (e) {
       setState({ status: "error", message: friendlyErrorMessage(e, "setup code") });
@@ -80,7 +104,7 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
   // native app. A page load doesn't need Chrome's local network permission; a fetch would.
   async function redirect(runtime: RuntimeListItem) {
     setState({ status: "linking" });
-    const code = await newCode(runtime);
+    const code = await newCode(runtime, true);
     if (!code) return;
     const target = new URL(setup.setupUrl);
     target.searchParams.set("code", code);
@@ -90,8 +114,8 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
 
   async function showCode(runtime: RuntimeListItem) {
     setState({ status: "linking" });
-    const code = await newCode(runtime);
-    if (code) setState({ status: "code", code, returned: false });
+    const code = await newCode(runtime, false);
+    if (code) setState({ status: "code", code, runtimeId: runtime.id, returned: false });
   }
 
   async function link(runtime: RuntimeListItem) {
@@ -155,7 +179,7 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
             <CreateForm
               onCreate={onCreate}
               onCreated={(id) => {
-                setSelectedId(id);
+                choose(id);
                 setCreating(false);
               }}
             />
@@ -177,7 +201,7 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
                     name="runtime"
                     className="accent-primary"
                     checked={runtime.id === selected?.id}
-                    onChange={() => setSelectedId(runtime.id)}
+                    onChange={() => choose(runtime.id)}
                   />
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="text-sm font-medium">{runtime.slug}</span>
@@ -192,8 +216,8 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
 
             {state.status === "failed" ? (
               <Fallback code={state.code} message={state.message} />
-            ) : state.status === "code" ? (
-              <PasteCode code={state.code} returned={state.returned} />
+            ) : state.status === "code" && state.runtimeId === selected?.id ? (
+              <PasteCode code={state.code} slug={selected.slug} returned={state.returned} />
             ) : legacy ? (
               <p className="flex gap-2.5 rounded-lg bg-secondary p-3 text-sm text-muted-foreground">
                 <Laptop className="mt-0.5 size-4 shrink-0" />
@@ -212,7 +236,7 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
             <Button size="lg" className="w-full" disabled={!selected || state.status === "linking"} onClick={() => selected && void link(selected)}>
               {state.status === "linking" ? "Linking..." : state.status === "failed" ? "Try again" : `Link to ${selected?.slug ?? "runtime"}`}
             </Button>
-            {!legacy && state.status !== "code" ? (
+            {!legacy && !(state.status === "code" && state.runtimeId === selected?.id && !state.returned) ? (
               <button
                 type="button"
                 className="cursor-pointer text-sm text-muted-foreground hover:text-foreground hover:underline"
@@ -232,14 +256,22 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
   );
 }
 
-function PasteCode({ code, returned }: { code: string; returned: boolean }) {
+function PasteCode({ code, slug, returned }: { code: string; slug: string; returned: boolean }) {
   return (
     <div className="flex flex-col gap-2 text-sm">
       <p className="font-medium">{returned ? "If your terminal didn't pick it up, paste this code" : "Paste this code into your terminal"}</p>
-      <p className="text-muted-foreground">
-        Paste it where <code className="font-mono text-[13px]">vynodea remote login</code> is waiting, on this computer or another one, and
-        press Enter. It works once, for 10 minutes. Anyone with it can link a computer to this runtime until then.
-      </p>
+      {returned ? (
+        <p className="text-muted-foreground">
+          Paste it in the terminal where <code className="font-mono text-[13px]">vynodea remote login</code> opened this page, and press
+          Enter. It works only there. For another computer, use a new code.
+        </p>
+      ) : (
+        <p className="text-muted-foreground">
+          Paste it where <code className="font-mono text-[13px]">vynodea remote login</code> is waiting, on this computer or another one,
+          and press Enter. It links that computer to {slug}. It works once, for 10 minutes, and anyone with it can use it until then, so
+          don&apos;t share it.
+        </p>
+      )}
       <CodeBlock code={code} />
     </div>
   );

@@ -2,6 +2,7 @@ node_modules/
 dist/
 /web/
 apps/server/web/
+apps/server/templates/
 .vynodea/
 .cloudflared/
 .runtime/

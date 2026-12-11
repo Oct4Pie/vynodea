@@ -2,7 +2,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { execa } from "execa";
 import type { SandboxPolicy } from "../../types.js";
 
 export interface DeviceSandboxAvailability {
@@ -23,7 +22,7 @@ export async function deviceSandboxAvailability(): Promise<DeviceSandboxAvailabi
       : { available: false, reason: "macOS sandbox-exec was not found." };
   }
   if (process.platform === "linux") {
-    return (await commandAvailable("bwrap"))
+    return (await bubblewrapPath())
       ? {
           available: true,
           filesystemDetail: "bubblewrap mounts the folder and system paths; only writable folders are writable.",
@@ -128,9 +127,15 @@ function quote(value: string): string {
   return JSON.stringify(value);
 }
 
-async function commandAvailable(command: string): Promise<boolean> {
-  const result = await execa("command", ["-v", command], { shell: true, reject: false });
-  return result.exitCode === 0;
+// The full path of bwrap, looked up in the runtime's own PATH. Commands run with the workspace's
+// PATH, which starts with folders the workspace can write, so bwrap is never looked up there.
+export async function bubblewrapPath(): Promise<string | undefined> {
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue;
+    const candidate = path.join(dir, "bwrap");
+    if (await fileExecutable(candidate)) return candidate;
+  }
+  return undefined;
 }
 
 async function fileExecutable(filePath: string): Promise<boolean> {

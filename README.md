@@ -30,7 +30,7 @@ claude plugin marketplace add Oct4Pie/vynodea && claude plugin install vynodea@v
 codex plugin marketplace add Oct4Pie/vynodea && codex plugin add vynodea@vynodea
 ```
 
-Ask the agent to open your project folder (you approve it once; `vynodea allow ~/code` skips that for folders under `~/code`), or run `vynodea ws open` in it. New folders start in `workspace-write`: commands can write only inside the folder and read only the folder and toolchain paths, in an OS sandbox. `vynodea start --open-dashboard` starts the dashboard, where you answer approvals and see what agents did.
+Ask the agent to open your project folder (you approve it once; `vynodea allow add ~/code` skips that for folders under `~/code`), or run `vynodea ws open` in it. New folders start in `workspace-write`: commands can write only inside the folder and read only the folder and toolchain paths, in an OS sandbox. `vynodea start --open-dashboard` starts the dashboard, where you answer approvals and see what agents did.
 
 Without a password, anything running as you outside the sandbox (in `full-access` or bypass) could answer approvals with the CLI, so a password is worth turning on if you use those modes. Sandboxed commands can't see the data folder. Add, change or remove it later with `vynodea onboard` or in the dashboard settings.
 

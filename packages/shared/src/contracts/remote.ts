@@ -161,7 +161,10 @@ export const localSetupBodySchema = z.object({
 
 // A one-time code for linking a computer. The setup page sends it to the CLI by redirecting
 // to its loopback server, or shows it for pasting into any CLI.
-export const setupCodeBodySchema = z.object({ code: z.string().min(1).max(200) });
+// A code made for the browser redirect carries the SHA-256 (base64url) of a verifier that only the
+// waiting CLI knows, as in PKCE. A code to paste has none and works in any CLI.
+export const setupCodeCreateSchema = z.object({ challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional() });
+export const setupCodeBodySchema = z.object({ code: z.string().min(1).max(200), verifier: z.string().min(1).max(200).optional() });
 export const setupCodeSchema = z.object({ code: z.string(), expiresAt: z.string() });
 export const setupExchangeSchema = z.object({
   runtimeId: z.string().min(1),
@@ -172,7 +175,7 @@ export const setupExchangeSchema = z.object({
 });
 
 export const setupCodeRoutes = {
-  create: defineRoute({ method: "POST", path: "/api/runtimes/:id/setup-code", response: setupCodeSchema }),
+  create: defineRoute({ method: "POST", path: "/api/runtimes/:id/setup-code", body: setupCodeCreateSchema, response: setupCodeSchema }),
   exchange: defineRoute({ method: "POST", path: "/api/local-setup/exchange", body: setupCodeBodySchema, response: setupExchangeSchema })
 } as const;
 

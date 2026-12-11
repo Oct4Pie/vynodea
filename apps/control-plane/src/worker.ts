@@ -289,7 +289,7 @@ async function proxyRuntimeRequest(input: {
   const live = withLiveness(runtime);
   if (requestUrl.pathname === runtimePaths.health) {
     // The heartbeat only says the connector was alive recently; ask the machine itself.
-    const ok = live.status === "connected" && Boolean(live.targetUrl) && (await input.rateLimiters.runtimeMcp.limit(live.id)) && (await targetAnswers(live.targetUrl));
+    const ok = live.status === "connected" && Boolean(live.targetUrl) && (await input.rateLimiters.runtimeMcp.limit(`health:${live.id}`)) && (await targetAnswers(live.targetUrl));
     const status = ok || live.status !== "connected" ? live.status : "unreachable";
     return runtimeJson({ ok, status, publicUrl: live.publicUrl }, ok ? 200 : 503);
   }

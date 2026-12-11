@@ -150,7 +150,10 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
   }
 
   async revokeRuntimeConnectorTokens(runtimeId: string, now: string): Promise<void> {
-    await this.db.update(runtimeConnectorTokens).set({ revokedAt: now }).where(eq(runtimeConnectorTokens.runtimeId, runtimeId));
+    await this.db.batch([
+      this.db.update(runtimeConnectorTokens).set({ revokedAt: now }).where(eq(runtimeConnectorTokens.runtimeId, runtimeId)),
+      this.db.delete(setupCodes).where(eq(setupCodes.runtimeId, runtimeId))
+    ]);
   }
 
   async markRuntimeConnectorTokenUsed(tokenHash: string, now: string): Promise<void> {
@@ -379,9 +382,9 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
   }
 
   async consumeMcpOAuthAuthorizationCode(codeHash: string, now: string): Promise<McpOAuthAuthorizationCode | undefined> {
-    const [row] = await this.db.select().from(mcpOAuthAuthorizationCodes).where(and(eq(mcpOAuthAuthorizationCodes.codeHash, codeHash), gt(mcpOAuthAuthorizationCodes.expiresAt, now))).limit(1);
-    await this.db.delete(mcpOAuthAuthorizationCodes).where(eq(mcpOAuthAuthorizationCodes.codeHash, codeHash));
-    return row;
+    // One statement, so two requests with the same code can't both get it.
+    const [row] = await this.db.delete(mcpOAuthAuthorizationCodes).where(eq(mcpOAuthAuthorizationCodes.codeHash, codeHash)).returning();
+    return row && row.expiresAt > now ? row : undefined;
   }
 
   async createMcpOAuthRefreshToken(input: McpOAuthRefreshToken): Promise<void> {

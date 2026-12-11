@@ -513,6 +513,9 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
       throw new Error(`cloudflared quick tunnel exited with code ${result.exitCode}`);
     }
   });
+  // Callers await this once the tunnel is up. If cloudflared dies before then, the rejection
+  // must not end the process before they get to clean up.
+  exited.catch(() => undefined);
 
   return {
     mode: "quick",
@@ -750,6 +753,9 @@ export async function startCloudflareTunnel(input: ResolvedCloudflareExposeOptio
       throw new Error(`cloudflared exited with code ${result.exitCode}`);
     }
   });
+  // Callers await this once the tunnel is up. If cloudflared dies before then, the rejection
+  // must not end the process before they get to clean up.
+  exited.catch(() => undefined);
   return {
     mode: input.mode,
     command,

@@ -109,6 +109,28 @@ test("D1 GitHub repository replacement chunks large installations", async () => 
   assert.ok(db.githubRepositoryInsertParamCounts.every((count) => count <= 100));
 });
 
+test("a setup code is redeemed once even when requests race, and rotating the token voids it", async () => {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-"));
+  const port = await freePort();
+  const config = configFor(dataDir, port);
+  const service = new ControlPlaneService(config, new JsonRuntimeRepository(config.statePath));
+  const handle = await startControlPlaneServer({ config, service });
+  const post = (url, body) => fetch(`${handle.url}${url}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  try {
+    const runtime = await (await post("/api/runtimes", { slug: "race" })).json();
+    const { code } = await (await post(`/api/runtimes/${runtime.id}/setup-code`)).json();
+    const results = await Promise.all(Array.from({ length: 5 }, () => post("/api/local-setup/exchange", { code })));
+    assert.deepEqual(results.map((response) => response.status).sort(), [200, 400, 400, 400, 400]);
+
+    const unused = await (await post(`/api/runtimes/${runtime.id}/setup-code`)).json();
+    assert.equal((await post(`/api/runtimes/${runtime.id}/rotate-connector-token`)).status, 200);
+    assert.equal((await post("/api/local-setup/exchange", { code: unused.code })).status, 400);
+  } finally {
+    await handle.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("control plane API provisions runtime slugs and returns connection bundles", async () => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-control-plane-"));
   const port = await freePort();

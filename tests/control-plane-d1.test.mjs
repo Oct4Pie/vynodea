@@ -394,6 +394,27 @@ test("a setup code links one computer once, and only before it expires", async (
   db.prepare("update setup_codes set expires_at = '2000-01-01T00:00:00.000Z'").run();
   assert.equal((await call(env, "/api/local-setup/exchange", postJson("", { code: expired.code }))).status, 400);
 
+  // A code made for the browser redirect works only with the waiting CLI's verifier.
+  const verifier = "v".repeat(43);
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const bound = await (await call(env, `/api/runtimes/${runtime.id}/setup-code`, postJson(userCookie, { challenge }))).json();
+  const stolen = await call(env, "/api/local-setup/exchange", postJson("", { code: bound.code }));
+  assert.equal(stolen.status, 400);
+  assert.match((await stolen.json()).error, /belongs to another login/);
+  const boundAgain = await (await call(env, `/api/runtimes/${runtime.id}/setup-code`, postJson(userCookie, { challenge }))).json();
+  assert.equal((await call(env, "/api/local-setup/exchange", postJson("", { code: boundAgain.code, verifier: "w".repeat(43) }))).status, 400);
+  const boundOk = await (await call(env, `/api/runtimes/${runtime.id}/setup-code`, postJson(userCookie, { challenge }))).json();
+  assert.equal((await call(env, "/api/local-setup/exchange", postJson("", { code: boundOk.code, verifier }))).status, 200);
+
+  // A write with the sign-in cookie from a sibling host is refused.
+  const sibling = await call(env, `/api/runtimes/${runtime.id}/setup-code`, { ...postJson(userCookie), headers: { ...postJson(userCookie).headers, "sec-fetch-site": "same-site" } });
+  assert.equal(sibling.status, 403);
+
+  // Rotating the connector token (unlinking the computer) voids codes not used yet.
+  const beforeRotate = await (await call(env, `/api/runtimes/${runtime.id}/setup-code`, postJson(userCookie))).json();
+  assert.equal((await call(env, `/api/runtimes/${runtime.id}/rotate-connector-token`, postJson(userCookie))).status, 200);
+  assert.equal((await call(env, "/api/local-setup/exchange", postJson("", { code: beforeRotate.code }))).status, 400);
+
   const revokedCode = await (await call(env, `/api/runtimes/${runtime.id}/setup-code`, postJson(userCookie))).json();
   assert.equal((await call(env, `/api/runtimes/${runtime.id}/revoke`, postJson(userCookie))).status, 200);
   assert.equal((await call(env, "/api/local-setup/exchange", postJson("", { code: revokedCode.code }))).status, 400);

@@ -2,7 +2,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import fs from "node:fs/promises";
-import { execa } from "execa";
+import { git } from "./git.js";
 import { PolicyDeniedError, formatBytes, generateId as id } from "@vynodea/shared";
 import type { Workspace, RuntimeState } from "@vynodea/shared";
 
@@ -449,7 +449,7 @@ export async function assertGitClean(repoPath: string): Promise<void> {
 }
 
 export async function isGitClean(repoPath: string): Promise<boolean> {
-  const status = await execa("git", ["status", "--porcelain"], { cwd: repoPath, reject: false });
+  const status = await git(["status", "--porcelain"], { cwd: repoPath, reject: false });
   return !status.stdout
     .split("\n")
     .filter((line) => line.trim())

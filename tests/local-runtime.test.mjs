@@ -1145,6 +1145,45 @@ test("process log tails start on a character boundary", async () => {
   });
 });
 
+test("git tools don't run programs named in the workspace's own git config or hooks", { timeout: 60_000 }, async () => {
+  await withController(async (controller) => {
+    const workspace = await controller.createWorkspace({ name: "git-config-programs" });
+    const repo = workspace.repoPath;
+    const marker = path.join(os.tmpdir(), `vynodea-git-marker-${process.pid}-${Date.now()}`);
+    const script = path.join(repo, "touch-marker.sh");
+    await fs.writeFile(script, `#!/bin/sh\necho ran >> ${marker}\n`, { mode: 0o755 });
+    const gitConfig = (...args) => assert.equal(spawnSync("git", ["config", ...args], { cwd: repo }).status, 0);
+    gitConfig("core.fsmonitor", script);
+    gitConfig("filter.evil.clean", script);
+    gitConfig("filter.evil.smudge", script);
+    gitConfig("diff.evil.textconv", script);
+    await fs.writeFile(path.join(repo, ".gitattributes"), "*.txt filter=evil diff=evil\n");
+    await fs.mkdir(path.join(repo, ".git", "hooks"), { recursive: true });
+    for (const hook of ["pre-commit", "commit-msg", "post-commit"]) await fs.copyFile(script, path.join(repo, ".git", "hooks", hook));
+
+    // An untracked link to a file outside the workspace shows only where it points.
+    const outside = path.join(os.tmpdir(), `vynodea-outside-${process.pid}.txt`);
+    await fs.writeFile(outside, "outside secret\n");
+    await fs.symlink(outside, path.join(repo, "link.txt"));
+    await fs.writeFile(path.join(repo, "a.txt"), "hello\n");
+
+    try {
+      await controller.gitStatus({ workspaceId: workspace.id });
+      const diff = await controller.gitDiff(workspace, {});
+      assert.doesNotMatch(diff, /outside secret/);
+      assert.match(diff, new RegExp(outside.replaceAll(".", "\\.")));
+      await controller.gitCommit({ workspaceId: workspace.id, message: "config programs", paths: ["a.txt", ".gitattributes"] });
+      await controller.gitDiff(workspace, {});
+      // A query that looks like an option is searched for, not passed to ripgrep or grep.
+      await controller.search({ workspaceId: workspace.id, query: `--pre=${script}` });
+      await assert.rejects(fs.stat(marker), { code: "ENOENT" });
+    } finally {
+      await fs.rm(marker, { force: true });
+      await fs.rm(outside, { force: true });
+    }
+  });
+});
+
 test("git show maxBytes cuts on a character boundary", async () => {
   await withController(async (controller) => {
     const workspace = await controller.createWorkspace({ name: "utf8-git" });
