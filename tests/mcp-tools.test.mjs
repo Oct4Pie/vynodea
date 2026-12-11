@@ -114,15 +114,24 @@ test("exec output limits cover text and structured content", async () => {
     provider.execResult = () => ({ exitCode: 0, stdout, stderr: "", timedOut: false, risk: "safe" });
     const result = await call("exec_manage", { action: "run", command: "print", maxBytes: 1024, maxChars: 500 });
     const structured = result.structuredContent;
-    assert.equal(structured.stdout.length, 500);
+    assert.ok(structured.stdout.length <= 500);
+    assert.match(structured.stdout, /^x+\n\[\.\.\. cut \.\.\.\]\nx+$/);
     const { savedTo, ...sizes } = structured.stdoutTruncation;
-    assert.deepEqual(sizes, { truncated: true, kept: "head", originalBytes: 1600, keptBytes: 500, keptChars: 500 });
+    assert.deepEqual(sizes, { truncated: true, kept: "both", originalBytes: 1600, keptBytes: structured.stdout.length, keptChars: structured.stdout.length });
     assert.equal(structured.stderrTruncation, undefined);
-    assert.equal(JSON.parse(result.content[0].text).stdout.length, 500);
+    assert.equal(JSON.parse(result.content[0].text).stdout, structured.stdout);
     assert.equal(await fs.readFile(path.join(repoPath, savedTo), "utf8"), stdout);
 
     const bytesOnly = await call("exec_manage", { action: "run", command: "print", maxBytes: 1024 });
-    assert.equal(bytesOnly.structuredContent.stdout.length, 1024);
+    assert.ok(Buffer.byteLength(bytesOnly.structuredContent.stdout) <= 1024);
+
+    // A long run keeps its first lines and its summary at the end.
+    provider.execResult = () => ({ exitCode: 0, stdout: Array.from({ length: 10_000 }, (_, i) => `line ${i}\n`).join(""), stderr: "", timedOut: false, risk: "safe" });
+    const lines = (await call("exec_manage", { action: "run", command: "print", maxChars: 300 })).structuredContent.stdout;
+    assert.ok(lines.length <= 300);
+    assert.ok(lines.startsWith("line 0\n"));
+    assert.ok(lines.endsWith("line 9999\n"));
+    assert.ok(lines.includes("[... cut ...]\n"));
   });
 });
 
@@ -407,8 +416,9 @@ test("output limits keep surrogate pairs and UTF-8 characters whole", async () =
     provider.execResult = () => ({ exitCode: 0, stdout: "€".repeat(1000), stderr: "", timedOut: false, risk: "safe" });
     const bytes = await call("exec_manage", { action: "run", command: "euro", maxBytes: 1025 });
     const kept = bytes.structuredContent.stdout;
-    assert.equal(Buffer.byteLength(kept), 1023);
-    assert.doesNotMatch(kept, /�/);
+    assert.ok(Buffer.byteLength(kept) <= 1025);
+    assert.ok(kept.isWellFormed());
+    assert.doesNotMatch(kept, /\uFFFD/);
   });
 });
 

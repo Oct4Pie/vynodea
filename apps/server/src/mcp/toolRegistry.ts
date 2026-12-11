@@ -768,7 +768,7 @@ export interface OutputLimits {
 }
 
 export const maxBytesArg = z.number().int().min(1).optional().describe("Byte cap on the returned output. Output past the cap is cut and described in truncation.");
-export const maxCharsArg = z.number().int().min(1).optional().describe("Character cap on the returned output, 20000 by default. Output past the cap is cut at a line break, saved to a file and described in truncation.");
+export const maxCharsArg = z.number().int().min(1).optional().describe("Character cap on the returned output, 20000 by default. Output past the cap is cut at a line break, saved to a file and described in truncation. Command output keeps its start and end.");
 
 const defaultMaxChars = 20_000;
 
@@ -791,7 +791,7 @@ async function clipForResult(
 }
 
 function truncationNotice(truncation: Truncation): string {
-  const end = truncation.kept === "head" ? "first" : "last";
+  const end = truncation.kept === "head" ? "first" : truncation.kept === "tail" ? "last" : "first and last";
   const where = truncation.savedTo ? ` Full output saved to ${truncation.savedTo}` : "";
   return `[Truncated: kept the ${end} ${truncation.keptBytes} of ${truncation.originalBytes} bytes.${where}]`;
 }
@@ -930,8 +930,8 @@ export async function commandResult<T extends { exitCode: number | null; timedOu
   limits: OutputLimits & { workspaceId?: string } = {}
 ): Promise<RegisteredToolResult> {
   const commandStatus = value.timedOut ? "timed_out" : value.exitCode === 0 ? "succeeded" : "failed";
-  const stdout = await clipForResult(controller, value.stdout, { ...limits, prefix: "command-stdout" });
-  const stderr = await clipForResult(controller, value.stderr, { ...limits, prefix: "command-stderr" });
+  const stdout = await clipForResult(controller, value.stdout, { ...limits, keep: "both", prefix: "command-stdout" });
+  const stderr = await clipForResult(controller, value.stderr, { ...limits, keep: "both", prefix: "command-stderr" });
   const output = {
     commandStatus,
     ...value,

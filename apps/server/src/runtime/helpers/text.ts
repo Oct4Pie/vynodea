@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import fs from "node:fs/promises";
 
-export type KeptEnd = "head" | "tail";
+export type KeptEnd = "head" | "tail" | "both";
 
 export type Truncation = {
   truncated: true;
@@ -59,14 +59,31 @@ export function tailBytes(text: string, maxBytes: number): string {
   return text.slice(boundaryAtOrAfter(text, text.length - tail.length));
 }
 
+const CUT_MARKER = "[... cut ...]\n";
+
 export function clipText(text: string, limits: { maxBytes?: number; maxChars?: number; keep: KeptEnd }): ClippedText {
   const { maxBytes, maxChars, keep } = limits;
+  if (keep === "both") return clipBothEnds(text, maxBytes, maxChars);
   let kept = text;
   if (maxChars !== undefined) kept = keep === "head" ? headChars(kept, maxChars) : tailChars(kept, maxChars);
   if (maxBytes !== undefined) kept = keep === "head" ? headBytes(kept, maxBytes) : tailBytes(kept, maxBytes);
   if (kept.length === text.length) return { text };
   kept = wholeLines(text, kept, keep);
   return { text: kept, truncation: truncation(kept, Buffer.byteLength(text), keep) };
+}
+
+// Keeps the start and the end, which for command output hold the first errors and the summary.
+// Small caps keep just the start, since two halves of them would say little.
+function clipBothEnds(text: string, maxBytes?: number, maxChars?: number): ClippedText {
+  if (Math.min(maxBytes ?? Infinity, maxChars ?? Infinity) < 200) return clipText(text, { maxBytes, maxChars, keep: "head" });
+  const half = (limit: number | undefined, marker: number) => (limit === undefined ? undefined : Math.max(1, Math.floor((limit - marker) / 2)));
+  // One extra for the line break added when the head stops mid-line.
+  const limits = { maxBytes: half(maxBytes, Buffer.byteLength(CUT_MARKER) + 1), maxChars: half(maxChars, CUT_MARKER.length + 1) };
+  if (!clipText(text, { maxBytes, maxChars, keep: "head" }).truncation) return { text };
+  const head = clipText(text, { ...limits, keep: "head" }).text;
+  const tail = clipText(text, { ...limits, keep: "tail" }).text;
+  const kept = `${head}${head.endsWith("\n") ? "" : "\n"}${CUT_MARKER}${tail}`;
+  return { text: kept, truncation: truncation(kept, Buffer.byteLength(text), "both") };
 }
 
 // Ends a cut on a line break when one is near, so no half line is returned.
