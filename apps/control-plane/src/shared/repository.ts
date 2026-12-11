@@ -18,6 +18,7 @@ import type {
   PasswordCredential,
   RuntimeConnectorToken,
   RuntimeRegistration,
+  SetupCode,
   ServiceSettings
 } from "./types.js";
 
@@ -69,6 +70,10 @@ export interface RuntimeRepository {
   revokeRuntimeConnectorTokens(runtimeId: string, now: string): Promise<void>;
   markRuntimeConnectorTokenUsed(tokenHash: string, now: string): Promise<void>;
   revokeMcpOAuthRefreshTokensForRuntime(runtimeId: string, now: string): Promise<void>;
+  createSetupCode(input: SetupCode): Promise<void>;
+  // Deletes the code and returns it, if it exists and has not expired. A code works once.
+  consumeSetupCode(codeHash: string, now: string): Promise<SetupCode | undefined>;
+  pruneSetupCodes(now: string): Promise<number>;
 }
 
 export interface AuthRepository {

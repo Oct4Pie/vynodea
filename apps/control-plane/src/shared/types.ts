@@ -13,6 +13,7 @@ import type {
   RuntimeConnectorTokenRecord,
   RuntimeRegistrationRecord,
   SessionRecord,
+  SetupCodeRecord,
   UserRecord
 } from "./schema.js";
 
@@ -72,6 +73,7 @@ export interface ControlPlaneRuntimeConfig {
 
 export type RuntimeStatus = RuntimeRegistrationRecord["status"];
 export type RuntimeConnectorToken = RuntimeConnectorTokenRecord;
+export type SetupCode = SetupCodeRecord;
 
 export type RuntimeRegistration = Omit<RuntimeRegistrationRecord, "targetUrl" | "targetUpdatedAt" | "lastError"> & {
   targetUrl?: string;

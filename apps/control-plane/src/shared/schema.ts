@@ -62,6 +62,15 @@ export const runtimeConnectorTokens = sqliteTable(
   (table) => [index(runtimeConnectorTokensRuntimeIndexName).on(table.runtimeId)]
 );
 
+// One-time codes for linking a computer to a runtime. Only a hash is kept.
+export const setupCodes = sqliteTable("setup_codes", {
+  codeHash: text("code_hash").primaryKey(),
+  userId: text("user_id").notNull(),
+  runtimeId: text("runtime_id").notNull(),
+  createdAt: text("created_at").notNull(),
+  expiresAt: text("expires_at").notNull()
+});
+
 export const users = sqliteTable(
   "users",
   {
@@ -276,6 +285,7 @@ export const newRuntimeConnectorTokenRecordSchema = createInsertSchema(runtimeCo
 export type RuntimeRegistrationRecord = typeof runtimeRegistrations.$inferSelect;
 export type NewRuntimeRegistrationRecord = typeof runtimeRegistrations.$inferInsert;
 export type RuntimeConnectorTokenRecord = typeof runtimeConnectorTokens.$inferSelect;
+export type SetupCodeRecord = typeof setupCodes.$inferSelect;
 export type NewRuntimeConnectorTokenRecord = typeof runtimeConnectorTokens.$inferInsert;
 export type UserRecord = typeof users.$inferSelect;
 export type NewUserRecord = typeof users.$inferInsert;

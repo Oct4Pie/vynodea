@@ -159,7 +159,32 @@ export const localSetupBodySchema = z.object({
   connectorToken: z.string().min(1)
 });
 
+// A one-time code for linking a computer. The setup page sends it to the CLI by redirecting
+// to its loopback server, or shows it for pasting into any CLI.
+export const setupCodeBodySchema = z.object({ code: z.string().min(1).max(200) });
+export const setupCodeSchema = z.object({ code: z.string(), expiresAt: z.string() });
+export const setupExchangeSchema = z.object({
+  runtimeId: z.string().min(1),
+  slug: z.string().min(1),
+  publicUrl: z.string().url(),
+  mcpUrl: z.string().url(),
+  connectorToken: z.string().min(1)
+});
+
+export const setupCodeRoutes = {
+  create: defineRoute({ method: "POST", path: "/api/runtimes/:id/setup-code", response: setupCodeSchema }),
+  exchange: defineRoute({ method: "POST", path: "/api/local-setup/exchange", body: setupCodeBodySchema, response: setupExchangeSchema })
+} as const;
+
+// Codes are shown in groups of four; spaces, dashes and case don't matter.
+export function normalizeSetupCode(code: string): string {
+  return code.replace(/[\s-]/g, "").toUpperCase();
+}
+
 export const localSetupRoutes = {
+  // The CLI's loopback server. The setup page redirects here with ?code=...&state=<nonce>.
+  callback: defineRoute({ method: "GET", path: "/callback", response: z.unknown() }),
+  // Older CLIs (0.2.4 and before) wait for the browser to POST the details here.
   configure: defineRoute({ method: "POST", path: "/configure", body: localSetupBodySchema, response: z.object({ ok: z.literal(true) }) })
 } as const;
 
@@ -212,5 +237,6 @@ export type ConnectorGithubRepository = z.infer<typeof connectorGithubRepository
 export type GithubTokenPurpose = z.infer<typeof githubTokenPurposeSchema>;
 export type RemoteCapacityResponse = z.infer<typeof remoteCapacitySchema>;
 export type LocalSetupBody = z.infer<typeof localSetupBodySchema>;
+export type SetupExchange = z.infer<typeof setupExchangeSchema>;
 export type CloudProfile = z.infer<typeof cloudProfileSchema>;
 export type CloudProfileStore = z.infer<typeof cloudProfileStoreSchema>;

@@ -362,6 +362,50 @@ test("a paused relay answers 503 for every runtime", async (t) => {
   assert.equal((await mcpPost(env, runtime)).status, 200);
 });
 
+test("a setup code links one computer once, and only before it expires", async () => {
+  const { env, db, userCookie } = await adminSetup();
+  const runtime = await createRuntime(env, userCookie, "setup-code");
+  const tokensBefore = db.prepare("select count(*) as n from runtime_connector_tokens where runtime_id = ?").get(runtime.id).n;
+
+  const created = await call(env, `/api/runtimes/${runtime.id}/setup-code`, postJson(userCookie));
+  assert.equal(created.status, 200, await created.clone().text());
+  const { code, expiresAt } = await created.json();
+  assert.match(code, /^([0-9A-HJKMNP-TV-Z]{4}-){5}[0-9A-HJKMNP-TV-Z]{4}$/);
+  assert.ok(Date.parse(expiresAt) - Date.now() <= 10 * 60 * 1000);
+  // Only a hash is stored, and no connector token exists until the code is used.
+  assert.equal(db.prepare("select count(*) as n from setup_codes where code_hash like '%' || ? || '%'").get(code).n, 0);
+  assert.equal(db.prepare("select count(*) as n from runtime_connector_tokens where runtime_id = ?").get(runtime.id).n, tokensBefore);
+
+  // Spaces, dashes and case don't matter when pasting.
+  const exchanged = await call(env, "/api/local-setup/exchange", postJson("", { code: ` ${code.replaceAll("-", " ").toLowerCase()} ` }));
+  assert.equal(exchanged.status, 200, await exchanged.clone().text());
+  const bundle = await exchanged.json();
+  assert.equal(bundle.runtimeId, runtime.id);
+  assert.equal(bundle.slug, "setup-code");
+  assert.match(bundle.connectorToken, /^vyn_rt_/);
+  assert.deepEqual(Object.keys(bundle).sort(), ["connectorToken", "mcpUrl", "publicUrl", "runtimeId", "slug"]);
+  assert.equal(db.prepare("select count(*) as n from runtime_connector_tokens where runtime_id = ?").get(runtime.id).n, tokensBefore + 1);
+
+  const again = await call(env, "/api/local-setup/exchange", postJson("", { code }));
+  assert.equal(again.status, 400);
+  assert.match((await again.json()).error, /not valid or has expired/);
+
+  const expired = await (await call(env, `/api/runtimes/${runtime.id}/setup-code`, postJson(userCookie))).json();
+  db.prepare("update setup_codes set expires_at = '2000-01-01T00:00:00.000Z'").run();
+  assert.equal((await call(env, "/api/local-setup/exchange", postJson("", { code: expired.code }))).status, 400);
+
+  const revokedCode = await (await call(env, `/api/runtimes/${runtime.id}/setup-code`, postJson(userCookie))).json();
+  assert.equal((await call(env, `/api/runtimes/${runtime.id}/revoke`, postJson(userCookie))).status, 200);
+  assert.equal((await call(env, "/api/local-setup/exchange", postJson("", { code: revokedCode.code }))).status, 400);
+
+  // Codes are made only for your own runtimes, and only when signed in.
+  const other = await createRuntime(env, userCookie, "setup-other");
+  const stranger = await signup(env, "stranger@example.com");
+  db.prepare("update password_credentials set email_verified_at = created_at").run();
+  assert.equal((await call(env, `/api/runtimes/${other.id}/setup-code`, postJson(stranger))).status, 404);
+  assert.equal((await call(env, `/api/runtimes/${other.id}/setup-code`, postJson(""))).status, 401);
+});
+
 test("admins can change the runtime limit per user", async () => {
   const { env, adminCookie, userCookie } = await adminSetup();
   const set = await adminPost(env, adminCookie, adminRoutes.updateSettings, undefined, { maxRuntimesPerUser: 1 });

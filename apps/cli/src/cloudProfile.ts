@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
-import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import http, { type ServerResponse } from "node:http";
 import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
@@ -14,11 +14,12 @@ import {
   connectorRoutes,
   ContractHttpError,
   ContractResponseError,
-  localSetupBodySchema,
   localSetupRoutes,
+  normalizeSetupCode,
   remoteRoutes,
-  type LocalSetupBody,
   runtimePaths,
+  setupCodeRoutes,
+  type SetupExchange,
   runtimeSlugFromPublicUrl,
   type CloudProfile,
   type CloudProfileStore,
@@ -63,7 +64,7 @@ export async function startCloudLogin(input: {
   const profileName = input.profileName ?? "default";
   const callbackPort = input.callbackPort ?? (await findAvailableLoopbackPort(3950));
   const nonce = base64Url(randomBytes(24));
-  const setupUrl = `http://127.0.0.1:${callbackPort}${localSetupRoutes.configure.path}`;
+  const setupUrl = `http://127.0.0.1:${callbackPort}${localSetupRoutes.callback.path}`;
   const expected = { expectedNonce: nonce, allowedOrigin: controlUrl, profileName };
   const codeInput = input.codeInput ?? (process.stdin.isTTY ? process.stdin : undefined);
   const done = new AbortController();
@@ -86,7 +87,7 @@ export async function startCloudLogin(input: {
   }
 
   printInfo("Waiting for the browser setup to finish...");
-  if (codeInput) printNote("If the page says it can't reach this computer, paste the setup code it shows here and press Enter.");
+  if (codeInput) printNote("If the browser can't reach this computer, choose \"Use a code instead\" on that page and paste the code here.");
   let profile: CloudProfile;
   try {
     profile = await Promise.race([fromBrowser, fromCode]);
@@ -390,56 +391,49 @@ async function saveCloudProfile(profile: CloudProfile): Promise<void> {
   await writeCloudProfiles(store);
 }
 
-interface ExpectedSetup {
+export interface ExpectedSetup {
   expectedNonce: string;
   allowedOrigin: string;
   profileName: string;
 }
 
-function profileFromSetupBody(body: LocalSetupBody, expected: ExpectedSetup): CloudProfile {
-  if (body.nonce !== expected.expectedNonce) throw new Error("Local setup nonce mismatch.");
-  const controlUrl = normalizeOrigin(body.controlUrl);
-  if (controlUrl !== expected.allowedOrigin) throw new Error("Control plane origin mismatch.");
-  const registerUrl = normalizeOrigin(body.registerUrl);
-  if (registerUrl !== controlUrl) throw new Error("Connector registration must use the control plane origin.");
+function profileFromExchange(result: SetupExchange, expected: ExpectedSetup): CloudProfile {
   const now = new Date().toISOString();
   return {
-    name: body.profileName.trim() || expected.profileName,
-    controlUrl,
-    publicUrl: normalizeHttpsOrigin(body.publicUrl),
-    mcpUrl: normalizeMcpUrl(body.mcpUrl),
-    registerUrl,
-    connectorToken: body.connectorToken,
-    slug: body.slug,
-    runtimeId: body.runtimeId,
+    name: expected.profileName,
+    controlUrl: expected.allowedOrigin,
+    publicUrl: normalizeHttpsOrigin(result.publicUrl),
+    mcpUrl: normalizeMcpUrl(result.mcpUrl),
+    registerUrl: expected.allowedOrigin,
+    connectorToken: result.connectorToken,
+    slug: result.slug,
+    runtimeId: result.runtimeId,
     createdAt: now,
     updatedAt: now
   };
 }
 
-// The browser shows this code when it can't reach the callback server,
-// for example when Chrome blocks requests from a public site to localhost.
-export function parseSetupCode(code: string, expected: ExpectedSetup): CloudProfile {
-  let value: unknown;
+// Trades a one-time setup code for the runtime's connection details.
+export async function exchangeSetupCode(code: string, expected: ExpectedSetup): Promise<CloudProfile> {
+  if (!/^[0-9A-Z]{24}$/.test(normalizeSetupCode(code))) throw new Error("That doesn't look like a setup code.");
   try {
-    value = JSON.parse(Buffer.from(code.trim(), "base64url").toString("utf8"));
-  } catch {
-    throw new Error("That setup code is not valid.");
+    return profileFromExchange(await callRoute(expected.allowedOrigin, setupCodeRoutes.exchange, { body: { code } }), expected);
+  } catch (error) {
+    if (error instanceof ContractHttpError && error.apiError) throw new Error(error.message);
+    throw new Error(`Couldn't reach ${expected.allowedOrigin}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const parsed = localSetupBodySchema.safeParse(value);
-  if (!parsed.success) throw new Error("That setup code is not valid.");
-  return profileFromSetupBody(parsed.data, expected);
 }
 
 function waitForSetupCode(input: ExpectedSetup & { input: NodeJS.ReadableStream; signal: AbortSignal }): Promise<CloudProfile> {
   return new Promise((resolve) => {
     const lines = readline.createInterface({ input: input.input, terminal: false });
     input.signal.addEventListener("abort", () => lines.close());
-    lines.on("line", (line) => {
+    lines.on("line", async (line) => {
       if (!line.trim()) return;
       try {
-        resolve(parseSetupCode(line, input));
+        const profile = await exchangeSetupCode(line, input);
         lines.close();
+        resolve(profile);
       } catch (error) {
         printWarning(`${error instanceof Error ? error.message : String(error)} Copy it again from the browser and paste it here.`);
       }
@@ -447,40 +441,29 @@ function waitForSetupCode(input: ExpectedSetup & { input: NodeJS.ReadableStream;
   });
 }
 
+// The setup page redirects the browser here with ?code=...&state=<nonce>.
 function waitForLocalConfigure(input: ExpectedSetup & { port: number; signal: AbortSignal }): Promise<CloudProfile> {
   return new Promise((resolve, reject) => {
+    let finished = false;
     const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", `http://127.0.0.1:${input.port}`);
+      if (url.pathname === runtimePaths.health) return sendJson(res, 200, { ok: true });
+      if (url.pathname !== localSetupRoutes.callback.path || req.method !== "GET") return sendText(res, 404, "Not found");
+      const code = url.searchParams.get("code");
+      if (!code || url.searchParams.get("state") !== input.expectedNonce) {
+        return sendPage(res, 400, "This link isn't for this login", "Start again from the terminal with vynodea remote login.");
+      }
+      if (finished) return sendPage(res, 200, "This computer is already linked", "You can close this tab.");
       try {
-        setCors(res, input.allowedOrigin);
-        if (req.method === "OPTIONS") {
-          res.writeHead(204);
-          res.end();
-          return;
-        }
-        const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `127.0.0.1:${input.port}`}`);
-        if (url.pathname === runtimePaths.health) {
-          sendJson(res, 200, { ok: true });
-          return;
-        }
-        if (url.pathname !== localSetupRoutes.configure.path || req.method !== localSetupRoutes.configure.method) {
-          sendText(res, 404, "Not found");
-          return;
-        }
-        const requestOrigin = req.headers.origin;
-        if (requestOrigin && normalizeOrigin(requestOrigin) !== input.allowedOrigin) {
-          sendText(res, 403, "Origin not allowed");
-          return;
-        }
-        const parsed = localSetupBodySchema.safeParse(await readJson(req, 100_000));
-        if (!parsed.success) throw new Error("Local setup payload is invalid.");
-        const profile = profileFromSetupBody(parsed.data, input);
-        sendJson(res, 200, { ok: true });
+        const profile = await exchangeSetupCode(code, input);
+        finished = true;
+        sendPage(res, 200, `This computer is linked to ${profile.slug}`, "You can close this tab and go back to your terminal.");
         server.close();
         resolve(profile);
       } catch (error) {
-        sendText(res, 400, error instanceof Error ? error.message : String(error));
-        server.close();
-        reject(error);
+        const message = error instanceof Error ? error.message : String(error);
+        printWarning(message);
+        sendPage(res, 400, "Couldn't link this computer", `${message} Go back and try again, or use a code instead.`);
       }
     });
     input.signal.addEventListener("abort", () => server.close());
@@ -512,31 +495,17 @@ function cloudProfilesPath(): string {
   return path.join(loadConfig().dataDir, "cloud.json");
 }
 
-async function readJson(req: IncomingMessage, maxBytes: number): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buffer.length;
-    if (size > maxBytes) throw new Error("Local setup payload is too large.");
-    chunks.push(buffer);
-  }
-  const raw = Buffer.concat(chunks).toString("utf8");
-  return raw ? JSON.parse(raw) : {};
-}
-
-function setCors(res: ServerResponse, origin: string): void {
-  res.setHeader("access-control-allow-origin", origin);
-  res.setHeader("access-control-allow-methods", "POST, OPTIONS");
-  res.setHeader("access-control-allow-headers", "content-type");
-  // Chrome's private network preflight for requests from a public site to 127.0.0.1.
-  res.setHeader("access-control-allow-private-network", "true");
-  res.setHeader("vary", "origin");
-}
-
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
+}
+
+function sendPage(res: ServerResponse, status: number, title: string, detail: string): void {
+  const escape = (text: string) => text.replace(/[&<>"]/g, (c) => `&${{ "&": "amp", "<": "lt", ">": "gt", '"': "quot" }[c]};`);
+  res.writeHead(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" });
+  res.end(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Vynodea</title>
+<body style="font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem;color-scheme:light dark">
+<h1 style="font-size:1.4rem;margin:0 0 .5rem">${escape(title)}</h1><p style="opacity:.75;margin:0">${escape(detail)}</p></body>`);
 }
 
 function sendText(res: ServerResponse, status: number, body: string): void {

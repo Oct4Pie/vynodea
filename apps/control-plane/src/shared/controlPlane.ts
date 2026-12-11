@@ -5,16 +5,19 @@ import {
   CONNECTOR_STALE_AFTER_MS,
   connectorRoutes,
   isReservedSlug as isReservedRuntimeSlug,
+  normalizeSetupCode,
   oauthPaths,
   routeUrl,
   runtimeHealthSchema,
   runtimePaths,
   SLUG_REGEX,
   generateId as id,
-  type ConnectorRuntime
+  type ConnectorRuntime,
+  type SetupExchange
 } from "@vynodea/shared";
 
 export const REVOKED_SLUG_COOLDOWN_MS = 90 * 24 * 60 * 60 * 1000;
+export const SETUP_CODE_TTL_MS = 10 * 60 * 1000;
 
 export class ControlPlaneService {
   constructor(
@@ -148,6 +151,33 @@ export class ControlPlaneService {
     const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
     if (runtime.status === "revoked") throw badRequest("Cannot rotate the token of a revoked runtime.");
     return this.issueConnectionBundle(runtime, { revokeExisting: true });
+  }
+
+  // A one-time code that links one computer to this runtime. The connector token is only
+  // issued when the code is exchanged, so an unused code leaves nothing behind.
+  async createSetupCode(userId: string, runtimeIdOrSlug: string): Promise<{ code: string; expiresAt: string }> {
+    const runtime = await this.getRuntime(userId, runtimeIdOrSlug);
+    if (runtime.status === "revoked") throw badRequest("Runtime is revoked.");
+    const code = newSetupCode();
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + SETUP_CODE_TTL_MS).toISOString();
+    await this.repository.createSetupCode({
+      codeHash: await hashSecret(normalizeSetupCode(code)),
+      userId,
+      runtimeId: runtime.id,
+      createdAt: now.toISOString(),
+      expiresAt
+    });
+    return { code, expiresAt };
+  }
+
+  async exchangeSetupCode(code: string): Promise<SetupExchange> {
+    const used = await this.repository.consumeSetupCode(await hashSecret(normalizeSetupCode(code)), new Date().toISOString());
+    if (!used) throw new HttpError(400, "That setup code is not valid or has expired. Get a new one from the setup page.");
+    const runtime = await this.repository.findRuntimeForUser(used.userId, used.runtimeId);
+    if (!runtime || runtime.status === "revoked") throw new HttpError(400, "That runtime no longer exists.");
+    const bundle = await this.issueConnectionBundle(runtime, { revokeExisting: false });
+    return { runtimeId: bundle.runtimeId, slug: bundle.slug, publicUrl: bundle.publicUrl, mcpUrl: bundle.mcpUrl, connectorToken: bundle.connectorToken };
   }
 
   async connectionBundle(userId: string, runtimeIdOrSlug: string): Promise<ConnectionBundle> {
@@ -362,6 +392,14 @@ function connectorTokenFor(slug: string): string {
 async function hmacBase64Url(key: string, message: string): Promise<string> {
   const cryptoKey = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return base64Url(new Uint8Array(await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message))));
+}
+
+// 24 characters from an alphabet without look-alikes (no I, L, O, U): 120 random bits.
+const SETUP_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+function newSetupCode(): string {
+  const chars = Array.from(crypto.getRandomValues(new Uint8Array(24)), (byte) => SETUP_CODE_ALPHABET[byte & 31]);
+  return chars.join("").match(/.{4}/g)!.join("-");
 }
 
 async function hashSecret(secret: string): Promise<string> {

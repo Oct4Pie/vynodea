@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5 (unreleased)
+
+- `vynodea remote login` no longer needs Chrome's "access other apps and services on this device" permission. The setup page now sends the browser to the CLI's page on 127.0.0.1 with a one-time code, the way OAuth hands a code to a native app, and the CLI trades the code for the runtime's details. If the browser can't reach the CLI, or you're setting up another computer, choose "Use a code instead" and paste the code into the terminal. A code works once, for 10 minutes.
+- Command output past the cap keeps its first and last lines, with `[... cut ...]` between them, so errors at the end of a long build log aren't lost.
+- Browser tools use Google Chrome when Playwright's Chromium isn't installed, and Playwright is pinned so an update can't ask for a browser build you don't have.
+
 ## 0.2.4 (2026-12-10)
 
 - `https://mcp.vynodea.dev/mcp` is one MCP URL for every Vynodea Remote account, for client directories. When you sign in, vynodea.dev asks which of your machines the client should use, and the token works only on that machine. Runtimes need 0.2.4 to accept these tokens.

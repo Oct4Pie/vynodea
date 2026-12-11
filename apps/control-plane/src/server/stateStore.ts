@@ -36,7 +36,8 @@ import type {
   PasswordCredential,
   RuntimeConnectorToken,
   RuntimeRegistration,
-  ServiceSettings
+  ServiceSettings,
+  SetupCode
 } from "../shared/types.js";
 import type { ControlPlaneState } from "./types.js";
 
@@ -202,6 +203,8 @@ const adminAuditEntrySchema: z.ZodType<AdminAuditEntry> = z.object({
   reason: z.string().optional()
 });
 
+const setupCodeSchema = z.object({ codeHash: z.string(), userId: z.string(), runtimeId: z.string(), createdAt: z.string(), expiresAt: z.string() });
+
 const controlPlaneStateSchema: z.ZodType<ControlPlaneState> = z.object({
   runtimes: z.array(runtimeRegistrationSchema).default([]),
   runtimeConnectorTokens: z.array(runtimeConnectorTokenSchema).default([]),
@@ -210,6 +213,7 @@ const controlPlaneStateSchema: z.ZodType<ControlPlaneState> = z.object({
   oauthStates: z.array(oauthStateSchema).default([]),
   passwordCredentials: z.array(passwordCredentialSchema).default([]),
   emailTokens: z.array(emailTokenSchema).default([]),
+  setupCodes: z.array(setupCodeSchema).default([]),
   mcpOAuthClients: z.array(mcpOAuthClientSchema).default([]),
   mcpOAuthAuthorizationCodes: z.array(mcpOAuthAuthorizationCodeSchema).default([]),
   mcpOAuthRefreshTokens: z.array(mcpOAuthRefreshTokenSchema).default([]),
@@ -229,6 +233,7 @@ function freshEmptyState(): ControlPlaneState {
     oauthStates: [],
     passwordCredentials: [],
     emailTokens: [],
+    setupCodes: [],
     mcpOAuthClients: [],
     mcpOAuthAuthorizationCodes: [],
     mcpOAuthRefreshTokens: [],
@@ -321,6 +326,29 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     const state = await this.store.read();
     state.runtimeConnectorTokens.push(input);
     await this.store.write(state);
+  }
+
+  async createSetupCode(input: SetupCode): Promise<void> {
+    const state = await this.store.read();
+    state.setupCodes.push(input);
+    await this.store.write(state);
+  }
+
+  async consumeSetupCode(codeHash: string, now: string): Promise<SetupCode | undefined> {
+    const state = await this.store.read();
+    const code = state.setupCodes.find((item) => item.codeHash === codeHash);
+    if (!code) return undefined;
+    state.setupCodes = state.setupCodes.filter((item) => item !== code);
+    await this.store.write(state);
+    return code.expiresAt > now ? code : undefined;
+  }
+
+  async pruneSetupCodes(now: string): Promise<number> {
+    const state = await this.store.read();
+    const before = state.setupCodes.length;
+    state.setupCodes = state.setupCodes.filter((code) => code.expiresAt > now);
+    if (state.setupCodes.length !== before) await this.store.write(state);
+    return before - state.setupCodes.length;
   }
 
   async findRuntimeConnectorToken(runtimeId: string, tokenHash: string): Promise<RuntimeConnectorToken | undefined> {

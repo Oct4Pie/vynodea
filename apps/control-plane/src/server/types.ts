@@ -16,6 +16,7 @@ export interface ControlPlaneState {
   sessions: import("../shared/types.js").ControlPlaneSession[];
   passwordCredentials: import("../shared/types.js").PasswordCredential[];
   emailTokens: import("../shared/types.js").EmailToken[];
+  setupCodes: import("../shared/types.js").SetupCode[];
   oauthStates: import("../shared/types.js").OAuthState[];
   mcpOAuthClients: import("../shared/types.js").McpOAuthClient[];
   mcpOAuthAuthorizationCodes: import("../shared/types.js").McpOAuthAuthorizationCode[];

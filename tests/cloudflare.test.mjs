@@ -168,146 +168,126 @@ test("Cloudflare quick registration reports invalid connector tokens without mas
   }
 });
 
-test("remote login callback saves a local hosted connector profile", async () => {
-  const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-login-"));
+// A control plane that knows one setup code per runtime and lets each be used once.
+async function fakeSetupControlPlane(codes) {
+  const unused = new Map(Object.entries(codes));
+  const server = await startHttpServer(async (req, res) => {
+    if (req.method !== "POST" || req.url !== "/api/local-setup/exchange") return sendJson(res, 404, { error: "not found" });
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const code = JSON.parse(raw).code.replace(/[\s-]/g, "").toUpperCase();
+    const slug = unused.get(code);
+    if (!slug) return sendJson(res, 400, { error: "That setup code is not valid or has expired." });
+    unused.delete(code);
+    sendJson(res, 200, {
+      runtimeId: `rt_${slug}`,
+      slug,
+      publicUrl: `https://${slug}-rt.vynodea.dev`,
+      mcpUrl: `https://${slug}-rt.vynodea.dev/mcp`,
+      connectorToken: `vyn_rt_${slug}_secret`
+    });
+  });
+  return server;
+}
+
+async function withLoginHome(prefix, run) {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
   const previousHome = process.env.VYNODEA_HOME;
   const previousLog = console.log;
   const logs = [];
   process.env.VYNODEA_HOME = home;
   console.log = (...args) => logs.push(args.join(" "));
   try {
-    const callbackPort = await freePort();
-    const loginPromise = startCloudLogin({
-      controlUrl: "http://127.0.0.1:8787",
-      callbackPort,
-      openBrowser: false
-    });
-    const onboardingUrl = await waitForLoggedUrl(logs);
-    const nonce = new URL(onboardingUrl).searchParams.get("nonce");
-    assert.ok(nonce);
-
-    const response = await fetch(`http://127.0.0.1:${callbackPort}/configure`, {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: "http://127.0.0.1:8787" },
-      body: JSON.stringify({
-        nonce,
-        profileName: "default",
-        runtimeId: "rt_alice",
-        slug: "alice",
-        controlUrl: "http://127.0.0.1:8787",
-        publicUrl: "https://alice-rt.vynodea.dev",
-        mcpUrl: "https://alice-rt.vynodea.dev/mcp",
-        registerUrl: "http://127.0.0.1:8787",
-        connectorToken: "vyn_rt_alice_secret"
-      })
-    });
-    assert.equal(response.status, 200);
-
-    const profile = await loginPromise;
-    assert.equal(profile.mcpUrl, "https://alice-rt.vynodea.dev/mcp");
-    assert.equal(profile.connectorToken, "vyn_rt_alice_secret");
-    assert.equal(profile.runtimeId, "rt_alice");
-    assert.equal((await loadCloudProfile()).publicUrl, "https://alice-rt.vynodea.dev");
+    await run(logs);
   } finally {
     console.log = previousLog;
     if (previousHome === undefined) delete process.env.VYNODEA_HOME;
     else process.env.VYNODEA_HOME = previousHome;
     await fs.rm(home, { recursive: true, force: true });
+  }
+}
+
+const ALICE_CODE = "A1B2-C3D4-E5F6-G7H8-J9K0-MNPQ";
+
+test("remote login takes the setup code from the browser redirect", async () => {
+  const control = await fakeSetupControlPlane({ [ALICE_CODE.replaceAll("-", "")]: "alice" });
+  try {
+    await withLoginHome("vynodea-cloud-login-", async (logs) => {
+      const callbackPort = await freePort();
+      const loginPromise = startCloudLogin({ controlUrl: control.url, callbackPort, openBrowser: false });
+      const onboarding = new URL(await waitForLoggedUrl(logs));
+      const nonce = onboarding.searchParams.get("nonce");
+      const callback = new URL(onboarding.searchParams.get("localSetup"));
+      assert.equal(callback.href, `http://127.0.0.1:${callbackPort}/callback`);
+
+      // A redirect from anywhere else carries the wrong state and is turned away.
+      const forged = await fetch(`${callback.href}?code=${ALICE_CODE}&state=attacker`);
+      assert.equal(forged.status, 400);
+      assert.match(await forged.text(), /isn't for this login/);
+
+      // A code the control plane rejects leaves the login waiting.
+      const bad = await fetch(`${callback.href}?code=ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ&state=${nonce}`);
+      assert.equal(bad.status, 400);
+      assert.match(await bad.text(), /not valid or has expired/);
+
+      const page = await fetch(`${callback.href}?code=${ALICE_CODE}&state=${nonce}`);
+      assert.equal(page.status, 200);
+      assert.match(page.headers.get("content-type"), /text\/html/);
+      assert.match(await page.text(), /linked to alice/);
+
+      const profile = await loginPromise;
+      assert.equal(profile.mcpUrl, "https://alice-rt.vynodea.dev/mcp");
+      assert.equal(profile.connectorToken, "vyn_rt_alice_secret");
+      assert.equal(profile.runtimeId, "rt_alice");
+      assert.equal(profile.controlUrl, control.url);
+      assert.equal((await loadCloudProfile()).publicUrl, "https://alice-rt.vynodea.dev");
+      await assert.rejects(() => fetch(`http://127.0.0.1:${callbackPort}/health`));
+    });
+  } finally {
+    await control.close();
   }
 });
 
 test("remote login accepts a pasted setup code", async () => {
-  const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-login-code-"));
-  const previousHome = process.env.VYNODEA_HOME;
-  const previousLog = console.log;
-  const logs = [];
-  process.env.VYNODEA_HOME = home;
-  console.log = (...args) => logs.push(args.join(" "));
+  const control = await fakeSetupControlPlane({ A1B2C3D4E5F6G7H8J9K0MNPQ: "paste" });
   const codeInput = new PassThrough();
   try {
-    const callbackPort = await freePort();
-    const loginPromise = startCloudLogin({
-      controlUrl: "http://127.0.0.1:8787",
-      callbackPort,
-      openBrowser: false,
-      codeInput
+    await withLoginHome("vynodea-cloud-login-code-", async (logs) => {
+      const loginPromise = startCloudLogin({ controlUrl: control.url, callbackPort: await freePort(), openBrowser: false, codeInput });
+      await waitForLoggedUrl(logs);
+
+      codeInput.write("not-a-code\n");
+      codeInput.write("ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ\n");
+      // A code from any setup page works here, whatever this CLI's own nonce is.
+      codeInput.write("  a1b2 c3d4-e5f6 g7h8 j9k0 mnpq  \n");
+
+      const profile = await loginPromise;
+      assert.equal(profile.connectorToken, "vyn_rt_paste_secret");
+      assert.equal((await loadCloudProfile()).mcpUrl, "https://paste-rt.vynodea.dev/mcp");
+      assert.ok(logs.some((line) => line.includes("doesn't look like a setup code")));
+      assert.ok(logs.some((line) => line.includes("not valid or has expired")));
     });
-    const onboardingUrl = await waitForLoggedUrl(logs);
-    const nonce = new URL(onboardingUrl).searchParams.get("nonce");
-    const body = {
-      nonce,
-      profileName: "default",
-      runtimeId: "rt_paste",
-      slug: "paste",
-      controlUrl: "http://127.0.0.1:8787",
-      publicUrl: "https://paste-rt.vynodea.dev",
-      mcpUrl: "https://paste-rt.vynodea.dev/mcp",
-      registerUrl: "http://127.0.0.1:8787",
-      connectorToken: "vyn_rt_paste_secret"
-    };
-    const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-
-    codeInput.write("not-a-code\n");
-    codeInput.write(`${encode({ ...body, nonce: "wrong" })}\n`);
-    codeInput.write(`  ${encode(body)}  \n`);
-
-    const profile = await loginPromise;
-    assert.equal(profile.connectorToken, "vyn_rt_paste_secret");
-    assert.equal((await loadCloudProfile()).mcpUrl, "https://paste-rt.vynodea.dev/mcp");
-    assert.ok(logs.some((line) => line.includes("not valid")));
-    assert.ok(logs.some((line) => line.includes("nonce mismatch")));
-    await assert.rejects(() => fetch(`http://127.0.0.1:${callbackPort}/health`));
   } finally {
-    console.log = previousLog;
-    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
-    else process.env.VYNODEA_HOME = previousHome;
-    await fs.rm(home, { recursive: true, force: true });
+    await control.close();
   }
 });
 
 test("remote login falls back when the default callback port is busy", async () => {
-  const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-login-port-"));
+  const control = await fakeSetupControlPlane({ A1B2C3D4E5F6G7H8J9K0MNPQ: "fallback" });
   const occupied = await listenOnPort(3950);
-  const previousHome = process.env.VYNODEA_HOME;
-  const previousLog = console.log;
-  const logs = [];
-  process.env.VYNODEA_HOME = home;
-  console.log = (...args) => logs.push(args.join(" "));
   try {
-    const loginPromise = startCloudLogin({
-      controlUrl: "http://127.0.0.1:8787",
-      openBrowser: false
+    await withLoginHome("vynodea-cloud-login-port-", async (logs) => {
+      const loginPromise = startCloudLogin({ controlUrl: control.url, openBrowser: false });
+      const onboarding = new URL(await waitForLoggedUrl(logs));
+      const callback = new URL(onboarding.searchParams.get("localSetup"));
+      assert.notEqual(callback.port, "3950");
+      const page = await fetch(`${callback.href}?code=${ALICE_CODE}&state=${onboarding.searchParams.get("nonce")}`);
+      assert.equal(page.status, 200);
+      assert.equal((await loginPromise).publicUrl, "https://fallback-rt.vynodea.dev");
     });
-    const onboardingUrl = await waitForLoggedUrl(logs);
-    const setupUrl = new URL(onboardingUrl).searchParams.get("localSetup");
-    const nonce = new URL(onboardingUrl).searchParams.get("nonce");
-    assert.ok(setupUrl);
-    assert.ok(nonce);
-    assert.notEqual(new URL(setupUrl).port, "3950");
-
-    const response = await fetch(setupUrl, {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: "http://127.0.0.1:8787" },
-      body: JSON.stringify({
-        nonce,
-        profileName: "default",
-        runtimeId: "rt_fallback",
-        slug: "fallback",
-        controlUrl: "http://127.0.0.1:8787",
-        publicUrl: "https://fallback-rt.vynodea.dev",
-        mcpUrl: "https://fallback-rt.vynodea.dev/mcp",
-        registerUrl: "http://127.0.0.1:8787",
-        connectorToken: "vyn_rt_fallback_secret"
-      })
-    });
-    assert.equal(response.status, 200);
-    assert.equal((await loginPromise).publicUrl, "https://fallback-rt.vynodea.dev");
   } finally {
-    console.log = previousLog;
-    if (previousHome === undefined) delete process.env.VYNODEA_HOME;
-    else process.env.VYNODEA_HOME = previousHome;
     await occupied.close();
-    await fs.rm(home, { recursive: true, force: true });
+    await control.close();
   }
 });
 

@@ -30,6 +30,7 @@ import {
   runtimeUsageDaily,
   serviceSettings,
   sessions,
+  setupCodes,
   users
 } from "../shared/schema.js";
 import { runtimeFromRecord, runtimeToRecord } from "../shared/runtimeMapper.js";
@@ -52,7 +53,8 @@ import type {
   PasswordCredential,
   RuntimeConnectorToken,
   RuntimeRegistration,
-  ServiceSettings
+  ServiceSettings,
+  SetupCode
 } from "../shared/types.js";
 import { publicUser } from "../shared/auth.js";
 
@@ -323,6 +325,20 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
       .update(emailTokens)
       .set({ usedAt: now })
       .where(and(eq(emailTokens.userId, userId), eq(emailTokens.purpose, purpose), isNull(emailTokens.usedAt)));
+  }
+
+  async createSetupCode(input: SetupCode): Promise<void> {
+    await this.db.insert(setupCodes).values(input);
+  }
+
+  async consumeSetupCode(codeHash: string, now: string): Promise<SetupCode | undefined> {
+    const [row] = await this.db.delete(setupCodes).where(eq(setupCodes.codeHash, codeHash)).returning();
+    return row && row.expiresAt > now ? row : undefined;
+  }
+
+  async pruneSetupCodes(now: string): Promise<number> {
+    const result = await this.db.delete(setupCodes).where(lte(setupCodes.expiresAt, now));
+    return result.meta.changes;
   }
 
   async pruneEmailTokens(now: string): Promise<number> {

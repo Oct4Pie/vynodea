@@ -14,6 +14,7 @@ import {
   parseRouteQuery,
   remoteRoutes,
   routeResponse,
+  setupCodeRoutes,
   type ContractRoute,
   type RouteBody
 } from "@vynodea/shared";
@@ -281,6 +282,16 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
     .get("/api/runtimes/:id/connection-bundle", async (c) => {
       const user = await requireVerifiedUser(c, deps);
       return c.json(await deps.service.connectionBundle(user.id, c.req.param("id")));
+    })
+    .post("/api/runtimes/:id/setup-code", async (c) => {
+      const user = await requireVerifiedUser(c, deps);
+      return c.json(routeResponse(setupCodeRoutes.create, await deps.service.createSetupCode(user.id, c.req.param("id"))));
+    })
+    // Called by the CLI, with the code as the only credential.
+    .post(setupCodeRoutes.exchange.path, async (c) => {
+      await enforceRateLimit(limits.auth, `setup-code:${clientIp(c)}`);
+      const body = await contractBody(c, setupCodeRoutes.exchange);
+      return c.json(routeResponse(setupCodeRoutes.exchange, await deps.service.exchangeSetupCode(body.code)));
     })
     .post("/api/runtimes/:id/rotate-connector-token", async (c) => {
       const user = await requireVerifiedUser(c, deps);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Laptop } from "lucide-react";
 import { localSetupBodySchema, localSetupRoutes, type LocalSetupBody } from "@vynodea/shared";
 import { Button } from "@/components/ui/button";
@@ -27,7 +27,20 @@ import {
 type LinkState =
   | { status: "idle" | "linking" | "done" }
   | { status: "error"; message: string }
-  | { status: "failed"; code: string; message: string };
+  | { status: "failed"; code: string; message: string }
+  | { status: "code"; code: string; returned: boolean };
+
+// The code is kept for this tab, so coming back after a redirect that failed shows it again.
+const codeKey = (nonce: string) => `vynodea.setup-code.${nonce}`;
+
+function rememberedCode(nonce: string): string | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(codeKey(nonce)) ?? "null") as { code: string; expiresAt: string } | null;
+    return saved && saved.expiresAt > new Date().toISOString() ? saved.code : null;
+  } catch {
+    return null;
+  }
+}
 
 interface LocalSetupPageProps {
   setup: NonNullable<LocalSetupRequest>;
@@ -43,8 +56,46 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
   const [creating, setCreating] = useState(false);
   const selected = runtimes.find((r) => r.id === selectedId) ?? pickLocalSetupRuntime(runtimes, setup) ?? runtimes[0];
   const port = new URL(setup.setupUrl).port;
+  // CLIs before 0.2.5 wait on /configure for the details themselves.
+  const legacy = new URL(setup.setupUrl).pathname === localSetupRoutes.configure.path;
+
+  useEffect(() => {
+    if (legacy) return;
+    const code = rememberedCode(setup.nonce);
+    if (code) setState({ status: "code", code, returned: true });
+  }, [legacy, setup.nonce]);
+
+  async function newCode(runtime: RuntimeListItem): Promise<string | null> {
+    try {
+      const created = await readResponse(await api.api.runtimes[":id"]["setup-code"].$post({ param: { id: runtime.id } }));
+      sessionStorage.setItem(codeKey(setup.nonce), JSON.stringify(created));
+      return created.code;
+    } catch (e) {
+      setState({ status: "error", message: friendlyErrorMessage(e, "setup code") });
+      return null;
+    }
+  }
+
+  // Hands the code to the CLI by opening its loopback page, the way OAuth hands a code to a
+  // native app. A page load doesn't need Chrome's local network permission; a fetch would.
+  async function redirect(runtime: RuntimeListItem) {
+    setState({ status: "linking" });
+    const code = await newCode(runtime);
+    if (!code) return;
+    const target = new URL(setup.setupUrl);
+    target.searchParams.set("code", code);
+    target.searchParams.set("state", setup.nonce);
+    window.location.assign(target.href);
+  }
+
+  async function showCode(runtime: RuntimeListItem) {
+    setState({ status: "linking" });
+    const code = await newCode(runtime);
+    if (code) setState({ status: "code", code, returned: false });
+  }
 
   async function link(runtime: RuntimeListItem) {
+    if (!legacy) return redirect(runtime);
     setState({ status: "linking" });
     let payload: LocalSetupBody;
     try {
@@ -141,7 +192,9 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
 
             {state.status === "failed" ? (
               <Fallback code={state.code} message={state.message} />
-            ) : (
+            ) : state.status === "code" ? (
+              <PasteCode code={state.code} returned={state.returned} />
+            ) : legacy ? (
               <p className="flex gap-2.5 rounded-lg bg-secondary p-3 text-sm text-muted-foreground">
                 <Laptop className="mt-0.5 size-4 shrink-0" />
                 <span>
@@ -149,11 +202,26 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
                   your device. Choose <b className="font-medium text-foreground">Allow</b>.
                 </span>
               </p>
+            ) : (
+              <p className="flex gap-2.5 rounded-lg bg-secondary p-3 text-sm text-muted-foreground">
+                <Laptop className="mt-0.5 size-4 shrink-0" />
+                <span>Your browser will open the CLI&apos;s page at 127.0.0.1:{port} to finish.</span>
+              </p>
             )}
 
             <Button size="lg" className="w-full" disabled={!selected || state.status === "linking"} onClick={() => selected && void link(selected)}>
               {state.status === "linking" ? "Linking..." : state.status === "failed" ? "Try again" : `Link to ${selected?.slug ?? "runtime"}`}
             </Button>
+            {!legacy && state.status !== "code" ? (
+              <button
+                type="button"
+                className="cursor-pointer text-sm text-muted-foreground hover:text-foreground hover:underline"
+                disabled={!selected || state.status === "linking"}
+                onClick={() => selected && void showCode(selected)}
+              >
+                Use a code instead
+              </button>
+            ) : null}
             <button type="button" className="cursor-pointer text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => setCreating(true)}>
               Use a new runtime instead
             </button>
@@ -164,6 +232,20 @@ export function LocalSetupPage({ setup, summary, emailUnverified, onCreate }: Lo
   );
 }
 
+function PasteCode({ code, returned }: { code: string; returned: boolean }) {
+  return (
+    <div className="flex flex-col gap-2 text-sm">
+      <p className="font-medium">{returned ? "If your terminal didn't pick it up, paste this code" : "Paste this code into your terminal"}</p>
+      <p className="text-muted-foreground">
+        Paste it where <code className="font-mono text-[13px]">vynodea remote login</code> is waiting, on this computer or another one, and
+        press Enter. It works once, for 10 minutes. Anyone with it can link a computer to this runtime until then.
+      </p>
+      <CodeBlock code={code} />
+    </div>
+  );
+}
+
+// For CLIs before 0.2.5, whose pasted code carries the details themselves.
 function Fallback({ code, message }: { code: string; message: string }) {
   return (
     <div className="flex flex-col gap-4">
