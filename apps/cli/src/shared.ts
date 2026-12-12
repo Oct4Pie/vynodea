@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
-import { browserInstallCommand, createRuntimeController, dashboardLoginUrl, loadApprovalSettings, loadConfig, runDashboardServer } from "@vynodea/server";
+import { browserInstallCommand, createRuntimeController, dashboardKeyId, dashboardLoginUrl, loadApprovalSettings, loadConfig, runDashboardServer } from "@vynodea/server";
 import { callRoute, cloudProfileSlug, connectorRoutes, formatBytes, type CloudProfile, type ConnectorGithubRepository, type GithubTokenPurpose, type JsonObject } from "@vynodea/shared";
 import { loadCloudProfile, startCloudLogin, type CloudDoctorCheck } from "./cloudProfile.js";
 import { loadConnectionProfile } from "./proxy.js";
@@ -440,15 +440,19 @@ export async function startDashboardForCli(input: {
   if (input.enabled === false) return undefined;
   if (input.token) process.env.VYNODEA_DASHBOARD_TOKEN = input.token;
   const dataDir = loadConfig().dataDir;
+  const keyId = dashboardKeyId(dataDir);
 
   for (let offset = 0; offset < 20; offset += 1) {
     const port = input.port + offset;
     const url = localDashboardUrl(input.host, port);
-    if (await isDashboardHealthy(url)) {
+    const running = await dashboardKeyAt(url);
+    if (running === keyId) {
       const loginUrl = dashboardLoginUrl(dataDir, url);
       if (input.open) await openUrl(loginUrl);
       return { url, loginUrl, existing: true, close: async () => {} };
     }
+    // Another data folder's dashboard: our sign-in links wouldn't work there.
+    if (running !== undefined) continue;
     try {
       const handle = await runDashboardServer({ host: input.host, port });
       const loginUrl = dashboardLoginUrl(dataDir, handle.url);
@@ -459,6 +463,18 @@ export async function startDashboardForCli(input: {
     }
   }
   throw new Error(`Could not find an available dashboard port near ${input.port}.`);
+}
+
+// The key id of the dashboard at url, "" for one too old to say, or undefined if none answers.
+async function dashboardKeyAt(url: string): Promise<string | undefined> {
+  try {
+    const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(600) });
+    if (!response.ok) return undefined;
+    const body = (await response.json().catch(() => ({}))) as { key?: unknown };
+    return typeof body.key === "string" ? body.key : "";
+  } catch {
+    return undefined;
+  }
 }
 
 export async function isDashboardHealthy(url: string): Promise<boolean> {

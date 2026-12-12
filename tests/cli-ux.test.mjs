@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -12,7 +13,7 @@ process.env.VYNODEA_LOG_LEVEL = "error";
 
 const server = await import("../apps/server/dist/main.js");
 const { describeApproval } = await import("../packages/shared/dist/index.js");
-const { stdioCommand } = await import("../apps/cli/dist/shared.js");
+const { startDashboardForCli, stdioCommand } = await import("../apps/cli/dist/shared.js");
 
 const password = "correct-horse";
 
@@ -170,6 +171,27 @@ test("errors are one line plus a fix, with the stack only on --verbose", () => {
   assert.equal(plain.stderr.trim(), 'Error: No workspace matches "nope".\nRun `vynodea ws` to see them.');
   const verbose = run(["rt", "status", "nope", "--verbose"]);
   assert.match(verbose.stderr, /\n\s+at findByPrefix/u);
+});
+
+test("the CLI reuses only a dashboard that accepts its sign-in links", async () => {
+  // Stand-in for another data folder's dashboard on the requested port.
+  const other = http.createServer((req, res) => res.end(JSON.stringify({ ok: true, key: "someone-else" })));
+  await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
+  const port = other.address().port;
+  let ours;
+  try {
+    ours = await startDashboardForCli({ host: "127.0.0.1", port });
+    assert.equal(ours.existing, false);
+    assert.notEqual(new URL(ours.url).port, String(port));
+    const again = await startDashboardForCli({ host: "127.0.0.1", port });
+    assert.equal(again.existing, true);
+    assert.equal(again.url, ours.url);
+    const login = await fetch(again.loginUrl, { redirect: "manual" });
+    assert.equal(login.status, 303);
+  } finally {
+    await ours?.close();
+    await new Promise((resolve) => other.close(resolve));
+  }
 });
 
 test("stdio config points at the CLI entry", () => {

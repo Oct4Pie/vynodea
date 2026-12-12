@@ -37,6 +37,12 @@ function macMatches(key: Buffer, value: string, expected: string): boolean {
   return actual.length === given.length && crypto.timingSafeEqual(actual, given);
 }
 
+// Names the key without revealing it, so the CLI can tell whether a dashboard
+// already on a port accepts its sign-in links.
+export function dashboardKeyId(dataDir: string): string {
+  return mac(loadKey(dataDir), "key-id").slice(0, 16);
+}
+
 export function dashboardLoginUrl(dataDir: string, baseUrl: string): string {
   const key = loadKey(dataDir);
   const exp = Date.now() + LOGIN_TTL_MS;

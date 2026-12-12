@@ -12,7 +12,7 @@ import { startDashboardServer, type DashboardServerHandle } from "./admin/dashbo
 
 export { loadConfig } from "./config.js";
 export { startDashboardServer };
-export { dashboardLoginUrl } from "./admin/dashboardAuth.js";
+export { dashboardKeyId, dashboardLoginUrl } from "./admin/dashboardAuth.js";
 export { runAsOperator } from "./runtime/actorContext.js";
 export { formatRule, parseDuration, parseRule } from "./policy/permissions.js";
 export { AuditLogger } from "./audit/auditLogger.js";

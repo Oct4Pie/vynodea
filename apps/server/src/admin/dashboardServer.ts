@@ -11,7 +11,7 @@ import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import type { RuntimeController } from "../runtime/runtimeController.js";
 import { createDashboardApi } from "./api.js";
-import { DASHBOARD_SESSION_COOKIE, DashboardSessions, dashboardSessionCookie } from "./dashboardAuth.js";
+import { DASHBOARD_SESSION_COOKIE, DashboardSessions, dashboardKeyId, dashboardSessionCookie } from "./dashboardAuth.js";
 
 export interface DashboardServerHandle {
   url: string;
@@ -36,6 +36,7 @@ export async function startDashboardServer(
   const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web");
   const tokenHash = config.dashboardToken ? sha256(config.dashboardToken) : undefined;
   const sessions = new DashboardSessions(config.dataDir);
+  const keyId = dashboardKeyId(config.dataDir);
   const allowedHosts = loopback ? new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) : undefined;
   const dashboardApi = createDashboardApi({ controller, audit, config });
 
@@ -52,7 +53,7 @@ export async function startDashboardServer(
       const url = new URL(req.url, `http://${req.headers.host ?? `${host}:${port}`}`);
       logger?.debug("Dashboard request", { method: req.method, path: url.pathname });
       if (url.pathname === "/health") {
-        sendJson(res, 200, { ok: true });
+        sendJson(res, 200, { ok: true, key: keyId });
         return;
       }
       if (url.pathname === "/favicon.ico") {
