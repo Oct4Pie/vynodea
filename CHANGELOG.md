@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.5 (unreleased)
+## 0.2.5 (2026-12-11)
 
 - `vynodea remote login` no longer needs Chrome's "access other apps and services on this device" permission. The setup page now sends the browser to the CLI's page on 127.0.0.1 with a one-time code, the way OAuth hands a code to a native app, and the CLI trades the code for the runtime's details. If the browser can't reach the CLI, or you're setting up another computer, choose "Use a code instead" and paste the code into the terminal. A code works once, for 10 minutes, and the one the browser hands over works only for the CLI that asked for it.
 - Command output past the cap keeps its first and last lines, with `[... cut ...]` between them, so errors at the end of a long build log aren't lost. Caps under 200 characters keep only the start.

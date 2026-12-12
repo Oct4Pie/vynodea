@@ -1,7 +1,7 @@
 {
   "name": "vynodea",
   "displayName": "Vynodea",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Workspaces for coding agents on your own machine. Each folder has a permission mode and rules you set; commands, edits, git, previews and the browser are checked and audited, and anything set to ask waits for your approval.",
   "author": {
     "name": "Vynodea",
