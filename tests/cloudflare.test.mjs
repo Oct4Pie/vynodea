@@ -169,6 +169,67 @@ test("Cloudflare quick registration reports invalid connector tokens without mas
   }
 });
 
+test("remote connect starts a new quick tunnel when cloudflared dies", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dying-cloudflared-"));
+  const cloudflaredBin = path.join(dir, "cloudflared");
+  const pids = path.join(dir, "pids");
+  await fs.writeFile(
+    cloudflaredBin,
+    `#!/usr/bin/env node
+const fs = require("node:fs");
+if (process.argv.includes("--version")) { console.log("cloudflared version fake"); process.exit(0); }
+fs.appendFileSync(${JSON.stringify(pids)}, process.pid + "\\n");
+const n = fs.readFileSync(${JSON.stringify(pids)}, "utf8").trim().split("\\n").length;
+console.error("INF |  https://fake-" + n + ".trycloudflare.com  |");
+console.error("INF Registered tunnel connection");
+process.on("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+    { mode: 0o755 }
+  );
+  const targets = [];
+  const register = await startHttpServer(async (req, res) => {
+    if (req.url === "/api/connectors/alice/target" && req.method === "POST") {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      const { targetUrl } = JSON.parse(raw);
+      targets.push(targetUrl);
+      const runtime = { runtimeId: "rt_1", slug: "alice", publicUrl: "https://alice-rt.vynodea.dev", mcpUrl: "https://alice-rt.vynodea.dev/mcp", status: "connected" };
+      return sendJson(res, 200, { ok: true, targetUrl, runtime });
+    }
+    sendJson(res, 404, { error: "not_found" });
+  });
+  let handle;
+  try {
+    handle = await startCloudflareExposure({
+      quick: true,
+      authMode: "central",
+      publicUrl: "https://alice-rt.vynodea.dev",
+      registerUrl: register.url,
+      connectorToken: "token",
+      cloudflaredBin,
+      localPort: await freePort()
+    });
+    assert.deepEqual(targets, ["https://fake-1.trycloudflare.com"]);
+    const [first] = (await fs.readFile(pids, "utf8")).trim().split("\n");
+    process.kill(Number(first), "SIGKILL");
+    for (let i = 0; i < 100 && !targets.includes("https://fake-2.trycloudflare.com"); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(targets.at(-1), "https://fake-2.trycloudflare.com");
+    assert.equal(handle.tunnel.publicUrl, "https://fake-2.trycloudflare.com");
+    let settled = false;
+    void handle.tunnel.exited.then(() => (settled = true));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(settled, false, "exited waits for close");
+    await handle.close();
+    await handle.tunnel.exited;
+    handle = undefined;
+  } finally {
+    await handle?.close();
+    await register.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 // A control plane that knows one setup code per runtime and lets each be used once.
 async function fakeSetupControlPlane(codes, { delayMs = 0 } = {}) {
   const unused = new Map(Object.entries(codes));

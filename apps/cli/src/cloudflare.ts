@@ -317,26 +317,18 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
     if (resolved.authMode === "central") {
       const runtime = await startRuntimeForCloudflare(resolved);
       try {
-        const tunnel = await startQuickTunnelWithRetry(resolved);
-        try {
-          await tunnel.connected;
-          await registerWhenReachable(resolved, tunnel.publicUrl ?? resolved.publicUrl);
-          const heartbeat = startConnectorHeartbeat(resolved, tunnel.publicUrl ?? resolved.publicUrl);
-          return {
-            publicUrl: resolved.publicUrl,
-            localUrl: resolved.localUrl,
-            runtime,
-            tunnel,
-            close: async () => {
-              heartbeat.close();
-              await tunnel.close();
-              await runtime.close();
-            }
-          };
-        } catch (error) {
-          await tunnel.close();
-          throw error;
-        }
+        const tunnel = await startConnectedQuickTunnel(resolved);
+        const supervised = superviseQuickTunnel(resolved, tunnel);
+        return {
+          publicUrl: resolved.publicUrl,
+          localUrl: resolved.localUrl,
+          runtime,
+          tunnel: supervised,
+          close: async () => {
+            await supervised.close();
+            await runtime.close();
+          }
+        };
       } catch (error) {
         await runtime.close();
         throw error;
@@ -427,6 +419,81 @@ async function startQuickTunnelWithRetry(input: ResolvedCloudflareExposeOptions)
 
 // A new quick tunnel hostname can take a few seconds to answer, and the control plane checks it before accepting it.
 class ConnectorRateLimitedError extends Error {}
+
+async function startConnectedQuickTunnel(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
+  const tunnel = await startQuickTunnelWithRetry(input);
+  try {
+    await tunnel.connected;
+    await registerWhenReachable(input, tunnel.publicUrl ?? input.publicUrl);
+    return tunnel;
+  } catch (error) {
+    await tunnel.close();
+    throw error;
+  }
+}
+
+// The public URL stays the same when the quick tunnel changes, so if cloudflared dies
+// (killed, crashed, laptop asleep too long) start a new one and point Vynodea Remote at it.
+// exited settles only on close, or when Vynodea rejects the connector token.
+function superviseQuickTunnel(input: ResolvedCloudflareExposeOptions, first: CloudflareTunnelHandle): CloudflareTunnelHandle {
+  let current = first;
+  let heartbeat = startConnectorHeartbeat(input, first.publicUrl ?? input.publicUrl);
+  let closing = false;
+  let settle!: (error?: unknown) => void;
+  const exited = new Promise<void>((resolve, reject) => {
+    settle = (error) => (error === undefined ? resolve() : reject(error));
+  });
+  exited.catch(() => undefined);
+
+  const restart = async () => {
+    heartbeat.close();
+    for (let attempt = 1; !closing; attempt += 1) {
+      process.stderr.write("cloudflared stopped. Starting a new tunnel...\n");
+      try {
+        const next = await startConnectedQuickTunnel(input);
+        if (closing) {
+          await next.close();
+          return;
+        }
+        current = next;
+        heartbeat = startConnectorHeartbeat(input, next.publicUrl ?? input.publicUrl);
+        process.stderr.write("Tunnel is back.\n");
+        watch(next);
+        return;
+      } catch (error) {
+        if (error instanceof ConnectorTokenRejectedError) {
+          settle(error);
+          return;
+        }
+        const wait = Math.min(60_000, attempt * 5_000);
+        process.stderr.write(`Could not start a new tunnel: ${error instanceof Error ? error.message : String(error)} Retrying in ${wait / 1000}s.\n`);
+        await sleep(wait);
+      }
+    }
+  };
+  const watch = (tunnel: CloudflareTunnelHandle) => {
+    void tunnel.exited
+      .catch(() => undefined)
+      .then(() => (closing || tunnel !== current ? undefined : restart()));
+  };
+  watch(first);
+
+  return {
+    mode: first.mode,
+    command: first.command,
+    get publicUrl() {
+      return current.publicUrl;
+    },
+    connected: first.connected,
+    close: async () => {
+      closing = true;
+      heartbeat.close();
+      await current.close();
+      settle();
+    },
+    exited
+  };
+}
 
 async function registerWhenReachable(input: ResolvedCloudflareExposeOptions, targetUrl: string): Promise<void> {
   const deadline = Date.now() + 180_000;

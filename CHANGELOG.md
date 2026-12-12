@@ -2,6 +2,7 @@
 
 ## 0.2.6 (unreleased)
 
+- `vynodea remote connect` starts a new Cloudflare tunnel if cloudflared stops, instead of exiting and leaving the remote URL down. It keeps trying until it gets one, or until Vynodea rejects the connector token.
 - `vynodea start` and `remote connect` no longer reuse a dashboard that another data folder is running on the same port, whose sign-in link wouldn't work. They start their own on the next free port.
 
 ## 0.2.5 (2026-12-11)
