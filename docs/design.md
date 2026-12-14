@@ -17,7 +17,9 @@ Approvals are tied to one exact request and used once. A reusable "allow this to
 
 Workspaces hold no credentials. GitHub repos are cloned with a short-lived token and the remote is removed, and PR publishing gets a fresh installation token in the runtime. Putting a token in the container would make any shell command a way to leak it.
 
-Hosted runtimes get a URL from a Worker that dispatches by slug, not a named Cloudflare tunnel each. Named tunnels and DNS records per user would hit Cloudflare account limits and need an API token with write access. Instead the CLI opens a quick tunnel and registers its random `trycloudflare.com` URL with the control plane every 30 seconds. After 90 seconds without a check-in the runtime shows as errored and the proxy returns 503.
+Hosted runtimes get a URL from a Worker that dispatches by slug, not a named Cloudflare tunnel each. Named tunnels and DNS records per user would hit Cloudflare account limits and need an API token with write access. The CLI registers a quick tunnel immediately and repeats the check-in every five minutes. Each successful heartbeat verifies the tunnel and updates just the runtime timestamps. The relay considers the route stale after 15 minutes without a check-in and answers 503. New clients use one minute when an older relay does not advertise an interval.
+
+If cloudflared exits, the CLI replaces the tunnel and registers the new target under the existing public URL. The first restart is immediate. Repeated short-lived connections back off up to a minute. Stopping the CLI cancels pending starts, registration requests and retries. A rejected connector or missing executable ends supervision.
 
 Runtime hostnames are `<slug>-rt.vynodea.dev` rather than `<slug>.rt.vynodea.dev`, because Cloudflare's standard wildcard certificate only covers one level.
 
@@ -32,6 +34,10 @@ The Worker proxy is narrow on purpose. It is public and fronts machines it doesn
 - A new tunnel target must answer a challenge on `/health` before it is accepted.
 
 Request and response shapes for the connector routes are defined once in `packages/shared/src/contracts/remote.ts` and validated on both sides.
+
+## Remote usage
+
+The Worker applies a coarse per-runtime limit of 1,000 MCP POSTs per 10 seconds. Public health checks keep a separate limit of 120 per minute. A daily account allowance is optional. When enabled, one SQLite statement checks the total across the account and records a tool call before forwarding it. Admin request totals still include discovery and other MCP POSTs. A forwarded call counts even if the machine later fails to answer.
 
 ## Token lifecycle
 

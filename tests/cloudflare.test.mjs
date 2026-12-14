@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
+import timers from "node:timers/promises";
 import { checkRemoteCapacity, doctorCloudProfile, loadCloudProfile, startCloudLogin, waitForCloudProfileReady } from "../apps/cli/dist/cloudProfile.js";
 import {
   buildCloudflaredCommand,
@@ -169,125 +170,161 @@ test("Cloudflare quick registration reports invalid connector tokens without mas
   }
 });
 
-test("remote connect starts a new quick tunnel when cloudflared dies", async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-dying-cloudflared-"));
-  const cloudflaredBin = path.join(dir, "cloudflared");
-  const pids = path.join(dir, "pids");
-  await fs.writeFile(
-    cloudflaredBin,
-    `#!/usr/bin/env node
-const fs = require("node:fs");
-if (process.argv.includes("--version")) { console.log("cloudflared version fake"); process.exit(0); }
-fs.appendFileSync(${JSON.stringify(pids)}, process.pid + "\\n");
-const n = fs.readFileSync(${JSON.stringify(pids)}, "utf8").trim().split("\\n").length;
-console.error("INF |  https://fake-" + n + ".trycloudflare.com  |");
-console.error("INF Registered tunnel connection");
-process.on("SIGTERM", () => process.exit(0));
-setInterval(() => {}, 1000);
-`,
-    { mode: 0o755 }
-  );
-  const targets = [];
-  const register = await startHttpServer(async (req, res) => {
-    if (req.url === "/api/connectors/alice/target" && req.method === "POST") {
-      let raw = "";
-      for await (const chunk of req) raw += chunk;
-      const { targetUrl } = JSON.parse(raw);
-      targets.push(targetUrl);
-      const runtime = { runtimeId: "rt_1", slug: "alice", publicUrl: "https://alice-rt.vynodea.dev", mcpUrl: "https://alice-rt.vynodea.dev/mcp", status: "connected" };
-      return sendJson(res, 200, { ok: true, targetUrl, runtime });
-    }
-    sendJson(res, 404, { error: "not_found" });
-  });
-  let handle;
-  try {
-    handle = await startCloudflareExposure({
-      quick: true,
-      authMode: "central",
-      publicUrl: "https://alice-rt.vynodea.dev",
-      registerUrl: register.url,
-      connectorToken: "token",
-      cloudflaredBin,
-      localPort: await freePort()
-    });
-    assert.deepEqual(targets, ["https://fake-1.trycloudflare.com"]);
-    const [first] = (await fs.readFile(pids, "utf8")).trim().split("\n");
-    process.kill(Number(first), "SIGKILL");
-    for (let i = 0; i < 100 && !targets.includes("https://fake-2.trycloudflare.com"); i++) await new Promise((r) => setTimeout(r, 100));
-    assert.equal(targets.at(-1), "https://fake-2.trycloudflare.com");
-    assert.equal(handle.tunnel.publicUrl, "https://fake-2.trycloudflare.com");
-    let settled = false;
-    void handle.tunnel.exited.then(() => (settled = true));
-    await new Promise((r) => setTimeout(r, 100));
-    assert.equal(settled, false, "exited waits for close");
-    await handle.close();
-    await handle.tunnel.exited;
-    handle = undefined;
-  } finally {
-    await handle?.close();
-    await register.close();
-    await fs.rm(dir, { recursive: true, force: true });
+async function waitUntil(condition) {
+  for (let i = 0; i < 250; i++) {
+    if (await condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
   }
-});
+  assert.fail("timed out waiting for fake cloudflared");
+}
 
-test("closing remote connect while a new tunnel is coming up stops it promptly", async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-closing-cloudflared-"));
+async function supervised(t, { replacement = "normal", respond, interval } = {}) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-supervisor-"));
+  const home = process.env.VYNODEA_HOME;
+  process.env.VYNODEA_HOME = dir;
   const cloudflaredBin = path.join(dir, "cloudflared");
-  const pids = path.join(dir, "pids");
-  await fs.writeFile(
-    cloudflaredBin,
-    `#!/usr/bin/env node
+  const file = path.join(dir, "pids");
+  await fs.writeFile(cloudflaredBin, `#!/usr/bin/env node
 const fs = require("node:fs");
-if (process.argv.includes("--version")) { console.log("cloudflared version fake"); process.exit(0); }
-fs.appendFileSync(${JSON.stringify(pids)}, process.pid + "\\n");
-const n = fs.readFileSync(${JSON.stringify(pids)}, "utf8").trim().split("\\n").length;
-console.error("INF |  https://fake-" + n + ".trycloudflare.com  |");
-console.error("INF Registered tunnel connection");
-process.on("SIGTERM", () => process.exit(0));
+if (process.argv.includes("--version")) process.exit(0);
+const file = ${JSON.stringify(file)};
+fs.appendFileSync(file, process.pid + "\\n");
+const n = fs.readFileSync(file, "utf8").trim().split("\\n").length;
+const mode = n === 1 ? "normal" : ${JSON.stringify(replacement)};
+if (mode === "fail") process.exit(1);
+if (mode !== "silent") console.error("INF |  https://fake-" + n + ".trycloudflare.com  |");
+if (mode === "normal") console.error("INF Registered tunnel connection");
 setInterval(() => {}, 1000);
-`,
-    { mode: 0o755 }
-  );
-  const attempts = [];
-  // The first tunnel registers; the replacement never passes the health check.
+`, { mode: 0o755 });
+  const targets = [];
   const register = await startHttpServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const { targetUrl } = JSON.parse(raw);
-    attempts.push(targetUrl);
-    if (targetUrl.includes("fake-1")) {
-      const runtime = { runtimeId: "rt_1", slug: "alice", publicUrl: "https://alice-rt.vynodea.dev", mcpUrl: "https://alice-rt.vynodea.dev/mcp", status: "connected" };
-      return sendJson(res, 200, { ok: true, targetUrl, runtime });
-    }
-    sendJson(res, 400, { error: `Connector target health check failed: ${targetUrl}/health returned HTTP 530.` });
+    targets.push(targetUrl);
+    if (respond?.(res, targets.length)) return;
+    const runtime = { runtimeId: "rt_1", slug: "alice", publicUrl: "https://alice-rt.vynodea.dev", mcpUrl: "https://alice-rt.vynodea.dev/mcp", status: "connected" };
+    sendJson(res, 200, { ok: true, targetUrl, runtime, heartbeatIntervalMs: interval });
   });
   let handle;
-  try {
-    handle = await startCloudflareExposure({
-      quick: true,
-      authMode: "central",
-      publicUrl: "https://alice-rt.vynodea.dev",
-      registerUrl: register.url,
-      connectorToken: "token",
-      cloudflaredBin,
-      localPort: await freePort()
-    });
-    const [first] = (await fs.readFile(pids, "utf8")).trim().split("\n");
-    process.kill(Number(first), "SIGKILL");
-    for (let i = 0; i < 100 && !attempts.some((url) => url.includes("fake-2")); i++) await new Promise((r) => setTimeout(r, 100));
-    assert.ok(attempts.some((url) => url.includes("fake-2")), "a replacement tunnel was started");
-    const second = Number((await fs.readFile(pids, "utf8")).trim().split("\n")[1]);
-    process.kill(second, 0); // still waiting for it to pass the health check
-    const started = Date.now();
-    await handle.close();
-    handle = undefined;
-    assert.ok(Date.now() - started < 4_000, `close took ${Date.now() - started}ms`);
-    assert.throws(() => process.kill(second, 0), "the replacement cloudflared was stopped");
-  } finally {
+  t.after(async () => {
     await handle?.close();
     await register.close();
+    if (home === undefined) delete process.env.VYNODEA_HOME;
+    else process.env.VYNODEA_HOME = home;
     await fs.rm(dir, { recursive: true, force: true });
-  }
+  });
+  handle = await startCloudflareExposure({
+    quick: true, authMode: "central", publicUrl: "https://alice-rt.vynodea.dev", registerUrl: register.url,
+    connectorToken: "test", cloudflaredBin, localPort: await freePort(), tunnelProtocol: "http2"
+  });
+  const pids = async () => (await fs.readFile(file, "utf8")).trim().split("\n").map(Number);
+  const homes = async () => (await fs.readdir(dir)).filter((name) => name.startsWith("cloudflare-quick-home-"));
+  const crash = async () => process.kill((await pids()).at(-1), "SIGKILL");
+  return { handle, targets, pids, homes, crash, cloudflaredBin };
+}
+
+test("remote connect replaces a dead tunnel, reclaims its home and backs off a second crash", async (t) => {
+  const { handle, targets, pids, homes, crash } = await supervised(t);
+  await crash();
+  await waitUntil(() => handle.tunnel.publicUrl === "https://fake-2.trycloudflare.com");
+  assert.deepEqual(targets, ["https://fake-1.trycloudflare.com", "https://fake-2.trycloudflare.com"]);
+  assert.equal(handle.publicUrl, "https://alice-rt.vynodea.dev");
+  assert.equal((await homes()).length, 1);
+  let settled = false;
+  void handle.tunnel.exited.then(() => (settled = true));
+  await crash();
+  await waitUntil(async () => (await homes()).length === 0);
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal((await pids()).length, 2);
+  assert.equal(settled, false);
+  await handle.close();
+  await handle.tunnel.exited;
+});
+
+for (const replacement of ["silent", "connecting", "registering", "pending", "fail"]) {
+  test(`closing remote connect cancels a ${replacement} replacement`, { timeout: 12_000 }, async (t) => {
+    let waiting = false;
+    const realTimeout = timers.setTimeout;
+    t.mock.method(timers, "setTimeout", (ms, ...args) => {
+      if (ms === 5_000) waiting = true;
+      return realTimeout(ms, ...args);
+    });
+    const { handle, pids, homes, crash, targets } = await supervised(t, {
+      replacement: ["pending", "registering"].includes(replacement) ? "normal" : replacement,
+      respond(res, count) {
+        if (count === 1) return false;
+        if (replacement === "registering") sendJson(res, 400, { error: "Connector target health check failed" });
+        return true;
+      }
+    });
+    await crash();
+    await waitUntil(async () => (await pids()).length === 2);
+    if (replacement === "fail" || replacement === "registering") await waitUntil(() => waiting);
+    if (replacement === "pending") await waitUntil(() => targets.length === 2);
+    if (replacement === "connecting") await new Promise((resolve) => setTimeout(resolve, 200));
+    const second = (await pids())[1];
+    const start = Date.now();
+    await handle.close();
+    await handle.tunnel.exited;
+    assert.ok(Date.now() - start < 4000);
+    assert.throws(() => process.kill(second, 0), { code: "ESRCH" });
+    assert.deepEqual(await homes(), []);
+    if (replacement === "fail") {
+      await new Promise((resolve) => setTimeout(resolve, 5100));
+      assert.equal((await pids()).length, 2);
+    }
+  });
+}
+
+for (const interval of [undefined, 300_000]) {
+  test(`heartbeat uses ${interval ?? "legacy"} timing, tolerates outages and stops on rejection`, { timeout: 8000 }, async (t) => {
+    const realTimeout = timers.setTimeout;
+    const waits = [];
+    t.mock.method(timers, "setTimeout", (ms, ...args) => {
+      if (ms >= 60_000) {
+        waits.push(ms);
+        return realTimeout(20, ...args);
+      }
+      return realTimeout(ms, ...args);
+    });
+    const { handle, pids, homes, targets } = await supervised(t, {
+      interval,
+      respond(res, count) {
+        if (count === 1) return false;
+        sendJson(res, count === 2 ? 503 : 401, { error: "test response" });
+        return true;
+      }
+    });
+    await assert.rejects(handle.tunnel.exited, { name: "ConnectorTokenRejectedError" });
+    assert.deepEqual(waits, [interval ?? 60_000, interval ?? 60_000]);
+    assert.equal(targets.length, 3);
+    assert.equal((await pids()).length, 1);
+    assert.deepEqual(await homes(), []);
+  });
+}
+
+test("a suspended connector stops without asking for a new token", { timeout: 8000 }, async (t) => {
+  const realTimeout = timers.setTimeout;
+  t.mock.method(timers, "setTimeout", (ms, ...args) => realTimeout(ms >= 60_000 ? 20 : ms, ...args));
+  const { handle, homes, targets } = await supervised(t, {
+    respond(res, count) {
+      if (count === 1) return false;
+      sendJson(res, 403, { error: "This account is suspended." });
+      return true;
+    }
+  });
+  await assert.rejects(handle.tunnel.exited, /denied the connector update/);
+  assert.equal(targets.length, 2);
+  assert.deepEqual(await homes(), []);
+});
+
+test("losing the cloudflared executable stops automatic restarts", { timeout: 8000 }, async (t) => {
+  const { handle, crash, cloudflaredBin, homes } = await supervised(t);
+  await fs.unlink(cloudflaredBin);
+  await crash();
+  await assert.rejects(handle.tunnel.exited, /Cannot start cloudflared/);
+  assert.deepEqual(await homes(), []);
 });
 
 // A control plane that knows one setup code per runtime and lets each be used once.
@@ -884,6 +921,7 @@ if (process.argv.includes("--version")) {
   process.exit(0);
 }
 console.error("INF |  https://fake-quick.trycloudflare.com  |");
+console.error("INF Registered tunnel connection");
 process.on("SIGTERM", () => process.exit(0));
 setInterval(() => {}, 1000);
 `,

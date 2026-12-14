@@ -65,6 +65,7 @@ export interface RuntimeRepository {
   findRuntimeByPublicHostname(hostname: string): Promise<RuntimeRegistration | undefined>;
   createRuntime(runtime: RuntimeRegistration): Promise<void>;
   updateRuntime(runtime: RuntimeRegistration): Promise<void>;
+  refreshConnector(runtimeId: string, targetUrl: string, now: string): Promise<boolean>;
   createRuntimeConnectorToken(input: RuntimeConnectorToken): Promise<void>;
   findRuntimeConnectorToken(runtimeId: string, tokenHash: string): Promise<RuntimeConnectorToken | undefined>;
   // Also drops the runtime's unused setup codes, so none can mint a new token afterwards.

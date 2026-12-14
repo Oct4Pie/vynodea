@@ -17,8 +17,8 @@ const runtime = {
 };
 
 test("connectors without a recent heartbeat are reported as errored", () => {
-  const now = Date.parse("2026-01-01T00:10:00.000Z");
-  const fresh = { ...runtime, targetUpdatedAt: "2026-01-01T00:09:30.000Z" };
+  const now = Date.parse("2026-01-01T00:20:00.001Z");
+  const fresh = { ...runtime, targetUpdatedAt: "2026-01-01T00:10:00.000Z" };
   const stale = { ...runtime, targetUpdatedAt: "2026-01-01T00:05:00.000Z" };
   assert.equal(connectorIsStale(fresh, now), false);
   assert.equal(connectorIsStale(stale, now), true);

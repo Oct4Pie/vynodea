@@ -154,7 +154,7 @@ export function hrefFor(route: Route): string {
   return `${window.location.pathname}${window.location.search}${routeToHash(route)}`;
 }
 
-// The relay marks a runtime "error" once its heartbeat is older than 90 seconds.
+// The relay computes liveness from the negotiated heartbeat interval.
 export function runtimeState(runtime: RuntimeListItem): RuntimeState {
   if (runtime.status === "connected") return "connected";
   if (!runtime.targetUpdatedAt) return "waiting";

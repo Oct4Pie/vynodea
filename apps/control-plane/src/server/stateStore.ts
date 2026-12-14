@@ -342,6 +342,18 @@ export class JsonRuntimeRepository implements RuntimeRepository, AuthRepository,
     });
   }
 
+  refreshConnector(runtimeId: string, targetUrl: string, now: string): Promise<boolean> {
+    return this.oneAtATime(async () => {
+      const state = await this.store.read();
+      const runtime = state.runtimes.find((item) => item.id === runtimeId);
+      if (!runtime || runtime.targetUrl !== targetUrl || runtime.status !== "connected") return false;
+      runtime.updatedAt = now;
+      runtime.targetUpdatedAt = now;
+      await this.store.write(state);
+      return true;
+    });
+  }
+
   createRuntimeConnectorToken(input: RuntimeConnectorToken): Promise<void> {
     return this.oneAtATime(async () => {
       const state = await this.store.read();

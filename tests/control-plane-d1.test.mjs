@@ -6,6 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { D1RuntimeRepository } from "../apps/control-plane/dist/worker/worker/d1Repository.js";
+import { memoryRateLimiters } from "../apps/control-plane/dist/worker/shared/rateLimit.js";
 import { adminRoutes, buildPath, TERMS_VERSION } from "../packages/shared/dist/index.js";
 import worker from "../apps/control-plane/dist/worker/worker.js";
 
@@ -492,6 +493,23 @@ test("runtime health checks the machine, not just the heartbeat", async (t) => {
   assert.equal((await relay.json()).error, "runtime_offline");
 });
 
+test("MCP bursts and health probes have independent limits", async (t) => {
+  const { env, userCookie } = await adminSetup();
+  const { runtime } = await connectRuntime(t, env, userCookie, "bursts");
+  const limits = memoryRateLimiters();
+  const bind = (limiter) => ({ limit: async ({ key }) => ({ success: await limiter.limit(key) }) });
+  env.RUNTIME_MCP_RATE_LIMITER = bind(limits.runtimeMcp);
+  env.RUNTIME_HEALTH_RATE_LIMITER = bind(limits.runtimeHealth);
+  for (let i = 0; i < 999; i++) assert.equal(await limits.runtimeMcp.limit(runtime.id), true);
+  assert.equal((await mcpPost(env, runtime)).status, 200);
+  const limited = await mcpPost(env, runtime);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("retry-after"), "10");
+  for (let i = 0; i < 119; i++) assert.equal(await limits.runtimeHealth.limit(runtime.id), true);
+  assert.equal((await call(env, `${runtime.publicUrl}/health`)).status, 200);
+  assert.equal((await call(env, `${runtime.publicUrl}/health`)).status, 503);
+});
+
 test("proxied MCP POSTs are counted per runtime per day", async (t) => {
   const { env, db, adminCookie, userCookie } = await adminSetup();
   const { runtime } = await connectRuntime(t, env, userCookie, "counted");
@@ -507,6 +525,58 @@ test("proxied MCP POSTs are counted per runtime per day", async (t) => {
   assert.equal(runtimes.items[0].requestsToday, 3);
   assert.equal(runtimes.items[0].requestsWeek, 3);
   assert.equal((await (await adminGet(env, adminCookie, adminRoutes.overview.path)).json()).requestsToday, 3);
+});
+
+test("a five-minute heartbeat repeats the handshake with one D1 row written", async (t) => {
+  const { env, db, userCookie } = await adminSetup();
+  const { connect } = await connectRuntime(t, env, userCookie, "heartbeat");
+  const changes = () => db.prepare("select total_changes() as n").get().n;
+  const before = changes();
+  const fetch = globalThis.fetch;
+  let checks = 0;
+  globalThis.fetch = (input, init) => {
+    if (new Headers(init?.headers).has("x-vynodea-connector-challenge")) checks++;
+    return fetch(input, init);
+  };
+  const response = await connect();
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).heartbeatIntervalMs, 300_000);
+  assert.equal(checks, 1);
+  assert.equal(changes() - before, 1);
+});
+
+test("Remote reserves the final daily call once across machines and keeps discovery available", async (t) => {
+  const { env, db, userCookie } = await adminSetup();
+  const a = (await connectRuntime(t, env, userCookie, "quota-one")).runtime;
+  const b = (await connectRuntime(t, env, userCookie, "quota-two")).runtime;
+  const url = (runtime) => runtime.publicUrl + "/mcp";
+  const first = await authorize(env, userCookie, url(a));
+  const second = await authorize(env, userCookie, url(b));
+  const shared = "https://mcp.vynodea.dev/mcp";
+  const common = await authorize(env, userCookie, shared);
+  env.VYNODEA_DAILY_TOOL_LIMIT = "1";
+  const tool = (target, grant, id) => call(env, target, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: "Bearer " + grant.access_token },
+    body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "runtime_status", arguments: {} } })
+  });
+  assert.equal((await mcpPost(env, a)).status, 200);
+  const responses = await Promise.all([tool(url(a), first, 0), tool(url(b), second, "second")]);
+  const bodies = await Promise.all(responses.map((res) => res.json()));
+  assert.deepEqual(responses.map((res) => res.status), [200, 200]);
+  const denied = bodies.filter((body) => body.result.isError);
+  assert.equal(denied.length, 1);
+  assert.equal(denied[0].id, bodies[0].result.isError ? 0 : "second");
+  const nextDay = new Date();
+  nextDay.setUTCHours(24, 0, 0, 0);
+  assert.deepEqual(denied[0].result.structuredContent, { code: "DAILY_TOOL_LIMIT", resetAt: nextDay.toISOString() });
+  assert.equal((await (await tool(shared, common, "shared")).json()).result.isError, true);
+  assert.equal((await mcpPost(env, b)).status, 200);
+  assert.equal(db.prepare("select sum(tool_calls) as n from runtime_usage_daily").get().n, 1);
+  db.prepare("update runtime_usage_daily set day = '2000-01-01'").run();
+  assert.equal((await (await tool(url(a), first, 2)).json()).result.isError, undefined);
+  env.VYNODEA_DAILY_TOOL_LIMIT = "0";
+  assert.equal((await (await tool(url(a), first, 3)).json()).result.isError, undefined);
 });
 
 test("every admin action writes one audit row", async (t) => {

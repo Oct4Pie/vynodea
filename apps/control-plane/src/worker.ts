@@ -3,12 +3,12 @@ import { ControlPlaneAdminService, usageDay } from "./shared/admin.js";
 import { createControlPlaneApi } from "./shared/api.js";
 import { DEFAULT_AI_SCOPES, runtimePaths, sharedMcpOrigin } from "@vynodea/shared";
 import { ControlPlaneAuthService } from "./shared/auth.js";
-import { ControlPlaneService, connectorIsStale, isReservedRuntimeSlug, runtimeDomain, runtimeHostnameSuffix, withLiveness } from "./shared/controlPlane.js";
+import { ControlPlaneService, isReservedRuntimeSlug, runtimeDomain, runtimeHostnameSuffix, withLiveness } from "./shared/controlPlane.js";
 import type { Mailer } from "./shared/email.js";
 import { ControlPlaneGitHubAppService } from "./shared/githubApp.js";
 import { pruneExpiredState } from "./shared/maintenance.js";
 import { ControlPlaneMcpOAuthService } from "./shared/mcpOAuth.js";
-import { memoryRateLimiters, type ControlPlaneRateLimiters, type RateLimiter } from "./shared/rateLimit.js";
+import { memoryRateLimiters, rateLimitPolicies, type ControlPlaneRateLimiters, type RateLimiter } from "./shared/rateLimit.js";
 import { readBodyWithLimit, sanitizeRuntimeResponse, validateClientMessage, runtimeRequestHeaders, securityHeaders, MAX_RUNTIME_REQUEST_BYTES } from "./shared/runtimeProxy.js";
 import type { ControlPlaneAuthMode, ControlPlaneRuntimeConfig, RuntimeRegistration } from "./shared/types.js";
 import { D1RuntimeRepository } from "./worker/d1Repository.js";
@@ -24,10 +24,12 @@ interface Env {
   OAUTH_TOKEN_RATE_LIMITER?: RateLimit;
   CONNECTOR_RATE_LIMITER?: RateLimit;
   RUNTIME_MCP_RATE_LIMITER?: RateLimit;
+  RUNTIME_HEALTH_RATE_LIMITER?: RateLimit;
   ROOT_DOMAIN: string;
   RUNTIME_SUBDOMAIN?: string;
   RUNTIME_LOCAL_SERVICE: string;
   VYNODEA_MAX_REMOTE_RUNTIMES?: string;
+  VYNODEA_DAILY_TOOL_LIMIT?: string;
   CONTROL_PLANE_AUTH_MODE?: string;
   GITHUB_OAUTH_CLIENT_ID?: string;
   GITHUB_OAUTH_CLIENT_SECRET?: string;
@@ -143,6 +145,7 @@ function rateLimitersForEnv(env: Env): ControlPlaneRateLimiters {
     oauthRegister: bind(env.OAUTH_REGISTER_RATE_LIMITER, fallbackRateLimiters.oauthRegister),
     oauthToken: bind(env.OAUTH_TOKEN_RATE_LIMITER, fallbackRateLimiters.oauthToken),
     connectorTarget: bind(env.CONNECTOR_RATE_LIMITER, fallbackRateLimiters.connectorTarget),
+    runtimeHealth: bind(env.RUNTIME_HEALTH_RATE_LIMITER, fallbackRateLimiters.runtimeHealth),
     runtimeMcp: bind(env.RUNTIME_MCP_RATE_LIMITER, fallbackRateLimiters.runtimeMcp)
   };
 }
@@ -158,6 +161,7 @@ function controlPlaneConfig(env: Env, publicBaseUrl: string): ControlPlaneRuntim
     runtimeLocalService: runtimeLocalService(env),
     defaultUserId: "cloud-user",
     maxRuntimesPerUser: 5,
+    dailyToolLimit: parsePositiveInteger(env.VYNODEA_DAILY_TOOL_LIMIT, 0),
     maxRemoteRuntimes: parsePositiveInteger(env.VYNODEA_MAX_REMOTE_RUNTIMES, 1000),
     adminEmails: parseEmailList(env.VYNODEA_ADMIN_EMAILS),
     mcpOAuth: {
@@ -252,6 +256,7 @@ async function proxyRuntimeRequest(input: {
   }
 
   let body: Uint8Array<ArrayBuffer> | undefined;
+  let toolCallId: string | number | undefined;
   if (requestUrl.pathname === runtimePaths.mcp && method === "POST") {
     const contentType = request.headers.get("content-type") ?? "";
     if (!contentType.toLowerCase().startsWith("application/json")) {
@@ -266,30 +271,43 @@ async function proxyRuntimeRequest(input: {
       return runtimeJson({ jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${rpcMethod}` } }, 200);
     }
     if (!check.ok) return runtimeJson({ error: check.error }, check.status);
+    toolCallId = check.toolCallId;
   }
 
   if (oauth && method === "OPTIONS") return sharedPreflight();
-  const found = oauth ? await runtimeFromToken(request, repository, oauth, sharedOrigin) : await repository.findRuntimeByPublicHostname(requestUrl.hostname);
+  // Charge only verified calls. For a machine URL, also require the signed
+  // resource to match the hostname before deducting anything from its owner.
+  const limit = config.dailyToolLimit ?? 0;
+  const metered = toolCallId !== undefined && limit > 0;
+  let found: RuntimeRegistration | Response | undefined;
+  if (oauth) {
+    found = await runtimeFromToken(request, repository, oauth, sharedOrigin);
+  } else if (metered) {
+    const auth = new ControlPlaneAuthService(config, repository);
+    const verifier = new ControlPlaneMcpOAuthService(config, auth, repository);
+    found = await runtimeFromToken(request, repository, verifier, requestUrl.origin);
+    if (!(found instanceof Response) && found.publicUrl !== requestUrl.origin) return runtimeJson({ error: "invalid_token" }, 401);
+  } else {
+    found = await repository.findRuntimeByPublicHostname(requestUrl.hostname);
+  }
   if (found instanceof Response) return found;
   const runtime = found;
   if (!runtime) return runtimeJson({ error: "runtime_not_found" }, 404);
-  // Read after the token check, so requests without a valid token never reach the database.
-  if ((await repository.getServiceSettings()).relayPaused) {
+  const [settings, owner] = await Promise.all([repository.getServiceSettings(), repository.findUserById(runtime.userId)]);
+  if (settings.relayPaused) {
     return runtimeJson({ error: "relay_paused" }, 503);
   }
-  if ((await repository.findUserById(runtime.userId))?.suspendedAt) {
+  if (owner?.suspendedAt) {
     return runtimeJson({ error: "runtime_suspended" }, 403);
   }
   if (requestUrl.pathname === runtimePaths.protectedResourceMetadata) {
     return runtimeJson(protectedResourceMetadata(`${runtime.publicUrl}${runtimePaths.mcp}`, config), 200);
   }
-  if (connectorIsStale(runtime)) {
-    input.ctx.waitUntil(repository.updateRuntime(withLiveness(runtime)));
-  }
+  // Liveness is derived on read. A delayed write here could undo a newer heartbeat.
   const live = withLiveness(runtime);
   if (requestUrl.pathname === runtimePaths.health) {
     // The heartbeat only says the connector was alive recently; ask the machine itself.
-    const ok = live.status === "connected" && Boolean(live.targetUrl) && (await input.rateLimiters.runtimeMcp.limit(`health:${live.id}`)) && (await targetAnswers(live.targetUrl));
+    const ok = live.status === "connected" && Boolean(live.targetUrl) && (await input.rateLimiters.runtimeHealth.limit(live.id)) && (await targetAnswers(live.targetUrl));
     const status = ok || live.status !== "connected" ? live.status : "unreachable";
     return runtimeJson({ ok, status, publicUrl: live.publicUrl }, ok ? 200 : 503);
   }
@@ -298,7 +316,7 @@ async function proxyRuntimeRequest(input: {
   }
   if (method === "POST" && !(await input.rateLimiters.runtimeMcp.limit(live.id))) {
     const limited = runtimeJson({ error: "runtime_rate_limit_exceeded" }, 429);
-    limited.headers.set("retry-after", "60");
+    limited.headers.set("retry-after", String(rateLimitPolicies.runtimeMcp.periodSeconds));
     return limited;
   }
 
@@ -307,7 +325,26 @@ async function proxyRuntimeRequest(input: {
   headers.set("x-vynodea-runtime-slug", live.slug);
   headers.set("x-vynodea-public-url", live.publicUrl);
 
-  if (body) {
+  if (metered) {
+    const now = new Date();
+    try {
+      if (!(await repository.reserveToolCall(live, usageDay(now), limit))) {
+        now.setUTCHours(24, 0, 0, 0);
+        const resetAt = now.toISOString();
+        return runtimeJson({
+          jsonrpc: "2.0",
+          id: toolCallId,
+          result: {
+            isError: true,
+            content: [{ type: "text", text: `Daily Remote tool limit reached. Try again at ${resetAt}.` }],
+            structuredContent: { code: "DAILY_TOOL_LIMIT", resetAt }
+          }
+        }, 200);
+      }
+    } catch {
+      return runtimeJson({ error: "usage_counter_unavailable" }, 503);
+    }
+  } else if (body) {
     input.ctx.waitUntil(
       repository.incrementRuntimeUsage(live.id, usageDay()).catch((error: unknown) => {
         console.warn("[vynodea] usage_count_failed", error instanceof Error ? error.message : String(error));

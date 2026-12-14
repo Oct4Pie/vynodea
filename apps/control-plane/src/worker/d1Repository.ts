@@ -132,6 +132,14 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
     await this.db.update(runtimeRegistrations).set(runtimeToRecord(runtime)).where(eq(runtimeRegistrations.id, runtime.id));
   }
 
+  async refreshConnector(runtimeId: string, targetUrl: string, now: string): Promise<boolean> {
+    // Touch only unindexed timestamps and never restore a superseded route.
+    const result = await this.db.update(runtimeRegistrations)
+      .set({ targetUpdatedAt: now, updatedAt: now })
+      .where(and(eq(runtimeRegistrations.id, runtimeId), eq(runtimeRegistrations.targetUrl, targetUrl), eq(runtimeRegistrations.status, "connected")));
+    return result.meta.changes === 1;
+  }
+
   async createRuntimeConnectorToken(input: RuntimeConnectorToken): Promise<void> {
     await this.db.insert(runtimeConnectorTokens).values({
       ...input,
@@ -438,6 +446,24 @@ export class D1RuntimeRepository implements RuntimeRepository, AuthRepository, M
         .values({ ...row, updatedAt: now })
         .onConflictDoUpdate({ target: serviceSettings.key, set: { value: row.value, updatedAt: now } });
     }
+  }
+
+  // The account sum and increment are one SQLite statement. Even simultaneous
+  // requests on different machines compete for the same last call of the day.
+  async reserveToolCall(runtime: RuntimeRegistration, day: string, limit: number): Promise<boolean> {
+    const result = await this.db.run(sql`
+      insert into runtime_usage_daily (runtime_id, day, requests, tool_calls)
+      select ${runtime.id}, ${day}, 1, 1
+      where (
+        select coalesce(sum(tool_calls), 0) from runtime_usage_daily
+        where day = ${day} and runtime_id in (
+          select id from runtime_registrations where user_id = ${runtime.userId}
+        )
+      ) < ${limit}
+      on conflict (runtime_id, day) do update set
+        requests = requests + 1, tool_calls = tool_calls + 1
+    `);
+    return result.meta.changes === 1;
   }
 
   async incrementRuntimeUsage(runtimeId: string, day: string): Promise<void> {

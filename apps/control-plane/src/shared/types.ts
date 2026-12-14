@@ -33,6 +33,7 @@ export interface ControlPlaneRuntimeConfig {
   defaultUserId?: string;
   maxRuntimesPerUser: number;
   maxRemoteRuntimes: number;
+  dailyToolLimit?: number;
   // Lowercased. Admin rights also need a verified email.
   adminEmails?: string[];
   mcpOAuth: {

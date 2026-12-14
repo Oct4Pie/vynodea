@@ -255,7 +255,8 @@ export const runtimeUsageDaily = sqliteTable(
   {
     runtimeId: text("runtime_id").notNull(),
     day: text("day").notNull(),
-    requests: integer("requests").notNull().default(0)
+    requests: integer("requests").notNull().default(0),
+    toolCalls: integer("tool_calls").notNull().default(0)
   },
   (table) => [uniqueIndex(runtimeUsageDailyIndexName).on(table.runtimeId, table.day)]
 );

@@ -89,7 +89,7 @@ export async function readBodyWithLimit(body: ReadableStream<Uint8Array> | null,
 }
 
 export type ClientMessageCheck =
-  | { ok: true }
+  | { ok: true; toolCallId?: string | number }
   | { ok: false; status: 400 | 415; error: string }
   // A well-formed request for a method the relay does not forward; answered with a JSON-RPC error.
   | { ok: false; status: 200; error: string; unknownMethod: { id: string | number; method: string } };
@@ -104,7 +104,9 @@ export function validateClientMessage(text: string): ClientMessageCheck {
   if (Array.isArray(value)) return { ok: false, status: 415, error: "mcp_batch_requests_not_supported" };
   const request = JSONRPCRequestSchema.safeParse(value);
   if (request.success) {
-    if (ClientRequestSchema.safeParse(value).success) return { ok: true };
+    if (ClientRequestSchema.safeParse(value).success) {
+      return request.data.method === "tools/call" ? { ok: true, toolCallId: request.data.id } : { ok: true };
+    }
     return { ok: false, status: 200, error: "mcp_method_not_allowed", unknownMethod: { id: request.data.id, method: request.data.method } };
   }
   if (JSONRPCNotificationSchema.safeParse(value).success) {

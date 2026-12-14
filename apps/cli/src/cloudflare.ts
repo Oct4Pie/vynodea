@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import timers from "node:timers/promises";
 import { execa } from "execa";
 import { loadConfig, runHttpMcpServer } from "@vynodea/server";
 import { callRoute, CONNECTOR_HEARTBEAT_INTERVAL_MS, connectorRoutes, ContractHttpError, oauthPaths, runtimeSlugFromPublicUrl } from "@vynodea/shared";
@@ -319,15 +320,13 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
       try {
         const tunnel = await startConnectedQuickTunnel(resolved);
         const supervised = superviseQuickTunnel(resolved, tunnel);
+        let closing: Promise<void> | undefined;
         return {
           publicUrl: resolved.publicUrl,
           localUrl: resolved.localUrl,
           runtime,
           tunnel: supervised,
-          close: async () => {
-            await supervised.close();
-            await runtime.close();
-          }
+          close: () => (closing ??= supervised.close().finally(() => runtime.close()))
         };
       } catch (error) {
         await runtime.close();
@@ -371,16 +370,19 @@ export async function startCloudflareExposure(input: CloudflareExposeOptions): P
   }
 }
 
-export async function registerConnectorTarget(input: ResolvedCloudflareExposeOptions, targetUrl: string): Promise<void> {
-  if (!input.registerUrl || !input.connectorToken) return;
+export async function registerConnectorTarget(input: ResolvedCloudflareExposeOptions, targetUrl: string, signal?: AbortSignal): Promise<number> {
+  if (!input.registerUrl || !input.connectorToken) return CONNECTOR_HEARTBEAT_INTERVAL_MS;
   const slug = hostedRuntimeSlug(input.publicUrl);
   try {
-    await callRoute(input.registerUrl, connectorRoutes.target, {
+    const timeout = AbortSignal.timeout(20_000);
+    const response = await callRoute(input.registerUrl, connectorRoutes.target, {
       params: { slug },
       body: { targetUrl },
       bearer: input.connectorToken,
-      signal: AbortSignal.timeout(20_000)
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout
     });
+    // Older relays mark the route offline after three minutes.
+    return response.heartbeatIntervalMs ?? 60_000;
   } catch (error) {
     if (!(error instanceof ContractHttpError)) throw error;
     if (error.status === 401 || error.status === 404) {
@@ -392,6 +394,7 @@ export async function registerConnectorTarget(input: ResolvedCloudflareExposeOpt
         ].join("\n")
       );
     }
+    if (error.status === 403) throw new ConnectorForbiddenError(`Vynodea denied the connector update: ${error.message}`);
     if (error.status === 429) {
       throw new ConnectorRateLimitedError(`Vynodea is limiting connector updates from this machine (${error.message}).`);
     }
@@ -399,160 +402,165 @@ export async function registerConnectorTarget(input: ResolvedCloudflareExposeOpt
   }
 }
 
-// Unref'd: the runtime and cloudflared keep the process alive, so a retry wait
-// shouldn't keep it running after Ctrl-C.
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms).unref());
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return timers.setTimeout(ms, undefined, { ref: false, signal });
+}
 
-// Cloudflare rate limits quick tunnel creation, so a failed start is retried a few times.
-async function startQuickTunnelWithRetry(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
+class ConnectorRateLimitedError extends Error {}
+class ConnectorForbiddenError extends Error {}
+class CloudflaredUnavailableError extends Error {}
+
+function terminalError(error: unknown): boolean {
+  return error instanceof ConnectorTokenRejectedError || error instanceof ConnectorForbiddenError || error instanceof CloudflaredUnavailableError;
+}
+
+interface ConnectedTunnel {
+  tunnel: CloudflareTunnelHandle;
+  interval: number;
+}
+
+// Cancel work for a dead child immediately, including any registration in flight.
+function untilExit(tunnel: CloudflareTunnelHandle, signal: AbortSignal): AbortSignal {
+  const dead = new AbortController();
+  const stop = () => dead.abort(new Error("cloudflared exited."));
+  void tunnel.exited.then(stop, stop);
+  return AbortSignal.any([signal, dead.signal]);
+}
+
+async function startConnectedQuickTunnel(input: ResolvedCloudflareExposeOptions, signal = new AbortController().signal): Promise<ConnectedTunnel> {
   const delays = [5_000, 15_000, 30_000];
   for (let attempt = 0; ; attempt += 1) {
+    signal.throwIfAborted();
+    let tunnel: CloudflareTunnelHandle;
     try {
-      return await startCloudflareQuickTunnel(input);
+      tunnel = await startCloudflareQuickTunnel(input, signal);
     } catch (error) {
-      const delay = delays[attempt];
-      if (delay === undefined) throw error;
-      const reason = error instanceof Error ? error.message : String(error);
-      process.stderr.write(`Could not start the Cloudflare tunnel (${reason}). Retrying in ${delay / 1000}s...\n`);
-      await sleep(delay);
+      const wait = delays[attempt];
+      if (signal.aborted || terminalError(error) || wait === undefined) throw error;
+      process.stderr.write(`Could not start the Cloudflare tunnel (${String(error)}). Retrying in ${wait / 1000}s...\n`);
+      await sleep(wait, signal);
+      continue;
+    }
+    try {
+      const alive = untilExit(tunnel, signal);
+      await Promise.race([tunnel.connected, sleep(20_000, alive)]);
+      alive.throwIfAborted();
+      const interval = await registerWhenReachable(input, tunnel.publicUrl ?? input.publicUrl, alive);
+      alive.throwIfAborted();
+      return { tunnel, interval };
+    } catch (error) {
+      await tunnel.close();
+      throw error;
     }
   }
 }
 
-// A new quick tunnel hostname can take a few seconds to answer, and the control plane checks it before accepting it.
-class ConnectorRateLimitedError extends Error {}
-
-async function startConnectedQuickTunnel(
-  input: ResolvedCloudflareExposeOptions,
-  options: { started?: (tunnel: CloudflareTunnelHandle) => void; stopped?: () => boolean } = {}
-): Promise<CloudflareTunnelHandle> {
-  const tunnel = await startQuickTunnelWithRetry(input);
-  options.started?.(tunnel);
-  try {
-    await tunnel.connected;
-    await registerWhenReachable(input, tunnel.publicUrl ?? input.publicUrl, options.stopped);
-    return tunnel;
-  } catch (error) {
-    await tunnel.close();
-    throw error;
-  }
-}
-
-// The public URL stays the same when the quick tunnel changes, so if cloudflared dies
-// (killed, crashed, laptop asleep too long) start a new one and point Vynodea Remote at it.
-// exited settles only on close, or when Vynodea rejects the connector token.
-function superviseQuickTunnel(input: ResolvedCloudflareExposeOptions, first: CloudflareTunnelHandle): CloudflareTunnelHandle {
+// One loop owns the child, its heartbeat and all retries. Close aborts the loop
+// and waits for its cleanup, even before the replacement has announced a URL.
+function superviseQuickTunnel(input: ResolvedCloudflareExposeOptions, first: ConnectedTunnel): CloudflareTunnelHandle {
+  const stop = new AbortController();
+  const { signal } = stop;
   let current = first;
-  let starting: CloudflareTunnelHandle | undefined;
-  let heartbeat = startConnectorHeartbeat(input, first.publicUrl ?? input.publicUrl);
-  let closing = false;
-  let settle!: (error?: unknown) => void;
-  const exited = new Promise<void>((resolve, reject) => {
-    settle = (error) => (error === undefined ? resolve() : reject(error));
-  });
-  exited.catch(() => undefined);
 
-  const restart = async () => {
-    heartbeat.close();
-    for (let attempt = 1; !closing; attempt += 1) {
-      process.stderr.write("cloudflared stopped. Starting a new tunnel...\n");
+  async function run(): Promise<void> {
+    let failures = 0;
+    for (;;) {
+      const { tunnel } = current;
+      const started = Date.now();
+      const alive = untilExit(tunnel, signal);
       try {
-        const next = await startConnectedQuickTunnel(input, { started: (tunnel) => (starting = tunnel), stopped: () => closing });
-        starting = undefined;
-        if (closing) {
-          await next.close();
-          return;
+        while (!alive.aborted) {
+          await sleep(current.interval, alive);
+          try {
+            current.interval = await registerConnectorTarget(input, tunnel.publicUrl ?? input.publicUrl, alive);
+          } catch (error) {
+            if (alive.aborted || terminalError(error)) throw error;
+            process.stderr.write(`Vynodea connector heartbeat failed: ${String(error)}\n`);
+          }
         }
-        current = next;
-        heartbeat = startConnectorHeartbeat(input, next.publicUrl ?? input.publicUrl);
-        process.stderr.write("Tunnel is back.\n");
-        watch(next);
-        return;
       } catch (error) {
-        starting = undefined;
-        if (closing) return;
-        if (error instanceof ConnectorTokenRejectedError) {
-          settle(error);
-          return;
+        if (!alive.aborted) throw error;
+      } finally {
+        await tunnel.close();
+      }
+      if (Date.now() - started >= 60_000) failures = 0;
+      for (;;) {
+        if (signal.aborted) return;
+        // Replace the first crash immediately. A short-lived success doesn't reset the backoff.
+        const wait = Math.min(60_000, failures * 5_000);
+        failures += 1;
+        if (wait) await sleep(wait, signal);
+        process.stderr.write("cloudflared stopped. Starting a new tunnel...\n");
+        try {
+          current = await startConnectedQuickTunnel(input, signal);
+          process.stderr.write("Tunnel is back.\n");
+          break;
+        } catch (error) {
+          if (signal.aborted || terminalError(error)) throw error;
+          process.stderr.write(`Could not start a new tunnel: ${String(error)}\n`);
         }
-        const wait = Math.min(60_000, attempt * 5_000);
-        process.stderr.write(`Could not start a new tunnel: ${error instanceof Error ? error.message : String(error)} Retrying in ${wait / 1000}s.\n`);
-        await sleep(wait);
       }
     }
-  };
-  const watch = (tunnel: CloudflareTunnelHandle) => {
-    void tunnel.exited
-      .catch(() => undefined)
-      .then(() => (closing || tunnel !== current ? undefined : restart()));
-  };
-  watch(first);
+  }
 
+  const exited = run().catch((error: unknown) => {
+    if (!signal.aborted) throw error;
+  });
+  // The CLI may still be printing the initial readiness check.
+  void exited.catch(() => undefined);
   return {
-    mode: first.mode,
-    command: first.command,
+    mode: first.tunnel.mode,
+    command: first.tunnel.command,
     get publicUrl() {
-      return current.publicUrl;
+      return current.tunnel.publicUrl;
     },
-    connected: first.connected,
+    connected: first.tunnel.connected,
     close: async () => {
-      closing = true;
-      heartbeat.close();
-      await Promise.all([current.close(), starting?.close()]);
-      settle();
+      stop.abort();
+      await exited.catch(() => undefined);
     },
     exited
   };
 }
 
-async function registerWhenReachable(input: ResolvedCloudflareExposeOptions, targetUrl: string, stopped = () => false): Promise<void> {
+async function registerWhenReachable(input: ResolvedCloudflareExposeOptions, targetUrl: string, signal: AbortSignal): Promise<number> {
   const deadline = Date.now() + 180_000;
   let waitingForTunnel = false;
   for (;;) {
-    if (stopped()) throw new Error("Stopped.");
+    signal.throwIfAborted();
     try {
-      await registerConnectorTarget(input, targetUrl);
-      return;
+      return await registerConnectorTarget(input, targetUrl, signal);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (Date.now() > deadline) throw error;
+      if (signal.aborted || terminalError(error) || Date.now() > deadline) throw error;
       if (error instanceof ConnectorRateLimitedError) {
         process.stderr.write(`${message} Retrying in 30s...\n`);
-        await sleep(30_000);
+        await sleep(30_000, signal);
         continue;
       }
       if (!message.includes("health check failed")) throw error;
       if (!waitingForTunnel) process.stderr.write("Waiting for the Cloudflare tunnel to come online...\n");
       waitingForTunnel = true;
-      await sleep(5_000);
+      await sleep(5_000, signal);
     }
   }
 }
 
-function startConnectorHeartbeat(input: ResolvedCloudflareExposeOptions, targetUrl: string): { close(): void } {
-  if (!input.registerUrl || !input.connectorToken) return { close() {} };
-  const timer = setInterval(() => {
-    void registerConnectorTarget(input, targetUrl).catch((error) => {
-      process.stderr.write(`Vynodea connector heartbeat failed: ${error instanceof Error ? error.message : String(error)}\n`);
-    });
-  }, CONNECTOR_HEARTBEAT_INTERVAL_MS);
-  timer.unref?.();
-  return {
-    close() {
-      clearInterval(timer);
-    }
-  };
-}
-
-export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
+export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExposeOptions, signal?: AbortSignal): Promise<CloudflareTunnelHandle> {
   const config = loadConfig();
   await fs.mkdir(config.dataDir, { recursive: true });
+  signal?.throwIfAborted();
   const quickHome = await fs.mkdtemp(path.join(config.dataDir, "cloudflare-quick-home-"));
+  if (signal?.aborted) {
+    await fs.rm(quickHome, { recursive: true, force: true });
+    signal.throwIfAborted();
+  }
   const command = buildCloudflaredQuickCommand(input);
   const child = execa(command.bin, command.args, {
     stdout: "pipe",
     stderr: "pipe",
     stdin: "ignore",
+    buffer: false,
     reject: false,
     env: {
       ...process.env,
@@ -579,7 +587,16 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
 
   let publicUrl: string;
   try {
-    publicUrl = await waitForQuickTunnelUrl(child, () => discoveredUrl);
+    // A running child can stay silent indefinitely. Never await its exit at the deadline.
+    const deadline = Date.now() + 30_000;
+    while (!discoveredUrl) {
+      signal?.throwIfAborted();
+      if (!child.pid) throw new CloudflaredUnavailableError("Cannot start cloudflared. Check the installation or --cloudflared-bin.");
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error("cloudflared exited before reporting a tunnel URL.");
+      if (Date.now() >= deadline) throw new Error("cloudflared did not report a trycloudflare.com URL within 30 seconds");
+      await timers.setTimeout(100, undefined, { signal });
+    }
+    publicUrl = discoveredUrl;
   } catch (error) {
     await stopChild(child);
     await fs.rm(quickHome, { recursive: true, force: true });
@@ -599,7 +616,7 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
     mode: "quick",
     command,
     publicUrl,
-    connected: Promise.race([connected, sleep(20_000)]).then(() => undefined),
+    connected,
     close: async () => {
       closing = true;
       await stopChild(child);
@@ -876,23 +893,6 @@ async function assertCloudflaredInstalled(bin: string): Promise<void> {
   }
 }
 
-async function waitForQuickTunnelUrl(
-  child: { exitCode: number | null; catch: (onRejected?: (reason: unknown) => unknown) => Promise<unknown> },
-  getUrl: () => string | undefined
-): Promise<string> {
-  const timeoutAt = Date.now() + 30_000;
-  while (Date.now() < timeoutAt) {
-    const url = getUrl();
-    if (url) return url;
-    if (child.exitCode !== null) break;
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  await child.catch(() => undefined);
-  const url = getUrl();
-  if (url) return url;
-  throw new Error("cloudflared did not report a trycloudflare.com URL within 30 seconds");
-}
-
 async function runCloudflaredCommand(input: { bin: string; args: string[]; stdio: "inherit" | "pipe" }): Promise<void> {
   const result = await execa(input.bin, input.args, {
     stdio: input.stdio,
@@ -967,14 +967,14 @@ async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
-async function stopChild(child: { exitCode: number | null; kill: (signal?: NodeJS.Signals | number) => boolean; catch: (onRejected?: (reason: unknown) => unknown) => Promise<unknown> }): Promise<void> {
-  if (child.exitCode !== null) {
+async function stopChild(child: { pid?: number; signalCode: NodeJS.Signals | null; exitCode: number | null; kill: (signal?: NodeJS.Signals | number) => boolean; catch: (onRejected?: (reason: unknown) => unknown) => Promise<unknown> }): Promise<void> {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) {
     await child.catch(() => undefined);
     return;
   }
   child.kill("SIGTERM");
   const forceKill = setTimeout(() => {
-    if (child.exitCode === null) child.kill("SIGKILL");
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
   }, 5_000);
   try {
     await child.catch(() => undefined);

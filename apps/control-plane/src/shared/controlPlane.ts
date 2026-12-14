@@ -228,14 +228,17 @@ export class ControlPlaneService {
   }
 
   async updateConnectorTarget(input: { slug: string; connectorToken: string; targetUrl: string }): Promise<ConnectorTargetUpdate> {
-    let runtime = await this.authenticateConnector({ slug: input.slug, connectorToken: input.connectorToken });
+    // The runtime timestamp records heartbeats. Avoid writing the token's last-use
+    // timestamp twice on every check-in. Other connector actions still record it.
+    let runtime = await this.authenticateConnector(input, false);
     const targetUrl = normalizeConnectorTargetUrl(input.targetUrl, this.config.testConnectorTargetOrigins);
 
+    const heartbeat = runtime.targetUrl === targetUrl && runtime.status === "connected";
     if (!this.config.skipConnectorHandshake) {
       await verifyRuntimeTarget(targetUrl, input.connectorToken);
       // The handshake can take seconds. Check again, so a runtime revoked or unlinked meanwhile
       // isn't written back as connected.
-      runtime = await this.authenticateConnector({ slug: input.slug, connectorToken: input.connectorToken });
+      runtime = await this.authenticateConnector(input, false);
     }
 
     const now = new Date().toISOString();
@@ -247,15 +250,21 @@ export class ControlPlaneService {
       updatedAt: now,
       lastError: undefined
     };
-    await this.repository.updateRuntime(next);
-    return { runtime: next, targetUrl, targetChanged: runtime.targetUrl !== targetUrl || runtime.status !== "connected" };
+    if (heartbeat) {
+      if (!(await this.repository.refreshConnector(runtime.id, targetUrl, now))) {
+        throw new HttpError(409, "Connector target changed during the heartbeat.");
+      }
+    } else {
+      await this.repository.updateRuntime(next);
+    }
+    return { runtime: next, targetUrl, targetChanged: !heartbeat };
   }
 
   async connectorRuntime(input: { slug: string; connectorToken: string }): Promise<ConnectorRuntime> {
     return connectorRuntimeView(withLiveness(await this.authenticateConnector(input)));
   }
 
-  async authenticateConnector(input: { slug: string; connectorToken: string }): Promise<RuntimeRegistration> {
+  async authenticateConnector(input: { slug: string; connectorToken: string }, recordUsage = true): Promise<RuntimeRegistration> {
     const slug = normalizeSlug(input.slug);
     const runtime = await this.repository.findActiveRuntimeBySlug(slug);
     if (!runtime) throw notFound("Runtime connector not found.");
@@ -264,8 +273,7 @@ export class ControlPlaneService {
     if (!token) throw new HttpError(401, "Invalid connector token.");
     const owner = await this.repository.findUserById(runtime.userId);
     if (owner?.suspendedAt) throw new HttpError(403, "This account is suspended.");
-    const now = new Date().toISOString();
-    await this.repository.markRuntimeConnectorTokenUsed(tokenHash, now);
+    if (recordUsage) await this.repository.markRuntimeConnectorTokenUsed(tokenHash, new Date().toISOString());
     return runtime;
   }
 

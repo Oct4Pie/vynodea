@@ -82,4 +82,8 @@ Point the CLI at your deployment with `vynodea remote login --control-url https:
 
 Update the control plane before the CLIs that log in to it. A 0.2.5 CLI needs a 0.2.5 control plane to log in, and a 0.2.5 control plane still logs in older CLIs. Apply the D1 migrations before deploying the Worker.
 
+For 0.2.6, apply `0019_daily_tool_calls.sql` before updating the Worker. New CLIs keep the one-minute heartbeat with older Workers. The updated Worker advertises a five-minute interval.
+
+Set `VYNODEA_DAILY_TOOL_LIMIT` in the Worker vars to a positive whole number to cap verified `tools/call` requests per account across all its runtimes. Omit it or use zero for unlimited calls. Counting begins when you enable the limit. A client over budget gets an MCP tool error with the next midnight UTC as the reset time. Initialization and discovery remain available. Short bursts above the separate flood limit get HTTP 429.
+
 For local development, `pnpm control:worker:dev` runs the Worker under `wrangler dev`, and `pnpm control:serve` (after `pnpm build`) runs a Node version of the API that keeps state in `~/.vynodea-control-plane`.

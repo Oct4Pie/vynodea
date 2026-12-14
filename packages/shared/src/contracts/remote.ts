@@ -42,7 +42,7 @@ export function controlPlaneBrowserUrl(controlUrl: string, path: keyof typeof co
   return url.href;
 }
 
-export const CONNECTOR_HEARTBEAT_INTERVAL_MS = 60_000;
+export const CONNECTOR_HEARTBEAT_INTERVAL_MS = 300_000;
 export const CONNECTOR_STALE_AFTER_MS = CONNECTOR_HEARTBEAT_INTERVAL_MS * 3;
 
 export const runtimeStatusSchema = z.enum(["reserved", "connected", "error", "revoked"]);
@@ -64,6 +64,7 @@ export const connectorTargetBodySchema = z.object({
 export const connectorTargetResponseSchema = z.object({
   ok: z.literal(true),
   targetUrl: z.string().url(),
+  heartbeatIntervalMs: z.number().int().min(60_000).max(CONNECTOR_HEARTBEAT_INTERVAL_MS).optional(),
   runtime: connectorRuntimeSchema
 });
 

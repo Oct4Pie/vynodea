@@ -1,0 +1,1 @@
+ALTER TABLE `runtime_usage_daily` ADD `tool_calls` integer DEFAULT 0 NOT NULL;

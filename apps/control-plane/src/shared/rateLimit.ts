@@ -9,6 +9,7 @@ export interface ControlPlaneRateLimiters {
   oauthRegister: RateLimiter;
   oauthToken: RateLimiter;
   connectorTarget: RateLimiter;
+  runtimeHealth: RateLimiter;
   runtimeMcp: RateLimiter;
 }
 
@@ -17,7 +18,8 @@ export const rateLimitPolicies = {
   oauthRegister: { limit: 10, periodSeconds: 60 },
   oauthToken: { limit: 30, periodSeconds: 60 },
   connectorTarget: { limit: 10, periodSeconds: 60 },
-  runtimeMcp: { limit: 120, periodSeconds: 60 }
+  runtimeHealth: { limit: 120, periodSeconds: 60 },
+  runtimeMcp: { limit: 1000, periodSeconds: 10 }
 } as const satisfies Record<keyof ControlPlaneRateLimiters, { limit: number; periodSeconds: number }>;
 
 export class MemoryRateLimiter implements RateLimiter {
@@ -55,6 +57,7 @@ export function memoryRateLimiters(): ControlPlaneRateLimiters {
     oauthRegister: make(rateLimitPolicies.oauthRegister),
     oauthToken: make(rateLimitPolicies.oauthToken),
     connectorTarget: make(rateLimitPolicies.connectorTarget),
+    runtimeHealth: make(rateLimitPolicies.runtimeHealth),
     runtimeMcp: make(rateLimitPolicies.runtimeMcp)
   };
 }

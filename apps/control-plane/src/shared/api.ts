@@ -6,6 +6,7 @@ import type { Context } from "hono";
 import {
   accountRoutes,
   adminRoutes,
+  CONNECTOR_HEARTBEAT_INTERVAL_MS,
   connectorRoutes,
   ContractRequestError,
   controlPlaneBrowserPaths,
@@ -336,7 +337,7 @@ export function createControlPlaneApi(deps: ControlPlaneApiDeps) {
       const body = await contractBody(c, connectorRoutes.target);
       const update = await deps.service.updateConnectorTarget({ slug, connectorToken: token, targetUrl: body.targetUrl });
       if (update.targetChanged) await deps.afterConnectorTargetUpdated?.(update.runtime);
-      return c.json(routeResponse(connectorRoutes.target, { ok: true, targetUrl: update.targetUrl, runtime: connectorRuntimeView(update.runtime) }));
+      return c.json(routeResponse(connectorRoutes.target, { ok: true, targetUrl: update.targetUrl, heartbeatIntervalMs: CONNECTOR_HEARTBEAT_INTERVAL_MS, runtime: connectorRuntimeView(update.runtime) }));
     })
     .get("/api/github/status", async (c) => {
       if (!deps.github) throw new HttpError(404, "GitHub App connections are not enabled.");
