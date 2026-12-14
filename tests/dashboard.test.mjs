@@ -520,6 +520,7 @@ test("dashboard allows non-loopback bind when token is configured", async () => 
   const handle = await startDashboardServer(controller, config, { host: "0.0.0.0", port });
   try {
     assert.match(handle.url, /0\.0\.0\.0/);
+    assert.deepEqual(await (await fetch(`http://127.0.0.1:${port}/health`)).json(), { ok: true });
   } finally {
     await handle.close();
     await fs.rm(dataDir, { recursive: true, force: true });

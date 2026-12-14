@@ -194,6 +194,40 @@ test("the CLI reuses only a dashboard that accepts its sign-in links", async () 
   }
 });
 
+test("a legacy dashboard is skipped even if its health check succeeds", async () => {
+  const legacy = http.createServer((_req, res) => res.end(JSON.stringify({ ok: true })));
+  await new Promise((resolve) => legacy.listen(0, "127.0.0.1", resolve));
+  const port = legacy.address().port;
+  let ours;
+  try {
+    ours = await startDashboardForCli({ host: "127.0.0.1", port });
+    assert.equal(ours.existing, false);
+    assert.notEqual(new URL(ours.url).port, String(port));
+  } finally {
+    await ours?.close();
+    await new Promise((resolve) => legacy.close(resolve));
+  }
+});
+
+test("dashboard sign-in works on IPv6 loopback", async (t) => {
+  const probe = http.createServer();
+  try {
+    await new Promise((resolve, reject) => probe.once("error", reject).listen(0, "::1", resolve));
+  } catch (error) {
+    if (["EADDRNOTAVAIL", "EAFNOSUPPORT"].includes(error.code)) return t.skip("no IPv6 loopback");
+    throw error;
+  }
+  const port = probe.address().port;
+  await new Promise((resolve) => probe.close(resolve));
+  const handle = await startDashboardForCli({ host: "::1", port });
+  try {
+    assert.equal(new URL(handle.url).hostname, "[::1]");
+    assert.equal((await fetch(handle.loginUrl, { redirect: "manual" })).status, 303);
+  } finally {
+    await handle.close();
+  }
+});
+
 test("stdio config points at the CLI entry", () => {
   assert.deepEqual(stdioCommand("/usr/local/bin/vynodea"), { command: "vynodea", args: ["mcp", "--stdio"] });
   const local = stdioCommand("/repo/apps/cli/dist/index.js");

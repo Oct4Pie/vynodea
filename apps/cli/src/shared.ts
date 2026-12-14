@@ -455,9 +455,14 @@ export async function startDashboardForCli(input: {
     if (running !== undefined) continue;
     try {
       const handle = await runDashboardServer({ host: input.host, port });
-      const loginUrl = dashboardLoginUrl(dataDir, handle.url);
-      if (input.open) await openUrl(loginUrl);
-      return { ...handle, loginUrl, existing: false };
+      try {
+        const loginUrl = dashboardLoginUrl(dataDir, url);
+        if (input.open) await openUrl(loginUrl);
+        return { ...handle, url, loginUrl, existing: false };
+      } catch (error) {
+        await handle.close();
+        throw error;
+      }
     } catch (error) {
       if (!isAddressInUse(error) || offset === 19) throw error;
     }
@@ -468,7 +473,7 @@ export async function startDashboardForCli(input: {
 // The key id of the dashboard at url, "" for one too old to say, or undefined if none answers.
 async function dashboardKeyAt(url: string): Promise<string | undefined> {
   try {
-    const response = await fetch(`${url}/health`, { signal: AbortSignal.timeout(600) });
+    const response = await fetch(`${url}/health`, { redirect: "error", signal: AbortSignal.timeout(600) });
     if (!response.ok) return undefined;
     const body = (await response.json().catch(() => ({}))) as { key?: unknown };
     return typeof body.key === "string" ? body.key : "";

@@ -36,7 +36,7 @@ export async function startDashboardServer(
   const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web");
   const tokenHash = config.dashboardToken ? sha256(config.dashboardToken) : undefined;
   const sessions = new DashboardSessions(config.dataDir);
-  const keyId = dashboardKeyId(config.dataDir);
+  const keyId = loopback ? dashboardKeyId(config.dataDir) : undefined;
   const allowedHosts = loopback ? new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) : undefined;
   const dashboardApi = createDashboardApi({ controller, audit, config });
 
@@ -143,7 +143,7 @@ export async function startDashboardServer(
   logger?.info("Dashboard server listening", { host, port });
 
   return {
-    url: `http://${host}:${port}`,
+    url: `http://${host.includes(":") ? `[${host}]` : host}:${port}`,
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));
