@@ -66,7 +66,7 @@ export class WorkspaceFolderManager {
       throw new PolicyDeniedError(`Docker on macOS only shares folders under ${os.homedir()}. Open ${folder} without Docker instead.`);
     }
     const mode = input.permissionMode ?? "workspace-write";
-    if (!docker) await assertModeRuns(mode);
+    if (!docker) await assertModeRuns(mode, input.network ?? false);
     const approvals = input.approvalMode ?? "rules-only";
     const network = input.network ?? docker;
     const outside = !(await this.controller.permissions.insideAllowedRoot(folder));
@@ -136,7 +136,7 @@ export class WorkspaceFolderManager {
       throw new PolicyDeniedError("Permission settings were changed outside Vynodea, so access can't be changed. Check them and run `vynodea permissions reseal` first.");
     }
     if (input.permissionMode && input.permissionMode !== permissionMode(workspace)) {
-      await gatePermissionMode(this.controller, workspace, input.permissionMode, input.approvalId);
+      await gatePermissionMode(this.controller, workspace, input.permissionMode, input.approvalId, input.network);
       workspace.permissionMode = input.permissionMode;
       workspace.runtimeProfileAppliedFingerprint = runtimeProfileFingerprint(workspace);
     }
@@ -238,9 +238,9 @@ export function assertAgentOutsideBypass(workspace: Workspace): void {
   if (currentActor().kind === "agent" && bypassActive(workspace)) throw bypassUserOnly(workspace);
 }
 
-export async function gatePermissionMode(controller: RuntimeController, workspace: Workspace, mode: PermissionMode, approvalId?: string): Promise<void> {
+export async function gatePermissionMode(controller: RuntimeController, workspace: Workspace, mode: PermissionMode, approvalId?: string, network = workspace.networkPolicy !== "offline"): Promise<void> {
   if (String(mode) === "bypass") throw bypassUserOnly(workspace);
-  if (workspace.runtimeProvider === "device") await assertModeRuns(mode);
+  if (workspace.runtimeProvider === "device") await assertModeRuns(mode, network);
   if (modeRank[mode] <= modeRank[permissionMode(workspace)]) return;
   await controller.approval.gate({
     approvalId,
@@ -267,12 +267,12 @@ export async function gateApprovalMode(controller: RuntimeController, workspace:
 }
 
 // On the machine, full-access runs commands as this user, and the other modes need the OS sandbox.
-export async function assertModeRuns(mode: PermissionMode): Promise<void> {
+export async function assertModeRuns(mode: PermissionMode, network: boolean): Promise<void> {
   if (mode === "full-access") {
     assertNotRoot("full-access");
     return;
   }
-  const sandbox = await deviceSandboxAvailability();
+  const sandbox = await deviceSandboxAvailability(network);
   if (!sandbox.available) {
     throw new PolicyDeniedError(`${mode} needs an OS sandbox. ${sandbox.reason ?? ""} Use full-access or Docker.`.replace(/\s+/g, " "));
   }

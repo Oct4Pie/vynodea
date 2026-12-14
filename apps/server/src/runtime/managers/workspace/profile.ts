@@ -49,7 +49,7 @@ export interface WorkspaceLog {
   truncation?: Truncation;
 }
 import { assertAgentOutsideBypass, assertModeRuns, gateApprovalMode, gatePermissionMode } from "./folder.js";
-import { bypassUserOnly } from "../../../policy/permissions.js";
+import { bypassUserOnly, permissionMode } from "../../../policy/permissions.js";
 
 const WORKSPACE_SETUP_TIMEOUT_MS = 900_000;
 const WORKSPACE_SETUP_MAX_OUTPUT_BYTES = 1_000_000;
@@ -118,6 +118,7 @@ export class WorkspaceProfileManager {
     if (input.runtimeProvider || input.permissionMode || input.approvalMode || input.networkPolicy) assertAgentOutsideBypass(workspace);
     let changed = false;
     let providerChanged = false;
+    const network = (input.networkPolicy ?? workspace.networkPolicy) !== "offline";
 
     if (input.runtimeProvider && workspace.runtimeProvider !== input.runtimeProvider) {
       if (input.runtimeProvider === "docker" && workspace.folderPath && process.platform === "darwin" && !isInside(workspace.folderPath, os.homedir())) {
@@ -126,7 +127,7 @@ export class WorkspaceProfileManager {
       // A mode sent along with the provider is part of the same approval, so the card names it.
       const mode = input.permissionMode && input.permissionMode !== workspace.permissionMode ? input.permissionMode : undefined;
       if (mode && String(mode) === "bypass") throw bypassUserOnly(workspace);
-      if (mode && input.runtimeProvider === "device") await assertModeRuns(mode);
+      if (input.runtimeProvider === "device") await assertModeRuns(mode ?? permissionMode(workspace), network);
       await this.controller.approval.gate({
         approvalId: input.approvalId,
         action: "workspace.setRuntimeProvider",
@@ -163,7 +164,7 @@ export class WorkspaceProfileManager {
     }
 
     if (input.permissionMode && !providerChanged && workspace.permissionMode !== input.permissionMode) {
-      await gatePermissionMode(this.controller, workspace, input.permissionMode, input.approvalId);
+      await gatePermissionMode(this.controller, workspace, input.permissionMode, input.approvalId, network);
       workspace.permissionMode = input.permissionMode;
       changed = true;
     }

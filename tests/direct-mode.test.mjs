@@ -1,6 +1,6 @@
 import http from "node:http";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -298,6 +298,39 @@ test("git commit in a read-only workspace fails up front", { skip: noSandbox }, 
   }
 });
 
+if (process.platform === "linux") {
+  // An independent preflight distinguishes host limitations from an exec regression.
+  const baseline = spawnSync("bwrap", ["--unshare-all", "--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib", "--ro-bind", "/bin", "/bin", "--ro-bind-try", "/lib64", "/lib64", "--chdir", "/", "/bin/sh", "-c", "true"], { encoding: "utf8", timeout: 5000 });
+  const unavailable = baseline.status === 0 ? false : baseline.stderr?.trim() || "bubblewrap is not installed";
+
+  if (unavailable) {
+    test("an unusable Linux sandbox refuses the default folder without widening access", async () => {
+      const { controller, folder, cleanup } = await setup();
+      try {
+        await assert.rejects(operator(() => controller.openFolder({ path: folder })), /needs an OS sandbox.*bubblewrap/);
+      } finally {
+        await cleanup();
+      }
+    });
+  }
+
+  test("bubblewrap runs the default offline workspace on Linux", { skip: unavailable }, async () => {
+    const { controller, folder, cleanup } = await setup();
+    try {
+      const ws = await operator(() => controller.openFolder({ path: folder }));
+      assert.equal(ws.access.mode, "workspace-write");
+      assert.equal(ws.access.sandbox.enforced, true);
+      assert.equal(ws.access.network, false);
+      const result = await operator(() => controller.exec({ workspaceId: ws.id, cmd: "cat a.txt > b.txt && cat b.txt" }));
+      assert.equal(result.exitCode, 0, result.stderr);
+      assert.equal(result.stdout, "hello\n");
+      assert.equal(await fs.readFile(path.join(folder, "b.txt"), "utf8"), "hello\n");
+    } finally {
+      await cleanup();
+    }
+  });
+}
+
 test("workspace-write: writes stay in the folder and network is off", { skip: noSandbox }, async () => {
   const { base, config, controller, folder, cleanup } = await setup();
   try {
@@ -405,13 +438,15 @@ test("non-git folders back up each file before its first write", async () => {
 });
 
 test("a provider change that also widens the mode asks for both on one card", async () => {
-  const { controller, folder, cleanup } = await setup();
+  // Start in a fake Docker workspace on hosts where a device sandbox isn't guaranteed.
+  const { controller, folder, cleanup } = await setup({ provider: darwin ? "device" : "fake" });
   try {
-    const ws = await operator(() => controller.openFolder({ path: folder }));
-    await assert.rejects(agent(() => controller.updateWorkspaceProfile({ workspaceId: ws.id, runtimeProvider: "docker", permissionMode: "full-access" })), /Approval required/);
+    const ws = await operator(() => controller.openFolder({ path: folder, docker: !darwin }));
+    const runtimeProvider = darwin ? "docker" : "device";
+    await assert.rejects(agent(() => controller.updateWorkspaceProfile({ workspaceId: ws.id, runtimeProvider, permissionMode: "full-access" })), /Approval required/);
     const [approval] = await operator(() => controller.listApprovals());
     assert.equal(approval.action, "workspace.setRuntimeProvider");
-    assert.deepEqual(approval.request, { runtimeProvider: "docker", permissionMode: "full-access" });
+    assert.deepEqual(approval.request, { runtimeProvider, permissionMode: "full-access" });
     assert.match(approval.reason, /full-access/);
   } finally {
     await cleanup();

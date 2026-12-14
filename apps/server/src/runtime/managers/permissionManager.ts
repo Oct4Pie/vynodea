@@ -353,7 +353,7 @@ export class PermissionManager {
     await this.controller.bypass.sweep(workspace);
     const mode = effectiveMode(workspace);
     const device = workspace.runtimeProvider === "device";
-    const sandbox = device ? await deviceSandboxAvailability() : { available: true, filesystemDetail: undefined, reason: undefined };
+    const sandbox = device ? await deviceSandboxAvailability(workspace.networkPolicy !== "offline") : { available: true, filesystemDetail: undefined, reason: undefined };
     const enforced = !device || (!unsandboxed(workspace) && sandbox.available);
     const runtimeGrant = runtimeBypassGrant();
     const grant = workspace.bypassGrant ?? runtimeGrant;

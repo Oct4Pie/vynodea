@@ -38,7 +38,7 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
         label: "On device",
         description: sandbox.available
           ? "Run commands on this machine, in a folder you open or a new one."
-          : `Run commands on this machine. Only full-access works here: ${sandbox.reason ?? "no OS sandbox."}`,
+          : `Run commands on this machine. Default sandbox unavailable: ${sandbox.reason ?? "no OS sandbox."}`,
         available: true,
         capabilities: {
           persistentServices: { supported: true, detail: "Processes run on the host and are tracked by Vynodea." },
@@ -199,7 +199,7 @@ export class DeviceProvider implements RuntimeProvider, RuntimeProviderRegistry 
 
   private async assertDeviceModeAvailable(workspace: Workspace): Promise<void> {
     if (unsandboxed(workspace)) return;
-    const availability = await deviceSandboxAvailability();
+    const availability = await deviceSandboxAvailability(workspace.networkPolicy !== "offline");
     if (!availability.available) {
       throw new RuntimeError(
         `${permissionMode(workspace)} needs an OS sandbox, which this machine lacks. ${availability.reason ?? ""} Use full-access or a Docker workspace.`,

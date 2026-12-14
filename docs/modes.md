@@ -11,7 +11,7 @@ Agents can also ask for a folder with `workspace_manage action=open path=/abs/pa
 
 ## Which folders
 
-`vynodea allow add ~/code` lets agents open folders under `~/code` without asking. Any other folder needs your approval, and the approval card shows the full path. Approving can add the folder to the list (`vynodea approvals approve <id> --allow-root`, or the checkbox on the card).
+`vynodea allow add ~/code` lets agents open folders under `~/code` with the default settings without asking. Full access and enabling the network on the machine still need your approval. Any other folder needs your approval, and the approval card shows the full path. Approving can add the folder to the list (`vynodea approvals approve <id> --allow-root`, or the checkbox on the card).
 
 Paths are resolved with realpath, so a symlink inside the folder that points outside it is refused. Each workspace can have extra readable and writable folders: `vynodea ws access app --read ~/notes --write ~/scratch`, or Extra folders on the Access card. In Docker only file tools reach them; commands see just the container. The Vynodea data folder, the filesystem root and secret folders can't be opened or added.
 
@@ -36,7 +36,7 @@ The network setting is on or off (`open` or `offline` in the API), and means the
 
 On macOS a command on this machine can serve on localhost even with the network off, so an agent can run a dev server and look at it with the browser tools. The browser then opens only a port that a process the workspace started (`exec_manage start`) listens on; with the network on, any local port. On Linux the sandbox gives commands their own network when it's off, so previews there need the network on.
 
-On the machine, commands run with `/bin/sh -c`, which reads no profile or rc file; `PATH` is the runtime's own plus `/etc/paths`. The sandbox is `sandbox-exec` on macOS and bubblewrap on Linux. Child processes inherit it, so an agent that starts another agent (say `claude --dangerously-skip-permissions`) stays inside the outer folder's limits. Without a sandbox on the machine, only `full-access` and Docker are available.
+On the machine, commands run with `/bin/sh -c`, which reads no profile or rc file; `PATH` is the runtime's own plus `/etc/paths`. The sandbox is `sandbox-exec` on macOS and bubblewrap on Linux. Child processes inherit it, so an agent that starts another agent (say `claude --dangerously-skip-permissions`) stays inside the outer folder's limits. On Linux, Vynodea checks that bubblewrap can start with the requested network setting. If the host cannot run the sandbox, Vynodea refuses that mode. Use Docker to keep isolation. Vynodea never switches to full access automatically.
 
 In Docker the mount, root filesystem and network are fixed when the container is made, so changing the mode or the network replaces the container. The folder is a bind mount and caches are named volumes, so files and caches stay; running processes stop. Bypass starting or running out does the same at the next command.
 

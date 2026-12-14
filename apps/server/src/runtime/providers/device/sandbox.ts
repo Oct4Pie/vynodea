@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { execa } from "execa";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +12,25 @@ export interface DeviceSandboxAvailability {
   networkDetail?: string;
 }
 
-export async function deviceSandboxAvailability(): Promise<DeviceSandboxAvailability> {
+// An executable can be installed on a host that cannot create the namespaces
+// it needs. Probe once per runtime and network mode before reporting enforcement.
+const checks = new Map<boolean, { bin: string; result: Promise<DeviceSandboxAvailability> }>();
+
+async function checkBubblewrap(bin: string, network: boolean): Promise<DeviceSandboxAvailability> {
+  const args = await bubblewrapBaseArgs(network);
+  const result = await execa(bin, [...args, "--chdir", "/", "/bin/sh", "-c", "true"], { reject: false, timeout: 5000 });
+  if (result.exitCode !== 0) {
+    const reason = result.stderr.split("\n")[0] || "failed to start";
+    return { available: false, reason: `bubblewrap could not start the ${network ? "networked" : "offline"} sandbox (${reason}).` };
+  }
+  return {
+    available: true,
+    filesystemDetail: "bubblewrap mounts the folder and system paths; only writable folders are writable.",
+    networkDetail: "bubblewrap unshares the network unless it is on."
+  };
+}
+
+export async function deviceSandboxAvailability(network = false): Promise<DeviceSandboxAvailability> {
   if (process.platform === "darwin") {
     return (await fileExecutable("/usr/bin/sandbox-exec"))
       ? {
@@ -22,13 +41,13 @@ export async function deviceSandboxAvailability(): Promise<DeviceSandboxAvailabi
       : { available: false, reason: "macOS sandbox-exec was not found." };
   }
   if (process.platform === "linux") {
-    return (await bubblewrapPath())
-      ? {
-          available: true,
-          filesystemDetail: "bubblewrap mounts the folder and system paths; only writable folders are writable.",
-          networkDetail: "bubblewrap unshares the network unless it is on."
-        }
-      : { available: false, reason: "bubblewrap (bwrap) is not installed." };
+    const bin = await bubblewrapPath();
+    if (!bin) return { available: false, reason: "bubblewrap (bwrap) is not installed." };
+    const previous = checks.get(network);
+    if (previous?.bin === bin) return previous.result;
+    const result = checkBubblewrap(bin, network);
+    checks.set(network, { bin, result });
+    return result;
   }
   return { available: false, reason: `No OS sandbox on ${process.platform}. Use full-access or a Docker workspace.` };
 }
@@ -82,13 +101,18 @@ export function macosSeatbeltProfile(policy: SandboxPolicy): string {
   return lines.filter(Boolean).join("\n");
 }
 
-export async function bubblewrapArgs(policy: SandboxPolicy, cwd: string, command: string): Promise<string[]> {
+async function bubblewrapBaseArgs(network: boolean): Promise<string[]> {
   const args = ["--die-with-parent", "--unshare-all"];
-  if (policy.network) args.push("--share-net");
+  if (network) args.push("--share-net");
   for (const bindPath of ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt"]) {
     if (await pathExists(bindPath)) args.push("--ro-bind", bindPath, bindPath);
   }
   args.push("--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp");
+  return args;
+}
+
+export async function bubblewrapArgs(policy: SandboxPolicy, cwd: string, command: string): Promise<string[]> {
+  const args = await bubblewrapBaseArgs(policy.network);
   for (const dir of [...policy.toolchain, ...policy.readable]) args.push("--ro-bind", dir, dir);
   for (const dir of [...policy.writable.filter((dir) => dir !== "/tmp"), ...policy.runtime]) args.push("--bind", dir, dir);
   args.push("--chdir", cwd, "/bin/sh", "-c", command);

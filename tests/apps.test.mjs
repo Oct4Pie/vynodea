@@ -46,7 +46,9 @@ async function setup() {
     const folder = path.join(base, name);
     await fs.mkdir(folder);
     await fs.writeFile(path.join(folder, "notes.txt"), `${name}\n`);
-    return runAsOperator(() => controller.openFolder({ path: folder, name, permissionMode: "workspace-write" }));
+    // App limits must still apply in full-access mode, including on hosts without bubblewrap.
+    const permissionMode = process.platform === "darwin" ? "workspace-write" : "full-access";
+    return runAsOperator(() => controller.openFolder({ path: folder, name, permissionMode }));
   };
   const clients = [];
   const connect = async (name, id) => {
