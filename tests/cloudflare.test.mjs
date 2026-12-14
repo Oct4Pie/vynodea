@@ -230,6 +230,66 @@ setInterval(() => {}, 1000);
   }
 });
 
+test("closing remote connect while a new tunnel is coming up stops it promptly", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-closing-cloudflared-"));
+  const cloudflaredBin = path.join(dir, "cloudflared");
+  const pids = path.join(dir, "pids");
+  await fs.writeFile(
+    cloudflaredBin,
+    `#!/usr/bin/env node
+const fs = require("node:fs");
+if (process.argv.includes("--version")) { console.log("cloudflared version fake"); process.exit(0); }
+fs.appendFileSync(${JSON.stringify(pids)}, process.pid + "\\n");
+const n = fs.readFileSync(${JSON.stringify(pids)}, "utf8").trim().split("\\n").length;
+console.error("INF |  https://fake-" + n + ".trycloudflare.com  |");
+console.error("INF Registered tunnel connection");
+process.on("SIGTERM", () => process.exit(0));
+setInterval(() => {}, 1000);
+`,
+    { mode: 0o755 }
+  );
+  const attempts = [];
+  // The first tunnel registers; the replacement never passes the health check.
+  const register = await startHttpServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const { targetUrl } = JSON.parse(raw);
+    attempts.push(targetUrl);
+    if (targetUrl.includes("fake-1")) {
+      const runtime = { runtimeId: "rt_1", slug: "alice", publicUrl: "https://alice-rt.vynodea.dev", mcpUrl: "https://alice-rt.vynodea.dev/mcp", status: "connected" };
+      return sendJson(res, 200, { ok: true, targetUrl, runtime });
+    }
+    sendJson(res, 400, { error: `Connector target health check failed: ${targetUrl}/health returned HTTP 530.` });
+  });
+  let handle;
+  try {
+    handle = await startCloudflareExposure({
+      quick: true,
+      authMode: "central",
+      publicUrl: "https://alice-rt.vynodea.dev",
+      registerUrl: register.url,
+      connectorToken: "token",
+      cloudflaredBin,
+      localPort: await freePort()
+    });
+    const [first] = (await fs.readFile(pids, "utf8")).trim().split("\n");
+    process.kill(Number(first), "SIGKILL");
+    for (let i = 0; i < 100 && !attempts.some((url) => url.includes("fake-2")); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(attempts.some((url) => url.includes("fake-2")), "a replacement tunnel was started");
+    const second = Number((await fs.readFile(pids, "utf8")).trim().split("\n")[1]);
+    process.kill(second, 0); // still waiting for it to pass the health check
+    const started = Date.now();
+    await handle.close();
+    handle = undefined;
+    assert.ok(Date.now() - started < 4_000, `close took ${Date.now() - started}ms`);
+    assert.throws(() => process.kill(second, 0), "the replacement cloudflared was stopped");
+  } finally {
+    await handle?.close();
+    await register.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 // A control plane that knows one setup code per runtime and lets each be used once.
 async function fakeSetupControlPlane(codes, { delayMs = 0 } = {}) {
   const unused = new Map(Object.entries(codes));

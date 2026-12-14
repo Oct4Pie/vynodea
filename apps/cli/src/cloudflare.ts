@@ -399,7 +399,9 @@ export async function registerConnectorTarget(input: ResolvedCloudflareExposeOpt
   }
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+// Unref'd: the runtime and cloudflared keep the process alive, so a retry wait
+// shouldn't keep it running after Ctrl-C.
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms).unref());
 
 // Cloudflare rate limits quick tunnel creation, so a failed start is retried a few times.
 async function startQuickTunnelWithRetry(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
@@ -420,11 +422,15 @@ async function startQuickTunnelWithRetry(input: ResolvedCloudflareExposeOptions)
 // A new quick tunnel hostname can take a few seconds to answer, and the control plane checks it before accepting it.
 class ConnectorRateLimitedError extends Error {}
 
-async function startConnectedQuickTunnel(input: ResolvedCloudflareExposeOptions): Promise<CloudflareTunnelHandle> {
+async function startConnectedQuickTunnel(
+  input: ResolvedCloudflareExposeOptions,
+  options: { started?: (tunnel: CloudflareTunnelHandle) => void; stopped?: () => boolean } = {}
+): Promise<CloudflareTunnelHandle> {
   const tunnel = await startQuickTunnelWithRetry(input);
+  options.started?.(tunnel);
   try {
     await tunnel.connected;
-    await registerWhenReachable(input, tunnel.publicUrl ?? input.publicUrl);
+    await registerWhenReachable(input, tunnel.publicUrl ?? input.publicUrl, options.stopped);
     return tunnel;
   } catch (error) {
     await tunnel.close();
@@ -437,6 +443,7 @@ async function startConnectedQuickTunnel(input: ResolvedCloudflareExposeOptions)
 // exited settles only on close, or when Vynodea rejects the connector token.
 function superviseQuickTunnel(input: ResolvedCloudflareExposeOptions, first: CloudflareTunnelHandle): CloudflareTunnelHandle {
   let current = first;
+  let starting: CloudflareTunnelHandle | undefined;
   let heartbeat = startConnectorHeartbeat(input, first.publicUrl ?? input.publicUrl);
   let closing = false;
   let settle!: (error?: unknown) => void;
@@ -450,7 +457,8 @@ function superviseQuickTunnel(input: ResolvedCloudflareExposeOptions, first: Clo
     for (let attempt = 1; !closing; attempt += 1) {
       process.stderr.write("cloudflared stopped. Starting a new tunnel...\n");
       try {
-        const next = await startConnectedQuickTunnel(input);
+        const next = await startConnectedQuickTunnel(input, { started: (tunnel) => (starting = tunnel), stopped: () => closing });
+        starting = undefined;
         if (closing) {
           await next.close();
           return;
@@ -461,6 +469,8 @@ function superviseQuickTunnel(input: ResolvedCloudflareExposeOptions, first: Clo
         watch(next);
         return;
       } catch (error) {
+        starting = undefined;
+        if (closing) return;
         if (error instanceof ConnectorTokenRejectedError) {
           settle(error);
           return;
@@ -488,17 +498,18 @@ function superviseQuickTunnel(input: ResolvedCloudflareExposeOptions, first: Clo
     close: async () => {
       closing = true;
       heartbeat.close();
-      await current.close();
+      await Promise.all([current.close(), starting?.close()]);
       settle();
     },
     exited
   };
 }
 
-async function registerWhenReachable(input: ResolvedCloudflareExposeOptions, targetUrl: string): Promise<void> {
+async function registerWhenReachable(input: ResolvedCloudflareExposeOptions, targetUrl: string, stopped = () => false): Promise<void> {
   const deadline = Date.now() + 180_000;
   let waitingForTunnel = false;
   for (;;) {
+    if (stopped()) throw new Error("Stopped.");
     try {
       await registerConnectorTarget(input, targetUrl);
       return;
