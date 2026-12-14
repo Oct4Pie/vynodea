@@ -38,6 +38,13 @@ test("Cloudflare quick mode builds a trycloudflare command", () => {
   });
 });
 
+test("Remote keeps the IPv6 bind host bare and brackets the tunnel origin", () => {
+  const options = resolveCloudflareExposeOptions({ quick: true, localHost: "::1", bootstrapSecret: "test" });
+  assert.equal(options.localHost, "::1");
+  assert.equal(options.localUrl, "http://[::1]:3939");
+  assert.equal(buildCloudflaredQuickCommand(options).args.at(-1), options.localUrl);
+});
+
 test("Cloudflare expose still supports BYO token tunnel mode", () => {
   const resolved = resolveCloudflareExposeOptions({
     hostname: "runtime.example.com",
@@ -192,7 +199,14 @@ fs.appendFileSync(file, process.pid + "\\n");
 const n = fs.readFileSync(file, "utf8").trim().split("\\n").length;
 const mode = n === 1 ? "normal" : ${JSON.stringify(replacement)};
 if (mode === "fail") process.exit(1);
-if (mode !== "silent") console.error("INF |  https://fake-" + n + ".trycloudflare.com  |");
+if (mode === "split") {
+  process.stderr.write("INF |  https://fake-" + n + ".trycloud");
+  setTimeout(() => {
+    console.log("INF unrelated stdout");
+    process.stderr.write("flare.com  |\\nINF Registered tunnel ");
+    setTimeout(() => console.error("connection"), 100);
+  }, 100);
+} else if (mode !== "silent") console.error("INF |  https://fake-" + n + ".trycloudflare.com  |");
 if (mode === "normal") console.error("INF Registered tunnel connection");
 setInterval(() => {}, 1000);
 `, { mode: 0o755 });
@@ -240,6 +254,13 @@ test("remote connect replaces a dead tunnel, reclaims its home and backs off a s
   assert.equal(settled, false);
   await handle.close();
   await handle.tunnel.exited;
+});
+
+test("a replacement can report its URL and readiness across separate writes", async (t) => {
+  const { handle, targets, crash } = await supervised(t, { replacement: "split" });
+  await crash();
+  await waitUntil(() => handle.tunnel.publicUrl === "https://fake-2.trycloudflare.com");
+  assert.deepEqual(targets, ["https://fake-1.trycloudflare.com", "https://fake-2.trycloudflare.com"]);
 });
 
 for (const replacement of ["silent", "connecting", "registering", "pending", "fail"]) {
@@ -497,7 +518,7 @@ test("remote login falls back when the default callback port is busy", async () 
   }
 });
 
-test("remote doctor checks profile, local runtime, hosted route, and MCP challenge", async () => {
+test("remote doctor checks profile, local runtime, hosted route, and MCP challenge", async (t) => {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), "vynodea-cloud-doctor-"));
   const previousHome = process.env.VYNODEA_HOME;
   process.env.VYNODEA_HOME = home;
@@ -555,6 +576,18 @@ test("remote doctor checks profile, local runtime, hosted route, and MCP challen
       "ok:Remote runtime route",
       "ok:MCP auth challenge"
     ]);
+    await t.test("remote doctor reaches an IPv6 loopback runtime", async (t) => {
+      let ipv6;
+      try {
+        ipv6 = await startHttpServer((req, res) => sendJson(res, 200, { ok: req.url === "/health" }), "::1");
+      } catch (error) {
+        if (["EADDRNOTAVAIL", "EAFNOSUPPORT"].includes(error.code)) return t.skip("no IPv6 loopback");
+        throw error;
+      }
+      t.after(() => ipv6.close());
+      const checks = await doctorCloudProfile({ localHost: "::1", localPort: ipv6.port });
+      assert.equal(checks.find((item) => item.label === "Local runtime")?.level, "ok");
+    });
   } finally {
     if (previousHome === undefined) delete process.env.VYNODEA_HOME;
     else process.env.VYNODEA_HOME = previousHome;
@@ -860,11 +893,11 @@ function waitForLoggedUrl(logs) {
   });
 }
 
-function startHttpServer(handler) {
+function startHttpServer(handler, host = "127.0.0.1") {
   const server = http.createServer(handler);
   return new Promise((resolve, reject) => {
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
+    server.listen(0, host, () => {
       const address = server.address();
       if (!address || typeof address !== "object") {
         reject(new Error("server did not bind"));
@@ -872,7 +905,7 @@ function startHttpServer(handler) {
       }
       resolve({
         port: address.port,
-        url: `http://127.0.0.1:${address.port}`,
+        url: `http://${host === "::1" ? "[::1]" : host}:${address.port}`,
         close: () => new Promise((resolveClose, rejectClose) => server.close((error) => (error ? rejectClose(error) : resolveClose())))
       });
     });

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { localHttpOrigin } from "@vynodea/shared";
 
 export interface RuntimeConfig {
   dataDir: string;
@@ -46,7 +47,7 @@ export function loadConfig(): RuntimeConfig {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
   const httpHost = process.env.VYNODEA_HTTP_HOST ?? "127.0.0.1";
   const httpPort = Number(process.env.VYNODEA_HTTP_PORT ?? "3939");
-  const publicUrl = (process.env.VYNODEA_PUBLIC_URL ?? `http://${httpHost}:${httpPort}`).replace(/\/$/, "");
+  const publicUrl = (process.env.VYNODEA_PUBLIC_URL ?? localHttpOrigin(httpHost, httpPort)).replace(/\/$/, "");
   const approvalSecretPath = path.join(dataDir, "approval.json");
   return {
     dataDir,

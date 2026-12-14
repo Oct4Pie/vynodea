@@ -6,7 +6,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { execa } from "execa";
 import { loadConfig } from "@vynodea/server";
-import { oauthPaths } from "@vynodea/shared";
+import { localHttpOrigin, oauthPaths } from "@vynodea/shared";
 import { printCode, printInfo, printNote } from "./terminal.js";
 
 export interface ConnectionProfile {
@@ -141,6 +141,7 @@ export async function startProxy(input: {
   if (!isLoopbackHost(host)) throw new Error("Proxy host must be loopback for this MVP.");
   let profile = await loadConnectionProfile(input.profileName);
   const port = input.localPort ?? 3939;
+  const origin = localHttpOrigin(host, port);
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -148,7 +149,7 @@ export async function startProxy(input: {
         sendText(res, 400, "Missing URL");
         return;
       }
-      const url = new URL(req.url, `http://${req.headers.host ?? `${host}:${port}`}`);
+      const url = new URL(req.url, req.headers.host ? `http://${req.headers.host}` : origin);
       if (url.pathname === "/health") {
         sendJson(res, 200, { ok: true, remoteUrl: profile.remoteUrl });
         return;
@@ -170,7 +171,7 @@ export async function startProxy(input: {
   });
 
   return {
-    url: `http://${host}:${port}/mcp`,
+    url: `${origin}/mcp`,
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));

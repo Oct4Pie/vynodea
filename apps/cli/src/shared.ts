@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import net from "node:net";
 import path from "node:path";
 import { browserInstallCommand, createRuntimeController, dashboardKeyId, dashboardLoginUrl, loadApprovalSettings, loadConfig, runDashboardServer } from "@vynodea/server";
-import { callRoute, cloudProfileSlug, connectorRoutes, formatBytes, type CloudProfile, type ConnectorGithubRepository, type GithubTokenPurpose, type JsonObject } from "@vynodea/shared";
+import { callRoute, cloudProfileSlug, connectorRoutes, formatBytes, localHttpOrigin, type CloudProfile, type ConnectorGithubRepository, type GithubTokenPurpose, type JsonObject } from "@vynodea/shared";
 import { loadCloudProfile, startCloudLogin, type CloudDoctorCheck } from "./cloudProfile.js";
 import { loadConnectionProfile } from "./proxy.js";
 import { askHidden, isInteractive, readStdinLine } from "./prompts.js";
@@ -493,8 +493,7 @@ export async function isDashboardHealthy(url: string): Promise<boolean> {
 
 export function localDashboardUrl(host: string, port: number): string {
   const connectHost = host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "::1" : host;
-  const displayHost = connectHost.includes(":") && !connectHost.startsWith("[") ? `[${connectHost}]` : connectHost;
-  return `http://${displayHost}:${port}`;
+  return localHttpOrigin(connectHost, port);
 }
 
 export function isAddressInUse(error: unknown): boolean {

@@ -5,7 +5,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { RuntimeError } from "@vynodea/shared";
+import { localHttpOrigin, RuntimeError } from "@vynodea/shared";
 import { AuditLogger } from "../audit/auditLogger.js";
 import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
@@ -32,6 +32,7 @@ export async function startDashboardServer(
     throw new Error("Dashboard host must be loopback unless VYNODEA_DASHBOARD_TOKEN is configured.");
   }
   const port = input.port ?? 3941;
+  const origin = localHttpOrigin(host, port);
   const audit = new AuditLogger(config.auditLogPath);
   const staticRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web");
   const tokenHash = config.dashboardToken ? sha256(config.dashboardToken) : undefined;
@@ -50,7 +51,7 @@ export async function startDashboardServer(
         sendText(res, 421, "Unexpected Host header.");
         return;
       }
-      const url = new URL(req.url, `http://${req.headers.host ?? `${host}:${port}`}`);
+      const url = new URL(req.url, req.headers.host ? `http://${req.headers.host}` : origin);
       logger?.debug("Dashboard request", { method: req.method, path: url.pathname });
       if (url.pathname === "/health") {
         sendJson(res, 200, { ok: true, key: keyId });
@@ -143,7 +144,7 @@ export async function startDashboardServer(
   logger?.info("Dashboard server listening", { host, port });
 
   return {
-    url: `http://${host.includes(":") ? `[${host}]` : host}:${port}`,
+    url: origin,
     close: () =>
       new Promise<void>((resolve, reject) => {
         server.close((error) => (error ? reject(error) : resolve()));

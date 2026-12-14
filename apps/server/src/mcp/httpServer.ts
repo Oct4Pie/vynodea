@@ -4,7 +4,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { createOAuthRuntime, type OAuthRuntime } from "../auth/oauthServer.js";
-import type { JsonObject } from "@vynodea/shared";
+import { localHttpOrigin, type JsonObject } from "@vynodea/shared";
 import type { RuntimeConfig } from "../config.js";
 import type { Logger } from "../logging/logger.js";
 import { ALL_SCOPES } from "../policy/scopes.js";
@@ -23,6 +23,7 @@ export interface HttpServerHandle {
 export async function startHttpServer(controller: RuntimeController, config: RuntimeConfig, logger?: Logger): Promise<HttpServerHandle> {
   const transports: TransportMap = {};
   const sessions: SessionStateMap = {};
+  const origin = localHttpOrigin(config.httpHost, config.httpPort);
   const oauth = config.oauthEnabled ? await createOAuthRuntime(config) : undefined;
   const requireBearer = config.oauthEnabled || !isLoopbackHost(config.httpHost) || Boolean(config.httpBearerToken);
   if (requireBearer && !config.httpBearerToken) {
@@ -35,7 +36,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
         sendText(res, 400, "Missing URL");
         return;
       }
-      const url = new URL(req.url, `http://${req.headers.host ?? `${config.httpHost}:${config.httpPort}`}`);
+      const url = new URL(req.url, req.headers.host ? `http://${req.headers.host}` : origin);
       logger?.debug("HTTP request", { method: req.method, path: url.pathname, origin: header(req, "origin") });
       if (url.pathname === "/health") {
         const challenge = req.headers["x-vynodea-connector-challenge"];
@@ -116,7 +117,7 @@ export async function startHttpServer(controller: RuntimeController, config: Run
     server.listen(config.httpPort, config.httpHost, () => resolve());
   });
 
-  const url = `http://${config.httpHost}:${config.httpPort}/mcp`;
+  const url = `${origin}/mcp`;
   logger?.info("MCP HTTP server listening", { host: config.httpHost, port: config.httpPort, publicUrl: config.publicUrl, oauthEnabled: config.oauthEnabled });
   return {
     url,

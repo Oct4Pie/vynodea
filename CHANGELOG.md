@@ -2,9 +2,10 @@
 
 ## 0.2.6 (unreleased)
 
-- `vynodea remote connect` replaces a failed Cloudflare quick tunnel under the same public URL. It backs off repeated crashes and cleans up a pending restart on shutdown. It stops when access is denied and asks you to sign in again if the saved token is rejected.
+- `vynodea remote connect` replaces a failed Cloudflare quick tunnel under the same public URL. It recognizes the new URL even when cloudflared prints it in parts, backs off repeated crashes and cleans up a pending restart on shutdown. It stops when access is denied and asks you to sign in again if the saved token is rejected.
 - Remote now checks in every five minutes when the relay supports it. The Worker updates one row per heartbeat, allows larger bursts of parallel calls and supports an optional daily tool limit per account.
-- The CLI reuses a local dashboard only when it recognizes the same signing key. It skips older dashboards and those using a different data folder. IPv6 loopback sign-in links now work.
+- The Remote machine picker marks stale machines offline and prefers a machine with a recent heartbeat.
+- The CLI reuses a local dashboard only when it recognizes the same signing key. It skips older dashboards and those using a different data folder. IPv6 loopback URLs now work in Remote and the dashboard.
 - Linux checks that bubblewrap can start with the requested network setting before reporting the sandbox available.
 - The CLI and server declare the Node versions required by the notification library. Use Node 22.22.2+ on 22.x, 24.15.0+ on 24.x, or 26+.
 

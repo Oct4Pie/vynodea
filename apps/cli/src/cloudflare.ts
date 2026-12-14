@@ -5,7 +5,7 @@ import path from "node:path";
 import timers from "node:timers/promises";
 import { execa } from "execa";
 import { loadConfig, runHttpMcpServer } from "@vynodea/server";
-import { callRoute, CONNECTOR_HEARTBEAT_INTERVAL_MS, connectorRoutes, ContractHttpError, oauthPaths, runtimeSlugFromPublicUrl } from "@vynodea/shared";
+import { callRoute, CONNECTOR_HEARTBEAT_INTERVAL_MS, connectorRoutes, ContractHttpError, localHttpOrigin, oauthPaths, runtimeSlugFromPublicUrl } from "@vynodea/shared";
 
 export type CloudflaredProtocol = "auto" | "http2" | "quic";
 
@@ -138,7 +138,7 @@ export function resolveCloudflareExposeOptions(input: CloudflareExposeOptions): 
   const quick = input.quick === true;
   const localHost = input.localHost ?? "127.0.0.1";
   const localPort = input.localPort ?? 3939;
-  const localUrl = `http://${localHost}:${localPort}`;
+  const localUrl = localHttpOrigin(localHost, localPort);
   const publicUrl = quick
     ? normalizeQuickPublicUrl(input.publicUrl)
     : normalizePublicUrl(input.publicUrl ?? (input.hostname ? `https://${input.hostname}` : undefined));
@@ -575,15 +575,21 @@ export async function startCloudflareQuickTunnel(input: ResolvedCloudflareExpose
   const connected = new Promise<void>((resolve) => {
     markConnected = resolve;
   });
-  const relay = (chunk: Buffer | string) => {
-    const text = chunk.toString();
-    if (!closing) writeVisibleQuickTunnelLog(text);
-    discoveredUrl ??= extractQuickTunnelUrl(text);
-    if (text.includes("status 429")) rateLimited = true;
-    if (text.includes("Registered tunnel connection")) markConnected();
+  // A URL or readiness message can span writes. Keep each pipe's tail separate.
+  const relay = () => {
+    let tail = "";
+    return (chunk: Buffer | string) => {
+      const text = chunk.toString();
+      if (!closing) writeVisibleQuickTunnelLog(text);
+      const scan = tail + text;
+      discoveredUrl ??= extractQuickTunnelUrl(scan);
+      if (scan.includes("status 429")) rateLimited = true;
+      if (scan.includes("Registered tunnel connection")) markConnected();
+      tail = scan.slice(-512);
+    };
   };
-  child.stdout?.on("data", relay);
-  child.stderr?.on("data", relay);
+  child.stdout?.on("data", relay());
+  child.stderr?.on("data", relay());
 
   let publicUrl: string;
   try {

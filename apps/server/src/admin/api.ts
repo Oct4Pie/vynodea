@@ -8,7 +8,7 @@ import type { RuntimeConfig } from "../config.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { RuntimeError, approvalModeSchema, approvalResponseSchema, auditResultSchema, completeOnboardingSchema, permissionModeSchema, updateApprovalPolicySchema } from "@vynodea/shared";
+import { RuntimeError, approvalModeSchema, approvalResponseSchema, auditResultSchema, completeOnboardingSchema, localHttpOrigin, permissionModeSchema, updateApprovalPolicySchema } from "@vynodea/shared";
 import { runAsOperator } from "../runtime/actorContext.js";
 import { grantActive, parseDuration, runtimeBypassGrant } from "../policy/permissions.js";
 import { completeOnboarding, onboardingState, updateApprovalPolicy } from "../policy/approvalSettings.js";
@@ -259,12 +259,8 @@ const dashboardConfigFileSchema = generalConfigSchema.partial();
 type GeneralConfig = DashboardGeneralConfig;
 type DashboardErrorStatus = 400 | 401 | 403 | 404 | 409 | 429 | 500;
 
-function dashboardOrigin(config: RuntimeConfig): string {
-  return `http://${config.httpHost}:${config.httpPort}`;
-}
-
 function buildClientUrls(config: RuntimeConfig, cloud?: AdminCloudProfile | null): ClientUrls {
-  const localOrigin = dashboardOrigin(config);
+  const localOrigin = localHttpOrigin(config.httpHost, config.httpPort);
   const publicUrl = cloud?.publicUrl || config.publicUrl || localOrigin;
   const remoteUrl = publicUrl !== localOrigin ? publicUrl : null;
   return {

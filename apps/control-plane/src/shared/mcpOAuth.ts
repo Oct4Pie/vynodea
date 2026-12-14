@@ -3,7 +3,7 @@ import { calculateJwkThumbprint, exportJWK, generateKeyPair, importJWK, jwtVerif
 import { controlPlaneBrowserPaths, DEFAULT_AI_SCOPES, oauthPaths, sharedMcpOrigin } from "@vynodea/shared";
 import { z } from "zod/v4";
 import { supportsGitHubAuth, supportsPasswordAuth } from "./auth.js";
-import { HttpError, badRequest } from "./controlPlane.js";
+import { HttpError, badRequest, withLiveness } from "./controlPlane.js";
 import type { ControlPlaneAuthService } from "./auth.js";
 import type { AuthRepository, McpOAuthRepository, RuntimeRepository } from "./repository.js";
 import type { AuthenticatedUser, ControlPlaneRuntimeConfig, McpOAuthAuthorizationCode, McpOAuthClient, McpOAuthRefreshToken, RuntimeRegistration } from "./types.js";
@@ -303,6 +303,7 @@ export class ControlPlaneMcpOAuthService {
     if (resource === this.sharedResource()) {
       const choices = (await this.repository.listRuntimesForUser(user.id))
         .filter((item) => item.status !== "revoked")
+        .map((item) => withLiveness(item))
         .sort((a, b) => Number(b.status === "connected") - Number(a.status === "connected"));
       if (choices.length === 0) throw new HttpError(409, "No machine is connected to this Vynodea account yet.");
       const runtime = runtimeId ? choices.find((item) => item.id === runtimeId) : choices[0];

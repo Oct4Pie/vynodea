@@ -545,6 +545,24 @@ test("a five-minute heartbeat repeats the handshake with one D1 row written", as
   assert.equal(changes() - before, 1);
 });
 
+test("the shared machine picker prefers a live machine over a newer stale one", async (t) => {
+  const { env, db, userCookie } = await adminSetup();
+  const live = (await connectRuntime(t, env, userCookie, "live-one")).runtime;
+  const stale = (await connectRuntime(t, env, userCookie, "stale-one")).runtime;
+  // D1 returns newest first. Both rows still say connected until liveness is computed.
+  db.prepare("update runtime_registrations set created_at = ? where id = ?").run("2020-01-01T00:00:00Z", live.id);
+  db.prepare("update runtime_registrations set target_updated_at = ? where id = ?").run(new Date(Date.now() - 20 * 60_000).toISOString(), stale.id);
+  const { form } = await authorizationRequest(env, "https://mcp.vynodea.dev/mcp");
+  const page = await call(env, `/oauth/authorize?${form}`, { headers: { cookie: userCookie } });
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.ok(html.includes(`value="${live.id}" checked`));
+  assert.match(html, /<code>live-one<\/code> <span class="meta">online<\/span>/);
+  assert.match(html, /<code>stale-one<\/code> <span class="meta">offline<\/span>/);
+  assert.equal((await mcpPost(env, live)).status, 200);
+  assert.equal((await mcpPost(env, stale)).status, 503);
+});
+
 test("Remote reserves the final daily call once across machines and keeps discovery available", async (t) => {
   const { env, db, userCookie } = await adminSetup();
   const a = (await connectRuntime(t, env, userCookie, "quota-one")).runtime;
@@ -768,7 +786,7 @@ async function createRuntime(env, cookie, slug) {
   return response.json();
 }
 
-async function authorize(env, cookie, resource) {
+async function authorizationRequest(env, resource) {
   const redirectUri = "http://127.0.0.1:9/callback";
   const registration = await call(env, "/oauth/register", postJson("", { client_name: "d1", redirect_uris: [redirectUri] }));
   assert.equal(registration.status, 201);
@@ -780,9 +798,14 @@ async function authorize(env, cookie, resource) {
     redirect_uri: redirectUri,
     resource,
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-    code_challenge_method: "S256",
-    decision: "approve"
+    code_challenge_method: "S256"
   });
+  return { clientId, redirectUri, verifier, form };
+}
+
+async function authorize(env, cookie, resource) {
+  const { clientId, redirectUri, verifier, form } = await authorizationRequest(env, resource);
+  form.set("decision", "approve");
   const approved = await call(env, "/oauth/authorize", { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: form });
   assert.equal(approved.status, 302, await approved.clone().text());
   const code = new URL(approved.headers.get("location")).searchParams.get("code");

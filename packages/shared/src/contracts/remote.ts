@@ -13,6 +13,12 @@ export function sharedMcpOrigin(rootDomain: string): string {
   return `https://mcp.${rootDomain}`;
 }
 
+// Keep bare IPv6 addresses for listen(), but bracket them in URLs.
+export function localHttpOrigin(host: string, port: number): string {
+  const hostname = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return `http://${hostname}:${port}`;
+}
+
 // RFC 8414 / RFC 9728 discovery paths and the OAuth endpoints both runtimes and the control plane serve.
 export const oauthPaths = {
   protectedResourceMetadata: "/.well-known/oauth-protected-resource",

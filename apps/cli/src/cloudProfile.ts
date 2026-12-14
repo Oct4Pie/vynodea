@@ -14,6 +14,7 @@ import {
   connectorRoutes,
   ContractHttpError,
   ContractResponseError,
+  localHttpOrigin,
   localSetupRoutes,
   normalizeSetupCode,
   remoteRoutes,
@@ -194,9 +195,10 @@ export async function doctorCloudProfile(input: {
 
   const localHost = input.localHost ?? "127.0.0.1";
   const localPort = input.localPort ?? 3939;
+  const localOrigin = localHttpOrigin(localHost, localPort);
   checks.push(await fetchJsonCheck(new URL(runtimePaths.health, profile.controlUrl), "Control plane", (body) => (booleanField(body, "ok") === true ? "healthy" : "unexpected response")));
   checks.push(
-    await fetchJsonCheck(new URL(runtimePaths.health, `http://${localHost}:${localPort}`), "Local runtime", (body) => (booleanField(body, "ok") === true ? `healthy at ${localHost}:${localPort}` : "unexpected response"), {
+    await fetchJsonCheck(new URL(runtimePaths.health, localOrigin), "Local runtime", (body) => (booleanField(body, "ok") === true ? `healthy at ${localOrigin}` : "unexpected response"), {
       failFix: "Run `vynodea remote connect` and leave it running."
     })
   );
