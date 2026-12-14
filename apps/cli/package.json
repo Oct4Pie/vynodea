@@ -47,6 +47,6 @@
     "@vynodea/server": "workspace:*",
     "@vynodea/shared": "workspace:*",
     "commander": "^15.1.0",
-    "execa": "^9.6.1"
+    "execa": "^10.2.1"
   }
 }
