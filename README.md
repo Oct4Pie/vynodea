@@ -6,7 +6,7 @@ The point is to let a coding agent work on a real repo without giving it your sh
 
 ## Quick start
 
-You need Node 22 or newer. Docker is optional; only container workspaces use it.
+Use Node 22.22.2 or later on the 22.x line, Node 24.15.0 or later on 24.x, or Node 26+. On Linux, install bubblewrap for sandboxed folders. Docker is optional for local folders.
 
 ```bash
 npm install -g @vynodea/cli
@@ -30,7 +30,7 @@ claude plugin marketplace add Oct4Pie/vynodea && claude plugin install vynodea@v
 codex plugin marketplace add Oct4Pie/vynodea && codex plugin add vynodea@vynodea
 ```
 
-Ask the agent to open your project folder (you approve it once; `vynodea allow add ~/code` skips that for folders under `~/code`), or run `vynodea ws open` in it. New folders start in `workspace-write`: commands can write only inside the folder and read only the folder and toolchain paths, in an OS sandbox. `vynodea start --open-dashboard` starts the dashboard, where you answer approvals and see what agents did.
+Ask the agent to open your project folder, or run `vynodea ws open` in it. With `vynodea allow add ~/code`, agents can open folders under `~/code` using the defaults without prompting. Requests for full access or network access on the machine still need approval. New folders start in `workspace-write` with an OS sandbox and the network off. Commands can write to the folder and temporary storage. `vynodea start --open-dashboard` starts the dashboard, where you answer approvals and see what agents did.
 
 Without a password, anything running as you outside the sandbox (in `full-access` or bypass) could answer approvals with the CLI, so a password is worth turning on if you use those modes. Sandboxed commands can't see the data folder. Add, change or remove it later with `vynodea onboard` or in the dashboard settings.
 
@@ -60,7 +60,9 @@ vynodea remote connect
 
 Clients can also use `https://mcp.vynodea.dev/mcp`, the same URL for everyone. When you sign in, vynodea.dev asks which of your machines the client should use.
 
-It is optional. You can expose the runtime through your own Cloudflare tunnel, put it on a VPS behind Caddy, or deploy the control plane yourself. See [docs/self-hosting.md](docs/self-hosting.md).
+Install `cloudflared` before connecting. Leave `remote connect` running. It replaces a failed quick tunnel and keeps your public URL. If the connector is rejected, run `vynodea remote login` again.
+
+You can also expose the runtime through your own Cloudflare tunnel, put it on a VPS behind Caddy, or deploy the control plane yourself. See [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Build from source
 
@@ -84,7 +86,7 @@ A few rules hold no matter what the client asks for:
 - The network is on or off per workspace, enforced by the sandbox or the container network.
 - Secrets can be injected into a command by name but never read back.
 - An approval covers one exact request and is used once.
-- The dashboard API needs a session from `vynodea dashboard --open`, so other local processes can't call it.
+- Sign in to the local dashboard with `vynodea dashboard --open`. A dashboard bound outside loopback also requires configuring `VYNODEA_DASHBOARD_TOKEN` and accepts that bearer token for API access.
 
 Workspaces can start from a template in [templates/](templates) or from a GitHub repo through a GitHub App you configure in the dashboard.
 

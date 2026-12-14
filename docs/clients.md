@@ -21,7 +21,7 @@ With the npm package installed globally, the command is `vynodea` with args `["m
 
 Stdio has no OAuth. The process runs with every scope because you started it yourself.
 
-Claude Code and Codex can install the same server as a plugin from this repo, which runs `npx -y @vynodea/cli mcp --stdio`:
+Claude Code and Codex can install the plugin from this repo. It runs `npx` with the exact published CLI version in [the plugin configuration](../plugins/vynodea/.mcp.json), so a different global version will not take precedence. The first launch needs npm access. For offline use, install the CLI ahead of time and configure the direct `vynodea mcp --stdio` command.
 
 ```bash
 claude plugin marketplace add Oct4Pie/vynodea && claude plugin install vynodea@vynodea

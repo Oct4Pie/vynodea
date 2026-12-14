@@ -3,7 +3,7 @@
     "vynodea": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "@vynodea/cli", "mcp", "--stdio"]
+      "args": ["-y", "@vynodea/cli@0.2.5", "mcp", "--stdio"]
     }
   }
 }

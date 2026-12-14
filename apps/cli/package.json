@@ -1,6 +1,6 @@
 {
   "name": "@vynodea/cli",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Vynodea command-line interface: manage the local MCP runtime, workspaces, dashboards, and Remote connector.",
   "type": "module",
   "bin": {
@@ -41,7 +41,7 @@
     "url": "https://github.com/Oct4Pie/vynodea/issues"
   },
   "engines": {
-    "node": ">=22"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "dependencies": {
     "@vynodea/server": "workspace:*",

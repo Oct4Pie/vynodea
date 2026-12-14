@@ -1,6 +1,6 @@
 {
   "name": "vynodea",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "description": "Sandboxed workspaces for MCP coding agents, with policy checks, approvals and an audit log.",
   "keywords": [
@@ -24,7 +24,7 @@
   "type": "module",
   "packageManager": "pnpm@9.15.4",
   "engines": {
-    "node": ">=22",
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0",
     "pnpm": ">=9"
   },
   "scripts": {
